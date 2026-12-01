@@ -217,16 +217,6 @@ local BLIZZ_SURFACE_BACKDROP = {
     insets = { left = 3, right = 3, top = 3, bottom = 3 },
 }
 
-local BLIZZ_INSET_BACKDROP = {
-    bgFile = "Interface\\FrameGeneral\\UI-Background-Marble",
-    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-    tile = true,
-    tileEdge = true,
-    tileSize = 256,
-    edgeSize = 12,
-    insets = { left = 3, right = 3, top = 3, bottom = 3 },
-}
-
 --- Return the active skin identifier ("blizzard" | "dark" | "native").
 function Theme:GetThemeName()
     local key = ns.db and ns.db.settings and ns.db.settings.theme or "blizzard"
@@ -1893,8 +1883,15 @@ function Theme:InstallEditBoxLinkHook()
         local focusQrInput = false
         if not (box and box.HasFocus and box:HasFocus() and box:IsVisible() and (not box.IsEnabled or box:IsEnabled())) then
             box = nil
+            local hubChatVisible = (ns.UI and ns.UI.IsChatTabVisible and ns.UI:IsChatTabVisible()
+                and Theme._activeChatReplyBox and Theme._activeChatReplyBox.IsVisible and Theme._activeChatReplyBox:IsVisible()
+                and (not Theme._activeChatReplyBox.IsEnabled or Theme._activeChatReplyBox:IsEnabled())) == true
             local qr = ns.QuickReply and ns.QuickReply.frame
-            if qr and qr.IsVisible and qr:IsVisible() and (not qr.GetAlpha or qr:GetAlpha() > 0.1) then
+            local qrUsable = (qr and qr.IsVisible and qr:IsVisible()
+                and (not ns.QuickReply._combatFaded)
+                and (not qr.GetAlpha or qr:GetAlpha() > 0.1)) == true
+            local qrHovered = (qrUsable and qr.IsMouseOver and qr:IsMouseOver()) == true
+            if qrUsable and ((not hubChatVisible) or qrHovered) then
                 if ns.QuickReply.IsOfficialOnlyThread and ns.QuickReply:IsOfficialOnlyThread() then
                     useQrOfficial = true
                 elseif qr.inputBox and qr.inputBox.IsVisible and qr.inputBox:IsVisible()
@@ -1903,8 +1900,17 @@ function Theme:InstallEditBoxLinkHook()
                     box = qr.inputBox
                     focusQrInput = true
                 end
-            elseif Theme._activeChatReplyBox and Theme._activeChatReplyBox.IsVisible and Theme._activeChatReplyBox:IsVisible() and (not Theme._activeChatReplyBox.IsEnabled or Theme._activeChatReplyBox:IsEnabled()) then
+            elseif hubChatVisible then
                 box = Theme._activeChatReplyBox
+            elseif qrUsable then
+                if ns.QuickReply.IsOfficialOnlyThread and ns.QuickReply:IsOfficialOnlyThread() then
+                    useQrOfficial = true
+                elseif qr.inputBox and qr.inputBox.IsVisible and qr.inputBox:IsVisible()
+                    and (not qr.inputBox.IsEnabled or qr.inputBox:IsEnabled())
+                then
+                    box = qr.inputBox
+                    focusQrInput = true
+                end
             end
         end
         if useQrOfficial and ns.QuickReply and ns.QuickReply.ActivateDockedOfficialInput then
@@ -2223,26 +2229,53 @@ function Theme:OpenGroupSnapshotMenu(owner, threadKey, msgIdx)
                     root:CreateTitle(mem.n .. " (" .. L["You"] .. ")" .. roleSuffix)
                 else
                     local sub = root:CreateButton(mem.n .. roleSuffix)
+                    local bLookup = mem.n:lower()
+                    if ns.Compat and ns.Compat.ParseCharacterFields then
+                        local lkRes = ns.Compat.ParseCharacterFields(mem.n)
+                        if lkRes and lkRes ~= "" then
+                            bLookup = lkRes
+                        end
+                    end
+                    local bInfo = ns.Social and ns.Social.GetBNetLinkInfo and ns.Social:GetBNetLinkInfo(bLookup) or nil
+                    local bAcc = bInfo and bInfo.bnetAccountID or nil
+                    local bName = bInfo and bInfo.bnetName or nil
                     sub:CreateButton(L["Whisper"], function()
-                        if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.Chat and ns.Chat.EnsureWhisperThread then
-                            local wt = ns.Chat:EnsureWhisperThread(mem.n)
-                            if wt and wt.key then
-                                ns.QuickReply:SaveCurrentDraft()
-                                ns.QuickReply:SelectThread(wt.key, true)
+                        local chatModOn = (not ns.Compat or not ns.Compat.IsOfficialChatMode or not ns.Compat.IsOfficialChatMode())
+                            and (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
+                        if chatModOn and ns.Chat and ns.Chat.OpenDirectConversation then
+                            local openKey = ns.Chat:OpenDirectConversation({
+                                targetName = mem.n,
+                                bnetAccountID = bAcc,
+                                bnetName = bName,
+                                autoProbe = true,
+                            })
+                            if openKey then
+                                if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.SelectThread then
+                                    ns.QuickReply:SaveCurrentDraft()
+                                    ns.QuickReply:SelectThread(openKey, true)
+                                elseif ns.UI and ns.UI.Refresh then
+                                    ns.UI:Refresh()
+                                end
                                 return
                             end
                         end
-                        if ns.Compat and ns.Compat.Whisper then
+                        local myFac = ns.Compat and ns.Compat.PlayerFaction and ns.Compat.PlayerFaction() or nil
+                        local tgtFac = ns.Compat and ns.Compat.ResolveCharacterFaction and ns.Compat.ResolveCharacterFaction(mem.n, nil, bAcc) or nil
+                        if myFac and tgtFac and tgtFac ~= myFac and bName and ns.Compat and ns.Compat.BNetWhisper then
+                            ns.Compat.BNetWhisper(bName, mem.n)
+                        elseif ns.Compat and ns.Compat.Whisper then
                             ns.Compat.Whisper(mem.n)
                         end
                     end)
-                    sub:CreateButton(L["Invite to Group"], function()
-                        if InCombatLockdown and InCombatLockdown() then
-                            ns:Print("%s", L["Unavailable during combat."])
-                        elseif ns.Compat and ns.Compat.Invite then
-                            ns.Compat.Invite(mem.n)
-                        end
-                    end)
+                    if not (ns.Compat and ns.Compat.IsInMyGroup and ns.Compat.IsInMyGroup(mem.n)) then
+                        sub:CreateButton(L["Invite to Group"], function()
+                            if InCombatLockdown and InCombatLockdown() then
+                                ns:Print("%s", L["Unavailable during combat."])
+                            elseif ns.Compat and ns.Compat.Invite then
+                                ns.Compat.Invite(mem.n, bAcc)
+                            end
+                        end)
+                    end
                 end
             end
         end
@@ -5518,6 +5551,601 @@ function Theme:ShowReloadPrompt(langLabel)
     if reloadPopup.Raise then reloadPopup:Raise() end
 end
 
+local welcomeSetupPopup
+
+local WELCOME_FEATURE_ITEMS = {
+    {
+        id = "chat_sc",
+        titleKey = "SC Chat (Quick Reply & Conversations)",
+        descKey = "Replaces official chat with quick tabs, whispers & mentions.",
+        defaultOn = true,
+        getter = function(s)
+            local official = (ns.Compat and ns.Compat.HasChosenChatUiMode and ns.Compat.HasChosenChatUiMode() and ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode()) == true
+            return (not official) and (not s or s.moduleChatEnabled ~= false)
+        end,
+    },
+    {
+        id = "chat_official",
+        titleKey = "Official Chat Enhancements",
+        descKey = "Short channel names, player tags, history, links & Copy Chat.",
+        defaultOn = true,
+        getter = function(s) return not s or s.embedOfficialChat ~= false end,
+    },
+    {
+        id = "msg_preview",
+        titleKey = "Minimap Message Previews",
+        descKey = "Compact pop-out capsules for new whispers and private rooms.",
+        defaultOn = true,
+        getter = function(s) return not s or s.msgPreviewEnabled ~= false end,
+    },
+    {
+        id = "chat_antispam",
+        titleKey = "Public Chat Anti-Spam Shield",
+        descKey = "Hides repeated ads, carry spam & boost sellers in public chat.",
+        defaultOn = false,
+        getter = function(s) return s ~= nil and s.chatAntiSpamEnabled == true end,
+    },
+    {
+        id = "social_watch",
+        titleKey = "Social, Watchlist (/who) & Nearby (O)",
+        descKey = "Friends directory, player notes, alerts & nearby list.",
+        defaultOn = true,
+        getter = function(s)
+            return (not s or s.embedSocialWindow ~= false)
+                and (not s or s.moduleWatchlistEnabled ~= false)
+        end,
+    },
+    {
+        id = "lfg_group",
+        titleKey = "Group Finder & Dungeon Log (I)",
+        descKey = "Guild/Ally/Global LFG feed and dungeon & raid run log.",
+        defaultOn = true,
+        getter = function(s)
+            return (not s or s.embedLfgWindow ~= false)
+                and (not s or s.moduleGroupEnabled ~= false)
+        end,
+    },
+    {
+        id = "loot_roll",
+        titleKey = "Group Loot Roll & /roll Helper",
+        descKey = "Need/Greed card with item stats, class fit & BoP safety.",
+        defaultOn = false,
+        getter = function(s) return s ~= nil and s.lootRollHelperEnabled == true end,
+    },
+    {
+        id = "guild_hub",
+        titleKey = "Guild Hub & Alliance Diplomacy (J)",
+        descKey = "Guild events, professions, allied chat & roster tools.",
+        defaultOn = true,
+        getter = function(s) return not s or s.embedGuildWindow ~= false end,
+    },
+    {
+        id = "alts_vault",
+        titleKey = "My Alts, Vault & Mail Picker (C)",
+        descKey = "Alt gold/bags/bank inventory, recipes & mail selector.",
+        defaultOn = true,
+        getter = function(s) return not s or s.embedCharacterWindow ~= false end,
+    },
+    {
+        id = "radar",
+        titleKey = "Screen Target Radar",
+        descKey = "Alerts for enemies, allies, friends & watchlist targets nearby.",
+        defaultOn = true,
+        getter = function(s) return not s or s.spotterEnabled ~= false end,
+    },
+    {
+        id = "gather",
+        titleKey = "Collectibles Highlight (Herbs & Ore)",
+        descKey = "Highlights nearby herbs, ore veins, fish & treasures.",
+        defaultOn = false,
+        getter = function(s) return s ~= nil and s.gatherHighlightEnabled == true end,
+    },
+    {
+        id = "quickbar",
+        titleKey = "Quick Access Bar",
+        descKey = "Movable 1-click bar for Quick Reply, Radar, DND & shortcuts.",
+        defaultOn = true,
+        getter = function(s) return not s or s.quickBarEnabled ~= false end,
+    },
+    {
+        id = "flight_times",
+        titleKey = "Flight Map Times & Countdown Bar",
+        descKey = "Flight duration tooltips and live arrival bar while flying.",
+        defaultOn = true,
+        getter = function(s)
+            return (not s or s.flightMapTimesEnabled ~= false)
+                or (not s or s.flightTimerBarEnabled ~= false)
+        end,
+    },
+    {
+        id = "tooltips",
+        titleKey = "Enhanced Item & Player Tooltips",
+        descKey = "Alt stock counts, crafter hints & saved player notes on hover.",
+        defaultOn = true,
+        getter = function(s)
+            return (not s or s.tooltipItemAlts ~= false)
+                and (not s or s.tooltipPlayerNotes ~= false)
+        end,
+    },
+}
+
+--- Return true when first-load Welcome Setup modal still needs to finish before other onboarding prompts open.
+function Theme:IsWelcomeSetupPending()
+    local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("welcomeMenuShown"))
+        or (ns.db and ns.db.settings and ns.db.settings.welcomeMenuShown == true)
+    return not done
+end
+
+--- Return true whenever Welcome Setup or Visual Theme Picker is actively blocking secondary tutorials.
+function Theme:IsFirstLoadOnboardingActive()
+    if welcomeSetupPopup and welcomeSetupPopup:IsShown() then
+        return true
+    end
+    if self:IsWelcomeSetupPending() then
+        return true
+    end
+    if _G.SocialCentralThemePicker and _G.SocialCentralThemePicker:IsShown() then
+        return true
+    end
+    return false
+end
+
+--- Run serialized first-load onboarding cleanly (Features Welcome Menu first, then Visual Theme Picker if needed).
+function Theme:RunFirstLoadOnboarding()
+    local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    if inCombat then
+        if ns.RunAfterCombat then
+            ns:RunAfterCombat("first_load_onboarding", function()
+                Theme:RunFirstLoadOnboarding()
+            end, false)
+        end
+        return
+    end
+    if self:IsWelcomeSetupPending() then
+        self:ShowWelcomeSetupMenu(true)
+        return
+    end
+    if ns.db and ns.db.settings and not ns.db.settings.themeChosen then
+        self:ShowThemeWelcomePicker()
+    end
+end
+
+local function MarkWelcomeSetupDone()
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("welcomeMenuShown", true)
+    end
+    if ns.db and ns.db.settings then
+        ns.db.settings.welcomeMenuShown = true
+    end
+    if SocialCentralDB and type(SocialCentralDB.settings) == "table" then
+        SocialCentralDB.settings.welcomeMenuShown = true
+    end
+    if SocialCentralCharDB and type(SocialCentralCharDB.settings) == "table" then
+        SocialCentralCharDB.settings.welcomeMenuShown = true
+    end
+end
+
+local function ContinueOnboardingAfterWelcome(fromFirstLoad)
+    local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    if inCombat then
+        if ns.RunAfterCombat then
+            ns:RunAfterCombat("post_welcome_onboarding", function()
+                ContinueOnboardingAfterWelcome(fromFirstLoad)
+            end, false)
+        end
+        return
+    end
+    if ns.db and ns.db.settings and not ns.db.settings.themeChosen then
+        Theme:ShowThemeWelcomePicker()
+        return
+    end
+    if ns.Minimap and ns.Minimap.MaybeShowChatModePrompt then
+        ns.Minimap:MaybeShowChatModePrompt()
+    end
+    if fromFirstLoad and ns.QuickReply and ns.QuickReply.SyncInstanceAutoMode then
+        ns.QuickReply:SyncInstanceAutoMode(true)
+    end
+end
+
+local function ApplyWelcomeSelections(draftMap)
+    local s = ns.db and ns.db.settings
+    if not s or type(draftMap) ~= "table" then
+        return
+    end
+    local function pick(id, defVal)
+        if draftMap[id] ~= nil then
+            return draftMap[id] == true
+        end
+        return defVal == true
+    end
+
+    local wantAddonChat = pick("chat_sc", true)
+    s.moduleChatEnabled = wantAddonChat
+    s.chatUiMode = wantAddonChat and "addon" or "official"
+    s.embedOfficialChat = pick("chat_official", true)
+    s.msgPreviewEnabled = pick("msg_preview", true)
+    s.msgPreviewPromptAnswered = true
+    s.chatAntiSpamEnabled = pick("chat_antispam", false)
+
+    local socialOn = pick("social_watch", true)
+    s.embedSocialWindow = socialOn
+    s.moduleWatchlistEnabled = socialOn
+    s.moduleNearbyEnabled = socialOn
+
+    local lfgOn = pick("lfg_group", true)
+    s.embedLfgWindow = lfgOn
+    s.moduleGroupEnabled = lfgOn
+    s.dungeonRunLogEnabled = lfgOn
+
+    local lootOn = pick("loot_roll", false)
+    if ns.LootRoll and ns.LootRoll.SetEnabledFromPrompt then
+        ns.LootRoll:SetEnabledFromPrompt(lootOn, s.lootRollHideOfficial ~= false)
+    else
+        s.lootRollHelperEnabled = lootOn
+        s.lootRollPromptAnswered = true
+    end
+    if ns.LootRollUI and ns.LootRollUI.SyncResultsButton then
+        ns.LootRollUI:SyncResultsButton()
+    end
+
+    s.embedGuildWindow = pick("guild_hub", true)
+
+    local altsOn = pick("alts_vault", true)
+    s.embedCharacterWindow = altsOn
+    s.embedProfessionWindow = altsOn
+    s.embedMailPicker = altsOn
+
+    s.spotterEnabled = pick("radar", true)
+
+    local gatherOn = pick("gather", false)
+    if ns.GatherHighlight and ns.GatherHighlight.SetEnabled then
+        ns.GatherHighlight:SetEnabled(gatherOn, true)
+    else
+        s.gatherHighlightEnabled = gatherOn
+        s.gatherHighlightPromptAnswered = true
+    end
+    if ns.GatherHighlightUI and ns.GatherHighlightUI.SyncToggleButton then
+        ns.GatherHighlightUI:SyncToggleButton()
+    end
+
+    local qbOn = pick("quickbar", true)
+    if ns.QuickBar and ns.QuickBar.SetEnabled then
+        ns.QuickBar:SetEnabled(qbOn)
+    else
+        s.quickBarEnabled = qbOn
+    end
+
+    local flightOn = pick("flight_times", true)
+    s.flightMapTimesEnabled = flightOn
+    s.flightTimerBarEnabled = flightOn
+    if ns.FlightTimes and ns.FlightTimes.RefreshTimerVisibility then
+        ns.FlightTimes:RefreshTimerVisibility()
+    end
+
+    local tipOn = pick("tooltips", true)
+    s.tooltipItemAlts = tipOn
+    s.tooltipRecipeAlts = tipOn
+    s.tooltipPlayerNotes = tipOn
+
+    if ns.Minimap and ns.Minimap.SetChatUiMode then
+        ns.Minimap:SetChatUiMode(wantAddonChat and "addon" or "official", true)
+    elseif ns.Minimap and ns.Minimap.ApplyExclusiveChatMode then
+        ns.Minimap:ApplyExclusiveChatMode()
+    end
+    if ns.Clan and ns.Clan.SyncOfficialLfgEvents then
+        ns.Clan:SyncOfficialLfgEvents()
+    end
+    for _, ev in ipairs({
+        "SETTINGS_UPDATED",
+        "CHAT_UPDATED",
+        "CLAN_UPDATED",
+        "WATCHLIST_UPDATED",
+        "NEARBY_UPDATED",
+        "GROUP_UPDATED",
+        "ALTS_UPDATED",
+        "SOCIAL_UPDATED",
+        "LOOT_ROLL_UPDATED",
+    }) do
+        ns:Emit(ev)
+    end
+    if ns.Minimap and ns.Minimap.Update then ns.Minimap:Update() end
+    if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+    if ns.UI and ns.UI.QueueRefresh then ns.UI:QueueRefresh(true) end
+end
+
+--- Show the concise First-Load Welcome Feature Checklist allowing users to toggle core features immediately.
+function Theme:ShowWelcomeSetupMenu(fromFirstLoad)
+    local screenH = (UIParent and UIParent.GetHeight and UIParent:GetHeight())
+        or (GetScreenHeight and GetScreenHeight())
+        or 768
+    local modalW = 580
+    local modalH = math.min(620, math.max(390, math.floor(screenH - 110)))
+
+    if not welcomeSetupPopup then
+        local m = CreateFrame("Frame", "SocialCentralWelcomeMenu", UIParent, "BackdropTemplate")
+        m:Hide()
+        m:SetSize(modalW, modalH)
+        m:SetPoint("CENTER")
+        self:PrepareTopOverlayModal(m, 885)
+        table.insert(UISpecialFrames, "SocialCentralWelcomeMenu")
+
+        local hdr = CreateFrame("Frame", nil, m)
+        hdr:SetPoint("TOPLEFT", 16, -12)
+        hdr:SetPoint("TOPRIGHT", -14, -12)
+        hdr:SetHeight(24)
+        m.hdr = hdr
+
+        local hIco = hdr:CreateTexture(nil, "ARTWORK")
+        hIco:SetSize(18, 18)
+        hIco:SetPoint("LEFT", hdr, "LEFT", 0, 0)
+        hIco:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\icon")
+
+        local closeBtn = self:CreateButton(hdr, 24, 22, "X", "default")
+        closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 0, 0)
+        m.closeBtn = closeBtn
+
+        local helpBtn = self:CreateHelpButton(
+            hdr,
+            L["Help: Initial Setup"],
+            L["Lets you quickly enable or disable each main SocialCentral feature the first time you load the addon."],
+            L["Check or uncheck any feature, then click 'Save & Start'. Everything remains changeable anytime inside Addon Settings."],
+            20,
+            { target = m }
+        )
+        helpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
+        m.helpBtn = helpBtn
+
+        local title = hdr:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("LEFT", hIco, "RIGHT", 8, 0)
+        title:SetPoint("RIGHT", helpBtn, "LEFT", -8, 0)
+        title:SetJustifyH("LEFT")
+        title:SetWordWrap(false)
+        title:SetText(L["Welcome to SocialCentral"])
+        m.title = title
+
+        self:MakeMovable(m, { key = "welcomeMenu", handles = { hdr, m }, skipAutoRestore = true })
+
+        local sub = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        sub:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 0, -6)
+        sub:SetPoint("RIGHT", m, "RIGHT", -16, 0)
+        sub:SetJustifyH("LEFT")
+        sub:SetWordWrap(true)
+        sub:SetText(L["Choose which features you want active. You can change any option anytime in Settings."])
+        m.sub = sub
+
+        local utilBar = CreateFrame("Frame", nil, m)
+        utilBar:SetPoint("TOPLEFT", sub, "BOTTOMLEFT", 0, -8)
+        utilBar:SetPoint("RIGHT", m, "RIGHT", -16, 0)
+        utilBar:SetHeight(24)
+
+        local countLbl = utilBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        countLbl:SetPoint("LEFT", utilBar, "LEFT", 2, 0)
+        countLbl:SetJustifyH("LEFT")
+        m.countLbl = countLbl
+
+        local recBtn = self:CreateButton(utilBar, 114, 20, L["Recommended"], "default")
+        self:AutoFitButton(recBtn, 96, 16, 160)
+        recBtn:SetPoint("RIGHT", utilBar, "RIGHT", 0, 0)
+        m.recBtn = recBtn
+
+        local allBtn = self:CreateButton(utilBar, 96, 20, L["Enable All"], "default")
+        self:AutoFitButton(allBtn, 84, 16, 148)
+        allBtn:SetPoint("RIGHT", recBtn, "LEFT", -6, 0)
+        m.allBtn = allBtn
+
+        m._draftState = {}
+
+        local function RefreshSummaryCount()
+            local onCnt = 0
+            for _, spec in ipairs(WELCOME_FEATURE_ITEMS) do
+                if m._draftState[spec.id] then
+                    onCnt = onCnt + 1
+                end
+            end
+            countLbl:SetText(string.format(L["%d of %d active"], onCnt, #WELCOME_FEATURE_ITEMS))
+        end
+
+        local list = self:CreateScrollList(m, 38, function(vp)
+            local row = CreateFrame("Button", nil, vp, "BackdropTemplate")
+            row:EnableMouse(true)
+            row:RegisterForClicks("LeftButtonUp")
+
+            local cb = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
+            cb:SetSize(22, 22)
+            cb:SetPoint("LEFT", row, "LEFT", 8, 0)
+            row.cb = cb
+
+            local hoverTex = row:CreateTexture(nil, "ARTWORK", nil, 1)
+            hoverTex:SetAllPoints(row)
+            hoverTex:SetColorTexture(1, 0.94, 0.78, 0.08)
+            hoverTex:Hide()
+            row._scHoverTex = hoverTex
+
+            local tFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            tFs:SetPoint("TOPLEFT", row, "TOPLEFT", 38, -5)
+            tFs:SetPoint("TOPRIGHT", row, "TOPRIGHT", -10, -5)
+            tFs:SetJustifyH("LEFT")
+            tFs:SetWordWrap(false)
+            row.titleFs = tFs
+
+            local dFs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            dFs:SetPoint("TOPLEFT", row, "TOPLEFT", 38, -21)
+            dFs:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -10, 4)
+            dFs:SetJustifyH("LEFT")
+            dFs:SetWordWrap(false)
+            row.descFs = dFs
+
+            local function ToggleItem()
+                local item = row._itemSpec
+                if not item then return end
+                m._draftState[item.id] = not (m._draftState[item.id] == true)
+                RefreshSummaryCount()
+                m.list:Render()
+            end
+
+            local function SyncRowHover()
+                local isOver = (row.IsMouseOver and row:IsMouseOver()) or (cb.IsMouseOver and cb:IsMouseOver())
+                hoverTex:SetShown(isOver == true)
+            end
+
+            row:SetScript("OnClick", ToggleItem)
+            cb:SetScript("OnClick", ToggleItem)
+            row:SetScript("OnEnter", SyncRowHover)
+            row:SetScript("OnLeave", SyncRowHover)
+            cb:HookScript("OnEnter", SyncRowHover)
+            cb:HookScript("OnLeave", SyncRowHover)
+            return row
+        end, function(row, item, dataIdx, p)
+            row._itemSpec = item
+            row._dataIdx = dataIdx
+            if row._scHoverTex then
+                local isOver = (row.IsMouseOver and row:IsMouseOver()) or (row.cb and row.cb.IsMouseOver and row.cb:IsMouseOver())
+                row._scHoverTex:SetShown(isOver == true)
+            end
+            local active = (m._draftState[item.id] == true)
+            row.cb:SetChecked(active)
+            row.titleFs:SetText(L[item.titleKey] or item.titleKey)
+            row.descFs:SetText(L[item.descKey] or item.descKey)
+            if active then
+                local tx = (p and p.text) or { 0.94, 0.96, 0.99 }
+                local mu = (p and p.textMuted) or { 0.72, 0.76, 0.82 }
+                row.titleFs:SetTextColor(tx[1], tx[2], tx[3])
+                row.descFs:SetTextColor(mu[1], mu[2], mu[3])
+            else
+                local dm = (p and p.textDim) or { 0.48, 0.52, 0.58 }
+                row.titleFs:SetTextColor(dm[1], dm[2], dm[3])
+                row.descFs:SetTextColor(dm[1] * 0.88, dm[2] * 0.88, dm[3] * 0.88)
+            end
+        end)
+        m.list = list
+        list.container:SetPoint("TOPLEFT", utilBar, "BOTTOMLEFT", 0, -6)
+        list.container:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -16, 48)
+
+        local footSep = m:CreateTexture(nil, "ARTWORK")
+        footSep:SetHeight(1)
+        footSep:SetPoint("BOTTOMLEFT", m, "BOTTOMLEFT", 16, 42)
+        footSep:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -16, 42)
+        m.footSep = footSep
+
+        local keepBtn = self:CreateButton(m, 146, 24, L["Keep Defaults"], "default")
+        self:AutoFitButton(keepBtn, 124, 18, 210)
+        keepBtn:SetPoint("BOTTOMLEFT", m, "BOTTOMLEFT", 16, 12)
+        m.keepBtn = keepBtn
+
+        local saveBtn = self:CreateButton(m, 168, 24, L["Save & Start"], "primary")
+        self:AutoFitButton(saveBtn, 140, 18, 230)
+        saveBtn:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -16, 12)
+        m.saveBtn = saveBtn
+
+        allBtn:SetScript("OnClick", function()
+            for _, spec in ipairs(WELCOME_FEATURE_ITEMS) do
+                m._draftState[spec.id] = true
+            end
+            RefreshSummaryCount()
+            m.list:Render()
+        end)
+
+        recBtn:SetScript("OnClick", function()
+            for _, spec in ipairs(WELCOME_FEATURE_ITEMS) do
+                m._draftState[spec.id] = (spec.defaultOn == true)
+            end
+            RefreshSummaryCount()
+            m.list:Render()
+        end)
+
+        local function FinishWelcome(saveSelection)
+            m._handledChoice = true
+            MarkWelcomeSetupDone()
+            if saveSelection then
+                ApplyWelcomeSelections(m._draftState)
+            end
+            m:Hide()
+            local nextFromFirst = m._fromFirstLoad == true
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.05, function()
+                    ContinueOnboardingAfterWelcome(nextFromFirst)
+                end)
+            else
+                ContinueOnboardingAfterWelcome(nextFromFirst)
+            end
+        end
+
+        saveBtn:SetScript("OnClick", function()
+            FinishWelcome(true)
+        end)
+        keepBtn:SetScript("OnClick", function()
+            FinishWelcome(false)
+        end)
+        closeBtn:SetScript("OnClick", function()
+            FinishWelcome(false)
+        end)
+        m:HookScript("OnHide", function()
+            if not m._handledChoice then
+                m._handledChoice = true
+                MarkWelcomeSetupDone()
+                local nextFromFirst = m._fromFirstLoad == true
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0.05, function()
+                        ContinueOnboardingAfterWelcome(nextFromFirst)
+                    end)
+                end
+            end
+        end)
+
+        m.ResetAndSync = function(firstLoadFlag)
+            m._fromFirstLoad = firstLoadFlag and true or false
+            m._handledChoice = false
+            local s = ns.db and ns.db.settings
+            for _, spec in ipairs(WELCOME_FEATURE_ITEMS) do
+                m._draftState[spec.id] = spec.getter(s) and true or false
+            end
+            RefreshSummaryCount()
+            m.list:SetData(WELCOME_FEATURE_ITEMS, nil, true)
+        end
+
+        self:RegisterListener(function()
+            if m:IsShown() then
+                local p = Theme:GetPalette()
+                Theme:ApplyBackdrop(m, "window", p)
+                Theme:StyleButton(m.closeBtn, "default")
+                Theme:StyleButton(m.allBtn, "default")
+                Theme:StyleButton(m.recBtn, "default")
+                Theme:StyleButton(m.keepBtn, "default")
+                Theme:StyleButton(m.saveBtn, "primary")
+                if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
+                local br = (p and p.surfaceBorder) or { 0.30, 0.36, 0.44, 0.5 }
+                m.footSep:SetColorTexture(br[1], br[2], br[3], 0.42)
+                m.list:RefreshTheme()
+                m.list:Render()
+            end
+        end)
+
+        welcomeSetupPopup = m
+    end
+
+    welcomeSetupPopup:SetSize(modalW, modalH)
+    welcomeSetupPopup.ResetAndSync(fromFirstLoad)
+    self:PrepareTopOverlayModal(welcomeSetupPopup, 885)
+    local p = self:GetPalette()
+    self:ApplyBackdrop(welcomeSetupPopup, "window", p)
+    self:StyleButton(welcomeSetupPopup.closeBtn, "default")
+    self:StyleButton(welcomeSetupPopup.allBtn, "default")
+    self:StyleButton(welcomeSetupPopup.recBtn, "default")
+    self:StyleButton(welcomeSetupPopup.keepBtn, "default")
+    self:StyleButton(welcomeSetupPopup.saveBtn, "primary")
+    if welcomeSetupPopup.helpBtn and welcomeSetupPopup.helpBtn.RefreshTheme then
+        welcomeSetupPopup.helpBtn:RefreshTheme()
+    end
+    local br = (p and p.surfaceBorder) or { 0.30, 0.36, 0.44, 0.5 }
+    welcomeSetupPopup.footSep:SetColorTexture(br[1], br[2], br[3], 0.42)
+    welcomeSetupPopup.list:RefreshTheme()
+    welcomeSetupPopup:ClearAllPoints()
+    welcomeSetupPopup:SetPoint("CENTER")
+    welcomeSetupPopup:Show()
+    welcomeSetupPopup.list:Render()
+    if welcomeSetupPopup.Raise then welcomeSetupPopup:Raise() end
+end
+
 local themeWelcomePopup
 
 --- First-run & settings visual theme chooser showing live miniature previews for all 3 SocialCentral styles.
@@ -7870,7 +8498,12 @@ do
     end
 
     local function ComputeStreamLineMetrics(fs, rawText, innerWidth, fontSize)
-        local w = math.max(80, innerWidth)
+        -- Measure 1px narrower than the rendered line width so subpixel UI scaling
+        -- cannot wrap an edge-fitting unbroken word onto an extra uncounted line.
+        local w = math.max(80, math.floor(innerWidth or 80) - 1)
+        if fs.SetHeight then
+            fs:SetHeight(0)
+        end
         fs:SetWidth(w)
         fs:SetText(rawText or "")
         local measuredH = (fs.GetStringHeight and fs:GetStringHeight()) or fontSize or 12
@@ -7910,10 +8543,15 @@ do
                 block.leftBar:Hide()
             end
         end
+        if block.hoverTimePill and block.hoverTimePill:IsShown() then
+            block.hoverTimePill:SetAlpha(cAlpha)
+        end
         for i = 1, #block.linePool do
             local lf = block.linePool[i]
-            if lf and lf:IsShown() and lf.fs then
-                lf.fs:SetAlpha(cAlpha)
+            if lf and lf:IsShown() then
+                if lf.fs then
+                    lf.fs:SetAlpha(cAlpha)
+                end
             end
         end
     end
@@ -7938,7 +8576,7 @@ do
         if not pill then
             return
         end
-        if (not showHover) or (not lineFrame) or (lineFrame._lineIdx or 1) < 2 or not lineFrame._hoverTimeStr or lineFrame._hoverTimeStr == "" then
+        if (not showHover) or (not lineFrame) or not lineFrame._hoverTimeStr or lineFrame._hoverTimeStr == "" then
             pill:Hide()
             return
         end
@@ -7958,14 +8596,11 @@ do
         if lineW > 120 and (lineFrame._wrappedRows or 1) == 1 and textW <= (lineW - tw - 12) then
             pill:SetPoint("RIGHT", lineFrame, "RIGHT", -2, 0)
         else
-            local vpTop = (vp.GetTop and vp:GetTop()) or 9999
-            local lTop = (lineFrame.GetTop and lineFrame:GetTop()) or 0
-            if (lTop + 16) > vpTop then
-                pill:SetPoint("TOPRIGHT", lineFrame, "TOPRIGHT", -2, -1)
-            else
-                pill:SetPoint("BOTTOMRIGHT", lineFrame, "TOPRIGHT", -2, 1)
-            end
+            -- On wrapped or full-width lines, tuck cleanly at the trailing bottom-right corner
+            -- so neither the header line nor neighboring message rows are obscured.
+            pill:SetPoint("BOTTOMRIGHT", lineFrame, "BOTTOMRIGHT", -2, 1)
         end
+        pill:SetAlpha(vp and vp._contentAlpha or 1.0)
         pill:Show()
     end
 
@@ -8018,6 +8653,12 @@ do
             measureFs:SetNonSpaceWrap(true)
         end
         measureFs:SetFont(vp._fontPath, vp._fontSize, vp._fontFlags)
+        if measureFs.SetShadowColor then
+            measureFs:SetShadowColor(vp._shadowColor[1], vp._shadowColor[2], vp._shadowColor[3], vp._shadowColor[4])
+        end
+        if measureFs.SetShadowOffset then
+            measureFs:SetShadowOffset(vp._shadowOffset[1], vp._shadowOffset[2])
+        end
         vp._measureFs = measureFs
 
         local turnPool = {}
@@ -8038,16 +8679,19 @@ do
         end
 
         local function GetStreamInnerWidths()
-            local vpW = vp:GetWidth()
-            if not vpW or vpW < 60 then
+            local rawVpW = vp:GetWidth()
+            local hasRealWidth = (rawVpW ~= nil and rawVpW >= 60)
+            if not hasRealWidth then
                 local pW = parent and parent.GetWidth and parent:GetWidth() or nil
-                vpW = (pW and pW >= 80) and (pW - 22) or vp._defaultWidth
+                rawVpW = (pW and pW >= 80) and (pW - 22) or vp._defaultWidth
             end
-            vpW = math.max(120, math.floor(vpW + 0.5))
-            local headTextW = math.max(80, vpW - STREAM_TEXT_X_HEAD - STREAM_TEXT_PAD_RIGHT)
-            local contTextW = math.max(80, vpW - STREAM_TEXT_X_CONT - STREAM_TEXT_PAD_RIGHT)
-            local divTextW = math.max(80, vpW - 14)
-            return vpW, headTextW, contTextW, divTextW
+            -- Turn blocks and divider rows are inset +1/-1 inside vp (blockW = vpW - 2).
+            local vpW = math.max(120, math.floor(rawVpW or 380))
+            local blockW = math.max(100, vpW - 2)
+            local headTextW = math.max(80, blockW - STREAM_TEXT_X_HEAD - STREAM_TEXT_PAD_RIGHT)
+            local contTextW = math.max(80, blockW - STREAM_TEXT_X_CONT - STREAM_TEXT_PAD_RIGHT)
+            local divTextW = math.max(80, blockW - STREAM_TEXT_X_HEAD - 4)
+            return vpW, headTextW, contTextW, divTextW, blockW, hasRealWidth
         end
 
         local function MeasureTurnItem(item, headTextW, contTextW)
@@ -8073,7 +8717,8 @@ do
         end
 
         local function MeasureDividerItem(item, divTextW)
-            local padY = item.isNotice and 4 or 2
+            -- AcquireDividerRow insets row.fs by -2 top and +2 bottom (4px total).
+            local padY = 4
             local lh = ComputeStreamLineMetrics(vp._measureFs, item.text, divTextW, vp._fontSize)
             item.textHeight = lh
             item.height = math.max(item.isNotice and 17 or 15, lh + padY)
@@ -8209,14 +8854,6 @@ do
                 pcall(lf.SetHyperlinksEnabled, lf, true)
             end
 
-            local hBg = lf:CreateTexture(nil, "BACKGROUND", nil, 4)
-            hBg:SetPoint("TOPLEFT", lf, "TOPLEFT", -3, 1)
-            hBg:SetPoint("BOTTOMRIGHT", lf, "BOTTOMRIGHT", 3, -1)
-            hBg:SetTexture(WHITE8X8)
-            hBg:SetVertexColor(1.0, 1.0, 1.0, 0.045)
-            hBg:Hide()
-            lf.hoverBg = hBg
-
             local fs = lf:CreateFontString(nil, "OVERLAY")
             fs:SetPoint("TOPLEFT", lf, "TOPLEFT", 0, 0)
             fs:SetPoint("TOPRIGHT", lf, "TOPRIGHT", 0, 0)
@@ -8240,9 +8877,6 @@ do
             lf:SetScript("OnHyperlinkLeave", ForwardHyperlinkLeave)
             lf:SetScript("OnHyperlinkClick", ForwardHyperlinkClick)
             lf:HookScript("OnEnter", function(selfLine)
-                if selfLine.hoverBg then
-                    selfLine.hoverBg:Show()
-                end
                 block._isHovering = true
                 ApplyDarkTurnBlockFade(block, block._item, vp._backdropAlpha, vp._contentAlpha, vp._palette, true)
                 SyncDarkHoverTimePill(vp, block, selfLine, true, vp._palette)
@@ -8251,9 +8885,6 @@ do
                 end
             end)
             lf:HookScript("OnLeave", function(selfLine)
-                if selfLine.hoverBg then
-                    selfLine.hoverBg:Hide()
-                end
                 block._isHovering = false
                 ApplyDarkTurnBlockFade(block, block._item, vp._backdropAlpha, vp._contentAlpha, vp._palette, false)
                 SyncDarkHoverTimePill(vp, block, selfLine, false, vp._palette)
@@ -8426,7 +9057,14 @@ do
         end
 
         function vp:RenderVisible()
-            local _, headTextW, contTextW = GetStreamInnerWidths()
+            local curVpW, headTextW, contTextW, _, blockW, hasRealWidth = GetStreamInnerWidths()
+            local items = self._items
+            if hasRealWidth and curVpW ~= (self._lastMeasureWidth or 0) and #(items or {}) > 0 and not self._inAutoReflow then
+                self._inAutoReflow = true
+                self:ReflowAllWidths()
+                self._inAutoReflow = false
+                return
+            end
             local vpH = (self.GetHeight and self:GetHeight()) or 0
             local maxRange = math.max(0, (self._totalHeight or 0) - vpH)
             local pxBottom = math.max(0, math.min(maxRange, self._pxFromBottom or 0))
@@ -8439,7 +9077,9 @@ do
 
             local usedTurns = 0
             local usedDividers = 0
-            local items = self._items
+            local needHeightRepair = false
+            local canRepair = (not self._inHeightRepair)
+            local linePx = math.max(10, math.ceil(self._fontSize or 12))
             for idx = 1, #items do
                 local it = items[idx]
                 local iTop = it.yTop or 0
@@ -8460,8 +9100,9 @@ do
                         block:SetPoint("TOPRIGHT", self, "TOPRIGHT", -1, relY)
                         block:SetHeight(it.height or 16)
                         block._item = it
-                        block._isHovering = false
 
+                        local checkHover = (self._mouseEnabled ~= false) and (self.IsVisible and self:IsVisible()) and (self.IsMouseOver and self:IsMouseOver())
+                        local hoveredLine = nil
                         local lines = it.lines
                         for li = 1, #lines do
                             local ln = lines[li]
@@ -8469,6 +9110,7 @@ do
                             if (lf:GetFrameLevel() or 0) ~= (baseLvl + 2) then
                                 lf:SetFrameLevel(baseLvl + 2)
                             end
+                            local expTextW = ln.textWidth or ((li > 1) and contTextW or headTextW)
                             lf._lineIdx = li
                             lf._msgIdx = ln.msgIdx
                             lf._threadKey = ln.threadKey
@@ -8484,17 +9126,33 @@ do
                                     lf.fs._scFontSig = self._fontSig
                                     lf.fs:SetFont(self._fontPath, self._fontSize, self._fontFlags)
                                 end
-                                lf.fs:SetWidth(ln.textWidth or ((li > 1) and contTextW or headTextW))
+                                lf.fs:SetWidth(expTextW)
                                 lf.fs:SetText(ln.text or "")
+                                if canRepair and lf.fs.GetStringHeight then
+                                    local lfW = (lf.GetWidth and lf:GetWidth()) or 0
+                                    if lfW >= 60 and math.abs(lfW - expTextW) <= 4 then
+                                        local renderedH = math.ceil(lf.fs:GetStringHeight() or 0)
+                                        if renderedH > (ln.height or 0) then
+                                            ln.height = renderedH
+                                            ln.wrappedRows = math.max(1, math.floor((renderedH / linePx) + 0.35))
+                                            it._needsTurnRelayout = true
+                                            needHeightRepair = true
+                                        end
+                                    end
+                                end
                             end
-                            if lf.hoverBg then lf.hoverBg:Hide() end
                             lf:Show()
+                            local lineHovered = checkHover and (lf.IsMouseOver and lf:IsMouseOver() == true)
+                            if lineHovered then
+                                hoveredLine = lf
+                            end
                         end
                         for li = #lines + 1, #block.linePool do
                             block.linePool[li]:Hide()
                         end
-                        if block.hoverTimePill then block.hoverTimePill:Hide() end
-                        ApplyDarkTurnBlockFade(block, it, self._backdropAlpha, self._contentAlpha, pal, false)
+                        block._isHovering = (hoveredLine ~= nil) or (checkHover and (block.IsMouseOver and block:IsMouseOver() == true) or false)
+                        SyncDarkHoverTimePill(self, block, hoveredLine, hoveredLine ~= nil, pal)
+                        ApplyDarkTurnBlockFade(block, it, self._backdropAlpha, self._contentAlpha, pal, block._isHovering)
                         block:Show()
                     else
                         usedDividers = usedDividers + 1
@@ -8517,6 +9175,17 @@ do
                             local tb = it.b or (pal and pal.text and pal.text[3]) or 0.96
                             row.fs:SetTextColor(tr, tg, tb, 1.0)
                             row.fs:SetText(it.text or "")
+                            if canRepair and row.fs.GetStringHeight then
+                                local rowW = (row.GetWidth and row:GetWidth()) or 0
+                                if rowW >= 60 and math.abs(rowW - blockW) <= 4 then
+                                    local renderedDivH = math.max(it.isNotice and 17 or 15, math.ceil(row.fs:GetStringHeight() or 0) + 4)
+                                    if renderedDivH > (it.height or 0) then
+                                        it.textHeight = renderedDivH - 4
+                                        it.height = renderedDivH
+                                        needHeightRepair = true
+                                    end
+                                end
+                            end
                         end
                         if it.isNotice then
                             local sBg = (pal and pal.surfaceBg) or { 0.08, 0.10, 0.14 }
@@ -8555,6 +9224,31 @@ do
             for i = usedDividers + 1, #dividerPool do
                 dividerPool[i]._item = nil
                 dividerPool[i]:Hide()
+            end
+            if needHeightRepair and canRepair then
+                for idx = 1, #items do
+                    local it = items[idx]
+                    if it and it._needsTurnRelayout then
+                        it._needsTurnRelayout = nil
+                        if it.kind == "TURN" and it.lines then
+                            local yAcc = STREAM_TURN_PAD_TOP
+                            local lc = #it.lines
+                            for li = 1, lc do
+                                local ln = it.lines[li]
+                                ln.yOffset = yAcc
+                                yAcc = yAcc + (ln.height or 14)
+                                if li < lc then
+                                    yAcc = yAcc + STREAM_LINE_GAP
+                                end
+                            end
+                            it.height = math.max(12, yAcc + STREAM_TURN_PAD_BOT)
+                        end
+                    end
+                end
+                RecomputeYOffsets()
+                self._inHeightRepair = true
+                self:RenderVisible()
+                self._inHeightRepair = false
             end
         end
 
@@ -8613,7 +9307,10 @@ do
 
         function vp:AddStreamDivider(text, divOpts, forceNotice)
             divOpts = divOpts or EMPTY_DIV_OPTS
-            local _, _, _, divTextW = GetStreamInnerWidths()
+            local vpW, _, _, divTextW, _, hasRealWidth = GetStreamInnerWidths()
+            if hasRealWidth then
+                self._lastMeasureWidth = vpW
+            end
             local item = table.remove(self._itemPool) or {}
             item.kind = ((forceNotice == true) or divOpts.isNotice) and "NOTICE" or "DIVIDER"
             item.text = tostring(text or "")
@@ -8655,7 +9352,10 @@ do
 
         function vp:PushChatMessage(spec)
             if type(spec) ~= "table" then return 0 end
-            local _, headTextW, contTextW = GetStreamInnerWidths()
+            local vpW, headTextW, contTextW, _, _, hasRealWidth = GetStreamInnerWidths()
+            if hasRealWidth then
+                self._lastMeasureWidth = vpW
+            end
             local rawTxt = tostring(spec.text or "")
             local lineEntry = table.remove(self._lineEntryPool) or {}
             lineEntry.msgIdx = spec.msgIdx
@@ -8715,13 +9415,15 @@ do
         end
 
         function vp:ReflowAllWidths()
-            local vpW, headTextW, contTextW, divTextW = GetStreamInnerWidths()
-            self._lastMeasureWidth = vpW
+            local vpW, headTextW, contTextW, divTextW, _, hasRealWidth = GetStreamInnerWidths()
+            self._lastMeasureWidth = hasRealWidth and vpW or nil
             local wasAtBottom = self:AtBottom()
             local prevAnchorMsgIdx = nil
+            local prevAnchorItem = nil
             if not wasAtBottom then
                 local topIdx = self:GetVisibleItemBounds()
                 local topIt = self._items[topIdx]
+                prevAnchorItem = topIt
                 if topIt and topIt.kind == "TURN" and topIt.lines and topIt.lines[1] then
                     prevAnchorMsgIdx = topIt.lines[1].msgIdx
                 end
@@ -8738,18 +9440,24 @@ do
             RecomputeYOffsets()
             if wasAtBottom then
                 self._pxFromBottom = 0
-            elseif prevAnchorMsgIdx then
+            elseif prevAnchorMsgIdx or prevAnchorItem then
                 local maxR = self:GetMaxScrollRange()
+                local matched = false
                 for i = 1, #items do
                     local it = items[i]
-                    if it.kind == "TURN" and it.lines then
+                    if prevAnchorMsgIdx and it.kind == "TURN" and it.lines then
                         for li = 1, #it.lines do
                             if it.lines[li].msgIdx == prevAnchorMsgIdx then
                                 self._pxFromBottom = math.max(0, math.min(maxR, maxR - (it.yTop or 0)))
+                                matched = true
                                 break
                             end
                         end
+                    elseif prevAnchorItem and it == prevAnchorItem then
+                        self._pxFromBottom = math.max(0, math.min(maxR, maxR - (it.yTop or 0)))
+                        matched = true
                     end
+                    if matched then break end
                 end
             end
             self:RenderVisible()
@@ -8880,6 +9588,9 @@ do
             else
                 self._shadowColor = { nr, ng, nb, na }
             end
+            if self._measureFs and self._measureFs.SetShadowColor then
+                self._measureFs:SetShadowColor(nr, ng, nb, na)
+            end
             for i = 1, #self._turnPool do
                 local blk = self._turnPool[i]
                 for j = 1, #blk.linePool do
@@ -8907,6 +9618,9 @@ do
                 cur[1], cur[2] = nx, ny
             else
                 self._shadowOffset = { nx, ny }
+            end
+            if self._measureFs and self._measureFs.SetShadowOffset then
+                self._measureFs:SetShadowOffset(nx, ny)
             end
             for i = 1, #self._turnPool do
                 local blk = self._turnPool[i]
@@ -8992,7 +9706,7 @@ do
 
         vp:HookScript("OnShow", function(selfVp)
             if #(selfVp._items or {}) > 0 then
-                local curW = math.floor((selfVp:GetWidth() or 0) + 0.5)
+                local curW = math.floor(selfVp:GetWidth() or 0)
                 if curW >= 60 and curW ~= (selfVp._lastMeasureWidth or 0) then
                     selfVp:ReflowAllWidths()
                 else
@@ -9002,15 +9716,15 @@ do
         end)
 
         vp:HookScript("OnSizeChanged", function(selfVp, w, h)
-            local nw = math.floor((tonumber(w) or selfVp:GetWidth() or 0) + 0.5)
-            local nh = math.floor((tonumber(h) or selfVp:GetHeight() or 0) + 0.5)
+            local nw = math.floor(tonumber(w) or selfVp:GetWidth() or 0)
+            local nh = math.floor(tonumber(h) or selfVp:GetHeight() or 0)
             if selfVp._inSizeRelayout or nw < 40 or nh < 20 then
                 return
             end
             local prevW = selfVp._lastLayoutW or 0
             local prevH = selfVp._lastLayoutH or 0
-            local widthChanged = math.abs(nw - prevW) >= 2
-            local heightChanged = math.abs(nh - prevH) >= 2
+            local widthChanged = (nw ~= prevW)
+            local heightChanged = (nh ~= prevH)
             if not widthChanged and not heightChanged then
                 return
             end
@@ -9057,4 +9771,479 @@ function Theme:GetClassBarColor(classFile)
     end
     self._classBarColorCache[classFile] = false
     return nil
+end
+
+local SLASH_POPUP_MAX_ROWS = 8
+local SLASH_POPUP_ROW_H = 24
+local SLASH_POPUP_HEADER_H = 22
+
+local function RefreshSlashPopupLayout(p)
+    if not (p and p.rows) then return end
+    local pal = Theme:GetPalette()
+    local items = p._items or {}
+    local total = #items
+    local visCount = math.min(SLASH_POPUP_MAX_ROWS, total)
+    if visCount <= 0 then
+        p:Hide()
+        return
+    end
+    local maxOff = math.max(0, total - visCount)
+    p._scrollOffset = math.max(0, math.min(maxOff, p._scrollOffset or 0))
+    p._selectedIdx = math.max(1, math.min(total, p._selectedIdx or 1))
+    if p._selectedIdx <= p._scrollOffset then
+        p._scrollOffset = p._selectedIdx - 1
+    elseif p._selectedIdx > (p._scrollOffset + visCount) then
+        p._scrollOffset = p._selectedIdx - visCount
+    end
+
+    local popW = p:GetWidth() or 360
+    local maxCmdW = 58
+    for slot = 1, visCount do
+        local row = p.rows[slot]
+        local item = items[p._scrollOffset + slot]
+        if row and item then
+            local c = item.color
+            if c then
+                row.cmdText:SetTextColor(c[1] or 0.9, c[2] or 0.85, c[3] or 0.7)
+            else
+                local txtCol = pal.textBright or { 0.96, 0.96, 0.98 }
+                row.cmdText:SetTextColor(txtCol[1], txtCol[2], txtCol[3])
+            end
+            row.cmdText:SetWidth(0)
+            row.cmdText:SetText(tostring(item.cmd or ""))
+            local w = row.cmdText.GetStringWidth and row.cmdText:GetStringWidth() or 60
+            if w > maxCmdW then maxCmdW = w end
+        end
+    end
+    local colCmdLimit = math.max(72, math.min(math.floor(popW * 0.44), math.ceil(maxCmdW) + 4))
+    local descX = 10 + colCmdLimit + 10
+    local acc = pal.accent or { 0.85, 0.65, 0.25 }
+
+    for slot = 1, SLASH_POPUP_MAX_ROWS do
+        local row = p.rows[slot]
+        local itemIdx = p._scrollOffset + slot
+        local item = (slot <= visCount) and items[itemIdx] or nil
+        if item then
+            local isSel = (itemIdx == p._selectedIdx)
+            row._itemIdx = itemIdx
+
+            row.cmdText:SetWidth(colCmdLimit)
+            row.tagText:SetWidth(0)
+            if isSel then
+                row.highlightBg:SetVertexColor(acc[1], acc[2], acc[3], 0.20)
+                row.highlightBg:Show()
+                row.accentBar:SetVertexColor(acc[1], acc[2], acc[3], 1.0)
+                row.accentBar:Show()
+                row.tagText:SetText("Tab")
+                row.tagText:SetTextColor(acc[1], acc[2], acc[3])
+                row.descText:SetTextColor(0.92, 0.94, 0.98)
+            else
+                row.highlightBg:Hide()
+                row.accentBar:Hide()
+                local tagStr = (type(item.tag) == "string" and item.tag ~= "") and item.tag or ""
+                row.tagText:SetText(tagStr)
+                row.tagText:SetTextColor(0.55, 0.62, 0.72)
+                if item.available == false then
+                    row.descText:SetTextColor(0.52, 0.56, 0.62)
+                else
+                    row.descText:SetTextColor(0.76, 0.80, 0.86)
+                end
+            end
+
+            local tagW = row.tagText.GetStringWidth and math.ceil(row.tagText:GetStringWidth()) or 24
+            row.tagText:SetWidth(math.max(1, tagW + 2))
+            row.descText:ClearAllPoints()
+            row.descText:SetPoint("LEFT", row, "LEFT", descX, 0)
+            row.descText:SetPoint("RIGHT", row.tagText, "LEFT", -8, 0)
+            row.descText:SetText(tostring(item.desc or ""))
+            row:Show()
+        else
+            row._itemIdx = nil
+            row:Hide()
+        end
+    end
+
+    if p.headerTitle then
+        p.headerTitle:SetText(tostring(p._modeTitle or (ns.L and ns.L["Commands"]) or "Commands"))
+        local g = pal.textGold or acc
+        p.headerTitle:SetTextColor(g[1], g[2], g[3])
+    end
+    if p.headerHint then
+        local L = ns.L or {}
+        local hintTxt = p._isBlizzEditBox and (L["Tab · Click"] or "Tab · Click") or (L["↑↓  Tab  Esc"] or "↑↓  Tab  Esc")
+        if total > visCount then
+            local startN = p._scrollOffset + 1
+            local endN = p._scrollOffset + visCount
+            hintTxt = string.format("%d-%d/%d · %s", startN, endN, total, hintTxt)
+        end
+        p.headerHint:SetText(hintTxt)
+    end
+    if p.headerDivider then
+        p.headerDivider:SetVertexColor(acc[1], acc[2], acc[3], 0.25)
+    end
+end
+
+local function EnsureSlashAutocomplete(self)
+    if self._slashAutocomplete then
+        return self._slashAutocomplete
+    end
+    local L = ns.L or {}
+    local p = CreateFrame("Frame", "SocialCentralSlashAutocomplete", UIParent, "BackdropTemplate")
+    p:Hide()
+    p:EnableMouse(true)
+    p:EnableMouseWheel(true)
+    p:SetClampedToScreen(true)
+    p._lastClickAt = 0
+    p._openedAt = 0
+    p._focusLostSeq = 0
+    p._selectedIdx = 1
+    p._scrollOffset = 0
+    p._items = {}
+    p.rows = {}
+
+    p:SetScript("OnMouseDown", function(selfP)
+        selfP._lastClickAt = (GetTime and GetTime()) or 0
+    end)
+
+    p:SetScript("OnMouseWheel", function(selfP, delta)
+        local items = selfP._items or {}
+        local total = #items
+        if total <= SLASH_POPUP_MAX_ROWS then return end
+        local step = (delta and delta > 0) and -1 or 1
+        local curOff = selfP._scrollOffset or 0
+        local maxOff = total - SLASH_POPUP_MAX_ROWS
+        local newOff = math.max(0, math.min(maxOff, curOff + step))
+        if newOff ~= curOff then
+            selfP._scrollOffset = newOff
+            if selfP._selectedIdx <= newOff then
+                selfP._selectedIdx = newOff + 1
+            elseif selfP._selectedIdx > (newOff + SLASH_POPUP_MAX_ROWS) then
+                selfP._selectedIdx = newOff + SLASH_POPUP_MAX_ROWS
+            end
+            RefreshSlashPopupLayout(selfP)
+        end
+    end)
+
+    local fPath, fSize = STANDARD_TEXT_FONT, 11
+    local nPath, nSize = STANDARD_TEXT_FONT, 12
+    if self.GetReadableCounterFont then
+        local p1, s1 = self:GetReadableCounterFont(10, 12, -1)
+        if p1 then fPath, fSize = p1, s1 end
+        local p2, s2 = self:GetReadableCounterFont(11, 13, 0)
+        if p2 then nPath, nSize = p2, s2 end
+    end
+    local fSzInt = math.max(10, math.floor((fSize or 11) + 0.5))
+    local nSzInt = math.max(11, math.floor((nSize or 12) + 0.5))
+
+    local hTitle = p:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    hTitle:SetPoint("TOPLEFT", p, "TOPLEFT", 10, -5)
+    hTitle:SetJustifyH("LEFT")
+    if fPath and hTitle.SetFont then pcall(hTitle.SetFont, hTitle, fPath, fSzInt, "") end
+    p.headerTitle = hTitle
+
+    local hHint = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    hHint:SetPoint("TOPRIGHT", p, "TOPRIGHT", -10, -5)
+    hHint:SetJustifyH("RIGHT")
+    hHint:SetTextColor(0.58, 0.65, 0.74)
+    if fPath and hHint.SetFont then pcall(hHint.SetFont, hHint, fPath, math.max(10, fSzInt - 1), "") end
+    p.headerHint = hHint
+
+    local div = p:CreateTexture(nil, "ARTWORK")
+    div:SetHeight(1)
+    div:SetPoint("TOPLEFT", p, "TOPLEFT", 6, -(SLASH_POPUP_HEADER_H + 1))
+    div:SetPoint("TOPRIGHT", p, "TOPRIGHT", -6, -(SLASH_POPUP_HEADER_H + 1))
+    div:SetTexture(WHITE8X8)
+    p.headerDivider = div
+
+    for slot = 1, SLASH_POPUP_MAX_ROWS do
+        local row = CreateFrame("Button", nil, p)
+        row:SetHeight(SLASH_POPUP_ROW_H)
+        local rowY = -(SLASH_POPUP_HEADER_H + 3 + (slot - 1) * SLASH_POPUP_ROW_H)
+        row:SetPoint("TOPLEFT", p, "TOPLEFT", 5, rowY)
+        row:SetPoint("TOPRIGHT", p, "TOPRIGHT", -5, rowY)
+        row:EnableMouse(true)
+        row:RegisterForClicks("LeftButtonUp")
+        row:Hide()
+
+        local hl = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+        hl:SetAllPoints(row)
+        hl:SetTexture(WHITE8X8)
+        hl:Hide()
+        row.highlightBg = hl
+
+        local bar = row:CreateTexture(nil, "ARTWORK")
+        bar:SetSize(2, SLASH_POPUP_ROW_H - 6)
+        bar:SetPoint("LEFT", row, "LEFT", 2, 0)
+        bar:SetTexture(WHITE8X8)
+        bar:Hide()
+        row.accentBar = bar
+
+        local cmdTxt = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        cmdTxt:SetPoint("LEFT", row, "LEFT", 10, 0)
+        cmdTxt:SetJustifyH("LEFT")
+        if cmdTxt.SetWordWrap then cmdTxt:SetWordWrap(false) end
+        if nPath and cmdTxt.SetFont then pcall(cmdTxt.SetFont, cmdTxt, nPath, math.max(11, nSzInt - 1), "") end
+        row.cmdText = cmdTxt
+
+        local tagTxt = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        tagTxt:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+        tagTxt:SetJustifyH("RIGHT")
+        if tagTxt.SetWordWrap then tagTxt:SetWordWrap(false) end
+        if fPath and tagTxt.SetFont then pcall(tagTxt.SetFont, tagTxt, fPath, math.max(10, fSzInt - 1), "") end
+        row.tagText = tagTxt
+
+        local descTxt = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        descTxt:SetJustifyH("LEFT")
+        if descTxt.SetWordWrap then descTxt:SetWordWrap(false) end
+        if fPath and descTxt.SetFont then pcall(descTxt.SetFont, descTxt, fPath, fSzInt, "") end
+        row.descText = descTxt
+
+        row:SetScript("OnEnter", function(selfRow)
+            if not selfRow._itemIdx then return end
+            local nowT = (GetTime and GetTime()) or 0
+            if (nowT - (p._openedAt or 0)) < 0.08 then
+                return
+            end
+            if p._selectedIdx ~= selfRow._itemIdx then
+                p._selectedIdx = selfRow._itemIdx
+                RefreshSlashPopupLayout(p)
+            end
+        end)
+        row:SetScript("OnMouseDown", function()
+            p._lastClickAt = (GetTime and GetTime()) or 0
+        end)
+        row:SetScript("OnClick", function(selfRow)
+            p._lastClickAt = (GetTime and GetTime()) or 0
+            if selfRow._itemIdx then
+                Theme:AcceptSlashAutocomplete(selfRow._itemIdx, "click")
+            end
+        end)
+
+        p.rows[slot] = row
+    end
+
+    p._hintText = L["↑↓  Tab  Esc"]
+    self._slashAutocomplete = p
+    return p
+end
+
+--- Hide the floating slash command autocomplete popover unconditionally.
+function Theme:HideSlashAutocomplete()
+    local p = self._slashAutocomplete
+    if not p then return end
+    p._editBox = nil
+    p._anchorFrame = nil
+    p._onAccept = nil
+    p._isBlizzEditBox = nil
+    p._items = {}
+    p._exactMatch = false
+    p._navigated = false
+    p._selectedIdx = 1
+    p._scrollOffset = 0
+    p._focusLostSeq = (p._focusLostSeq or 0) + 1
+    if p:IsShown() then
+        p:Hide()
+    end
+end
+
+--- Hide slash autocomplete on focus loss only after allowing pointer clicks to resolve.
+function Theme:HideSlashAutocompleteIfBox(editBox, delayOnFocusLost)
+    local p = self._slashAutocomplete
+    if not (p and p:IsShown()) then return end
+    if editBox and p._editBox ~= editBox then return end
+    if delayOnFocusLost and C_Timer and C_Timer.After then
+        p._focusLostSeq = (p._focusLostSeq or 0) + 1
+        local seq = p._focusLostSeq
+        C_Timer.After(0.12, function()
+            local nowT = (GetTime and GetTime()) or 0
+            if p:IsShown()
+                and p._focusLostSeq == seq
+                and (not editBox or p._editBox == editBox)
+                and (nowT - (p._lastClickAt or 0)) > 0.16
+            then
+                if not (editBox and editBox.HasFocus and editBox:HasFocus()) then
+                    Theme:HideSlashAutocomplete()
+                end
+            end
+        end)
+    else
+        self:HideSlashAutocomplete()
+    end
+end
+
+--- Return whether slash autocomplete is currently open (optionally bound to a specific EditBox).
+function Theme:IsSlashAutocompleteShown(editBox)
+    local p = self._slashAutocomplete
+    if not (p and p:IsShown() and type(p._items) == "table" and #p._items > 0) then
+        return false
+    end
+    if editBox and p._editBox ~= editBox then
+        return false
+    end
+    return true
+end
+
+--- Return true when pressing Enter should complete the highlighted command instead of submitting immediately.
+function Theme:ShouldEnterAcceptSlashAutocomplete(editBox)
+    local p = self._slashAutocomplete
+    if not self:IsSlashAutocompleteShown(editBox) then
+        return false
+    end
+    if p._navigated == true then
+        return true
+    end
+    return p._exactMatch ~= true
+end
+
+--- Move the active selection up/down inside the slash autocomplete popover.
+function Theme:MoveSlashAutocompleteSelection(delta, editBox)
+    local p = self._slashAutocomplete
+    if not self:IsSlashAutocompleteShown(editBox) then
+        return false
+    end
+    local total = #p._items
+    if total <= 0 then return false end
+    local cur = p._selectedIdx or 1
+    local nxt = ((cur - 1 + (delta or 1)) % total) + 1
+    p._selectedIdx = nxt
+    p._navigated = true
+    RefreshSlashPopupLayout(p)
+    return true
+end
+
+--- Complete the chosen slash suggestion inside the bound EditBox.
+function Theme:AcceptSlashAutocomplete(idx, triggerKind)
+    local p = self._slashAutocomplete
+    if not (p and p:IsShown() and p._editBox and type(p._items) == "table") then
+        return false
+    end
+    local item = p._items[idx or p._selectedIdx or 1]
+    if not item then
+        return false
+    end
+    local eb = p._editBox
+    if p._isBlizzEditBox and ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
+        return false
+    end
+    local threadKey = p._threadKey
+    local onAccept = p._onAccept
+    local anchorFrame = p._anchorFrame or eb
+    local isBlizz = p._isBlizzEditBox
+    local insertText = tostring(item.insert or item.cmd or "")
+    local keepSuggestions = (item.takesArgs == true)
+
+    p._focusLostSeq = (p._focusLostSeq or 0) + 1
+    p._navigated = false
+    if not keepSuggestions then
+        self:HideSlashAutocomplete()
+    end
+    p._accepting = true
+    if eb.SetText then
+        eb:SetText(insertText)
+    end
+    if eb.SetCursorPosition then
+        eb:SetCursorPosition(#insertText)
+    end
+    if eb.SetFocus then
+        eb:SetFocus()
+    end
+    p._accepting = false
+
+    local handledByCallback = false
+    if type(onAccept) == "function" then
+        local okCb, cbRes = pcall(onAccept, eb, item, triggerKind, insertText)
+        if okCb and cbRes == true then
+            handledByCallback = true
+        end
+    end
+    if handledByCallback then
+        self:HideSlashAutocomplete()
+    elseif keepSuggestions and eb.IsShown and eb:IsShown() then
+        self:UpdateSlashAutocomplete(eb, threadKey, {
+            anchorFrame = anchorFrame,
+            onAccept = onAccept,
+            isBlizzEditBox = isBlizz,
+        })
+    elseif not keepSuggestions then
+        self:HideSlashAutocomplete()
+    end
+    return true
+end
+
+--- Update and anchor the slash autocomplete popover for the active chat EditBox.
+function Theme:UpdateSlashAutocomplete(editBox, threadKey, opts)
+    if self._slashAutocomplete and self._slashAutocomplete._accepting then
+        return false
+    end
+    if not (editBox and ns.Chat and ns.Chat.GetSlashSuggestions) then
+        self:HideSlashAutocomplete()
+        return false
+    end
+    local focused = editBox.HasFocus and editBox:HasFocus()
+    if not focused then
+        self:HideSlashAutocompleteIfBox(editBox, false)
+        return false
+    end
+    local rawTxt = (ns.Safe and ns.Safe.String and ns.Safe.String(editBox:GetText()))
+        or (editBox.GetText and type(editBox:GetText()) == "string" and editBox:GetText())
+        or ""
+    local items, modeTitle, exactMatch = ns.Chat:GetSlashSuggestions(rawTxt, threadKey, 24)
+    if type(items) ~= "table" or #items == 0 then
+        self:HideSlashAutocomplete()
+        return false
+    end
+
+    local p = EnsureSlashAutocomplete(self)
+    local wasShown = p:IsShown()
+    local prevQuery = p._lastQuery
+    p._focusLostSeq = (p._focusLostSeq or 0) + 1
+    p._editBox = editBox
+    p._threadKey = threadKey
+    p._anchorFrame = (opts and opts.anchorFrame) or editBox
+    p._onAccept = opts and opts.onAccept or nil
+    p._isBlizzEditBox = (opts and opts.isBlizzEditBox == true) or false
+    p._items = items
+    p._modeTitle = modeTitle
+    p._exactMatch = (exactMatch == true)
+
+    if (not wasShown) or prevQuery ~= rawTxt then
+        p._selectedIdx = 1
+        p._scrollOffset = 0
+        p._navigated = false
+        p._lastQuery = rawTxt
+    end
+    if not wasShown then
+        p._openedAt = (GetTime and GetTime()) or 0
+    end
+
+    local anchor = p._anchorFrame
+    local aW = (anchor and anchor.GetWidth and anchor:GetWidth()) or 340
+    local popW = math.max(330, math.min(440, (aW > 180) and (aW + 18) or 360))
+    local visCount = math.min(SLASH_POPUP_MAX_ROWS, #items)
+    local popH = SLASH_POPUP_HEADER_H + 8 + (visCount * SLASH_POPUP_ROW_H)
+    p:SetSize(popW, popH)
+
+    self:ApplyBackdrop(p, "window")
+    if not wasShown then
+        self:PrepareTopOverlayModal(p, 910, { aboveShownModals = true })
+    else
+        local mapShown = _G.WorldMapFrame and _G.WorldMapFrame.IsShown and _G.WorldMapFrame:IsShown()
+        if mapShown then
+            self:PrepareTopOverlayModal(p, 2760, { aboveShownModals = true })
+        end
+    end
+
+    p:ClearAllPoints()
+    local screenH = (UIParent and UIParent.GetHeight and UIParent:GetHeight()) or 768
+    local topY = (anchor and anchor.GetTop and anchor:GetTop()) or 0
+    if (topY + popH + 14) > screenH then
+        p:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4)
+    else
+        p:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 4)
+    end
+
+    RefreshSlashPopupLayout(p)
+    p:Show()
+    if p.Raise then p:Raise() end
+    return true
 end

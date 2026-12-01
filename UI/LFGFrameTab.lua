@@ -407,7 +407,6 @@ end
 
 local browseActivityOptionsCache = {}
 local browseActivityOptionsCacheLvl = nil
-local browseActivityOptionsBuiltAt = 0
 
 local function GetBrowseActivityOptions(catId)
     if not catId or catId == "ALL" then
@@ -4593,7 +4592,7 @@ function LFGFrameTab:OpenWhisperTemplateModal()
         m.cancelBtn = cancelBtn
 
         local resetBtn = Theme:CreateButton(m, 116, 24, L["Reset Default"], "default")
-        Theme:AutoFitButton(resetBtn, 96, 18, 148)
+        Theme:AutoFitButton(resetBtn, 96, 18, 196)
         resetBtn:SetPoint("BOTTOMLEFT", 14, 14)
         resetBtn:SetScript("OnClick", function()
             m.inputBox:SetText("")
@@ -4601,6 +4600,9 @@ function LFGFrameTab:OpenWhisperTemplateModal()
             RefreshPreview()
         end)
         m.resetBtn = resetBtn
+
+        local needW = (m.saveBtn:GetWidth() or 110) + (m.cancelBtn:GetWidth() or 96) + (resetBtn:GetWidth() or 116) + 52
+        m:SetWidth(math.max(512, math.ceil(needW)))
 
         self._whisperTemplateModal = m
     end
@@ -6933,20 +6935,6 @@ local function UpdateActivityRow(row, act, idx)
         row.lvlLabel:SetTextColor(0.58, 0.62, 0.68)
     end
     row.lvlLabel:SetText("(" .. tostring(minL) .. " - " .. tostring(maxL) .. ")")
-end
-
-local function KeepAddonTabOverNativeRedirect(seq)
-    if LFGFrameTab._transitionSeq ~= seq or not LFGFrameTab.active then
-        return
-    end
-    if not (_G.LFGParentFrame and _G.LFGParentFrame:IsShown() and LFGFrameTab.subPanel and LFGFrameTab.subPanel:IsShown()) then
-        return
-    end
-    HideNativeLfgSubFrames()
-    SetNativeTabsCheckedFalse()
-    ElevateLfgParentControls()
-    LFGFrameTab:UpdateTabSelectionVisual()
-    LFGFrameTab:RefreshData()
 end
 
 function LFGFrameTab:SubmitListing()
@@ -10585,7 +10573,7 @@ function LFGFrameTab:ShowShortcutAutoOpenPrompt(winKey, hostFrame)
         m.SyncScopeChecks = SyncScopeChecks
 
         local btnAddon = Theme:CreateButton(m, 198, 26, L["Open SocialCentral Tab"], "primary")
-        Theme:AutoFitButton(btnAddon, 150, 18, 206)
+        local wAddon = Theme:AutoFitButton(btnAddon, 150, 18, 224)
         btnAddon:SetPoint("BOTTOMRIGHT", -16, 32)
         btnAddon:SetScript("OnClick", function()
             local wKey = m._winKey
@@ -10597,7 +10585,7 @@ function LFGFrameTab:ShowShortcutAutoOpenPrompt(winKey, hostFrame)
         m.btnAddon = btnAddon
 
         local btnOfficial = Theme:CreateButton(m, 198, 26, L["Keep Blizzard Official Tab"], "default")
-        Theme:AutoFitButton(btnOfficial, 150, 18, 206)
+        local wOfficial = Theme:AutoFitButton(btnOfficial, 150, 18, 266)
         btnOfficial:SetPoint("RIGHT", btnAddon, "LEFT", -10, 0)
         btnOfficial:SetScript("OnClick", function()
             local wKey = m._winKey
@@ -10607,6 +10595,7 @@ function LFGFrameTab:ShowShortcutAutoOpenPrompt(winKey, hostFrame)
             LFGFrameTab:ApplyShortcutAutoOpenChoice(wKey, false, applyAll, hFrame)
         end)
         m.btnOfficial = btnOfficial
+        m:SetWidth(math.max(486, math.ceil(wAddon + wOfficial + 46)))
 
         local tipFs = m:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         tipFs:SetPoint("BOTTOMLEFT", 16, 12)
@@ -10943,6 +10932,13 @@ function LFGFrameTab:Init()
     end
 
     ns:On("SETTINGS_UPDATED", function()
+        local sm = LFGFrameTab._shortcutPromptModal
+        if sm and sm.IsShown and sm:IsShown() and sm._winKey then
+            local curS = ns.db and ns.db.settings
+            if curS and type(curS.shortcutPromptAnswered) == "table" and curS.shortcutPromptAnswered[sm._winKey] == true then
+                sm:Hide()
+            end
+        end
         QueueTryAttachAll()
         SyncEmbeddedIfAnyHostShown()
     end)

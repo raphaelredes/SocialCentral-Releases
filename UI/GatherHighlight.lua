@@ -942,7 +942,7 @@ local function EnsurePromptFrame()
 
     local m = CreateFrame("Frame", "SocialCentralGatherPromptModal", UIParent, "BackdropTemplate")
     m:Hide()
-    m:SetSize(468, 258)
+    m:SetSize(468, 250)
     m:SetPoint("CENTER", UIParent, "CENTER", 0, 110)
     m:SetClampedToScreen(true)
     table.insert(UISpecialFrames, "SocialCentralGatherPromptModal")
@@ -1018,24 +1018,21 @@ local function EnsurePromptFrame()
     descFs:SetText(L["Enable the quick Sparkles toggle button to spot herbs, ore, and chests easily?"])
     m.descFs = descFs
 
-    local sparklesCb = CreateFrame("CheckButton", nil, m, "UICheckButtonTemplate")
-    sparklesCb:SetSize(22, 22)
-    sparklesCb:SetPoint("TOPLEFT", descFs, "BOTTOMLEFT", -2, -6)
-    sparklesCb:SetChecked(not ns.db or not ns.db.settings or ns.db.settings.gatherHighlightEnhanceRange ~= false)
-    local sparklesLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    sparklesLbl:SetPoint("LEFT", sparklesCb, "RIGHT", 5, 0)
-    sparklesLbl:SetPoint("RIGHT", m, "RIGHT", -14, 0)
-    sparklesLbl:SetJustifyH("LEFT")
-    sparklesLbl:SetWordWrap(true)
-    sparklesLbl:SetText(L["Start with Collectibles Highlight active immediately"])
-    m.sparklesCb = sparklesCb
+    local settingsHintFs = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    settingsHintFs:SetPoint("TOPLEFT", descFs, "BOTTOMLEFT", 0, -8)
+    settingsHintFs:SetPoint("RIGHT", m, "RIGHT", -14, 0)
+    settingsHintFs:SetJustifyH("LEFT")
+    settingsHintFs:SetWordWrap(true)
+    settingsHintFs:SetTextColor(0.95, 0.80, 0.36)
+    settingsHintFs:SetText(L["Toggle anytime in SocialCentral Settings -> Radar & Map."])
+    m.settingsHintFs = settingsHintFs
 
     local pathHintFs = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    pathHintFs:SetPoint("TOPLEFT", sparklesCb, "BOTTOMLEFT", 2, -4)
+    pathHintFs:SetPoint("TOPLEFT", settingsHintFs, "BOTTOMLEFT", 0, -6)
     pathHintFs:SetPoint("RIGHT", m, "RIGHT", -14, 0)
     pathHintFs:SetJustifyH("LEFT")
     pathHintFs:SetWordWrap(true)
-    pathHintFs:SetTextColor(0.95, 0.80, 0.36)
+    pathHintFs:SetTextColor(0.76, 0.80, 0.86)
     pathHintFs:SetText(L["Tip: if Blizzard shows a yellow Interact Key box, bind an interact key and use it twice (or turn off Game Tutorials) to clear it."])
     m.pathHintFs = pathHintFs
 
@@ -1043,11 +1040,10 @@ local function EnsurePromptFrame()
     local w1 = Theme:AutoFitButton(enableBtn, 112, 18, 190)
     enableBtn:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -14, 12)
     enableBtn:SetScript("OnClick", function()
-        local useSparkles = (not m.sparklesCb) or (m.sparklesCb:GetChecked() == true)
         m:Hide()
         if ns.db and ns.db.settings then
-            ns.db.settings.gatherHighlightEnhanceRange = useSparkles
-            ns.db.settings.gatherHighlightOutline = useSparkles
+            ns.db.settings.gatherHighlightEnhanceRange = true
+            ns.db.settings.gatherHighlightOutline = true
         end
         if ns.GatherHighlight and ns.GatherHighlight.SetEnabled then
             ns.GatherHighlight:SetEnabled(true, true)
@@ -1103,9 +1099,6 @@ function GatherUI:ShowTrackingPrompt(trackInfo)
     if m._solidOpaqueBg then
         local bg = (p and p.windowBg) or { 0.08, 0.08, 0.09, 1.0 }
         m._solidOpaqueBg:SetVertexColor(bg[1], bg[2], bg[3], 1.0)
-    end
-    if m.sparklesCb then
-        m.sparklesCb:SetChecked(not ns.db or not ns.db.settings or ns.db.settings.gatherHighlightEnhanceRange ~= false)
     end
     Theme:StyleButton(m.closeBtn, "default")
     Theme:StyleButton(m.enableBtn, "primary")
@@ -1555,6 +1548,10 @@ function GatherUI:Init()
 
     ns:On("SETTINGS_UPDATED", function()
         local sCfg = ns.db and ns.db.settings
+        if GatherUI.promptFrame and GatherUI.promptFrame:IsShown() and sCfg
+            and (sCfg.gatherHighlightEnabled == true or sCfg.gatherHighlightPromptAnswered == true) then
+            GatherUI.promptFrame:Hide()
+        end
         if sCfg and sCfg.gatherHighlightEnabled == true and sCfg.gatherHighlightEnhanceRange ~= false then
             GatherUI._interactTipSessionShown = nil
         end

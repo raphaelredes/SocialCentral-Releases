@@ -1374,7 +1374,9 @@ function Watchlist:GetNameSuggestions(queryText, maxResults)
     end
     table.sort(out, function(a, b)
         if a.score ~= b.score then return a.score > b.score end
-        return (a.displayName or "") < (b.displayName or "")
+        local da, db = (a.displayName or ""), (b.displayName or "")
+        if da ~= db then return da < db end
+        return tostring(a.lookupKey or "") < tostring(b.lookupKey or "")
     end)
     while #out > limit do
         table.remove(out)

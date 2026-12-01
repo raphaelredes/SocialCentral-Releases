@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.33"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.33" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.34"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.34" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -83,6 +83,7 @@ local DEFAULTS = {
     settings = {
         theme = "blizzard",         -- "blizzard" (default) | "dark" (modern optional) | "native"
         themeChosen = false,        -- first-run visual design picker completed
+        welcomeMenuShown = false,   -- first-load summarized feature activation menu completed
         language = "auto",          -- "auto" | "enUS" | "ptBR" | "esES"
         whoMode = "silent_ui",      -- "silent_ui" | "chat_filter"
         whoCooldown = 6,            -- seconds between /who hardware-event requests
@@ -111,7 +112,7 @@ local DEFAULTS = {
             anglesByRes = {},
             lock = false,
         },
-        minimapLeftClickAction = "smart", -- "smart" (Quick Reply -> Main Hub -> Close All) | "hub" | "menu"
+        minimapLeftClickAction = "smart", -- "smart" (Left: Toggle Main Hub, Shift+Left: Toggle Quick Reply) | "quick_reply" | "menu"
         streamerMode = false,       -- opt-in privacy mode masking BattleTags/Real IDs & sensitive message previews
         chatModifierQuickActions = true, -- Alt+Click player names to Invite, Ctrl+Click for Social Card
         versionCheck = true,        -- passive DBM-style peer version check (rate-limited)
@@ -161,6 +162,7 @@ local DEFAULTS = {
         chatAntiSpamBlockFlood = true, -- block repeated identical public messages by strangers within 45s
         chatAntiSpamKeywords = "",  -- optional comma-separated custom blocked words for Anti-Spam Shield
         chatClickableUrls = true,   -- make Discord & web URLs clickable to open the Copy Link dialog
+        chatShareLocation = true,   -- allow 1-click sharing of current zone/coordinates in verified 1-on-1 Addon chat
         embedOfficialChat = true,   -- master toggle for Official Chat (ChatFrame) enhancements & quick [SC] button
         chatUiMode = nil,           -- nil (prompt once) | "addon" (SocialCentral chat replaces Official Chat) | "official" (Official WoW Chat only)
         officialChatQuickButton = true, -- show standardized quick [SC] control button beside Official Chat
@@ -271,6 +273,7 @@ local DEFAULTS = {
         spotterSound = true,        -- subtle chime when an Enemy/Ally/Watchlist player appears
         spotterAutoShowHUD = true,  -- auto-open floating HUD pill on flagged sighting (out of combat)
         spotterToastDuration = 10,  -- seconds each Target Radar target toast stays visible before auto-dismissing (default 10s)
+        spotterReAlertCooldownMin = 5, -- minutes before re-showing/re-alerting a target after closing Target Radar HUD (1..30)
         spotterPromptAnswered = true, -- keep HUD clutter-free without unsolicited confirmation popups
         spotterLockHUD = false,     -- lock target HUD position against accidental dragging
         spotterNameplateArrow = true, -- show animated red arrow above focused/selected target nameplate when visible
@@ -460,6 +463,17 @@ local function SyncRuntimeProfileVisuals()
     end
     if ns.Minimap and ns.Minimap.Update then
         pcall(ns.Minimap.Update, ns.Minimap)
+    end
+    if ns.MinimapBtn and ns.MinimapBtn.ApplyExclusiveChatMode then
+        pcall(ns.MinimapBtn.ApplyExclusiveChatMode, ns.MinimapBtn)
+    end
+    if ns.QuickReply then
+        if ns.QuickReply.ApplyLockState then pcall(ns.QuickReply.ApplyLockState, ns.QuickReply) end
+        if ns.QuickReply.ApplyChatFontSize then pcall(ns.QuickReply.ApplyChatFontSize, ns.QuickReply) end
+        if ns.QuickReply.SyncDockGeometry then pcall(ns.QuickReply.SyncDockGeometry, ns.QuickReply) end
+        if ns.QuickReply.Refresh and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() then
+            pcall(ns.QuickReply.Refresh, ns.QuickReply)
+        end
     end
     if ns.Settings and ns.Settings.Refresh then
         pcall(ns.Settings.Refresh, ns.Settings)
@@ -821,6 +835,7 @@ local ACCOUNT_TUTORIAL_KEYS = {
     "quickBarIntroAck",
     "quickReplyTutorialShown",
     "msgPreviewPromptAnswered",
+    "welcomeMenuShown",
     "themeChosen",
     "dungeonLogPromptShown",
 }
@@ -1165,6 +1180,7 @@ function ns:ResetCurrentSettingsToDefaults()
     fresh.lfgFilterCenterRoleResetV1 = true
     fresh.historyLimitsExpandedV2Migrated = true
     fresh.lootRollHideOfficialV1Migrated = true
+    fresh.welcomeMenuShown = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("welcomeMenuShown")) and true or false
     if ns:IsCharProfileEnabled() then
         SocialCentralCharDB = SocialCentralCharDB or {}
         SocialCentralCharDB.settings = fresh
@@ -1426,7 +1442,8 @@ ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
             pcall(ns.Store.NormalizeLegacyRealmScopes, ns.Store)
         end
         if ns.Chat and ns.Chat.LoadSavedHistory then
-            pcall(ns.Chat.LoadSavedHistory, ns.Chat)
+            local okHist, errHist = pcall(ns.Chat.LoadSavedHistory, ns.Chat)
+            if not okHist and geterrorhandler then geterrorhandler()(errHist) end
         end
         if ns.Watchlist and ns.Watchlist.NormalizeStoredEntries then
             pcall(ns.Watchlist.NormalizeStoredEntries, ns.Watchlist)
@@ -1446,7 +1463,9 @@ ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
             end
         end)
     end
-    if ns.db and ns.db.settings and not ns.db.settings.themeChosen then
+    if ns.Theme and ns.Theme.RunFirstLoadOnboarding then
+        ns.Theme:RunFirstLoadOnboarding()
+    elseif ns.db and ns.db.settings and not ns.db.settings.themeChosen then
         local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
         if not inCombat and ns.Theme and ns.Theme.ShowThemeWelcomePicker then
             ns.Theme:ShowThemeWelcomePicker()
@@ -1816,6 +1835,9 @@ if EventRegistry and EventRegistry.RegisterCallback then
                 local bInfo = ns.Social and ns.Social.GetBNetLinkInfo and lookup and ns.Social:GetBNetLinkInfo(lookup)
                 local bnetAccId = bInfo and bInfo.bnetAccountID or nil
                 local bnetName = bInfo and bInfo.bnetName or nil
+                local myFac = ns.Compat and ns.Compat.PlayerFaction and ns.Compat.PlayerFaction() or nil
+                local tgtFac = ns.Compat and ns.Compat.ResolveCharacterFaction and ns.Compat.ResolveCharacterFaction(who, nil, bnetAccId) or nil
+                local isOppFaction = (myFac and tgtFac and tgtFac ~= myFac) and true or false
                 local addonAllowed = (not ns.Compat or not ns.Compat.IsOfficialChatMode or not ns.Compat.IsOfficialChatMode())
                     and (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
                 local scConfirmed = addonAllowed and ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(who, bnetAccId)
@@ -1825,8 +1847,11 @@ if EventRegistry and EventRegistry.RegisterCallback then
                         lookupKey = lookup,
                         bnetAccountID = bnetAccId,
                         bnetName = bnetName,
+                        isCrossFaction = isOppFaction,
                         scConfirmed = true,
                     })
+                elseif isOppFaction and bnetName and ns.Compat and ns.Compat.BNetWhisper then
+                    ns.Compat.BNetWhisper(bnetName, who)
                 elseif ns.Compat and ns.Compat.Whisper then
                     ns.Compat.Whisper(who)
                 end

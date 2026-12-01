@@ -16,6 +16,7 @@ local SpotterHUD = {
     pendingRefresh = false,
     pendingAction = nil, -- "show" | "hide" | nil
     userClosed = false,
+    _manualOpenMode = false,
     manualPinnedEmpty = false,
     focusedKey = nil,
     _compassEntry = nil,
@@ -223,6 +224,60 @@ local function OpenTargetContextMenu(anchor, entry)
             end
         end)
 
+        if not isCrossFac and targetName and ns.Watchlist and ns.Watchlist.CheckCharacter then
+            root:CreateButton(L["Check Location (/who)"], function()
+                ns.Watchlist:CheckCharacter(targetName, false)
+            end)
+        end
+
+        if ns.Spotter and ns.Spotter.IsPlayerTracked then
+            local isTracked = ns.Spotter:IsPlayerTracked(entry.displayName, entry.guid)
+            if isTracked and ns.Spotter.UntrackPlayer then
+                root:CreateButton(L["Stop Tracking on Radar"], function()
+                    ns.Spotter:UntrackPlayer(entry.displayName, entry.guid)
+                    SpotterHUD:Refresh()
+                end)
+            elseif ns.Spotter.TrackPlayer then
+                root:CreateButton(L["Track on Radar"], function()
+                    ns.Spotter:TrackPlayer(entry.displayName, entry.guild, entry.classFile, entry.level, entry.guid, entry.stance)
+                end)
+            end
+        end
+
+        if ns.Spotter and ns.Spotter.GetCounts then
+            local eCnt, aCnt, sCnt, totCnt, _, wCnt, fCnt, bCnt = ns.Spotter:GetCounts()
+            if (totCnt or 0) > 1 or SpotterHUD.filterMode ~= "ALL" then
+                local filterMenu = root:CreateButton(L["Filter Radar"])
+                filterMenu:CreateRadio(string.format("%s (%d)", L["All"], totCnt or 0), function()
+                    return (SpotterHUD.filterMode or "ALL") == "ALL"
+                end, function()
+                    SpotterHUD.filterMode = "ALL"
+                    SpotterHUD.focusedKey = nil
+                    SpotterHUD:Refresh()
+                end)
+                local catSpecs = {
+                    { "ENEMY", L["Enemy Clan"], eCnt or 0 },
+                    { "BLOCKED", L["Blocked"], bCnt or 0 },
+                    { "WATCHLIST", L["Watchlist"], wCnt or 0 },
+                    { "FRIEND", L["Friend"], fCnt or 0 },
+                    { "ALLY", L["Ally Clan"], aCnt or 0 },
+                    { "SAME", L["Same Clan"], sCnt or 0 },
+                }
+                for _, sp in ipairs(catSpecs) do
+                    local code, label, cnt = sp[1], sp[2], sp[3]
+                    if cnt > 0 or SpotterHUD.filterMode == code then
+                        filterMenu:CreateRadio(string.format("%s (%d)", label, cnt), function()
+                            return SpotterHUD.filterMode == code
+                        end, function()
+                            SpotterHUD.filterMode = code
+                            SpotterHUD.focusedKey = nil
+                            SpotterHUD:Refresh()
+                        end)
+                    end
+                end
+            end
+        end
+
         root:CreateButton(L["Dismiss Target"], function()
             if ns.Spotter then
                 ns.Spotter:DismissTarget(entry.key)
@@ -268,6 +323,10 @@ local function BuildTargetMacroText(entry, liveUnit)
     local cleanRaw = (entry.unitName and type(entry.unitName) == "string")
         and entry.unitName:gsub("[%c%|%/%\\%[%]%;\r\n]", ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
         or nil
+    local rawHasSurname = cleanRaw and cleanRaw:find("[%s%-]") ~= nil
+    if cleanRaw and cleanRaw ~= "" and not rawHasSurname then
+        addLine("/targetexact " .. cleanRaw)
+    end
     local candidates = Compat.GetForeverTargetVariants and Compat.GetForeverTargetVariants(cleanDisplay or entry.firstName) or {}
     for _, cand in ipairs(candidates) do
         local c = cand:gsub("[%c%|%/%\\%[%]%;\r\n]", ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -276,7 +335,7 @@ local function BuildTargetMacroText(entry, liveUnit)
         end
     end
 
-    if cleanRaw and cleanRaw ~= "" then
+    if cleanRaw and cleanRaw ~= "" and rawHasSurname then
         addLine("/targetexact " .. cleanRaw)
     end
 
@@ -454,7 +513,7 @@ end
 
 local function CycleRadarTarget(delta)
     if InCombatLockdown and InCombatLockdown() then return end
-    local all = ns.Spotter and ns.Spotter:GetActiveTargets("ALL") or {}
+    local all = ns.Spotter and ns.Spotter:GetActiveTargets(SpotterHUD.filterMode or "ALL") or {}
     if #all > 1 then
         local cur = SpotterHUD.cycleIndex or 1
         local nextIdx = ((cur - 1 + (delta or 1)) % #all) + 1
@@ -464,7 +523,7 @@ end
 
 local function SelectRadarTargetIndex(targetIdx)
     if InCombatLockdown and InCombatLockdown() then return end
-    local all = ns.Spotter and ns.Spotter:GetActiveTargets("ALL") or {}
+    local all = ns.Spotter and ns.Spotter:GetActiveTargets(SpotterHUD.filterMode or "ALL") or {}
     local idx = tonumber(targetIdx)
     if not idx or idx < 1 or idx > #all then return end
     ApplySpotterFocusEntry(all[idx], idx)
@@ -472,7 +531,7 @@ end
 
 local function CycleRadarPage(pageDelta)
     if InCombatLockdown and InCombatLockdown() then return end
-    local all = ns.Spotter and ns.Spotter:GetActiveTargets("ALL") or {}
+    local all = ns.Spotter and ns.Spotter:GetActiveTargets(SpotterHUD.filterMode or "ALL") or {}
     local total = #all
     if total <= MAX_NAV_NUMS then
         CycleRadarTarget(pageDelta)
@@ -566,6 +625,7 @@ local function ApplyNavBarTheme(navBar, p)
     if navBar.prevBtn then Theme:StyleButton(navBar.prevBtn, "default") end
     if navBar.nextBtn then Theme:StyleButton(navBar.nextBtn, "default") end
     if navBar.nextPageBtn then Theme:StyleButton(navBar.nextPageBtn, "default") end
+    if navBar.filterBtn then Theme:StyleButton(navBar.filterBtn, "default") end
     if navBar.numBtns then
         for _, btn in ipairs(navBar.numBtns) do
             Theme:StyleButton(btn, btn._isActive and "primary" or "default")
@@ -606,7 +666,7 @@ local function BuildSpotterNavBar(f)
                 selfBar,
                 string.format(L["Target %d of %d"], selfBar._activeIdx or 1, selfBar._totalCount),
                 nil,
-                L["Left-click: Target player  |  Right-click: Actions  |  Wheel: Cycle"]
+                L["Left-click: Target player  |  Right-click: Actions & Filter  |  Wheel: Cycle"]
             )
         end
     end)
@@ -683,42 +743,102 @@ local function BuildSpotterNavBar(f)
     countFs:SetJustifyH("RIGHT")
     navBar.countFs = countFs
 
+    local filterBtn = Theme:CreateButton(navBar, 64, 17, "ALL", "default")
+    filterBtn:SetPoint("RIGHT", countFs, "LEFT", -4, 0)
+    filterBtn:RegisterForClicks("AnyUp")
+    filterBtn:SetScript("OnClick", function()
+        SpotterHUD.filterMode = "ALL"
+        SpotterHUD.focusedKey = nil
+        SpotterHUD:Refresh()
+    end)
+    filterBtn:SetScript("OnEnter", function(selfBtn)
+        ShowHUDTooltip(selfBtn, L["Filter Radar"], L["Click to clear filter and show all targets."])
+    end)
+    filterBtn:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    filterBtn:Hide()
+    navBar.filterBtn = filterBtn
+
     navBar:Hide()
     return navBar
 end
 
 local function UpdateSpotterNavBar(f, allTargets, activeIdx, totalCount, p)
     local navBar = f and f.navBar
-    if not navBar or not totalCount or totalCount <= 1 then
+    local activeFilter = SpotterHUD.filterMode or "ALL"
+    local hasFilter = activeFilter ~= "ALL"
+    if not navBar or ((not totalCount or totalCount <= 1) and not hasFilter) then
         if navBar then
             navBar._activeIdx = nil
             navBar._totalCount = nil
+            if navBar.filterBtn then navBar.filterBtn:Hide() end
         end
         return false
     end
 
-    local idx = math.max(1, math.min(activeIdx or 1, totalCount))
-    navBar._activeIdx = idx
-    navBar._totalCount = totalCount
-
-    if navBar._lastCountActive ~= idx or navBar._lastCountTotal ~= totalCount then
-        navBar._lastCountActive = idx
-        navBar._lastCountTotal = totalCount
-        navBar.countFs:SetText(string.format("%d/%d", idx, totalCount))
+    if navBar.filterBtn then
+        if hasFilter then
+            local fTag = activeFilter == "ENEMY" and L["ENEMY"]
+                or (activeFilter == "BLOCKED" and L["BLOCKED"])
+                or (activeFilter == "WATCHLIST" and L["WATCHLIST"])
+                or (activeFilter == "FRIEND" and L["FRIEND"])
+                or (activeFilter == "ALLY" and L["ALLY"])
+                or L["CLAN"]
+            local fText = fTag .. " x"
+            if navBar.filterBtn._lastFTag ~= fText then
+                navBar.filterBtn._lastFTag = fText
+                Theme:SetButtonText(navBar.filterBtn, fText)
+                Theme:AutoFitButton(navBar.filterBtn, 46, 10, 88)
+            end
+            navBar.filterBtn:Show()
+        else
+            navBar.filterBtn:Hide()
+        end
     end
 
-    local paged = (totalCount > MAX_NAV_NUMS)
-    local curPage = paged and (math.floor((idx - 1) / PAGE_SIZE) + 1) or 1
-    local startIdx = paged and ((curPage - 1) * PAGE_SIZE + 1) or 1
-    local maxSlots = paged and PAGE_SIZE or MAX_NAV_NUMS
-    local visibleCount = math.min(maxSlots, totalCount - startIdx + 1)
+    local safeTotal = totalCount or 0
+    local idx = safeTotal > 0 and math.max(1, math.min(activeIdx or 1, safeTotal)) or 0
+    navBar._activeIdx = idx
+    navBar._totalCount = safeTotal
+
+    if navBar._lastCountActive ~= idx or navBar._lastCountTotal ~= safeTotal then
+        navBar._lastCountActive = idx
+        navBar._lastCountTotal = safeTotal
+        navBar.countFs:SetText(string.format("%d/%d", idx, safeTotal))
+    end
+
+    if safeTotal <= 1 then
+        navBar.prevPageBtn:Hide()
+        navBar.prevBtn:Hide()
+        navBar.nextBtn:Hide()
+        navBar.nextPageBtn:Hide()
+        for i = 1, MAX_NAV_NUMS do
+            navBar.numBtns[i]:Hide()
+        end
+        navBar._lastPaged = nil
+        navBar._lastVisCount = nil
+        navBar._lastHasFilter = hasFilter
+        return true
+    end
+    navBar.prevBtn:Show()
+    navBar.nextBtn:Show()
+
+    local maxAllowedSlots = hasFilter and 3 or MAX_NAV_NUMS
+    local paged = (safeTotal > maxAllowedSlots)
+    local pageStride = hasFilter and 3 or PAGE_SIZE
+    local curPage = paged and (math.floor((idx - 1) / pageStride) + 1) or 1
+    local startIdx = paged and ((curPage - 1) * pageStride + 1) or 1
+    local maxSlots = paged and pageStride or maxAllowedSlots
+    local visibleCount = math.min(maxSlots, safeTotal - startIdx + 1)
     if visibleCount < 1 then visibleCount = 1 end
 
     local prevAnchor
-    local layoutDirty = (navBar._lastPaged ~= paged) or (navBar._lastVisCount ~= visibleCount)
+    local layoutDirty = (navBar._lastPaged ~= paged) or (navBar._lastVisCount ~= visibleCount) or (navBar._lastHasFilter ~= hasFilter)
     if layoutDirty then
         navBar._lastPaged = paged
         navBar._lastVisCount = visibleCount
+        navBar._lastHasFilter = hasFilter
 
         navBar.prevPageBtn:ClearAllPoints()
         if paged then
@@ -903,6 +1023,10 @@ function SpotterHUD:BuildFrame()
             if mouseBtn == "RightButton" then
                 OpenTargetContextMenu(selfBtn, selfBtn.entry)
             end
+        elseif SpotterHUD.filterMode and SpotterHUD.filterMode ~= "ALL" and GetSpotterTotalCount() > 0 then
+            SpotterHUD.filterMode = "ALL"
+            SpotterHUD.focusedKey = nil
+            SpotterHUD:Refresh()
         end
     end)
     compassBar:HookScript("OnMouseDown", function(_, mouseBtn)
@@ -919,16 +1043,26 @@ function SpotterHUD:BuildFrame()
     compassBar:SetScript("OnEnter", function(selfBtn)
         if selfBtn.entry then
             local e = selfBtn.entry
+            local title = e.displayName or "?"
+            if e.nickname and e.nickname ~= "" then
+                title = title .. " (" .. e.nickname .. ")"
+            end
             local l1 = e.guild and ("<" .. e.guild .. ">") or ""
             local locTxt = e.fullLocationText or e.locationText or ""
             if locTxt ~= "" then
                 l1 = (l1 ~= "") and (l1 .. " · " .. locTxt) or locTxt
             end
+            local extraNote = (e.socialNote and e.socialNote ~= "" and e.socialNote) or (e.reason and e.reason ~= "" and e.reason) or nil
+            if extraNote then
+                l1 = (l1 ~= "") and (l1 .. "\n" .. extraNote) or extraNote
+            end
+            local visState = e.onScreen and L["Visible on screen"] or L["Not visible on screen (nameplate out of view or hidden)"]
+            l1 = (l1 ~= "") and (l1 .. "\n" .. visState) or visState
             ShowHUDTooltip(
                 selfBtn,
-                e.displayName or "?",
+                title,
                 l1,
-                L["Left-click: Target player  |  Right-click: Actions  |  Wheel: Cycle"]
+                L["Left-click: Target player  |  Right-click: Actions & Filter  |  Wheel: Cycle"]
             )
         end
     end)
@@ -944,11 +1078,7 @@ function SpotterHUD:BuildFrame()
     closeBtn:SetHitRectInsets(-4, -4, -4, -4)
     closeBtn:RegisterForClicks("AnyUp")
     closeBtn:SetScript("OnClick", function()
-        SpotterHUD.userClosed = true
-        SpotterHUD.manualPinnedEmpty = false
-        SpotterHUD.interactionOpen = false
-        SpotterHUD.interactionKey = nil
-        SpotterHUD:Hide()
+        SpotterHUD:CloseByUser()
     end)
     f.closeBtn = closeBtn
 
@@ -956,8 +1086,8 @@ function SpotterHUD:BuildFrame()
         local helpBtn = Theme:CreateHelpButton(
             f,
             L["Target Radar & Proximity Tracking"],
-            L["The Target Radar tracks nearby Watchlist, Friend, Ally, Same-Clan, and Enemy players via sightlines and nameplates, and lets you quickly flag Avoid, Account Ignore, Watchlist, Favorites, or Guild Diplomacy."],
-            L["Left-click the Radar HUD outside combat to target/open quick actions (+ Avoid, Manage Block, Watchlist, Diplomacy), or right-click any spotted target for full Social & Diplomacy options."],
+            L["The Target Radar detects nearby Watchlist, Friends, Allies, Same-Guild, Enemies, and Blocked players, displays live distance and nameplate tags, and remembers targets you closed for a few minutes before alerting again."],
+            L["Left-click the Radar pill to target and expand quick actions; right-click to Whisper, Invite, check /who, or filter by category; scroll wheel or numbers switch targets. Closing [X] snoozes shown targets for your configured cooldown."],
             19,
             { target = f }
         )
@@ -1123,6 +1253,7 @@ function SpotterHUD:BuildFrame()
     actionPanel.watchBtn = watchBtn
 
     actionPanel:Hide()
+    f.actionPanel = actionPanel
 
     Theme:MakeMovable(f, {
         key = "spotter",
@@ -1162,7 +1293,12 @@ end
 
 function SpotterHUD:SyncTickerState(kin)
     local isSelected = (kin ~= nil and kin.isSelected == true)
-    self._tickerInterval = (kin and kin.stationary) and 0.75 or 0.25
+    local isLive = (kin ~= nil and (kin.isSelected == true or kin.hasLiveUnit == true))
+    if isSelected then
+        self._tickerInterval = (kin and kin.stationary) and 0.75 or 0.25
+    else
+        self._tickerInterval = 0.75
+    end
 
     if not self._mainOnUpdateFn then
         self._mainOnUpdateFn = function(_, elapsed)
@@ -1189,7 +1325,7 @@ function SpotterHUD:SyncTickerState(kin)
 
     local f = self.frame
     if f then
-        local mainActive = f:IsShown() and self._compassEntry ~= nil and isSelected
+        local mainActive = f:IsShown() and self._compassEntry ~= nil and isLive
         if mainActive then
             if not f._scOnUpdateAttached then
                 f._scOnUpdateAttached = true
@@ -1203,7 +1339,7 @@ function SpotterHUD:SyncTickerState(kin)
 
     local cf = self.combatArrowFrame
     if cf then
-        local combatActive = cf:IsShown() and self._compassEntry ~= nil and isSelected
+        local combatActive = cf:IsShown() and self._compassEntry ~= nil and isLive
         if combatActive then
             if not cf._scOnUpdateAttached then
                 cf._scOnUpdateAttached = true
@@ -1303,11 +1439,12 @@ function SpotterHUD:ShowCombatArrowFallback()
         end
     end
     local total = GetSpotterTotalCount()
-    if total == 0 or self.userClosed then
+    local canAutoCombat = self._manualOpenMode or (ns.Spotter and ns.Spotter.HasUnsnoozedAutoTargets and ns.Spotter:HasUnsnoozedAutoTargets(self.filterMode))
+    if total == 0 or not canAutoCombat then
         cf:Hide()
         return
     end
-    local allTargets = ns.Spotter and ns.Spotter:GetActiveTargets("ALL") or {}
+    local allTargets = ns.Spotter and ns.Spotter:GetActiveTargets(self.filterMode or "ALL") or {}
     local entry
     if self.focusedKey then
         for _, cand in ipairs(allTargets) do
@@ -1487,12 +1624,24 @@ local function ResetCompassBarDirtyState(bar)
     bar._visDistOut = nil
 end
 
+local function GetNameplateCvarFlag(cvarName)
+    if C_CVar and C_CVar.GetCVarBool then
+        local ok, v = pcall(C_CVar.GetCVarBool, cvarName)
+        if ok then return v == true end
+    elseif GetCVarBool then
+        local ok, v = pcall(GetCVarBool, cvarName)
+        if ok then return v == true end
+    end
+    return true
+end
+
 local function ApplyCompassBarVisuals(bar, entry, kin)
     if not bar then return end
 
     local stanceVal = entry.stance or "SAME"
     local isDead = entry.dead == true
     local isSelected = (kin ~= nil and kin.isSelected == true)
+    local hasLiveUnit = (kin ~= nil and kin.hasLiveUnit == true)
     local rgb = STANCE_RGB[stanceVal] or STANCE_RGB.SAME
 
     local classFileVal = entry.classFile or false
@@ -1533,14 +1682,12 @@ local function ApplyCompassBarVisuals(bar, entry, kin)
         end
     end
 
-    -- Pure Distance Calculator (strictly calculated only while actively targeted)
     local distStr
-    if not isSelected then
-        distStr = "|cff8b949e" .. L["Select target to measure distance"] .. "|r"
-    elseif isDead then
+    local distNum = kin and kin.distYards or nil
+    local rawDistText = kin and kin.distText or nil
+    if isDead then
         distStr = "|cff888888" .. L["Dead"] .. "|r"
-    else
-        local distNum = kin.distYards
+    elseif (isSelected or hasLiveUnit) and ((distNum and type(distNum) == "number" and distNum >= 0) or (rawDistText and rawDistText ~= "")) then
         if distNum and type(distNum) == "number" and distNum >= 0 then
             if distNum <= 10 then
                 distStr = string.format("|cff4ade80~%dm|r", distNum)
@@ -1551,18 +1698,39 @@ local function ApplyCompassBarVisuals(bar, entry, kin)
             elseif distNum <= 60 then
                 distStr = string.format("|cfffb923c%dm|r", distNum)
             else
-                local prefix = (not kin.exact) and ">" or ""
+                local prefix = (kin and not kin.exact) and ">" or ""
                 distStr = string.format("|cff94a3b8%s%dm|r", prefix, distNum)
             end
         else
-            local rawText = kin.distText or L["Nearby"]
-            distStr = "|cff58d8ff" .. rawText .. "|r"
+            distStr = "|cff58d8ff" .. rawDistText .. "|r"
+        end
+        if not isSelected and entry.onScreen then
+            distStr = distStr .. " |cff58d8ff· " .. L["Visible"] .. "|r"
+        end
+    elseif entry.onScreen then
+        distStr = "|cff58d8ff" .. L["Visible"] .. "|r |cff8b949e· " .. L["Click to target"] .. "|r"
+    else
+        local myFac = Compat.PlayerFaction and Compat.PlayerFaction() or nil
+        local isSameFac = (not entry.faction or entry.faction == "" or not myFac or entry.faction == myFac)
+        local isEnemySide = (stanceVal == "ENEMY") or (not isSameFac)
+        if not isEnemySide and not GetNameplateCvarFlag("nameplateShowFriends") then
+            distStr = "|cfffacc3d" .. L["Shift+V: show friendly plates"] .. "|r"
+        elseif isEnemySide and not GetNameplateCvarFlag("nameplateShowEnemies") then
+            distStr = "|cfff54747" .. L["V: show enemy plates"] .. "|r"
+        else
+            distStr = "|cff8b949e" .. L["Click to target"] .. "|r"
         end
     end
 
-    local zoneShort = isSelected and (entry.subZone and entry.subZone ~= "") and entry.subZone or ""
-    local locPart = (zoneShort ~= "") and (" |cff8b949e· " .. zoneShort .. "|r") or ""
-    local distOut = distStr .. locPart
+    local extraPart = ""
+    if isSelected and entry.subZone and entry.subZone ~= "" then
+        extraPart = " |cff8b949e· " .. entry.subZone .. "|r"
+    elseif entry.guild and entry.guild ~= "" then
+        extraPart = " |cff8b949e· <" .. entry.guild .. ">|r"
+    elseif entry.subZone and entry.subZone ~= "" then
+        extraPart = " |cff8b949e· " .. entry.subZone .. "|r"
+    end
+    local distOut = distStr .. extraPart
 
     if bar._visDistOut ~= distOut then
         bar._visDistOut = distOut
@@ -1626,6 +1794,10 @@ function SpotterHUD:UpdateCompassVisuals(snap, dt)
             if entry.locationText and entry.locationText ~= "" then
                 guildAndLoc = (guildAndLoc ~= "") and (guildAndLoc .. " · " .. entry.locationText) or entry.locationText
             end
+            local noteStr = (entry.socialNote and entry.socialNote ~= "" and entry.socialNote) or (entry.reason and entry.reason ~= "" and entry.reason) or ""
+            if noteStr ~= "" then
+                guildAndLoc = (guildAndLoc ~= "") and (guildAndLoc .. " · " .. noteStr) or noteStr
+            end
             local desiredPrompt = guildAndLoc ~= "" and guildAndLoc or (entry.displayName or "?")
             if f.actionPanel._lastPromptText ~= desiredPrompt then
                 f.actionPanel._lastPromptText = desiredPrompt
@@ -1662,13 +1834,17 @@ local function ApplyHUDEntryIdentity(f, entry)
     f.compassBar.entry = entry
 
     local dispName = entry.displayName or "?"
+    local nickVal = entry.nickname or ""
+    local favVal = entry.favorite == true
     local classVal = entry.classFile or false
     local lvlVal = (entry.level and entry.level > 0) and entry.level or 0
-    if f._lastNameStance ~= stanceVal or f._lastNameText ~= dispName or f._lastNameClass ~= classVal or f._lastNameLvl ~= lvlVal then
+    if f._lastNameStance ~= stanceVal or f._lastNameText ~= dispName or f._lastNameClass ~= classVal or f._lastNameLvl ~= lvlVal or f._lastNameNick ~= nickVal or f._lastNameFav ~= favVal then
         f._lastNameStance = stanceVal
         f._lastNameText = dispName
         f._lastNameClass = classVal
         f._lastNameLvl = lvlVal
+        f._lastNameNick = nickVal
+        f._lastNameFav = favVal
         local stanceTag = stanceVal == "ENEMY" and L["ENEMY"]
             or (stanceVal == "BLOCKED" and L["BLOCKED"])
             or (stanceVal == "WATCHLIST" and L["WATCHLIST"])
@@ -1676,8 +1852,10 @@ local function ApplyHUDEntryIdentity(f, entry)
             or (stanceVal == "ALLY" and L["ALLY"] or L["CLAN"])
         local colHex = (ns.Spotter and ns.Spotter.GetStanceColor and ns.Spotter:GetStanceColor(stanceVal).hex) or "|cffffffff"
         local classHex = Compat.ClassHex and Compat.ClassHex(entry.classFile) or "|cffffffff"
+        local favPart = favVal and "|cffffd700* |r" or ""
+        local nickPart = (nickVal ~= "") and (" |cff9ea8b8(" .. nickVal .. ")|r") or ""
         local lvlPart = (lvlVal > 0) and (" |cff8b949e" .. lvlVal .. "|r") or ""
-        f.compassBar.nameFs:SetText(string.format("%s[%s]|r %s%s|r%s", colHex, stanceTag, classHex, dispName, lvlPart))
+        f.compassBar.nameFs:SetText(string.format("%s[%s]|r %s%s%s|r%s%s", colHex, stanceTag, favPart, classHex, dispName, nickPart, lvlPart))
     end
 
     if f.compassBar.subFs then
@@ -1720,7 +1898,7 @@ function SpotterHUD:UpdateTargetVisuals()
     elseif entry and entriesMap and entriesMap[entry.key] then
         entry = entriesMap[entry.key]
     else
-        local allTargets = spotter and spotter:GetActiveTargets("ALL") or {}
+        local allTargets = spotter and spotter:GetActiveTargets(self.filterMode or "ALL") or {}
         entry = allTargets[1]
         self._compassEntry = entry
     end
@@ -1781,7 +1959,12 @@ function SpotterHUD:Refresh()
         self.pendingRefresh = true
         if not (self.frame and self.frame:IsShown()) then
             local s = ns.db and ns.db.settings
-            if not s or (s.spotterEnabled ~= false and s.spotterAutoShowHUD ~= false) then
+            local canAutoCombatShow = self.pendingAction ~= "hide"
+                and (
+                    self._manualOpenMode
+                    or (ns.Spotter and ns.Spotter.HasUnsnoozedAutoTargets and ns.Spotter:HasUnsnoozedAutoTargets(self.filterMode))
+                )
+            if canAutoCombatShow and (not s or (s.spotterEnabled ~= false and s.spotterAutoShowHUD ~= false)) then
                 self.pendingAction = "show"
                 self:ShowCombatArrowFallback()
             end
@@ -1795,20 +1978,21 @@ function SpotterHUD:Refresh()
 
     local p = Theme:GetPalette()
     local spotter = ns.Spotter
-    local _, _, _, totalCount = 0, 0, 0, 0
+    local _, _, _, totalAllCount = 0, 0, 0, 0
     local allTargets = {}
     if spotter then
-        _, _, _, totalCount = spotter:GetCounts()
-        allTargets = spotter:GetActiveTargets("ALL")
+        _, _, _, totalAllCount = spotter:GetCounts()
+        allTargets = spotter:GetActiveTargets(self.filterMode or "ALL")
     end
+    local totalCount = #allTargets
 
-    if totalCount == 0 and not self.manualPinnedEmpty then
+    if totalAllCount == 0 and not self.manualPinnedEmpty then
         self.focusedKey = nil
         self.interactionOpen = false
         self.interactionKey = nil
         self._compassEntry = nil
         self._lastCompassEntryKey = nil
-        self.userClosed = false
+        self._manualOpenMode = false
         if self.combatArrowFrame then
             self.combatArrowFrame:Hide()
         end
@@ -1816,11 +2000,27 @@ function SpotterHUD:Refresh()
             self:Hide()
         end
         return
-    elseif totalCount > 0 then
+    elseif totalAllCount > 0 then
         self.manualPinnedEmpty = false
         local s = ns.db and ns.db.settings
-        if not f:IsShown() and not self.userClosed and (not s or (s.spotterEnabled ~= false and s.spotterAutoShowHUD ~= false)) then
-            f:Show()
+        local hasAutoTarget = spotter and spotter.HasUnsnoozedAutoTargets and spotter:HasUnsnoozedAutoTargets(self.filterMode)
+        if not f:IsShown() then
+            if self._manualOpenMode or (hasAutoTarget and (not s or (s.spotterEnabled ~= false and s.spotterAutoShowHUD ~= false))) then
+                f:Show()
+            else
+                return
+            end
+        elseif not self._manualOpenMode and not hasAutoTarget then
+            local hovered = f.IsMouseOver and f:IsMouseOver() == true
+            local targetedAny = false
+            if self._compassEntry then
+                local cg, ck, cf, cs = ReadCurrentTargetIdentity()
+                targetedAny = IsEntryCurrentlyTargeted(self._compassEntry, cg, ck, cf, cs)
+            end
+            if not hovered and not self.interactionOpen and not targetedAny then
+                self:Hide()
+                return
+            end
         end
     end
 
@@ -1864,7 +2064,7 @@ function SpotterHUD:Refresh()
     local showNav = UpdateSpotterNavBar(f, allTargets, activeIdx, totalCount, p)
 
     if not compassEntry then
-        -- Empty state when opened manually via /sc radar
+        -- Empty state when opened manually via /sc radar or when active filter matches 0 targets
         if f.stanceBar then
             f.stanceBar:SetColorTexture(p.accent[1], p.accent[2], p.accent[3], 1)
         end
@@ -1891,9 +2091,15 @@ function SpotterHUD:Refresh()
         f._lastNameText = nil
         f._lastNameClass = nil
         f._lastNameLvl = nil
+        f._lastNameNick = nil
+        f._lastNameFav = nil
         f.compassBar._lastSubText = nil
-        f.compassBar.distFs:SetText("|cff8b949e" .. L["No targets currently detected."] .. "|r")
-        ApplySpotterFrameLayout(f, false, false)
+        if totalAllCount > 0 and self.filterMode and self.filterMode ~= "ALL" then
+            f.compassBar.distFs:SetText("|cff58a6ff" .. string.format(L["Click to show all (%d)"], totalAllCount) .. "|r")
+        else
+            f.compassBar.distFs:SetText("|cff8b949e" .. L["No targets currently detected."] .. "|r")
+        end
+        ApplySpotterFrameLayout(f, showNav, false)
         self:SyncTickerState(nil)
         if ns.Spotter and ns.Spotter.UpdateFocusedPlateMarker then
             ns.Spotter:UpdateFocusedPlateMarker()
@@ -1912,10 +2118,16 @@ function SpotterHUD:Refresh()
     self:UpdateCompassVisuals(true, 0.04)
 
     -- Show or hide the On-Click Interaction Drawer below the Target Pill
-    if self.interactionOpen and (not self.interactionKey or self.interactionKey == compassEntry.key) then
+    if f.actionPanel and self.interactionOpen and (not self.interactionKey or self.interactionKey == compassEntry.key) then
         local guildAndLoc = compassEntry.guild and ("<" .. compassEntry.guild .. ">") or ""
         if compassEntry.locationText and compassEntry.locationText ~= "" then
             guildAndLoc = (guildAndLoc ~= "") and (guildAndLoc .. " · " .. compassEntry.locationText) or compassEntry.locationText
+        end
+        local noteStr = (compassEntry.socialNote and compassEntry.socialNote ~= "" and compassEntry.socialNote)
+            or (compassEntry.reason and compassEntry.reason ~= "" and compassEntry.reason)
+            or ""
+        if noteStr ~= "" then
+            guildAndLoc = (guildAndLoc ~= "") and (guildAndLoc .. " · " .. noteStr) or noteStr
         end
         local desiredPrompt = guildAndLoc ~= "" and guildAndLoc or dispName
         if f.actionPanel._lastPromptText ~= desiredPrompt then
@@ -2134,11 +2346,11 @@ function SpotterHUD:ShowRadarTutorial(forceShow)
         steps = {
             {
                 title = L["Target Radar"],
-                text = L["Detects nearby Watchlist, Friends, Allies, and Enemies within nameplate range."],
+                text = L["Detects nearby Watchlist, Friends, Allies, Same-Guild, Enemies, and Blocked players, showing live range and nameplate badges. Closing [X] snoozes already shown targets for a few minutes before alerting again."],
             },
             {
                 title = L["Target Radar Controls"],
-                text = L["Click the HUD out of combat to target · Right-click entries to toggle tracking."],
+                text = L["Left-click the Radar pill outside combat to target and open quick actions; right-click for Whisper, /who location check, Diplomacy, or Category Filters; scroll wheel or numbers switch targets."],
             },
         },
     }
@@ -2182,8 +2394,14 @@ function SpotterHUD:Show(forceUser)
     local tCount = GetSpotterTotalCount()
     if forceUser then
         self.userClosed = false
+        self._manualOpenMode = true
         if tCount == 0 then
             self.manualPinnedEmpty = true
+        end
+    else
+        self._manualOpenMode = false
+        if not (ns.Spotter.HasUnsnoozedAutoTargets and ns.Spotter:HasUnsnoozedAutoTargets(self.filterMode)) then
+            return
         end
     end
     if not self.frame then
@@ -2231,6 +2449,11 @@ function SpotterHUD:Hide()
     if self.combatArrowFrame then
         self.combatArrowFrame:Hide()
     end
+    self.manualPinnedEmpty = false
+    self._manualOpenMode = false
+    self.interactionOpen = false
+    self.interactionKey = nil
+    self.filterMode = "ALL"
     if not self.frame then
         self:SyncTickerState(nil)
         if ns.Spotter and ns.Spotter.UpdateFocusedPlateMarker then
@@ -2238,9 +2461,6 @@ function SpotterHUD:Hide()
         end
         return
     end
-    self.manualPinnedEmpty = false
-    self.interactionOpen = false
-    self.interactionKey = nil
     self.frame._lastActionOpen = false
     self.frame._lastFrameH = nil
     if InCombatLockdown and InCombatLockdown() then
@@ -2258,6 +2478,18 @@ function SpotterHUD:Hide()
     end
 end
 
+function SpotterHUD:CloseByUser()
+    if ns.Spotter and ns.Spotter.SnoozeActiveTargets then
+        ns.Spotter:SnoozeActiveTargets(nil)
+    end
+    self.userClosed = true
+    self.manualPinnedEmpty = false
+    self._manualOpenMode = false
+    self.interactionOpen = false
+    self.interactionKey = nil
+    self:Hide()
+end
+
 function SpotterHUD:Toggle()
     if not (ns.Spotter and ns.Spotter.IsEnabled and ns.Spotter:IsEnabled()) then
         self:Hide()
@@ -2267,12 +2499,7 @@ function SpotterHUD:Toggle()
         return
     end
     if (self.frame and self.frame:IsShown()) or (self.combatArrowFrame and self.combatArrowFrame:IsShown()) then
-        local totalNow = GetSpotterTotalCount()
-        if totalNow > 0 then
-            self.userClosed = true
-        end
-        self.manualPinnedEmpty = false
-        self:Hide()
+        self:CloseByUser()
     else
         self:Show(true)
     end
@@ -2283,17 +2510,16 @@ function SpotterHUD:OnAlert(alert)
         return
     end
     if not alert then return end
+    if ns.Spotter.IsEntrySnoozed and ns.Spotter:IsEntrySnoozed(alert.key, alert.guid) then
+        return
+    end
     self.focusedKey = alert.key
-
-    self:ShowNameplateTutorialIfNeeded()
 
     local s = ns.db and ns.db.settings
     if not s or s.spotterAutoShowHUD ~= false then
-        if self.userClosed and alert.stance ~= "ENEMY" and alert.stance ~= "BLOCKED" then
-            return
-        end
         self.userClosed = false
         if not self.frame or not self.frame:IsShown() then
+            self.filterMode = "ALL"
             self:Show(false)
             return
         end

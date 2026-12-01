@@ -2179,7 +2179,8 @@ function LootRoll:GetRunAnalytics(pool)
     end
     table.sort(perPlayer, function(a, b)
         if a.wins ~= b.wins then return a.wins > b.wins end
-        if a.isMe ~= b.isMe then return a.isMe end
+        local am, bm = (a.isMe == true), (b.isMe == true)
+        if am ~= bm then return am end
         return tostring(a.name or "") < tostring(b.name or "")
     end)
     local avgRoll = (myRollCount > 0) and math.floor((myRollSum / myRollCount) + 0.5) or 0

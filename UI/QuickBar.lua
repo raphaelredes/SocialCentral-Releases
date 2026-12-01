@@ -107,6 +107,18 @@ local ACTION_CATALOG = {
         descKey = "Opens the floating Quick Reply chat box.",
         icon = "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up",
         onClick = function()
+            local chatModOn = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
+            local isOfficial = ns.Compat and ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode()
+            if not chatModOn then
+                ns:Print("%s", L["Conversations / Chat module is disabled in Settings."])
+                OpenSettingsSafe("overview")
+                return
+            end
+            if isOfficial then
+                ns:Print("%s", L["SocialCentral Chat is switched to Official WoW Chat mode in Settings -> General."])
+                OpenSettingsSafe("general")
+                return
+            end
             if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() then
                 ns.QuickReply.frame:Hide()
             elseif ns.QuickReply and ns.QuickReply.OpenPreviewOrLatest then
@@ -116,8 +128,11 @@ local ACTION_CATALOG = {
             end
         end,
         getState = function()
-            local open = ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() == true
-            local unread = (ns.Chat and ns.Chat.GetTotalUnread) and (ns.Chat:GetTotalUnread(true) or 0) or 0
+            local chatModOn = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
+            local isOfficial = ns.Compat and ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode()
+            local chatActive = chatModOn and (not isOfficial)
+            local open = chatActive and ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() == true
+            local unread = (chatActive and ns.Chat and ns.Chat.GetTotalUnread) and (ns.Chat:GetTotalUnread(true) or 0) or 0
             return open, unread, COL_QUICK_REPLY
         end,
     },
@@ -289,6 +304,12 @@ local ACTION_CATALOG = {
         descKey = "Opens SocialCentral Conversations & Private Rooms.",
         icon = "Interface\\AddOns\\SocialCentral\\Media\\toast-mail",
         onClick = function()
+            local chatModOn = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
+            if not chatModOn then
+                ns:Print("%s", L["Conversations / Chat module is disabled in Settings."])
+                OpenSettingsSafe("overview")
+                return
+            end
             if ns.UI and ns.UI.ShowHub then
                 ns.UI:ShowHub("chat")
             elseif ns.UI and ns.UI.OpenTab then
@@ -296,7 +317,10 @@ local ACTION_CATALOG = {
             end
         end,
         getState = function()
-            local unread = (ns.Chat and ns.Chat.GetTotalUnread) and (ns.Chat:GetTotalUnread(true) or 0) or 0
+            local chatModOn = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
+            local isOfficial = ns.Compat and ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode()
+            local chatActive = chatModOn and (not isOfficial)
+            local unread = (chatActive and ns.Chat and ns.Chat.GetTotalUnread) and (ns.Chat:GetTotalUnread(true) or 0) or 0
             return false, unread, COL_CONV
         end,
     },
@@ -705,10 +729,27 @@ local function PopulateActionSpecificMenu(root, act)
         root:CreateCheckbox(L["Lock Quick Reply window position"], function()
             return IsSettingOn("quickReplyLocked", false)
         end, function()
-            ToggleSimpleSetting("quickReplyLocked", false, "CHAT_UPDATED")
+            local s = GetSettingsTable()
+            if s then
+                local nextLock = not (s.quickReplyLocked == true)
+                s.quickReplyLocked = nextLock
+                s.quickReplyLockMode = nextLock and "pos_locked" or "unlocked"
+                ns:Emit("CHAT_UPDATED")
+                ns:Emit("SETTINGS_UPDATED")
+            end
             if ns.QuickReply and ns.QuickReply.ApplyLockState then
                 ns.QuickReply:ApplyLockState()
             end
+        end)
+        root:CreateCheckbox(L["Mute All Chat Sounds"], function()
+            local s = GetSettingsTable()
+            return s and s.chatSound == false
+        end, function()
+            local s = GetSettingsTable()
+            if not s then return end
+            s.chatSound = (s.chatSound == false)
+            ns:Emit("CHAT_UPDATED")
+            ns:Emit("SETTINGS_UPDATED")
         end)
         root:CreateButton(L["Edit Quick Replies & Macros..."], function()
             if ns.QuickReply and ns.QuickReply.OpenConfigModal then
@@ -726,6 +767,9 @@ local function PopulateActionSpecificMenu(root, act)
         end)
 
     elseif id == "radar" then
+        root:CreateCheckbox(L["Auto-open Target Radar"], function()
+            return IsSettingOn("spotterAutoShowHUD", true)
+        end, function() ToggleSimpleSetting("spotterAutoShowHUD", true, "SPOTTER_UPDATED") end)
         root:CreateCheckbox(L["Enemy players"], function()
             return IsSettingOn("spotterNotifyEnemy", true)
         end, function() ToggleSimpleSetting("spotterNotifyEnemy", true, "SPOTTER_UPDATED") end)
@@ -738,6 +782,12 @@ local function PopulateActionSpecificMenu(root, act)
         root:CreateCheckbox(L["Allies"], function()
             return IsSettingOn("spotterNotifyAlly", true)
         end, function() ToggleSimpleSetting("spotterNotifyAlly", true, "SPOTTER_UPDATED") end)
+        root:CreateCheckbox(L["Blocked"], function()
+            return IsSettingOn("spotterNotifyBlocked", true)
+        end, function() ToggleSimpleSetting("spotterNotifyBlocked", true, "SPOTTER_UPDATED") end)
+        root:CreateCheckbox(L["Same Clan"], function()
+            return IsSettingOn("spotterNotifySameClan", false)
+        end, function() ToggleSimpleSetting("spotterNotifySameClan", false, "SPOTTER_UPDATED") end)
         root:CreateCheckbox(L["Ignore party/raid members"], function()
             return IsSettingOn("spotterIgnoreGroup", true)
         end, function() ToggleSimpleSetting("spotterIgnoreGroup", true, "SPOTTER_UPDATED") end)
@@ -830,7 +880,21 @@ local function PopulateActionSpecificMenu(root, act)
         end
         root:CreateCheckbox(L["Minimap Message Previews"], function()
             return IsSettingOn("msgPreviewEnabled", true)
-        end, function() ToggleSimpleSetting("msgPreviewEnabled", true) end)
+        end, function()
+            local s = GetSettingsTable()
+            if s then s.msgPreviewPromptAnswered = true end
+            ToggleSimpleSetting("msgPreviewEnabled", true)
+        end)
+        root:CreateCheckbox(L["Mute All Chat Sounds"], function()
+            local s = GetSettingsTable()
+            return s and s.chatSound == false
+        end, function()
+            local s = GetSettingsTable()
+            if not s then return end
+            s.chatSound = (s.chatSound == false)
+            ns:Emit("CHAT_UPDATED")
+            ns:Emit("SETTINGS_UPDATED")
+        end)
         root:CreateButton(L["Mentions & Keywords Radar"], function()
             if ns.SocialPanels and ns.SocialPanels.OpenMentionKeywordsModal then
                 ns.SocialPanels:OpenMentionKeywordsModal()
@@ -1612,7 +1676,7 @@ function QuickBar:EnsureCustomizeModal()
     m.listBox = listBox
 
     local resetBtn = Theme:CreateButton(m, 134, 24, L["Restore Defaults"], "default")
-    Theme:AutoFitButton(resetBtn, 112, 16, 175)
+    Theme:AutoFitButton(resetBtn, 112, 16, 212)
     resetBtn:SetPoint("BOTTOMLEFT", m, "BOTTOMLEFT", 10, 10)
     resetBtn:SetScript("OnClick", function()
         m._limitHint = nil

@@ -1428,8 +1428,11 @@ function Alts:GetCraftCooldowns(altData)
         end
     end
     table.sort(out, function(a, b)
-        if a.isReady ~= b.isReady then return a.isReady end
-        return (a.remaining or 0) < (b.remaining or 0)
+        local ar, br = (a.isReady == true), (b.isReady == true)
+        if ar ~= br then return ar end
+        local ra, rb = (a.remaining or 0), (b.remaining or 0)
+        if ra ~= rb then return ra < rb end
+        return tostring(a.name or a.spellID or "") < tostring(b.name or b.spellID or "")
     end)
     return out
 end
@@ -2754,7 +2757,9 @@ function Alts:GetLockouts(altData)
         end
     end
     table.sort(out, function(a, b)
-        return (a.reset or 0) < (b.reset or 0)
+        local ra, rb = (a.reset or 0), (b.reset or 0)
+        if ra ~= rb then return ra < rb end
+        return tostring(a.name or a.instance or "") < tostring(b.name or b.instance or "")
     end)
     return out
 end
@@ -3159,7 +3164,9 @@ local function EnsureMailRecipientPicker()
                 end
             end
             table.sort(candidates, function(a, b)
-                return (a.fullName or a.name or ""):lower() < (b.fullName or b.name or ""):lower()
+                local na, nb = (a.fullName or a.name or ""):lower(), (b.fullName or b.name or ""):lower()
+                if na ~= nb then return na < nb end
+                return tostring(a.key or "") < tostring(b.key or "")
             end)
             if MenuUtil and MenuUtil.CreateContextMenu then
                 MenuUtil.CreateContextMenu(selfBtn, function(_, root)

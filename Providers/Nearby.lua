@@ -829,7 +829,9 @@ function Nearby:GetList()
         table.insert(out, row)
     end
     table.sort(out, function(a, b)
-        return (a.lastSeen or 0) > (b.lastSeen or 0)
+        local la, lb = (a.lastSeen or 0), (b.lastSeen or 0)
+        if la ~= lb then return la > lb end
+        return tostring(a.lookupKey or a.displayName or "") < tostring(b.lookupKey or b.displayName or "")
     end)
     return out
 end

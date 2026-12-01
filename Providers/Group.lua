@@ -2421,9 +2421,9 @@ function Group:FinalizeActiveDungeonRun(reason, silent)
     local endedAt
     local endReason = reason or "completed"
     local isCompleted = (run.completed == true) or (run.finalBossKilled == true) or (run.allBossesKilled == true)
-    if isCompleted and reason ~= "instance_reset" and reason ~= "zone_change" and reason ~= "logout" then
+    if isCompleted and (reason ~= "instance_reset" or (run.lastBossAt and run.lastBossAt >= startedAt)) then
         endReason = "completed"
-        endedAt = run.lastBossAt or run.exitedAt or now
+        endedAt = (run.lastBossAt and run.lastBossAt >= startedAt and run.lastBossAt) or run.exitedAt or now
     elseif run.pendingLeaveAt and run.pendingLeaveAt >= (run.lastCombatAt or startedAt) then
         endedAt = run.pendingLeaveAt
         endReason = isCompleted and "completed" or "member_left"
@@ -3367,40 +3367,6 @@ local function ScanUnitTrackedRaidBuffs(unit, wantFort, wantInt, wantMotw)
         end
     end
     return hasFort, hasInt, hasMotw
-end
-
-local function UnitHasTrackedBuff(unit, buffKey)
-    if not (C_UnitAuras and (C_UnitAuras.GetAuraDataByIndex or C_UnitAuras.GetBuffDataByIndex)) then
-        return true
-    end
-    local spellMap = RAID_BUFF_SPELLS[buffKey]
-    for idx = 1, 40 do
-        local ok, aura
-        if C_UnitAuras.GetAuraDataByIndex then
-            ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, idx, "HELPFUL")
-        else
-            ok, aura = pcall(C_UnitAuras.GetBuffDataByIndex, unit, idx)
-        end
-        if not ok or not aura then
-            break
-        end
-        local sid = Safe.Number(aura.spellId)
-        if sid and spellMap and spellMap[sid] then
-            return true
-        end
-        local nm = Safe.String(aura.name)
-        if nm and nm ~= "" then
-            local low = nm:lower()
-            if buffKey == "FORT" and (low:find("fortitude", 1, true) or low:find("entereza", 1, true)) then
-                return true
-            elseif buffKey == "INT" and (low:find("intellect", 1, true) or low:find("brilliance", 1, true) or low:find("intelecto", 1, true) or low:find("brilho", 1, true)) then
-                return true
-            elseif buffKey == "MOTW" and (low:find("wild", 1, true) or low:find("selvagem", 1, true) or low:find("salvaje", 1, true)) then
-                return true
-            end
-        end
-    end
-    return false
 end
 
 function Group:GetMissingRaidBuffsAudit()

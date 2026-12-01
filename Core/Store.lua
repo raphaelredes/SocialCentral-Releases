@@ -1194,7 +1194,6 @@ function Store:SetSocialMeta(rawNameOrKey, patch)
             rec.flag = patch.flag
         else
             rec.flag = nil
-            rec.displayName = nil
         end
     end
     if patch.displayName ~= nil then

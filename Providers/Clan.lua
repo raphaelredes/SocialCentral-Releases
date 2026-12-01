@@ -627,7 +627,8 @@ local silentNotFoundPat = nil
 local function BuildSilentNotFoundPattern(fmt)
     if type(fmt) ~= "string" or fmt == "" then return nil end
     local esc = fmt:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
-    return esc:gsub("%%%%s", "(.+)")
+    esc = esc:gsub("%%%%%d*%$?s", "(.+)")
+    return esc:gsub("%%%%%d*%$?d", "(%%d+)")
 end
 
 local function EnsureSilentBackgroundWhisperFilter()
@@ -4094,7 +4095,10 @@ function Clan:ParseProfessionsFromNote(noteText)
             table.insert(found, { id = rule.id, pos = pos })
         end
     end
-    table.sort(found, function(a, b) return a.pos < b.pos end)
+    table.sort(found, function(a, b)
+        if a.pos ~= b.pos then return a.pos < b.pos end
+        return tostring(a.id or "") < tostring(b.id or "")
+    end)
     local p1 = found[1] and found[1].id or "NONE"
     local p2 = found[2] and found[2].id or "NONE"
     return p1, p2
@@ -7874,13 +7878,20 @@ function Clan:GetCachedLfgPlayerInfo(lookupKey, displayName)
                 local resId = results[i]
                 local info = resId and Safe.Call(C_LFGList.GetSearchResultInfo, resId)
                 if type(info) == "table" and not info.isDelisted then
-                    local lName = PickOfficialLeaderName(info)
+                    local lName = CleanOfficialLeaderCandidate(info.leaderName)
+                    local lInfo = C_LFGList.GetSearchResultLeaderInfo and Safe.Call(C_LFGList.GetSearchResultLeaderInfo, resId) or nil
+                    if (not lName or lName == "") and lInfo ~= nil then
+                        if type(lInfo) == "table" and (not Safe.IsSecret or not Safe.IsSecret(lInfo)) then
+                            lName = PickOfficialNameFromTable(lInfo, nil)
+                        else
+                            lName = CleanOfficialLeaderCandidate(lInfo)
+                        end
+                    end
                     local lLk = nil
                     if lName and Compat.ParseCharacterFields then
-                        lLk = select(1, Compat.ParseCharacterFields(lName))
+                        lLk = Compat.ParseCharacterFields(lName)
                     end
                     if lName and lLk then
-                        local lInfo = C_LFGList.GetSearchResultLeaderInfo and Safe.Call(C_LFGList.GetSearchResultLeaderInfo, resId) or nil
                         local lLvl = (Safe.Number(info.leaderLevel) or 0)
                         if lLvl <= 0 and type(lInfo) == "table" then
                             lLvl = Safe.Number(lInfo.level) or 0
@@ -7897,7 +7908,7 @@ function Clan:GetCachedLfgPlayerInfo(lookupKey, displayName)
                                 local mName = PickOfficialNameFromTable(mi, nil) or Safe.String(mi.name)
                                 local mLk = nil
                                 if mName and Compat.ParseCharacterFields then
-                                    mLk = select(1, Compat.ParseCharacterFields(mName))
+                                    mLk = Compat.ParseCharacterFields(mName)
                                 end
                                 if mName and mLk then
                                     NoteCachedLfgPlayerInfo(self, mName, mLk, Safe.Number(mi.level) or 0, Safe.String(mi.classFilename), Safe.String(mi.areaName), nil, nowTs)
@@ -9381,7 +9392,10 @@ local function BuildPeerDigestSuffix(baseLen)
     end
     if #items == 0 then return "" end
     if #items > 1 then
-        table.sort(items, function(a, b) return a.ts > b.ts end)
+        table.sort(items, function(a, b)
+            if a.ts ~= b.ts then return a.ts > b.ts end
+            return tostring(a.key or "") < tostring(b.key or "")
+        end)
     end
 
     local parts = {}
@@ -10051,7 +10065,11 @@ local function OnAddonMessage(_, _, prefix, text, chatType, sender)
                 table.insert(candidates, e)
             end
         end
-        table.sort(candidates, function(a, b) return (a.updatedAt or 0) > (b.updatedAt or 0) end)
+        table.sort(candidates, function(a, b)
+            local ua, ub = (a.updatedAt or 0), (b.updatedAt or 0)
+            if ua ~= ub then return ua > ub end
+            return tostring(a.id or a.title or "") < tostring(b.id or b.title or "")
+        end)
 
         local cleanMyG = Compat.CleanPayloadField(myGuildName, 40)
         local replyTarget = parsed.displayName
@@ -10836,6 +10854,16 @@ local function OnAddonMessage(_, _, prefix, text, chatType, sender)
             Clan._seenSightingByKey[sParsed.lookupKey] = monoNow
             if sGuid ~= "" and Compat.CacheForeverFullName then
                 Compat.CacheForeverFullName(sGuid, sParsed.displayName, sParsed.firstName)
+            end
+            if Store and Store.RecordLiveUnitObservation and (sLvl > 0 or sGuild ~= "" or sClass ~= "" or sZone ~= "") then
+                Store:RecordLiveUnitObservation(sParsed.displayName, {
+                    guid = sGuid ~= "" and sGuid or nil,
+                    level = sLvl > 0 and sLvl or nil,
+                    classFile = sClass ~= "" and sClass or nil,
+                    guild = sGuild ~= "" and sGuild or nil,
+                    area = sZone ~= "" and sZone or nil,
+                    source = "guild_sighting",
+                })
             end
             if Store and Store.SyncWatchlistObservation then
                 Store:SyncWatchlistObservation(sParsed.displayName, {

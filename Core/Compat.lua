@@ -885,7 +885,6 @@ local ROSTER_SYNC_THROTTLE = 15
 local lastRosterSyncAt = nil
 local lastSyncedGuildTotal = -1
 local lastSyncedGuildOnline = -1
-local scanTooltip
 
 local function PutBoundedMap(tbl, curCount, maxCount, key, val)
     if tbl[key] == nil then
@@ -1176,49 +1175,6 @@ function Compat.IsGuildMember(firstName, guid, fullName)
         end
     end
     return false
-end
-
-local function IsGuidLike(v)
-    return type(v) == "string" and (v:find("^Player%-") ~= nil or v:find("^0x") ~= nil)
-end
-
-local detectedGuildGuidArgIdx
-
-local function ExtractRosterNameAndGuid(ok, gName, ...)
-    if not ok then return nil, nil end
-    local cleanName = Safe.String(gName)
-    if not cleanName then return nil, nil end
-    if detectedGuildGuidArgIdx then
-        local cachedRaw = select(detectedGuildGuidArgIdx, ...)
-        if cachedRaw == nil then
-            return cleanName, nil
-        end
-        local cached = Safe.String(cachedRaw)
-        if IsGuidLike(cached) then
-            return cleanName, cached
-        end
-    end
-    local r17 = Safe.String((select(16, ...)))
-    if IsGuidLike(r17) then
-        detectedGuildGuidArgIdx = 16
-        return cleanName, r17
-    end
-    -- Fallback only if client build exposes GUID at a different index.
-    local n = select("#", ...)
-    for idx = n, 1, -1 do
-        if idx ~= 16 then
-            local cand = Safe.String((select(idx, ...)))
-            if IsGuidLike(cand) then
-                detectedGuildGuidArgIdx = idx
-                return cleanName, cand
-            end
-        end
-    end
-    return cleanName, nil
-end
-
-local function SafeGetGuildRosterNameAndGuid(index)
-    return ExtractRosterNameAndGuid(pcall(GetGuildRosterInfo, index))
 end
 
 function Compat.LookupForeverFullName(guid, firstName, allowRosterSync)
@@ -1709,7 +1665,9 @@ function Compat.Whisper(target, draftText)
             or nil
         if curType ~= "WHISPER" then
             if forceParse then
-                local wLine = "/w " .. slashName .. " " .. (draft or "")
+                -- Parse only "/w <target> " first so InsertDraftIntoActiveChatBox can
+                -- insert draft safely without failing its empty/command guard.
+                local wLine = "/w " .. slashName .. " "
                 if activeEb.SetText then
                     pcall(activeEb.SetText, activeEb, wLine)
                 end

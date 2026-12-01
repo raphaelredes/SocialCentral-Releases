@@ -3804,7 +3804,7 @@ local function BuildDropsPane(parent)
     pane.clearBtn = clearBtn
 
     local sortBtn = Theme:CreateButton(topBar, 110, 22, L["Sort: Newest"], "default")
-    Theme:AutoFitButton(sortBtn, 96, 14, 152)
+    Theme:AutoFitButton(sortBtn, 96, 14, 184)
     sortBtn:SetPoint("RIGHT", clearBtn, "LEFT", -6, 0)
     sortBtn:SetScript("OnClick", function(selfBtn)
         local opts = {
@@ -4001,7 +4001,7 @@ local function BuildDropsPane(parent)
     local copyBtn = Theme:CreateButton(actBar, 96, 22, L["Copy Results"], "default")
     AttachLeadingButtonIcon(copyBtn, ICON_COPY, 15)
     Theme:SetButtonText(copyBtn, L["Copy Results"])
-    Theme:AutoFitButton(copyBtn, 86, 30, 140)
+    Theme:AutoFitButton(copyBtn, 86, 30, 172)
     copyBtn:SetPoint("LEFT", chatBtn, "RIGHT", 6, 0)
     copyBtn:HookScript("OnEnter", function(selfBtn)
         if not GameTooltip then return end
@@ -4854,12 +4854,12 @@ function LootRollUI:RefreshResultsWindow()
         if dp.qualBtn and Theme then
             local qMap = { [0] = L["Rarity: All"], [2] = L["Rarity: Uncommon+"], [3] = L["Rarity: Rare+"], [4] = L["Rarity: Epic+"] }
             Theme:SetButtonText(dp.qualBtn, qMap[self.resultsQualityMin or 0] or L["Rarity: All"])
-            Theme:AutoFitButton(dp.qualBtn, 82, 14, 142)
+            Theme:AutoFitButton(dp.qualBtn, 82, 14, 168)
         end
         if dp.sortBtn and Theme then
             local sMap = { newest = L["Sort: Newest"], quality = L["Sort: Rarity"], roll = L["Sort: Highest Roll"], winner = L["Sort: Winner"] }
             Theme:SetButtonText(dp.sortBtn, sMap[self.resultsSortBy or "newest"] or L["Sort: Newest"])
-            Theme:AutoFitButton(dp.sortBtn, 94, 14, 156)
+            Theme:AutoFitButton(dp.sortBtn, 94, 14, 184)
         end
 
         local items = (ns.LootRoll and ns.LootRoll.GetResultsList) and ns.LootRoll:GetResultsList({

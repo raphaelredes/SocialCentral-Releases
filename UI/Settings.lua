@@ -750,8 +750,9 @@ function Search.RenderResults()
     end
     table.sort(allMatches, function(a, b)
         if a.score ~= b.score then return a.score > b.score end
-        if a.entry.tabOrder ~= b.entry.tabOrder then return a.entry.tabOrder < b.entry.tabOrder end
-        return a.entry.id < b.entry.id
+        local oa, ob = (a.entry and a.entry.tabOrder) or 99, (b.entry and b.entry.tabOrder) or 99
+        if oa ~= ob then return oa < ob end
+        return (a.entry and a.entry.id or 0) < (b.entry and b.entry.id or 0)
     end)
     Search.lastMatches = allMatches
 
@@ -1504,7 +1505,20 @@ local function CollectDisabledNotificationNames()
         end
     end
     if chatOn and s.mentionAlertsEnabled == false then out[#out + 1] = L["Mentions & Keywords Radar"] end
-    if chatOn and s.chatSound == false then out[#out + 1] = L["Chat Sounds (Master)"] end
+    if chatOn and s.mentionSound == false then out[#out + 1] = L["Play audio chime on mention or keyword match"] end
+    if chatOn and s.chatSound == false then
+        out[#out + 1] = L["Chat Sounds (Master)"]
+    elseif chatOn then
+        if s.chatSoundWhispers == false then out[#out + 1] = L["Whisper & BNet Sounds"] end
+        if s.chatSoundRooms == false then out[#out + 1] = L["Private Room Sounds"] end
+        if guildOn and s.chatSoundAlliance == false then out[#out + 1] = L["Alliance Chat Sounds"] end
+    end
+    if chatOn then
+        if s.quickReplyNotifyWhisper == false then out[#out + 1] = L["Quick Reply: Whispers"] end
+        if s.quickReplyNotifyBNet == false then out[#out + 1] = L["Quick Reply: Battle.net"] end
+        if s.quickReplyNotifyParty == false then out[#out + 1] = L["Quick Reply: Party / Instance"] end
+        if s.quickReplyNotifyRaid == false then out[#out + 1] = L["Quick Reply: Raid"] end
+    end
     if guildOn and s.clanLfgAlertEnabled == false then out[#out + 1] = L["Clan Dungeon Alerts"] end
     if lfgOn and s.lfgWatchersEnabled == false then out[#out + 1] = L["LFG Watchers in Official Chat"] end
     if guildOn and s.clanSignupAlertEnabled == false then out[#out + 1] = L["Guild Signup Alerts"] end
@@ -1782,7 +1796,7 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
     })
 
     local resetProfBtn = ns.Theme:CreateButton(charProfActions, 168, 20, L["Reset Profile to Defaults"], "default")
-    ns.Theme:AutoFitButton(resetProfBtn, 146, 14, 220)
+    ns.Theme:AutoFitButton(resetProfBtn, 146, 14, 252)
     resetProfBtn:SetPoint("LEFT", copyAccHelp or copyAccBtn, "RIGHT", 8, 0)
     resetProfBtn:SetScript("OnClick", function()
         local function DoReset()
@@ -1890,17 +1904,17 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
     end
 
     local presetFullBtn = ns.Theme:CreateButton(presetRow, 138, 22, L["Preset: Full (Default)"], "primary")
-    ns.Theme:AutoFitButton(presetFullBtn, 118, 14, 175)
+    ns.Theme:AutoFitButton(presetFullBtn, 118, 14, 256)
     presetFullBtn:SetPoint("LEFT", presetRow, "LEFT", 0, 0)
     presetFullBtn:SetScript("OnClick", function() ApplyPreset("full") end)
 
     local presetSocialBtn = ns.Theme:CreateButton(presetRow, 152, 22, L["Preset: Friends & Chat"], "default")
-    ns.Theme:AutoFitButton(presetSocialBtn, 132, 14, 195)
+    ns.Theme:AutoFitButton(presetSocialBtn, 132, 14, 208)
     presetSocialBtn:SetPoint("LEFT", presetFullBtn, "RIGHT", 6, 0)
     presetSocialBtn:SetScript("OnClick", function() ApplyPreset("social") end)
 
     local presetLiteBtn = ns.Theme:CreateButton(presetRow, 154, 22, L["Preset: Ultra-Light (Alts)"], "default")
-    ns.Theme:AutoFitButton(presetLiteBtn, 134, 14, 195)
+    ns.Theme:AutoFitButton(presetLiteBtn, 134, 14, 236)
     presetLiteBtn:SetPoint("LEFT", presetSocialBtn, "RIGHT", 6, 0)
     presetLiteBtn:SetScript("OnClick", function() ApplyPreset("ultralight") end)
 
@@ -2082,7 +2096,7 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
         L["Attaches the 'Alts v' recipient selector and standardized [SC] quick toggle directly inside Blizzard's Send Mail window."],
         L["Uncheck here or click [SC] beside the Mailbox field to keep Blizzard's Send Mail window completely unmodified."]
     )
-    AddDeps("alts", embMailCb)
+    AddDeps(deps.alts, embMailCb)
 
     local autoHideGuildCb = CreateCheckbox(
         ov,
@@ -2399,9 +2413,9 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
     HelpBtn(
         qbActRow,
         qbResetBtn,
-        L["Help: Customize Quick Access Bar"],
-        L["Opens the Quick Access Bar picker where you can choose 5 to 10 shortcuts, reorder them with Up/Down arrows, and preview live changes."],
-        L["Click to open the customizer modal (or right-click the bar itself anytime)."]
+        L["Help: Reset Quick Access Bar Position"],
+        L["Moves the floating Quick Access Bar back to its default anchored position for your current screen resolution."],
+        L["Click anytime if you dragged the bar off-screen or want it snapped back to its default spot."]
     )
     Search.Register({
         kind = "action",
@@ -2420,9 +2434,9 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
         actionLabel = L["Reset Position"],
         extraKeywords = "quickbar bar barra reset position posicao posicion",
         widget = qbResetBtn,
-        helpTitle = L["Help: Customize Quick Access Bar"],
-        description = L["Restores the default screen positions of the Main Window, Target Radar HUD, and all popup dialogs."],
-        howText = L["Click to open the customizer modal (or right-click the bar itself anytime)."],
+        helpTitle = L["Help: Reset Quick Access Bar Position"],
+        description = L["Moves the floating Quick Access Bar back to its default anchored position for your current screen resolution."],
+        howText = L["Click anytime if you dragged the bar off-screen or want it snapped back to its default spot."],
         onTrigger = function() qbResetBtn:Click() end,
     })
 
@@ -2680,7 +2694,7 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
     mpBtnRow:SetSize(560, 26)
 
     local testMpBtn = ns.Theme:CreateButton(mpBtnRow, 148, 22, L["Test Minimap Preview"], "default")
-    ns.Theme:AutoFitButton(testMpBtn, 126, 14, 210)
+    ns.Theme:AutoFitButton(testMpBtn, 126, 14, 268)
     testMpBtn:SetPoint("LEFT", mpBtnRow, "LEFT", 0, 0)
     testMpBtn:SetScript("OnClick", function()
         if ns.MinimapPreview and ns.MinimapPreview.ShowTestPreview then
@@ -2714,7 +2728,7 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
     mpPosRow:SetSize(560, 26)
 
     local moveMpPosBtn = ns.Theme:CreateButton(mpPosRow, 168, 22, L["Move Preview Position"], "default")
-    ns.Theme:AutoFitButton(moveMpPosBtn, 146, 16, 225)
+    ns.Theme:AutoFitButton(moveMpPosBtn, 146, 16, 256)
     moveMpPosBtn:SetPoint("LEFT", mpPosRow, "LEFT", 0, 0)
     moveMpPosBtn:SetScript("OnClick", function()
         if ns.MinimapPreview and ns.MinimapPreview.ToggleAnchorMover then
@@ -2723,7 +2737,7 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
     end)
 
     local resetMpPosBtn = ns.Theme:CreateButton(mpPosRow, 152, 22, L["Reset Preview Position"], "default")
-    ns.Theme:AutoFitButton(resetMpPosBtn, 134, 16, 215)
+    ns.Theme:AutoFitButton(resetMpPosBtn, 134, 16, 245)
     resetMpPosBtn:SetPoint("LEFT", moveMpPosBtn, "RIGHT", 6, 0)
     resetMpPosBtn:SetScript("OnClick", function()
         if ns.MinimapPreview and ns.MinimapPreview.ResetPosition then
@@ -2768,6 +2782,7 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
 
     AddDeps(deps.defaultBtns, testMpBtn, moveMpPosBtn, resetMpPosBtn)
     AddDeps(deps.chat, mpMasterCb, mpWhisperCb, mpBNetCb, mpGroupCb, mpGuildCb, mpRoomsCb, mpSilDngCb, mpSilRaidCb, mpSilPvpCb, mpSilCombatCb, durLbl, durStep, maxVisLbl, maxVisStep, mpAnchorLbl, mpAnchorRow, testMpBtn, moveMpPosBtn, resetMpPosBtn)
+    AddDeps(deps.mpActive, mpWhisperCb, mpBNetCb, mpGroupCb, mpGuildCb, mpRoomsCb, mpSilDngCb, mpSilRaidCb, mpSilPvpCb, mpSilCombatCb, durLbl, durStep, maxVisLbl, maxVisStep, mpAnchorLbl, mpAnchorRow, testMpBtn, moveMpPosBtn, resetMpPosBtn)
 
     -- Quick Reply Popup (Minimap Click on Pending Notifications)
     local qrHdr = AddSectionHeader(
@@ -3154,8 +3169,47 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         L["Off by default so busy cities stay quiet; incoming Say and Yell still appear inside General while disabled."]
     )
 
-    AddDeps(deps.chat, qrMasterCb, qrDockChatCb, qrLockCb, qrLockModeRow, qrEnterOpenCb, qrIdleFadeCb, qrFadeDurLbl, qrFadeDurStep, qrAutoCloseCb, qrAutoCloseDurLbl, qrAutoCloseDurStep, qrCombatFadeCb, qrDungeonAutoCb, qrSlashOpenCb, qrCtrlWCb, qrWhisperCb, qrBNetCb, qrPartyCb, qrRaidCb, qrGuildCb, qrRecordSayCb, qrSayNotifyCb)
-    return qrSayNotifyCb
+    local qrFontLbl = CreateFieldLabel(
+        nf, L["Quick Reply message font size:"], qrSayNotifyCb, -8,
+        L["Help: Quick Reply Font Size"],
+        L["Adjusts the text size inside the floating SC Chat / Quick Reply message stream independently from Blizzard's chat font."],
+        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 16pt for crisp readability. You can also switch this anytime from the Quick Reply gear menu."]
+    )
+    Search.SetPendingMeta(
+        L["Quick Reply message font size:"],
+        L["Help: Quick Reply Font Size"],
+        L["Adjusts the text size inside the floating SC Chat / Quick Reply message stream independently from Blizzard's chat font."],
+        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 16pt for crisp readability. You can also switch this anytime from the Quick Reply gear menu."],
+        "quick reply fonte font size texto tamanho letra"
+    )
+    local qrFontRow = CreateChoiceRow(nf, qrFontLbl, -6, {
+        { value = 0, label = L["Default"], width = 82 },
+        { value = 11, label = "11pt", width = 60 },
+        { value = 13, label = "13pt", width = 60 },
+        { value = 14, label = "14pt", width = 60 },
+        { value = 16, label = "16pt", width = 60 },
+    }, function()
+        return (ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyFontSize)) or 0
+    end, function(val)
+        if ns.db and ns.db.settings then
+            ns.db.settings.quickReplyFontSize = tonumber(val) or 0
+        end
+        if ns.QuickReply and ns.QuickReply.ApplyChatFontSize then
+            ns.QuickReply:ApplyChatFontSize()
+        end
+        if ns.QuickReply and ns.QuickReply.Refresh then
+            ns.QuickReply._forceMsgRebuild = true
+            ns.QuickReply:Refresh()
+        end
+        NotifySettingChanged("CHAT_UPDATED")
+    end)
+
+    AddDeps(deps.chat, qrMasterCb, qrDockChatCb, qrLockCb, qrLockModeRow, qrEnterOpenCb, qrIdleFadeCb, qrFadeDurLbl, qrFadeDurStep, qrAutoCloseCb, qrAutoCloseDurLbl, qrAutoCloseDurStep, qrCombatFadeCb, qrDungeonAutoCb, qrSlashOpenCb, qrCtrlWCb, qrPingsBarCb, qrWhisperCb, qrBNetCb, qrPartyCb, qrRaidCb, qrGuildCb, qrRecordSayCb, qrSayNotifyCb, qrFontLbl, qrFontRow)
+    AddDeps(deps.qrActive, qrDockChatCb, qrLockCb, qrLockModeRow, qrEnterOpenCb, qrIdleFadeCb, qrFadeDurLbl, qrFadeDurStep, qrAutoCloseCb, qrAutoCloseDurLbl, qrAutoCloseDurStep, qrCombatFadeCb, qrDungeonAutoCb, qrSlashOpenCb, qrCtrlWCb, qrPingsBarCb, qrWhisperCb, qrBNetCb, qrPartyCb, qrRaidCb, qrGuildCb, qrRecordSayCb, qrSayNotifyCb, qrFontLbl, qrFontRow)
+    AddDeps(deps.qrFade, qrFadeDurLbl, qrFadeDurStep)
+    AddDeps(deps.qrAutoClose, qrAutoCloseDurLbl, qrAutoCloseDurStep)
+    AddDeps(deps.qrSayOn, qrSayNotifyCb)
+    return qrFontRow
 end
 
 local function BuildMinimapBadgeStyleControls(nf, anchorTo, deps, NotifySettingChanged)
@@ -3350,6 +3404,7 @@ local function BuildMentionsSettingsSection(nf, anchorTo, deps, NotifySettingCha
     })
 
     AddDeps(deps.chat, enableCb, soundCb, nickLbl, nickIn, kwLbl, kwIn, chGuildCb, chGroupCb, chSayCb, chPubCb, testBtn)
+    AddDeps(deps.mentionsOn, soundCb, nickLbl, nickIn, kwLbl, kwIn, chGuildCb, chGroupCb, chSayCb, chPubCb, testBtn)
     AddDeps(deps.defaultBtns, testBtn)
     return testRow
 end
@@ -3410,6 +3465,7 @@ local function BuildChatSoundCooldownControls(nf, anchorTo, deps, NotifySettingC
 
     AddDeps(deps.defaultBtns, testSoundBtn)
     AddDeps(deps.chat, cdLbl, cdStep, testSoundBtn)
+    AddDeps(deps.chatSoundOn, cdLbl, cdStep, testSoundBtn)
     return cdStep
 end
 
@@ -3460,22 +3516,30 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
             s.msgPreviewRooms = true
             s.msgPreviewPromptAnswered = true
             s.mentionAlertsEnabled = true
+            s.mentionSound = true
             s.worldBuffsAlerts = true
             s.worldBuffsExpiryAlert = true
             s.clanLfgAlertEnabled = true
             s.lfgWatchersEnabled = true
-            s.clanEventAlertEnabled = true
             s.clanSignupAlertEnabled = true
             s.clanEventReminders = true
             s.spotterScoutAlert = true
             s.groupAvoidAlert = true
             s.spotterAutoShowHUD = true
             s.chatSound = true
+            s.chatSoundWhispers = true
+            s.chatSoundRooms = true
+            s.chatSoundAlliance = true
+            s.quickReplyNotifyWhisper = true
+            s.quickReplyNotifyBNet = true
+            s.quickReplyNotifyParty = true
+            s.quickReplyNotifyRaid = true
             if s.alerts then s.alerts.toast = true end
         end
         if ns.Clan and ns.Clan.SyncOfficialLfgEvents then
             ns.Clan:SyncOfficialLfgEvents()
         end
+        ns:Emit("CHAT_UPDATED")
         NotifySettingChanged("CLAN_UPDATED")
         for _, sync in ipairs(syncFns) do sync() end
     end)
@@ -3966,11 +4030,48 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
         L["When checked, clicking Send or pressing Enter in Conversations sends Whispers, Battle.net, Guild, and Group messages immediately without needing a second Enter."],
         L["Strictly triggered only by your manual Send click/Enter outside combat or boss chat lockdowns; safely falls back to pre-filling the chat bar when restricted."]
     )
+    local chatShareLocCb = CreateCheckbox(
+        nf, L["Share current zone with verified SocialCentral 1-on-1 peers"], chatDirectOfficialCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.chatShareLocation ~= false end,
+        function(checked) ns.db.settings.chatShareLocation = checked; NotifySettingChanged("CHAT_UPDATED") end,
+        L["Help: Share Zone in Direct Chat"],
+        L["When checked, verified 1-on-1 SocialCentral conversations share your current zone name automatically in conversation status headers."],
+        L["Uncheck anytime for privacy so your zone is not broadcast in automatic 1-on-1 presence pings."]
+    )
+    local chatHubFontLbl = CreateFieldLabel(
+        nf, L["Conversations Hub message font size:"], chatShareLocCb, -8,
+        L["Help: Conversations Hub Font Size"],
+        L["Adjusts the message text size inside the Main Window's Conversations & Private Rooms panel."],
+        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 16pt. You can also adjust this inside the Conversations panel menu."]
+    )
+    Search.SetPendingMeta(
+        L["Conversations Hub message font size:"],
+        L["Help: Conversations Hub Font Size"],
+        L["Adjusts the message text size inside the Main Window's Conversations & Private Rooms panel."],
+        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 16pt. You can also adjust this inside the Conversations panel menu."],
+        "conversations hub fonte font size texto tamanho letra"
+    )
+    local chatHubFontRow = CreateChoiceRow(nf, chatHubFontLbl, -6, {
+        { value = 0, label = L["Default"], width = 82 },
+        { value = 11, label = "11pt", width = 60 },
+        { value = 13, label = "13pt", width = 60 },
+        { value = 14, label = "14pt", width = 60 },
+        { value = 16, label = "16pt", width = 60 },
+    }, function()
+        return (ns.db and ns.db.settings and tonumber(ns.db.settings.chatHubFontSize)) or 0
+    end, function(val)
+        if ns.db and ns.db.settings then
+            ns.db.settings.chatHubFontSize = tonumber(val) or 0
+        end
+        NotifySettingChanged("CHAT_UPDATED")
+    end)
+
     AddDeps(deps.defaultBtns, unmuteAlertsBtn, unmutePlayersBtn, resetToastPosBtn, testToastBtn)
-    AddDeps(deps.chat, addonToastCb, addonEchoCb, addonEchoSentCb, addonFlashCb, chatSoundCb, chatSoundWhispersCb, chatSoundRoomsCb, chatSoundAllianceCb, chatSoundGuildCb, chatSoundGroupCb, chatMirrorCb, chatChannelUnreadCb, addonDirectCb, chatDirectOfficialCb)
+    AddDeps(deps.chat, addonToastCb, addonEchoCb, addonEchoSentCb, addonFlashCb, addonMinimapBadgeCb, addonTabBadgesCb, chatSoundCb, chatSoundWhispersCb, chatSoundRoomsCb, chatSoundAllianceCb, chatSoundGuildCb, chatSoundGroupCb, chatMirrorCb, chatChannelUnreadCb, addonDirectCb, chatDirectOfficialCb, chatShareLocCb, chatHubFontLbl, chatHubFontRow)
+    AddDeps(deps.chatSoundOn, chatSoundWhispersCb, chatSoundRoomsCb, chatSoundAllianceCb, chatSoundGuildCb, chatSoundGroupCb)
 
     local guildAlertsHeader = AddSectionHeader(
-        nf, L["Guild, LFG & World Buff Alerts"], chatDirectOfficialCb, -14,
+        nf, L["Guild, LFG & World Buff Alerts"], chatHubFontRow, -14,
         L["Help: Guild & World Buff Alerts"],
         L["Configure alerts for Guild LFG calls, scheduled Events, World Buff announcements, Scout shares, and Group Avoid safety warnings."],
         L["Disable any alert type here or click the crossed-bell button directly on any notification popup."]
@@ -4102,9 +4203,164 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
         L["Leave unchecked if you prefer the 1-click confirmation toast and chat prompt. You can always review or unflag players in Social -> Avoid List."]
     )
 
-    BuildMentionsSettingsSection(nf, autoAvoidLeaverCb, deps, NotifySettingChanged)
+    local mentionsBottom = BuildMentionsSettingsSection(nf, autoAvoidLeaverCb, deps, NotifySettingChanged)
     AddDeps(deps.guild, clanLfgAlertCb, clanLfgDngOnlyCb, clanLfgNearLevelCb, clanLfgAlertSoundCb, clanFilterLbl, clanFilterInput, clanEventAlertCb, clanSignupAlertCb, clanEventRemindersCb, scoutAlertCb)
     AddDeps(deps.group, avoidGrpCb, leaverAlertCb, autoAvoidLeaverCb)
+
+    local resetNotifTabBtn = ns.Theme:CreateButton(nf, 190, 22, L["Restore Defaults (This Tab)"], "default")
+    ns.Theme:AutoFitButton(resetNotifTabBtn, 160, 16, 276)
+    resetNotifTabBtn:SetPoint("TOPLEFT", mentionsBottom, "BOTTOMLEFT", 4, -14)
+    resetNotifTabBtn:SetScript("OnClick", function()
+        local function DoReset()
+            local s = ns.db and ns.db.settings
+            if s then
+                if Compat and Compat.SetDoNotDisturb then
+                    Compat.SetDoNotDisturb(false)
+                else
+                    s.doNotDisturb = false
+                    s.dndUntil = 0
+                    s.dndUntilLeaveInstance = false
+                    s.dndUntilLeaveGroup = false
+                    s.dndInstanceEntered = nil
+                end
+                s.alerts = s.alerts or {}
+                s.alerts.chat = true
+                s.alerts.toast = true
+                s.alerts.sound = false
+                s.worldBuffsAlerts = true
+                s.worldBuffsExpiryAlert = true
+                s.toastDuration = 10
+                s.friendOnlineAlertMode = "all"
+                s.friendOnlineAlertToast = true
+                s.friendOnlineAlertChat = false
+                s.friendOnlineAlertSound = true
+                s.friendOfflineAlertToast = true
+                s.friendOfflineAlertChat = false
+                s.msgPreviewEnabled = true
+                s.msgPreviewWhispers = true
+                s.msgPreviewBNet = true
+                s.msgPreviewGroup = false
+                s.msgPreviewGuild = false
+                s.msgPreviewRooms = true
+                s.msgPreviewSilenceDungeons = true
+                s.msgPreviewSilenceRaids = true
+                s.msgPreviewSilencePvP = true
+                s.msgPreviewSilenceCombat = true
+                s.msgPreviewDuration = 6
+                s.msgPreviewMaxVisible = 3
+                s.msgPreviewAnchor = "minimap"
+                s.quickReplyEnabled = true
+                s.quickReplyDockToChat = true
+                s.quickReplyLocked = false
+                s.quickReplyLockMode = "unlocked"
+                s.quickReplyEnterOpen = true
+                s.quickReplyIdleFade = true
+                s.quickReplyFadeDelay = 15
+                s.quickReplyAutoClose = false
+                s.quickReplyAutoCloseDelay = 10
+                s.quickReplyFadeInCombat = false
+                s.quickReplyDungeonAutoMode = true
+                s.quickReplySlashOpen = true
+                s.quickReplyCtrlWCloseTab = true
+                s.quickReplyShowPingsBar = true
+                s.quickReplyNotifyWhisper = true
+                s.quickReplyNotifyBNet = true
+                s.quickReplyNotifyParty = true
+                s.quickReplyNotifyRaid = true
+                s.quickReplyNotifyGuild = false
+                s.quickReplyRecordSay = true
+                s.quickReplyNotifySay = false
+                s.quickReplyFontSize = 0
+                s.minimapBadgeStyle = "fusion"
+                s.addonMsgToast = false
+                s.addonMsgChatEcho = true
+                s.addonMsgChatEchoSent = true
+                s.addonChatFrames = { [1] = true }
+                s.addonMsgTaskbarFlash = true
+                s.addonMsgMinimapBadge = true
+                s.addonMsgTabBadges = true
+                s.chatSound = true
+                s.chatSoundCooldown = 6
+                s.chatSoundWhispers = true
+                s.chatSoundRooms = true
+                s.chatSoundAlliance = true
+                s.chatSoundGuild = false
+                s.chatSoundGroup = false
+                s.chatMirrorChannels = true
+                s.chatChannelUnread = false
+                s.addonDirectChat = true
+                s.chatDirectOfficialSend = true
+                s.chatShareLocation = true
+                s.chatHubFontSize = 0
+                s.clanLfgAlertEnabled = true
+                s.clanLfgAlertDungeonsOnly = true
+                s.clanLfgAlertNearLevel = true
+                s.clanLfgAlertSound = true
+                s.clanLfgAlertFilter = ""
+                s.clanEventAlertEnabled = false
+                s.clanSignupAlertEnabled = true
+                s.clanEventReminders = true
+                s.spotterScoutAlert = true
+                s.groupAvoidAlert = true
+                s.groupLeaverAlert = true
+                s.groupAutoAvoidLeaver = false
+                s.mentionAlertsEnabled = true
+                s.mentionSound = true
+                s.mentionNicknames = ""
+                s.mentionKeywords = ""
+                s.mentionWatchGuild = true
+                s.mentionWatchGroup = true
+                s.mentionWatchSayYell = true
+                s.mentionWatchPublic = true
+                if ns.QuickReply and ns.QuickReply.ApplyLockState then
+                    ns.QuickReply:ApplyLockState()
+                end
+                if ns.QuickReply and ns.QuickReply.ApplyChatFontSize then
+                    ns.QuickReply:ApplyChatFontSize()
+                end
+                if ns.QuickReply and ns.QuickReply.SyncDockGeometry then
+                    ns.QuickReply:SyncDockGeometry()
+                end
+                if ns.Chat and ns.Chat.InvalidateUnreadCache then
+                    ns.Chat:InvalidateUnreadCache()
+                end
+            end
+            ns:Emit("CHAT_UPDATED")
+            ns:Emit("CLAN_UPDATED")
+            ns:Emit("WORLDBUFFS_UPDATED")
+            NotifySettingChanged("SETTINGS_UPDATED")
+            for _, sync in ipairs(syncFns) do sync() end
+        end
+        if ns.UI and ns.UI.OpenConfirmModal then
+            ns.UI:OpenConfirmModal({
+                title = L["Restore Defaults (This Tab)"],
+                message = L["Reset all settings in the Notifications tab (Previews, Quick Reply, Sounds, Chat Alerts, Mentions, and Event Alerts) back to defaults?"],
+                confirmText = L["Reset"],
+                confirmVariant = "danger",
+                onConfirm = DoReset,
+            })
+        else
+            DoReset()
+        end
+    end)
+    HelpBtn(
+        nf,
+        resetNotifTabBtn,
+        L["Help: Restore Notifications Defaults"],
+        L["Resets every notification, Quick Reply, preview, sound, and mention alert setting on this tab back to factory defaults."],
+        L["Click and confirm to restore all Notifications settings without affecting your conversation history or other tabs."]
+    )
+    Search.Register({
+        kind = "action",
+        title = L["Notifications"] .. " - " .. L["Restore Defaults (This Tab)"],
+        actionLabel = L["Restore Defaults (This Tab)"],
+        widget = resetNotifTabBtn,
+        helpTitle = L["Help: Restore Notifications Defaults"],
+        description = L["Resets every notification, Quick Reply, preview, sound, and mention alert setting on this tab back to factory defaults."],
+        howText = L["Click and confirm to restore all Notifications settings without affecting your conversation history or other tabs."],
+        onTrigger = function() resetNotifTabBtn:Click() end,
+    })
+    AddDeps(deps.defaultBtns, resetNotifTabBtn)
 end
 
 local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBeforeJump, refs)
@@ -4128,7 +4384,7 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         function(checked) ns.db.settings.spotterAutoShowHUD = checked; NotifySettingChanged() end,
         L["Help: Spotter Auto HUD"],
         L["Automatically opens the floating Target Radar HUD when a flagged player appears while you are out of combat."],
-        L["Close the HUD manually at any time or use '/sc radar' to toggle it."]
+        L["Close the HUD with [X] to snooze shown targets for your configured cooldown, or use '/sc radar' anytime to inspect nearby targets manually."]
     )
 
     local spotterDurLbl = CreateFieldLabel(
@@ -4155,8 +4411,32 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         1
     )
 
+    local spotterCooldownLbl = CreateFieldLabel(
+        rd,
+        L["Minutes before re-showing closed or seen target alerts:"],
+        spotterDurStep,
+        -8,
+        L["Help: Target Radar Re-Alert Cooldown"],
+        L["Prevents a target you already saw or closed with [X] from popping back up right away (5 minutes by default). Brand-new targets can still appear immediately."],
+        L["Adjust from 1 to 30 minutes with '-' and '+'. You can still open Target Radar manually via '/sc radar' or Quick Bar anytime."]
+    )
+    local spotterCooldownStep = CreateStepperRow(
+        rd, spotterCooldownLbl, -4, 1, 30, L["min"],
+        function()
+            local v = ns.db and ns.db.settings and tonumber(ns.db.settings.spotterReAlertCooldownMin)
+            return (v and v >= 1) and math.min(30, math.floor(v + 0.5)) or 5
+        end,
+        function(val)
+            if ns.db and ns.db.settings then
+                ns.db.settings.spotterReAlertCooldownMin = math.max(1, math.min(30, math.floor(tonumber(val) or 5)))
+                NotifySettingChanged()
+            end
+        end,
+        1
+    )
+
     local spotterPlateArrowCb = CreateCheckbox(
-        rd, L["Show animated red arrow above Radar target nameplate (when visible)"], spotterDurStep, -6,
+        rd, L["Show animated red arrow above Radar target nameplate (when visible)"], spotterCooldownStep, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.spotterNameplateArrow ~= false end,
         function(checked) ns.db.settings.spotterNameplateArrow = checked; NotifySettingChanged() end,
         L["Help: Animated Target Nameplate Arrow"],
@@ -4299,6 +4579,9 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
             elseif ns.db and ns.db.settings then
                 ns.db.settings.gatherHighlightEnabled = checked
                 ns.db.settings.gatherHighlightPromptAnswered = true
+                if SocialCentralDB and type(SocialCentralDB.settings) == "table" then
+                    SocialCentralDB.settings.gatherHighlightPromptAnswered = true
+                end
             end
             NotifySettingChanged()
         end,
@@ -4424,7 +4707,7 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
     )
 
     local resetRadarTabBtn = ns.Theme:CreateButton(rd, 190, 22, L["Restore Defaults (This Tab)"], "default")
-    ns.Theme:AutoFitButton(resetRadarTabBtn, 160, 16, 250)
+    ns.Theme:AutoFitButton(resetRadarTabBtn, 160, 16, 276)
     resetRadarTabBtn:SetPoint("TOPLEFT", flightTimerBarCb, "BOTTOMLEFT", 0, -12)
     resetRadarTabBtn:SetScript("OnClick", function()
         local function DoReset()
@@ -4433,6 +4716,7 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
                 s.spotterEnabled = true
                 s.spotterAutoShowHUD = true
                 s.spotterToastDuration = 10
+                s.spotterReAlertCooldownMin = 5
                 s.spotterNameplateArrow = true
                 s.spotterNameplateBadges = true
                 s.spotterNameplateTargetHighlight = true
@@ -4512,7 +4796,7 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
     AddDeps(deps.defaultBtns, posBeaconBtn, resetRadarTabBtn)
     AddDeps(deps.primaryBtns, openRadarBtn)
     AddDeps(deps.gather, gatherSparkleCb, gatherRangeCb, gatherBeaconCb, gatherSoundCb, gatherQuickBtnCb, posBeaconBtn)
-    AddDeps(deps.radar, spotterAutoHudCb, spotterDurLbl, spotterDurStep, spotterPlateArrowCb, spotterBadgesCb, spotterTargetHighlightCb, spotterEnemyCb, spotterAllyCb, spotterWatchlistCb, spotterFriendsCb, spotterBlockedCb, spotterSameCb, spotterIgnoreGroupCb, spotterSoundCb, spotterLockCb, openRadarBtn)
+    AddDeps(deps.radar, spotterAutoHudCb, spotterDurLbl, spotterDurStep, spotterCooldownLbl, spotterCooldownStep, spotterPlateArrowCb, spotterBadgesCb, spotterTargetHighlightCb, spotterEnemyCb, spotterAllyCb, spotterWatchlistCb, spotterFriendsCb, spotterBlockedCb, spotterSameCb, spotterIgnoreGroupCb, spotterSoundCb, spotterLockCb, openRadarBtn)
 end
 
 local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
@@ -4563,8 +4847,21 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         L["Useful when keeping your eyes on chat or hiding the Minimap button; uncheck anytime to keep only the Minimap icon."]
     )
 
+    local chatButtonLockCb = CreateCheckbox(
+        gn, L["Lock Official Chat SocialCentral shortcut button position"], chatShortcutBtnCb, -6,
+        function() return ns.db and ns.db.settings and ns.db.settings.chatButtonLock == true end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.chatButtonLock = checked end
+            if ns.Minimap and ns.Minimap.Update then ns.Minimap:Update() end
+            if NotifySettingChanged then NotifySettingChanged() else ns:Emit("SETTINGS_UPDATED") end
+        end,
+        L["Help: Lock Official Chat Shortcut Button"],
+        L["Prevents accidentally dragging the floating SocialCentral shortcut button positioned beside Blizzard's Official Chat window."],
+        L["Drag the shortcut button freely while unlocked, or check this option to keep it fixed in place."]
+    )
+
     local shortChanCb = CreateCheckbox(
-        gn, L["Shorten public channel names in Official Chat ([LFG], [Trade], [Defense])"], chatShortcutBtnCb, -6,
+        gn, L["Shorten public channel names in Official Chat ([LFG], [Trade], [Defense])"], chatButtonLockCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.officialChatShortChannels ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.officialChatShortChannels = checked end
@@ -4701,7 +4998,8 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         onTrigger = function() copyChatBtn:Click() end,
     })
 
-    AddDeps(deps.officialChat, quickBtnCb, chatShortcutBtnCb, shortChanCb, senderTagsCb, editHistCb, fastScrollCb, modQuickActionsCb, hideOfficialGroupCb, hideOfficialGuildCb, hideOfficialWhisperCb, errOriginCb, copyChatBtn)
+    AddDeps(deps.officialChat, quickBtnCb, chatShortcutBtnCb, chatButtonLockCb, shortChanCb, senderTagsCb, editHistCb, fastScrollCb, modQuickActionsCb, hideOfficialGroupCb, hideOfficialGuildCb, hideOfficialWhisperCb, errOriginCb, copyChatBtn)
+    AddDeps(deps.officialChatShortcutOn, chatButtonLockCb)
     AddDeps(deps.defaultBtns, copyChatBtn)
     return copyChatRow
 end
@@ -4843,6 +5141,7 @@ local function BuildChatShieldSettingsSection(gn, anchorTo, deps, NotifySettingC
         onTrigger = function() btnFiltLog:Click() end,
     })
 
+    AddDeps(deps.antiSpamOn, floodCb, spamKwLbl, spamKwIn)
     AddDeps(deps.defaultBtns, btnManageIgn, btnFiltLog)
     return actRow
 end
@@ -5460,6 +5759,9 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
     AddDeps(deps.watch, whoHeader, whoRow, cdHeader, cdRow)
     AddDeps(deps.nearby, nearbyHeader, nearbyRow)
     AddDeps(deps.chat, histHeader, histRow, guildHistCb, guildHistHeader, guildHistRow, generalHistCb, groupHistCb, groupReconnectCb, generalHistHeader, generalHistRow)
+    AddDeps(deps.guildHistOn, guildHistHeader, guildHistRow)
+    AddDeps(deps.groupHistOn, groupReconnectCb)
+    AddDeps(deps.genGroupHistOn, generalHistHeader, generalHistRow)
     AddDeps(deps.defaultBtns, expBtn)
     return expRow
 end
@@ -5687,15 +5989,19 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     local minimapClickHeader = CreateFieldLabel(
         gn, L["Minimap Left-Click behavior"], chatModeRow, -10,
         L["Help: Minimap Left-Click"],
-        L["Chooses what happens when you left-click the Minimap or Official Chat shortcut buttons (Shift+Click always toggles the Main Window)."],
-        L["'Quick Reply' opens/closes the Quick Reply window directly on Left-Click, while Shift+Click opens the Main Window."]
+        L["Chooses what happens when you left-click the Minimap or Official Chat shortcut buttons (by default Left-Click toggles the Main Window and Shift+Click toggles Quick Reply)."],
+        L["'Main Window (Shift+Click: Quick Reply)' toggles the Main Window on Left-Click and Quick Reply on Shift+Click."]
     )
     local minimapClickRow = CreateChoiceRow(gn, minimapClickHeader, -6, {
-        { value = "smart", label = L["Quick Reply (Shift+Click: Main)"], width = 224 },
-        { value = "hub", label = L["Always Main Window"], width = 170 },
+        { value = "smart", label = L["Main Window (Shift+Click: Quick Reply)"], width = 248 },
+        { value = "quick_reply", label = L["Quick Reply (Shift+Click: Main)"], width = 224 },
         { value = "menu", label = L["Quick Chooser Menu"], width = 170 },
     }, function()
-        return ns.db and ns.db.settings.minimapLeftClickAction or "smart"
+        local val = ns.db and ns.db.settings and ns.db.settings.minimapLeftClickAction
+        if not val or val == "hub" then
+            return "smart"
+        end
+        return val
     end, function(val)
         ns.db.settings.minimapLeftClickAction = val
         NotifySettingChanged()
@@ -5860,9 +6166,115 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     })
 
     local officialChatAnchor = BuildOfficialChatSettingsSection(gn, updateLinkBtn, deps, NotifySettingChanged)
-    BuildChatShieldSettingsSection(gn, officialChatAnchor, deps, NotifySettingChanged)
+    local shieldAnchor = BuildChatShieldSettingsSection(gn, officialChatAnchor, deps, NotifySettingChanged)
 
-    AddDeps(deps.defaultBtns, langReloadBtn, themePickerBtn, resetPosBtn, updateLinkBtn)
+    local resetGeneralTabBtn = ns.Theme:CreateButton(gn, 190, 22, L["Restore Defaults (This Tab)"], "default")
+    ns.Theme:AutoFitButton(resetGeneralTabBtn, 160, 16, 276)
+    resetGeneralTabBtn:SetPoint("TOPLEFT", shieldAnchor, "BOTTOMLEFT", 4, -14)
+    resetGeneralTabBtn:SetScript("OnClick", function()
+        local function DoReset()
+            local s = ns.db and ns.db.settings
+            if s then
+                s.chatUiMode = "addon"
+                s.minimapLeftClickAction = "smart"
+                s.tooltipItemAlts = true
+                s.tooltipRecipeAlts = true
+                s.tooltipPlayerNotes = true
+                s.clanSync = false
+                s.guildRecipeReply = false
+                s.clanOfficialGreenWall = true
+                s.guildChatFinder = false
+                s.autoStatusInstance = false
+                s.clanAutoCloseFullLfg = false
+                s.globalChatLfgScan = false
+                s.lfgAutoApplyDraft = true
+                s.lfgAntiSpam = true
+                s.embedLfgMirrorBar = true
+                s.lfgBulletinMode = true
+                s.lfgHideFullGroups = false
+                s.lfgHideSavedLockouts = false
+                s.lfgInviteAutoWhisper = true
+                s.lfgShowClassIconsOnRows = true
+                s.lfgAutoOpenOnList = true
+                s.lootRollHelperEnabled = true
+                s.lootRollDisplayMode = "compact_card"
+                s.lootRollAutoHideWithQuickBar = false
+                s.lootRollResultsButtonLock = false
+                s.lootRollCardLock = false
+                s.whoMode = "silent_ui"
+                s.whoCooldown = 6
+                s.nearbyRetentionMin = 15
+                s.chatHistoryLimit = 300
+                s.guildChatHistorySave = true
+                s.guildChatHistoryLimit = 300
+                s.generalChatHistorySave = true
+                s.groupChatHistorySave = true
+                s.chatGroupReconnectSync = true
+                s.generalChatHistoryLimit = 300
+                s.compactListRows = false
+                s.socialGroupByFolder = true
+                s.socialOfficialPopupAlerts = true
+                s.groupReadyCheckAudit = true
+                s.versionCheck = true
+                s.embedOfficialChat = true
+                s.officialChatQuickButton = true
+                s.officialChatShortcutButton = true
+                s.chatButtonLock = false
+                s.officialChatShortChannels = true
+                s.officialChatSenderTags = true
+                s.officialChatEditHistory = true
+                s.officialChatFastScroll = true
+                s.chatModifierQuickActions = true
+                s.officialHideGroup = false
+                s.officialHideGuild = false
+                s.officialHideWhispers = false
+                s.chatErrorOriginTags = true
+                s.chatAntiSpamEnabled = false
+                s.chatAntiSpamBlockFlood = true
+                s.chatAntiSpamKeywords = ""
+                s.accountIgnoreHideChat = true
+                s.chatClickableUrls = true
+            end
+            if ns.Minimap and ns.Minimap.Update then ns.Minimap:Update() end
+            if ns.Clan and ns.Clan.SyncOfficialLfgEvents then
+                ns.Clan:SyncOfficialLfgEvents()
+            end
+            ns:Emit("CHAT_UPDATED")
+            ns:Emit("CLAN_UPDATED")
+            NotifySettingChanged("SETTINGS_UPDATED")
+            for _, sync in ipairs(syncFns) do sync() end
+        end
+        if ns.UI and ns.UI.OpenConfirmModal then
+            ns.UI:OpenConfirmModal({
+                title = L["Restore Defaults (This Tab)"],
+                message = L["Reset settings on the General & Tools tab (Official Chat, Anti-Spam, Chat History, Guild/LFG Tools, and Preferences; preserves Language and Theme) back to defaults?"],
+                confirmText = L["Reset"],
+                confirmVariant = "danger",
+                onConfirm = DoReset,
+            })
+        else
+            DoReset()
+        end
+    end)
+    HelpBtn(
+        gn,
+        resetGeneralTabBtn,
+        L["Help: Restore General Defaults"],
+        L["Resets General & Tools options including Official Chat enhancements, Anti-Spam Shield, Chat History limits, and LFG/Guild helpers back to defaults without changing your Language, Theme, or saved data."],
+        L["Click and confirm to restore General & Tools defaults cleanly."]
+    )
+    Search.Register({
+        kind = "action",
+        title = L["General & Tools"] .. " - " .. L["Restore Defaults (This Tab)"],
+        actionLabel = L["Restore Defaults (This Tab)"],
+        widget = resetGeneralTabBtn,
+        helpTitle = L["Help: Restore General Defaults"],
+        description = L["Resets General & Tools options including Official Chat enhancements, Anti-Spam Shield, Chat History limits, and LFG/Guild helpers back to defaults without changing your Language, Theme, or saved data."],
+        howText = L["Click and confirm to restore General & Tools defaults cleanly."],
+        onTrigger = function() resetGeneralTabBtn:Click() end,
+    })
+
+    AddDeps(deps.defaultBtns, langReloadBtn, themePickerBtn, resetPosBtn, updateLinkBtn, resetGeneralTabBtn)
     AddDeps(deps.guild, clanSyncCb, guildRecipeReplyCb, greenWallCb, guildFinderCb, autoStatusCb, clanAutoCloseLfgCb)
     AddDeps(deps.lfg, globalChatLfgCb, lfgDraftCb, lfgAntiSpamCb, lfgMirrorCb)
     AddDeps(deps.alts, tooltipItemAltsCb, tooltipRecipeAltsCb)
@@ -6158,6 +6570,18 @@ local function BuildPanel()
         alts = { _scModKey = "alts" },
         nearby = { _scModKey = "nearby" },
         quickbar = { _scModKey = "quickbar" },
+        mpActive = {},
+        qrActive = {},
+        qrFade = {},
+        qrAutoClose = {},
+        qrSayOn = {},
+        mentionsOn = {},
+        chatSoundOn = {},
+        antiSpamOn = {},
+        guildHistOn = {},
+        groupHistOn = {},
+        genGroupHistOn = {},
+        officialChatShortcutOn = {},
         defaultBtns = {},
         primaryBtns = {},
     }
@@ -6471,7 +6895,7 @@ local function BuildPanel()
             alts = not s or s.embedCharacterWindow ~= false,
             watch = not s or s.moduleWatchlistEnabled ~= false,
             nearby = not s or s.moduleNearbyEnabled ~= false,
-            chat = not s or s.moduleChatEnabled ~= false,
+            chat = (not Compat or not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat"),
             officialChat = not s or s.embedOfficialChat ~= false,
             group = not s or s.moduleGroupEnabled ~= false,
             lootroll = (not s or s.moduleGroupEnabled ~= false) and (s ~= nil and s.lootRollHelperEnabled == true),
@@ -6480,6 +6904,30 @@ local function BuildPanel()
         for bucket, enabled in pairs(modStates) do
             for _, w in ipairs(deps[bucket]) do
                 SetWidgetEnabled(w, enabled)
+            end
+        end
+        local chatModOn = modStates.chat and true or false
+        local qrActiveOn = chatModOn and (not s or s.quickReplyEnabled ~= false)
+        local subStates = {
+            { "mpActive", chatModOn and (not s or s.msgPreviewEnabled ~= false) },
+            { "qrActive", qrActiveOn },
+            { "qrFade", qrActiveOn and (not s or s.quickReplyIdleFade ~= false) },
+            { "qrAutoClose", qrActiveOn and (s ~= nil and s.quickReplyAutoClose == true) },
+            { "qrSayOn", qrActiveOn and (not s or s.quickReplyRecordSay ~= false) },
+            { "mentionsOn", chatModOn and (not s or s.mentionAlertsEnabled ~= false) },
+            { "chatSoundOn", chatModOn and (not s or s.chatSound ~= false) },
+            { "antiSpamOn", s ~= nil and s.chatAntiSpamEnabled == true },
+            { "guildHistOn", chatModOn and (not s or s.guildChatHistorySave ~= false) },
+            { "groupHistOn", chatModOn and (not s or s.groupChatHistorySave ~= false) },
+            { "genGroupHistOn", chatModOn and ((not s or s.generalChatHistorySave ~= false) or (not s or s.groupChatHistorySave ~= false)) },
+            { "officialChatShortcutOn", (modStates.officialChat and true or false) and (not s or s.officialChatShortcutButton ~= false) },
+        }
+        for _, pair in ipairs(subStates) do
+            local list = deps[pair[1]]
+            if list then
+                for _, w in ipairs(list) do
+                    SetWidgetEnabled(w, pair[2])
+                end
             end
         end
     end

@@ -28,7 +28,6 @@ local TOAST_H_INVITE = 84
 local NAV_H = 22
 local MAX_NAV_NUMS = 5
 local PAGE_SIZE = 4
-local MAX_VISIBLE_TOASTS = 1
 local MAX_QUEUE = 15
 local MAX_RECENT_HISTORY = 25
 local DEFAULT_TOAST_DURATION_SEC = 6.0
@@ -321,6 +320,11 @@ local function NavigateForItem(item)
             ns:NavigateToModule("chat", { pendingRoomId = item.roomId })
         end
     elseif k == "MENTION" then
+        local s = ns.db and ns.db.settings
+        local qrEnabled = (not s) or s.quickReplyEnabled ~= false
+        if qrEnabled and ns.QuickReply and ns.QuickReply.OpenThread and ns.QuickReply:OpenThread(item.threadKey or "mentions:radar", true) then
+            return
+        end
         if ns.NavigateToModule then
             ns:NavigateToModule("chat", { threadKey = item.threadKey or "mentions:radar" })
         end
@@ -387,6 +391,7 @@ local function PositionToastAnchorBelowChat(anchor)
     if anchorScale <= 0 then anchorScale = 1 end
     local mode = GetToastAnchorMode()
 
+    local previewsOn = (not ns.db or not ns.db.settings or ns.db.settings.msgPreviewEnabled ~= false)
     if mode == "minimap" and Minimap and Minimap:IsShown() and Minimap.GetLeft and Minimap.GetCenter then
         local mmScale = Minimap:GetEffectiveScale() or 1
         local ratio = mmScale / anchorScale
@@ -403,7 +408,9 @@ local function PositionToastAnchorBelowChat(anchor)
             else
                 cx = math.min(uiW - (TOAST_WIDTH * 0.5) - 12, mr + (TOAST_WIDTH * 0.5) + 16)
             end
-            local topY = math.max(160, math.min(uiH - 24, mcy - 54))
+            -- Minimap Message Previews stack downward from mcy (up to ~108px); keep clear vertical separation.
+            local previewOffset = previewsOn and 126 or 54
+            local topY = math.max(160, math.min(uiH - 24, mcy - previewOffset))
             anchor:SetPoint("TOP", UIParent, "BOTTOMLEFT", cx, topY)
             return
         end
@@ -429,7 +436,8 @@ local function PositionToastAnchorBelowChat(anchor)
                 else
                     cx = math.max((TOAST_WIDTH * 0.5) + 12, cl - (TOAST_WIDTH * 0.5) - 14)
                 end
-                local topY = math.max(150, math.min(uiH - 24, ct - 12))
+                local sideOffset = previewsOn and 154 or 12
+                local topY = math.max(150, math.min(uiH - 24, ct - sideOffset))
                 anchor:SetPoint("TOP", UIParent, "BOTTOMLEFT", cx, topY)
                 return
             elseif mode == "chat_top" then
@@ -1631,6 +1639,9 @@ function Toast:ShowTutorial(forceShow)
 end
 
 function Toast:ShowTutorialIfNeeded()
+    if Theme and Theme.IsFirstLoadOnboardingActive and Theme:IsFirstLoadOnboardingActive() then
+        return
+    end
     local alreadyShown = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("toastTutorialShown"))
         or (ns.db and ns.db.settings and ns.db.settings.toastTutorialShown == true)
     if alreadyShown then return end
@@ -1740,11 +1751,11 @@ function Toast:LayoutStack()
     local sCfg = ns.db and ns.db.settings
     local silenceCombat = (not sCfg) or sCfg.msgPreviewSilenceCombat ~= false
     if inCombat and silenceCombat then
-        if item and item.kind ~= "AVOID_ALERT" then
+        if item and item.kind ~= "AVOID_ALERT" and item.kind ~= "EARLY_LEAVER" then
             local avoidIdx = nil
             for i = 1, totalCount do
                 local it = self.activeItems[i]
-                if it and it.kind == "AVOID_ALERT" then
+                if it and (it.kind == "AVOID_ALERT" or it.kind == "EARLY_LEAVER") then
                     avoidIdx = i
                     break
                 end
@@ -2484,18 +2495,18 @@ function Toast:PushNotification(item)
         elseif item.kind == "FOCUS_SUMMARY" then
             -- Focus Mode end summary appears once when Focus Mode ends.
         elseif item.kind == "MENTION" then
-            if s and (s.moduleChatEnabled == false or s.mentionAlertsEnabled == false) then
+            if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat")) or (s and (s.moduleChatEnabled == false or s.mentionAlertsEnabled == false)) then
                 return
             end
         elseif item.kind == "RMI" then
-            if s and s.moduleChatEnabled == false then
+            if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat")) or (s and s.moduleChatEnabled == false) then
                 return
             end
             if s and s.addonMsgTaskbarFlash ~= false and (item.priority or 1) >= 2 and FlashClientIcon then
                 pcall(FlashClientIcon)
             end
         else
-            if s and s.moduleChatEnabled == false then
+            if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat")) or (s and s.moduleChatEnabled == false) then
                 return
             end
             if s and s.addonMsgTaskbarFlash ~= false and (item.priority or 1) >= 2 and FlashClientIcon then

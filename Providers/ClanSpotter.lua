@@ -12,8 +12,13 @@ local Spotter = {
     alertCooldowns = {}, -- [key] = timestamp
     dismissedUntil = {}, -- [key] = timestamp when [X] dismiss expires
     toastExpiredUntil = {}, -- [key] = timestamp when auto-expired toast cooldown ends
+    snoozedUntil = {},   -- [key] = timestamp when HUD close / re-alert snooze expires
+    snoozedGuids = {},   -- [guid] = timestamp when HUD close / re-alert snooze expires
     manualTracked = {},  -- [key] = true when user requested Track on Radar
     manualTrackedStance = {}, -- [key] = fallback stance for manual tracking
+    _posNonGuildFirstSet = {}, -- first names of non-guild tracked people (Friends/Watchlist/Avoid/Ignore/Manual)
+    _pendingColdPlates = {}, -- [unit] = true awaiting cold-guild cache retry
+    _coldRetryQueued = false,
     lastAlert = nil,
     lastScopeToken = nil,
     _lastActiveZone = nil,
@@ -29,7 +34,7 @@ local Spotter = {
 local LIVE_TOKEN_LIST = {
     "target", "focus", "mouseover",
     "targettarget", "focustarget", "mouseovertarget",
-    "softfriend", "softenemy", "softinteract",
+    "softfriend", "softenemy", "softinteract", "softtarget",
 }
 
 local socialByGuid = {}
@@ -287,11 +292,6 @@ local function IsInInstanceFast()
     return false
 end
 
-local function IsGroupUnitToken(unit)
-    if not unit then return false end
-    return unit == "player" or unit:match("^party%d+$") ~= nil or unit:match("^raid%d+$") ~= nil
-end
-
 local MAX_TARGETS = 24
 local DEFAULT_TOAST_DURATION_SECONDS = 10
 local DISMISS_COOLDOWN_SECONDS = 180
@@ -324,6 +324,198 @@ local function GetSpotterToastDuration()
         return math.min(120, math.floor(v + 0.5))
     end
     return DEFAULT_TOAST_DURATION_SECONDS
+end
+
+function Spotter:GetReAlertCooldownSeconds()
+    local m = ns.db and ns.db.settings and tonumber(ns.db.settings.spotterReAlertCooldownMin)
+    if m and m >= 1 then
+        return math.min(30, math.floor(m + 0.5)) * 60
+    end
+    return 5 * 60
+end
+
+function Spotter:PersistSnooze(key, exp)
+    if type(key) ~= "string" or key == "" or type(SocialCentralCharDB) ~= "table" then
+        return
+    end
+    if type(SocialCentralCharDB.spotterSnoozed) ~= "table" then
+        if not exp then return end
+        SocialCentralCharDB.spotterSnoozed = {}
+    end
+    local tbl = SocialCentralCharDB.spotterSnoozed
+    local now = time()
+    if exp and exp > now then
+        tbl[key] = exp
+    else
+        tbl[key] = nil
+    end
+    local count = 0
+    local oldestKey, oldestExp
+    for k, v in pairs(tbl) do
+        local nExp = tonumber(v) or 0
+        if nExp <= now or nExp > (now + 3600) then
+            tbl[k] = nil
+        else
+            count = count + 1
+            if not oldestExp or nExp < oldestExp then
+                oldestKey = k
+                oldestExp = nExp
+            end
+        end
+    end
+    if count > 60 and oldestKey then
+        tbl[oldestKey] = nil
+    end
+end
+
+function Spotter:LoadPersistedSnoozes()
+    if type(SocialCentralCharDB) ~= "table" or type(SocialCentralCharDB.spotterSnoozed) ~= "table" then
+        return
+    end
+    local now = time()
+    local maxExp = now + 3600
+    for k, v in pairs(SocialCentralCharDB.spotterSnoozed) do
+        local exp = tonumber(v) or 0
+        if type(k) == "string" and k ~= "" and exp > now and exp <= maxExp then
+            self.snoozedUntil[k] = exp
+        else
+            SocialCentralCharDB.spotterSnoozed[k] = nil
+        end
+    end
+end
+
+function Spotter:IsEntrySnoozed(key, guid, nowOpt)
+    local now = nowOpt or time()
+    if key and self.dismissedUntil[key] then
+        if now < self.dismissedUntil[key] then
+            return true
+        end
+        self.dismissedUntil[key] = nil
+    end
+    if key and self.snoozedUntil[key] then
+        if now < self.snoozedUntil[key] then
+            return true
+        end
+        self.snoozedUntil[key] = nil
+        self:PersistSnooze(key, nil)
+    end
+    if guid and self.snoozedGuids[guid] then
+        if now < self.snoozedGuids[guid] then
+            return true
+        end
+        self.snoozedGuids[guid] = nil
+    end
+    return false
+end
+
+function Spotter:ClearTargetSnooze(key, guid)
+    if key then
+        self.snoozedUntil[key] = nil
+        self.dismissedUntil[key] = nil
+        self.toastExpiredUntil[key] = nil
+        self.alertCooldowns[key] = nil
+        self:PersistSnooze(key, nil)
+        local entry = self.entries[key]
+        if entry then
+            entry._autoToastExpired = nil
+        end
+    end
+    if guid then
+        self.snoozedGuids[guid] = nil
+    end
+end
+
+function Spotter:SnoozeActiveTargets(onlyKey, durationSec)
+    local now = time()
+    local dur = tonumber(durationSec) or self:GetReAlertCooldownSeconds()
+    if dur < 30 then dur = 30 end
+    local exp = now + dur
+    local changed = false
+    if onlyKey then
+        local entry = self.entries[onlyKey]
+        self.snoozedUntil[onlyKey] = exp
+        self.toastExpiredUntil[onlyKey] = exp
+        self:PersistSnooze(onlyKey, exp)
+        if entry then
+            if entry.guid then
+                self.snoozedGuids[entry.guid] = exp
+            end
+            entry._autoToastExpired = true
+            changed = true
+        end
+    else
+        for k, entry in pairs(self.entries) do
+            self.snoozedUntil[k] = exp
+            self.toastExpiredUntil[k] = exp
+            self:PersistSnooze(k, exp)
+            if entry.guid then
+                self.snoozedGuids[entry.guid] = exp
+            end
+            if not entry._autoToastExpired then
+                entry._autoToastExpired = true
+                changed = true
+            end
+        end
+    end
+    if changed then
+        self:UpdateFocusedPlateMarker()
+    end
+end
+
+function Spotter:HasUnsnoozedAutoTargets(filterStance)
+    local now = time()
+    local wantF = filterStance and filterStance:upper() or "ALL"
+    for k, entry in pairs(self.entries) do
+        if (wantF == "ALL" or entry.stance == wantF)
+            and not entry._autoToastExpired
+            and not self:IsEntrySnoozed(k, entry.guid, now)
+        then
+            return true
+        end
+    end
+    return false
+end
+
+function Spotter:ResolveSocialExtra(lookupKey)
+    if not lookupKey or lookupKey == "" or not (ns.Store and ns.Store.GetResolvedSocialMeta) then
+        return nil, nil, false
+    end
+    local meta = ns.Store:GetResolvedSocialMeta(lookupKey)
+    if type(meta) ~= "table" then
+        return nil, nil, false
+    end
+    local nick = (type(meta.nickname) == "string" and meta.nickname ~= "") and meta.nickname or nil
+    local note = (type(meta.note) == "string" and meta.note ~= "") and meta.note or nil
+    local isFav = meta.favorite == true
+    return nick, note, isFav
+end
+
+function Spotter:QueueColdPlateRetry(unit)
+    if not unit or not self:IsEnabled() then return end
+    self._pendingColdPlates[unit] = true
+    if self._coldRetryQueued or not (C_Timer and C_Timer.After) then
+        return
+    end
+    self._coldRetryQueued = true
+    local delay = ((activePlateCount >= 18) or (IsInRaid and Safe.Value(Safe.Call(IsInRaid)) == true)) and 8.2 or 4.2
+    C_Timer.After(delay, function()
+        Spotter._coldRetryQueued = false
+        if not Spotter:IsEnabled() then
+            wipe(Spotter._pendingColdPlates)
+            return
+        end
+        local queuedAny = false
+        for u in pairs(Spotter._pendingColdPlates) do
+            Spotter._pendingColdPlates[u] = nil
+            if Safe.Value(Safe.Call(UnitExists, u)) == true and Safe.Value(Safe.Call(UnitIsPlayer, u)) == true then
+                queuedAny = true
+                Spotter:InspectUnit(u, u:match("^nameplate") ~= nil, true, false)
+            end
+        end
+        if queuedAny and Spotter.UpdateFocusedPlateMarker then
+            Spotter:UpdateFocusedPlateMarker()
+        end
+    end)
 end
 
 local ITEM_RANGES = {
@@ -410,6 +602,7 @@ local function AddPositiveCandidate(rawNameOrKey, guid, extraKeyMap, extraFirstM
         if extraFirstMap then extraFirstMap[fLower] = true end
         if addGate then
             posFirstSet[fLower] = true
+            Spotter._posNonGuildFirstSet[fLower] = true
             hasAnyPosPeople = true
         end
     end
@@ -421,6 +614,7 @@ local function RebuildPositiveIndex()
     wipe(posGuidSet)
     wipe(posKeySet)
     wipe(posFirstSet)
+    wipe(Spotter._posNonGuildFirstSet)
     wipe(posAvoidKeys)
     wipe(posAvoidFirsts)
     wipe(posIgnoreKeys)
@@ -628,10 +822,6 @@ local function RebuildPositiveIndex()
         end
     end
     hasAnyPosGuilds = allowSame or hasDipGuilds
-end
-
-local function RebuildSocialLookupCache()
-    RebuildPositiveIndex()
 end
 
 local function SanitizeMacroTargetName(rawName, rawRealm)
@@ -1339,17 +1529,6 @@ local PLATE_STANCE_LABEL_KEYS = {
     SAME = "SAME CLAN",
 }
 
-local function IsPlateShowingOnScreen(plate)
-    if not IsPlateAccessible(plate) then return false end
-    if plate.IsShown and Safe.Value(Safe.Call(plate.IsShown, plate)) == false then
-        return false
-    end
-    if plate.IsVisible and Safe.Value(Safe.Call(plate.IsVisible, plate)) == false then
-        return false
-    end
-    return true
-end
-
 local function IsPlateAnchorSafe(plate)
     if not IsPlateAccessible(plate) then return false end
     if plate.IsAnchoringRestricted then
@@ -1645,7 +1824,7 @@ function Spotter:UpdatePlateBadge(plate, unit, entry)
 
     local showBadge = badgesEnabled and (entry ~= nil)
     local showTargetBanner = isTarget and highlightEnabled
-    local showTargetArrow = isTarget and arrowEnabled
+    local showTargetArrow = (isTarget or (entry ~= nil and entry._manualTracked == true)) and arrowEnabled
     if not showBadge and not showTargetBanner and not showTargetArrow then
         HidePlateBadge(unit, plate)
         return
@@ -1747,9 +1926,22 @@ function Spotter:UpdatePlateBadge(plate, unit, entry)
         b.lbl:SetPoint("CENTER", 2, 0)
         local stance = entry.stance or "SAME"
         local c = STANCE_COLORS[stance] or STANCE_COLORS.SAME
-        local labelKey = PLATE_STANCE_LABEL_KEYS[stance] or "CLAN"
-        local rawLabel = L[labelKey] or labelKey
-        local labelTxt = type(rawLabel) == "string" and rawLabel:upper() or rawLabel
+        local shortKey = (stance == "ENEMY" and "ENEMY")
+            or (stance == "BLOCKED" and "BLOCKED")
+            or (stance == "WATCHLIST" and "WATCHLIST")
+            or (stance == "FRIEND" and "FRIEND")
+            or (stance == "ALLY" and "ALLY")
+            or "CLAN"
+        local rawLabel = L[shortKey] or shortKey
+        local shortTag = type(rawLabel) == "string" and rawLabel:upper() or rawLabel
+        local whoName = entry.firstName or entry.displayName
+        if whoName and whoName ~= "" and Compat.TruncateUtf8 then
+            whoName = Compat.TruncateUtf8(whoName, 14)
+        end
+        local labelTxt = (whoName and whoName ~= "") and (shortTag .. " · " .. whoName) or shortTag
+        if entry.favorite == true then
+            labelTxt = "* " .. labelTxt
+        end
 
         local badgeSig = tostring(stance) .. ":" .. tostring(labelTxt)
         if b._lastBadgeSig ~= badgeSig then
@@ -1767,7 +1959,7 @@ function Spotter:UpdatePlateBadge(plate, unit, entry)
             end
             b.lbl:SetTextColor(c.r, c.g, c.b, 1.0)
             local textW = b.lbl:GetStringWidth() or 60
-            b:SetWidth(math.max(88, textW + 28))
+            b:SetWidth(math.max(94, math.min(180, textW + 24)))
             b:SetHeight(18)
         end
         b.bg:Show()
@@ -1859,6 +2051,14 @@ local function MigrateEntryStateKey(self, oldKey, newKey, entry)
             self.toastExpiredUntil[newKey] = self.toastExpiredUntil[oldKey]
         end
         self.toastExpiredUntil[oldKey] = nil
+    end
+    if self.snoozedUntil[oldKey] ~= nil then
+        if not self.snoozedUntil[newKey] or self.snoozedUntil[oldKey] > self.snoozedUntil[newKey] then
+            self.snoozedUntil[newKey] = self.snoozedUntil[oldKey]
+            self:PersistSnooze(newKey, self.snoozedUntil[newKey])
+        end
+        self.snoozedUntil[oldKey] = nil
+        self:PersistSnooze(oldKey, nil)
     end
     if self.manualTracked[oldKey] then
         self.manualTracked[newKey] = true
@@ -1967,11 +2167,14 @@ end
 
 function Spotter:MaybeTriggerAlert(entry)
     if not entry or not ShouldNotifyStance(entry.stance, entry.key) then return end
+    local now = time()
+    if entry._autoToastExpired or self:IsEntrySnoozed(entry.key, entry.guid, now) then
+        return
+    end
 
     local s = ns.db and ns.db.settings
     local hudActive = (not s) or (s.spotterAutoShowHUD ~= false)
-    local hudSuppressedByUser = hudActive and ns.SpotterHUD and ns.SpotterHUD.userClosed == true
-        and entry.stance ~= "ENEMY" and entry.stance ~= "BLOCKED"
+    local hudSuppressedByUser = false
     local willPrintChat = (not hudActive) or entry.stance == "ENEMY" or entry.stance == "BLOCKED" or entry.stance == "WATCHLIST"
     local willShowBanner = (s and s.spotterAutoShowHUD == false) == true
     local willShowVisual = willPrintChat or willShowBanner or (hudActive and not hudSuppressedByUser)
@@ -1979,8 +2182,8 @@ function Spotter:MaybeTriggerAlert(entry)
         return
     end
 
-    local now = time()
-    local cooldown = (entry.stance == "ENEMY" or entry.stance == "BLOCKED") and ENEMY_ALERT_COOLDOWN or FRIENDLY_ALERT_COOLDOWN
+    local baseCooldown = (entry.stance == "ENEMY" or entry.stance == "BLOCKED") and ENEMY_ALERT_COOLDOWN or FRIENDLY_ALERT_COOLDOWN
+    local cooldown = math.min(baseCooldown, self:GetReAlertCooldownSeconds())
     local prev = self.alertCooldowns[entry.key] or 0
     if (now - prev) < cooldown then
         return
@@ -2083,6 +2286,12 @@ local function QuickCandidateGate(unit, guid, rawUnitName)
             if normFull and (posAvoidKeys[normFull] or posIgnoreKeys[normFull] or (posKeySet[normFull] and not (guildPosKeySet and guildPosKeySet[normFull]))) then
                 return true, true
             end
+            if not rawUnitName:find("%s") then
+                local firstLow = ExtractFastFirstLower(rawUnitName)
+                if firstLow and Spotter._posNonGuildFirstSet[firstLow] then
+                    return true, true
+                end
+            end
         else
             local firstLower = ExtractFastFirstLower(rawUnitName)
             if firstLower and posFirstSet[firstLower] then
@@ -2095,6 +2304,26 @@ local function QuickCandidateGate(unit, guid, rawUnitName)
         if (not cleanRawGuild or cleanRawGuild == "") and Compat.ReadUnitTooltipGuild then
             local allowLiveTip = (unit == "mouseover" or unit == "target" or unit == "focus")
             cleanRawGuild = Compat.ReadUnitTooltipGuild(allowLiveTip and unit or nil, guid, not allowLiveTip)
+        end
+        if (not cleanRawGuild or cleanRawGuild == "") and ns.Store then
+            local st = ns.Store
+            local sRow = guid and st.socialByGuid and st.socialByGuid[guid]
+            if sRow and sRow.guild and sRow.guild ~= "" then
+                cleanRawGuild = sRow.guild
+            elseif rawUnitName and rawUnitName ~= "" then
+                local resolvedF = guid and Compat.LookupForeverFullName and Compat.LookupForeverFullName(guid, ExtractFastFirstLower(rawUnitName), false)
+                local lk = (resolvedF and Compat.ParseCharacterFields and Compat.ParseCharacterFields(resolvedF.fullName))
+                    or (Compat.ParseCharacterFields and Compat.ParseCharacterFields(rawUnitName))
+                if lk and lk ~= "" then
+                    local obs = st.liveUnitObs and st.liveUnitObs[lk]
+                    local nRow = st.nearby and st.nearby[lk]
+                    local dRow = st.socialByLookup and st.socialByLookup[lk]
+                    cleanRawGuild = (obs and obs.guild and obs.guild ~= "" and obs.guild)
+                        or (nRow and nRow.guild and nRow.guild ~= "" and nRow.guild)
+                        or (dRow and dRow.guild and dRow.guild ~= "" and dRow.guild)
+                        or nil
+                end
+            end
         end
         if cleanRawGuild and cleanRawGuild ~= "" then
             local cached = GetPosGuildRawCache(cleanRawGuild)
@@ -2237,9 +2466,9 @@ function Spotter:FocusTarget(key)
     end
 
     local now = time()
+    self:ClearTargetSnooze(entry.key, entry.guid)
     entry.lastSeen = now
     entry.toastShownAt = now
-    self.toastExpiredUntil[entry.key] = nil
     local alert = {
         key = entry.key,
         stance = entry.stance,
@@ -2515,6 +2744,9 @@ function Spotter:InspectUnit(unit, isNameplate, fromTicker, skipCooldown, skipSl
             if confirmedNoMatch or (unit ~= "target" and unit ~= "focus" and unit ~= "mouseover") then
                 RecordGateMissCooldown(guid, confirmedNoMatch, nowClock)
             end
+            if (not confirmedNoMatch) and isNameplate then
+                self:QueueColdPlateRetry(unit)
+            end
             HidePlateBadge(unit, nil)
             if isNameplate and self.visibleUnits[unit] then
                 self.visibleUnits[unit] = nil
@@ -2572,12 +2804,13 @@ function Spotter:InspectUnit(unit, isNameplate, fromTicker, skipCooldown, skipSl
 
     local existingEntry = self.entries[key] or trackedByGuid
     local now = time()
-    if skipCooldown then
+    local isSnoozed = self:IsEntrySnoozed(key, guid, now)
+    if skipCooldown and not isSnoozed then
         self.toastExpiredUntil[key] = nil
     end
     local isDismissed = (not self.manualTracked[key]) and (
         (self.dismissedUntil[key] and now < self.dismissedUntil[key])
-        or ((not skipCooldown) and self.toastExpiredUntil[key] and now < self.toastExpiredUntil[key])
+        or ((not skipCooldown) and (not isSnoozed) and self.toastExpiredUntil[key] and now < self.toastExpiredUntil[key] and not existingEntry)
     )
     local isIgnoredGroup = ShouldIgnoreGroupUnit(unit, key, guid)
 
@@ -2694,11 +2927,18 @@ function Spotter:InspectUnit(unit, isNameplate, fromTicker, skipCooldown, skipSl
             firstSeen = now,
             toastShownAt = now,
         }
-        isNewOrChanged = true
-    elseif entry.stance ~= stance or not entry._alertEvaluated then
-        entry.toastShownAt = now
-        isNewOrChanged = true
-    elseif skipCooldown then
+        if isSnoozed or (self.toastExpiredUntil[key] and now < self.toastExpiredUntil[key]) then
+            entry._autoToastExpired = true
+        else
+            isNewOrChanged = true
+        end
+    elseif entry.stance ~= stance or (not entry._alertEvaluated and not entry._autoToastExpired and not isSnoozed) then
+        if not isSnoozed and not (self.toastExpiredUntil[key] and now < self.toastExpiredUntil[key]) then
+            entry.toastShownAt = now
+            entry._autoToastExpired = nil
+            isNewOrChanged = true
+        end
+    elseif skipCooldown and not entry._autoToastExpired and not isSnoozed then
         entry.toastShownAt = now
     end
     entry.key = key
@@ -2706,6 +2946,10 @@ function Spotter:InspectUnit(unit, isNameplate, fromTicker, skipCooldown, skipSl
     if guid then
         self.entryByGuid[guid] = entry
     end
+    local sNick, sNote, sFav = self:ResolveSocialExtra(key)
+    entry.nickname = sNick
+    entry.socialNote = sNote
+    entry.favorite = sFav == true
 
     local prevDisplayName = entry and entry.displayName
     local prevGuild = entry and entry.guild
@@ -2782,7 +3026,7 @@ function Spotter:InspectUnit(unit, isNameplate, fromTicker, skipCooldown, skipSl
         end
     end
 
-    if isNewOrChanged then
+    if isNewOrChanged and not entry._autoToastExpired and not self:IsEntrySnoozed(key, guid, now) then
         entry._alertEvaluated = true
         self:MaybeTriggerAlert(entry)
     end
@@ -2908,8 +3152,10 @@ function Spotter:InspectChatSighting(rawSender, rawGuid)
     end
 
     local now = time()
+    local isSnoozed = self:IsEntrySnoozed(key, cleanGuid, now)
     if (not self.manualTracked[key]) and (
         (self.dismissedUntil[key] and now < self.dismissedUntil[key])
+        or isSnoozed
         or (self.toastExpiredUntil[key] and now < self.toastExpiredUntil[key])
     ) then
         return nil
@@ -2932,7 +3178,14 @@ function Spotter:InspectChatSighting(rawSender, rawGuid)
         return self:InspectUnit(liveUnit, liveUnit:match("^nameplate") ~= nil)
     end
 
-    local isOppositeHostile, chatFac = IsUnitOppositeOrHostile(nil, prevEntry and prevEntry.faction)
+    local knownChatFac = prevEntry and prevEntry.faction or nil
+    if (not knownChatFac or knownChatFac == "") and cleanGuid and GetPlayerInfoByGUID then
+        local okG, _, _, locRace, engRace = pcall(GetPlayerInfoByGUID, cleanGuid)
+        if okG and Compat.FactionFromRace then
+            knownChatFac = Compat.FactionFromRace(Safe.String(engRace) or Safe.String(locRace))
+        end
+    end
+    local isOppositeHostile, chatFac = IsUnitOppositeOrHostile(nil, knownChatFac)
     local isMyGuildMember, knownGuild, knownClass, knownLevel, isWatched, isFriend, watchNote, isBlocked = LookupKnownPlayerGuildOrMembership(firstName, displayName, cleanGuid)
     local gName, gRank = GetUnitSafeGuild(nil, cleanGuid, true)
     local myNormGuild, myGuildName = GetPlayerNormalizedGuild()
@@ -3014,6 +3267,13 @@ function Spotter:InspectChatSighting(rawSender, rawGuid)
     entry.targetName = targetMacroName
     entry.guild = gName
     entry.guildRank = gRank or entry.guildRank
+    if chatFac and chatFac ~= "" then
+        entry.faction = chatFac
+    end
+    local sNick, sNote, sFav = self:ResolveSocialExtra(key)
+    entry.nickname = sNick
+    entry.socialNote = sNote
+    entry.favorite = sFav == true
     entry.stance = stance
     entry.reason = resolvedReason or ""
     entry._manualTracked = self.manualTracked[key] == true
@@ -3026,7 +3286,7 @@ function Spotter:InspectChatSighting(rawSender, rawGuid)
 
     UpdateEntryZoneInfo(entry)
 
-    if isNewOrChanged then
+    if isNewOrChanged and not entry._autoToastExpired and not self:IsEntrySnoozed(key, cleanGuid, now) then
         entry._alertEvaluated = true
         self:MaybeTriggerAlert(entry)
     end
@@ -3050,6 +3310,8 @@ function Spotter:RefreshVisibleNameplates(fromTicker)
 
     wipe(activePlatesByUnit)
     wipe(activePlateUnitByGuid)
+    wipe(self._pendingColdPlates)
+    self._coldRetryQueued = false
     activePlateCount = 0
 
     local nowClock = (GetTime and GetTime()) or time()
@@ -3090,8 +3352,13 @@ function Spotter:RefreshVisibleNameplates(fromTicker)
                                     local passedGate, confirmedNoMatch = QuickCandidateGate(unit, pGuid, rName)
                                     if passedGate then
                                         EnqueueInspection(unit, true, fromTicker)
-                                    elseif pGuid then
-                                        RecordGateMissCooldown(pGuid, confirmedNoMatch, nowClock)
+                                    else
+                                        if pGuid then
+                                            RecordGateMissCooldown(pGuid, confirmedNoMatch, nowClock)
+                                        end
+                                        if not confirmedNoMatch then
+                                            self:QueueColdPlateRetry(unit)
+                                        end
                                     end
                                 end
                             else
@@ -3146,6 +3413,19 @@ function Spotter:RefreshVisibleNameplates(fromTicker)
                 local lName = Safe.String(Safe.Call(UnitName, token))
                 if lName and lName ~= "Unknown" and QuickCandidateGate(token, lGuid, lName) then
                     EnqueueInspection(token, false, fromTicker)
+                end
+            end
+        end
+    end
+
+    if (Compat.IsInGroup and Compat.IsInGroup()) and not (Compat.IsInRaid and Compat.IsInRaid()) then
+        for i = 1, 4 do
+            local ptToken = "party" .. i .. "target"
+            if Safe.Value(Safe.Call(UnitExists, ptToken)) == true and Safe.Value(Safe.Call(UnitIsPlayer, ptToken)) == true then
+                local ptGuid = Safe.String(Safe.Call(UnitGUID, ptToken))
+                local ptName = Safe.String(Safe.Call(UnitName, ptToken))
+                if ptName and ptName ~= "Unknown" and QuickCandidateGate(ptToken, ptGuid, ptName) then
+                    EnqueueInspection(ptToken, false, fromTicker)
                 end
             end
         end
@@ -3339,6 +3619,13 @@ function Spotter:Clear(silent)
     wipe(self.alertCooldowns)
     wipe(self.dismissedUntil)
     wipe(self.toastExpiredUntil)
+    wipe(self.snoozedUntil)
+    wipe(self.snoozedGuids)
+    wipe(self._pendingColdPlates)
+    self._coldRetryQueued = false
+    if type(SocialCentralCharDB) == "table" and type(SocialCentralCharDB.spotterSnoozed) == "table" then
+        wipe(SocialCentralCharDB.spotterSnoozed)
+    end
     wipe(self.manualTracked)
     wipe(self.manualTrackedStance)
     wipe(chatCooldown)
@@ -3373,10 +3660,14 @@ function Spotter:ClearTargetsOnLocationChange()
     wipe(self.entryByGuid)
     wipe(self.visibleUnits)
     wipe(self.toastExpiredUntil)
+    wipe(self._pendingColdPlates)
+    self._coldRetryQueued = false
     wipe(self.manualTracked)
     wipe(self.manualTrackedStance)
     wipe(activePlatesByUnit)
     wipe(activePlateUnitByGuid)
+    wipe(self._pendingColdPlates)
+    self._coldRetryQueued = false
     activePlateCount = 0
     wipe(pendingPlateUnits)
     wipe(chatCooldown)
@@ -3418,13 +3709,20 @@ end
 function Spotter:DismissTarget(key)
     if not key or not self.entries[key] then return false end
     local removed = self.entries[key]
-    if removed and removed.guid then
-        self.entryByGuid[removed.guid] = nil
+    local removedGuid = removed and removed.guid
+    if removedGuid then
+        self.entryByGuid[removedGuid] = nil
     end
     self.entries[key] = nil
     self.manualTracked[key] = nil
     self.manualTrackedStance[key] = nil
-    self.dismissedUntil[key] = time() + DISMISS_COOLDOWN_SECONDS
+    local exp = time() + self:GetReAlertCooldownSeconds()
+    self.dismissedUntil[key] = exp
+    self.snoozedUntil[key] = exp
+    if removedGuid then
+        self.snoozedGuids[removedGuid] = exp
+    end
+    self:PersistSnooze(key, exp)
     for unit, uKey in pairs(self.visibleUnits) do
         if uKey == key then
             self.visibleUnits[unit] = nil
@@ -3484,10 +3782,12 @@ function Spotter:GetTargetKinematics(entry)
     local isSelected = (Safe.Value(Safe.Call(UnitExists, "target")) == true) and UnitMatchesEntry("target", entry)
 
     local unit = nil
+    local liveUnit = nil
     local distYards, distText
     local bothStopped = false
     if isSelected then
         unit = "target"
+        liveUnit = "target"
         entry.lastSeen = time()
         entry.dead = (Safe.Value(Safe.Call(UnitIsDeadOrGhost, "target")) == true)
         local uName = Safe.String(Safe.Call(UnitName, "target"))
@@ -3538,13 +3838,55 @@ function Spotter:GetTargetKinematics(entry)
             entry.lastDistYards = distYards
         end
     else
-        entry.lastDistYards = nil
-        entry.lastDistText = nil
-        distYards = nil
-        distText = nil
+        liveUnit = self:FindLiveUnitForEntry(entry)
+        if liveUnit and Safe.Value(Safe.Call(UnitExists, liveUnit)) == true then
+            unit = liveUnit
+            entry.dead = (Safe.Value(Safe.Call(UnitIsDeadOrGhost, liveUnit)) == true)
+            local groupUnit = GetCachedGroupUnitToken(entry.key, entry.guid)
+            if groupUnit and UnitDistanceSquared then
+                local dSq, checked = Safe.Call(UnitDistanceSquared, groupUnit)
+                dSq = Safe.Number(dSq)
+                if Safe.Value(checked) == true and dSq and dSq >= 0 then
+                    distYards = math.floor(math.sqrt(dSq) + 0.5)
+                    distText = string.format("%dm", distYards)
+                    if entry.lastDistYards ~= distYards then
+                        sortedTargetsDirty = true
+                    end
+                    entry.lastDistYards = distYards
+                    entry.lastDistText = distText
+                end
+            end
+            if not distYards then
+                if not entry._lastDistCheckAt or (nowClock - entry._lastDistCheckAt) >= 0.55 then
+                    entry._lastDistCheckAt = nowClock
+                    local mYards, mText = MeasureUnitDistance(liveUnit)
+                    if mYards and mText then
+                        distYards = mYards
+                        distText = mText
+                        if entry.lastDistYards ~= mYards then
+                            sortedTargetsDirty = true
+                        end
+                        entry.lastDistYards = mYards
+                        entry.lastDistText = mText
+                    else
+                        entry.lastDistYards = nil
+                        entry.lastDistText = nil
+                    end
+                else
+                    distText = entry.lastDistText
+                    distYards = entry.lastDistYards
+                end
+            end
+            bothStopped = true
+        else
+            entry.lastDistYards = nil
+            entry.lastDistText = nil
+            distYards = nil
+            distText = nil
+        end
     end
 
-    if isSelected and (not entry._lastLocSyncAt or (nowClock - entry._lastLocSyncAt) >= 4.0) then
+    if (isSelected or liveUnit) and (not entry._lastLocSyncAt or (nowClock - entry._lastLocSyncAt) >= 4.0) then
         entry._lastLocSyncAt = nowClock
         UpdateEntryZoneInfo(entry)
     end
@@ -3556,10 +3898,11 @@ function Spotter:GetTargetKinematics(entry)
     end
     kin.unit = unit
     kin.isSelected = isSelected == true
+    kin.hasLiveUnit = liveUnit ~= nil
     kin.stationary = bothStopped
-    kin.distYards = isSelected and (distYards or entry.lastDistYards) or nil
-    kin.distText = isSelected and (distText or entry.lastDistText or L["Nearby"]) or nil
-    kin.exact = isSelected and (distYards ~= nil) or false
+    kin.distYards = (isSelected or liveUnit) and (distYards or entry.lastDistYards) or nil
+    kin.distText = (isSelected or liveUnit) and (distText or entry.lastDistText) or nil
+    kin.exact = (isSelected or liveUnit ~= nil) and (distYards ~= nil) or false
     return kin
 end
 
@@ -3590,6 +3933,17 @@ function Spotter:CleanupAbsentTargets(silent)
             self.toastExpiredUntil[key] = nil
         end
     end
+    for key, exp in pairs(self.snoozedUntil) do
+        if now >= exp then
+            self.snoozedUntil[key] = nil
+            self:PersistSnooze(key, nil)
+        end
+    end
+    for gKey, exp in pairs(self.snoozedGuids) do
+        if now >= exp then
+            self.snoozedGuids[gKey] = nil
+        end
+    end
 
     local maxAlertCooldown = math.max(ENEMY_ALERT_COOLDOWN, FRIENDLY_ALERT_COOLDOWN)
     for key, alertAt in pairs(self.alertCooldowns) do
@@ -3606,12 +3960,14 @@ function Spotter:CleanupAbsentTargets(silent)
     local mGuid = mExists and Safe.String(Safe.Call(UnitGUID, "mouseover")) or nil
 
     local toastDur = GetSpotterToastDuration()
+    local reAlertSec = self:GetReAlertCooldownSeconds()
     local curZone = Compat.CurrentZoneName and Compat.CurrentZoneName() or nil
     local hudFrame = ns.SpotterHUD and ns.SpotterHUD.frame
     local hudHovered = hudFrame and hudFrame:IsShown() and hudFrame.IsMouseOver and hudFrame:IsMouseOver() == true
     local hudDrawerOpen = ns.SpotterHUD and ns.SpotterHUD.interactionOpen == true
 
     local hasLiveObs = false
+    local hasActiveToast = false
     local minRemaining = 5.0
 
     for key, entry in pairs(self.entries) do
@@ -3640,40 +3996,74 @@ function Spotter:CleanupAbsentTargets(silent)
             end
         end
 
-        local isHudFocused = hudHovered or (hudDrawerOpen and (not ns.SpotterHUD.interactionKey or ns.SpotterHUD.interactionKey == key))
-        if isCurTarget or isCurFocus or isCurMouseover or isHudFocused then
-            entry.toastShownAt = now
-            entry.lastSeen = now
-            hasLiveObs = true
-        elseif entry.onScreen then
-            hasLiveObs = true
-        end
-
         local zoneLeft = (curZone and curZone ~= "" and entry.zone and entry.zone ~= "" and entry.zone ~= curZone)
             and not entry.onScreen
             and not isCurTarget
             and not isCurFocus
             and not isCurMouseover
 
-        local toastAge = now - (entry.toastShownAt or entry.firstSeen or entry.lastSeen or now)
+        local isHudFocused = hudHovered or (hudDrawerOpen and (not ns.SpotterHUD.interactionKey or ns.SpotterHUD.interactionKey == key))
         local seenAge = now - (entry.lastSeen or now)
-        local toastWithinDur = (toastAge < toastDur) and (entry.onScreen or seenAge <= toastDur)
+        local toastAge = now - (entry.toastShownAt or entry.firstSeen or entry.lastSeen or now)
+        local removeEntry = false
 
-        local keep
-        if zoneLeft then
-            keep = false
-        elseif entry.dead and seenAge > 3 and not isCurTarget then
-            keep = false
-        elseif isCurTarget or isCurFocus or isCurMouseover or isHudFocused then
-            keep = true
+        if zoneLeft or (entry.dead and seenAge > 3 and not isCurTarget) then
+            removeEntry = true
+        elseif entry._autoToastExpired then
+            local stillSnoozed = self:IsEntrySnoozed(key, entry.guid, now)
+            local stillExpired = (self.toastExpiredUntil[key] and now < self.toastExpiredUntil[key]) == true
+            if (not stillSnoozed) and (not stillExpired) and (entry.onScreen or isCurTarget or isCurFocus or isCurMouseover) then
+                -- Cooldown finished while target is still around: allow re-alert cleanly.
+                entry._autoToastExpired = nil
+                entry.toastShownAt = now
+                entry.lastSeen = now
+                entry._alertEvaluated = true
+                hasActiveToast = true
+                hasLiveObs = true
+                changed = true
+                self:MaybeTriggerAlert(entry)
+            elseif entry.onScreen or self.manualTracked[key] or isCurTarget or isCurFocus or isCurMouseover or isHudFocused then
+                if isCurTarget or isCurFocus or isCurMouseover or entry.onScreen then
+                    entry.lastSeen = now
+                    hasLiveObs = true
+                end
+            elseif seenAge >= toastDur then
+                removeEntry = true
+            end
         else
-            keep = toastWithinDur
+            if isCurTarget or isCurFocus or isCurMouseover or isHudFocused then
+                entry.toastShownAt = now
+                entry.lastSeen = now
+                toastAge = 0
+                hasLiveObs = true
+                hasActiveToast = true
+            elseif entry.onScreen then
+                entry.lastSeen = now
+                hasLiveObs = true
+                hasActiveToast = true
+            else
+                hasActiveToast = true
+            end
+
+            if toastAge >= toastDur then
+                if entry.onScreen or self.manualTracked[key] then
+                    -- Keep passive nameplate badge & manual radar list intact while suppressing auto-HUD popup loop.
+                    entry._autoToastExpired = true
+                    self.toastExpiredUntil[key] = now + reAlertSec
+                    changed = true
+                else
+                    self.toastExpiredUntil[key] = now + math.max(60, math.min(reAlertSec, toastDur * 6))
+                    removeEntry = true
+                end
+            elseif not hasLiveObs then
+                local rem = math.max(1.0, toastDur - toastAge)
+                if rem < minRemaining then
+                    minRemaining = rem
+                end
+            end
         end
 
-        if not keep then
-            if toastAge >= toastDur and not zoneLeft then
-                self.toastExpiredUntil[key] = now + math.max(45, toastDur * 3)
-            end
+        if removeEntry then
             for uTok, uKey in pairs(self.visibleUnits) do
                 if uKey == key then
                     self.visibleUnits[uTok] = nil
@@ -3690,16 +4080,7 @@ function Spotter:CleanupAbsentTargets(silent)
                 self.lastAlert = nil
             end
             changed = true
-        elseif not hasLiveObs then
-            local rem = math.max(1.0, toastDur - toastAge)
-            if rem < minRemaining then
-                minRemaining = rem
-            end
         end
-    end
-
-    if next(self.entries) == nil and ns.SpotterHUD then
-        ns.SpotterHUD.userClosed = false
     end
 
     if changed then
@@ -3710,7 +4091,7 @@ function Spotter:CleanupAbsentTargets(silent)
             ns:Emit("SPOTTER_UPDATED")
         end
     end
-    local nextDelay = hasLiveObs and 1.0 or math.max(1.0, math.min(5.0, minRemaining))
+    local nextDelay = hasActiveToast and (hasLiveObs and 1.0 or math.max(1.0, math.min(5.0, minRemaining))) or 5.0
     return changed, nextDelay
 end
 
@@ -3846,9 +4227,7 @@ function Spotter:TrackPlayer(rawName, rawGuild, classFile, level, guid, forcedSt
     local targetMacroName = SanitizeMacroTargetName(displayName, nil)
     if not targetMacroName then return nil end
 
-    self.dismissedUntil[key] = nil
-    self.toastExpiredUntil[key] = nil
-    self.alertCooldowns[key] = nil
+    self:ClearTargetSnooze(key, cleanGuid)
     self.manualTracked[key] = true
     if forcedStance then
         self.manualTrackedStance[key] = forcedStance
@@ -3923,6 +4302,10 @@ function Spotter:TrackPlayer(rawName, rawGuild, classFile, level, guid, forcedSt
     entry.unitName = entry.unitName or firstName
     entry.targetName = targetMacroName
     entry.guild = gName or entry.guild
+    local sNick, sNote, sFav = self:ResolveSocialExtra(key)
+    entry.nickname = sNick
+    entry.socialNote = sNote
+    entry.favorite = sFav == true
     entry.stance = stance
     entry.reason = resolvedReason or L["Target Radar"]
     entry.classFile = Safe.String(classFile) or knownClass or entry.classFile
@@ -3952,25 +4335,33 @@ local function SortTargetsComparator(a, b)
     local aAlive = (a.dead ~= true)
     local bAlive = (b.dead ~= true)
     if aAlive ~= bAlive then return aAlive end
+    local aFresh = (a._sortFresh == true)
+    local bFresh = (b._sortFresh == true)
+    if aFresh ~= bFresh then return aFresh end
     local aOn = (a.onScreen == true)
     local bOn = (b.onScreen == true)
     if aOn ~= bOn then return aOn end
-    local pa = STANCE_PRIORITY[a.stance] or 9
-    local pb = STANCE_PRIORITY[b.stance] or 9
-    if pa ~= pb then return pa < pb end
     local aMan = (a._manualTracked == true)
     local bMan = (b._manualTracked == true)
     if aMan ~= bMan then return aMan end
+    local pa = STANCE_PRIORITY[a.stance] or 9
+    local pb = STANCE_PRIORITY[b.stance] or 9
+    if pa ~= pb then return pa < pb end
     local ad = a.lastDistYards or 999
     local bd = b.lastDistYards or 999
     if ad ~= bd then return ad < bd end
-    return (a.lastSeen or 0) > (b.lastSeen or 0)
+    local al = a.lastSeen or 0
+    local bl = b.lastSeen or 0
+    if al ~= bl then return al > bl end
+    return (a.key or "") < (b.key or "")
 end
 
 function Spotter:GetActiveTargets(filterStance)
     if sortedTargetsDirty then
         wipe(sortedTargetsCache)
+        local nowSort = time()
         for _, entry in pairs(self.entries) do
+            entry._sortFresh = (not entry._autoToastExpired) and (not self:IsEntrySnoozed(entry.key, entry.guid, nowSort))
             sortedTargetsCache[#sortedTargetsCache + 1] = entry
         end
         table.sort(sortedTargetsCache, SortTargetsComparator)
@@ -4002,6 +4393,7 @@ function Spotter:RegisterEvents()
             "PLAYER_SOFT_FRIEND_CHANGED",
             "PLAYER_SOFT_ENEMY_CHANGED",
             "PLAYER_SOFT_INTERACT_CHANGED",
+            "PLAYER_SOFT_TARGET_CHANGED",
             "GROUP_ROSTER_UPDATE",
             "PLAYER_GUILD_UPDATE",
             "GUILD_ROSTER_UPDATE",
@@ -4045,6 +4437,8 @@ function Spotter:UnregisterEvents()
     end
     wipe(activePlatesByUnit)
     wipe(activePlateUnitByGuid)
+    wipe(self._pendingColdPlates)
+    self._coldRetryQueued = false
     activePlateCount = 0
     HideAllPlateBadges()
     if self.targetArrowFrame then
@@ -4097,6 +4491,7 @@ local function FlushPendingPlateRechecks()
 end
 
 function Spotter:Init()
+    self:LoadPersistedSnoozes()
     self.lastScopeToken = ns.Clan and ns.Clan.GetActiveScopeToken and ns.Clan:GetActiveScopeToken() or ""
 
     if not self._eventFrame then
@@ -4160,6 +4555,7 @@ function Spotter:Init()
                         activePlateCount = math.max(0, activePlateCount - 1)
                     end
                     activePlatesByUnit[unit] = nil
+                    Spotter._pendingColdPlates[unit] = nil
                     HidePlateBadge(unit, removedPlate)
                     if Spotter.targetArrowFrame and (Spotter.targetArrowFrame._boundUnit == unit or (removedPlate and Spotter.targetArrowFrame._boundPlate == removedPlate)) then
                         Spotter.targetArrowFrame:Hide()
@@ -4177,12 +4573,17 @@ function Spotter:Init()
                 Spotter:InspectUnit("focus", false, false, true)
             elseif event == "UPDATE_MOUSEOVER_UNIT" then
                 Spotter:InspectUnit("mouseover", false, false, true)
+                if Safe.Value(Safe.Call(UnitExists, "mouseovertarget")) == true and Safe.Value(Safe.Call(UnitIsPlayer, "mouseovertarget")) == true then
+                    Spotter:InspectUnit("mouseovertarget", false, false, false)
+                end
             elseif event == "PLAYER_SOFT_FRIEND_CHANGED" then
                 Spotter:InspectUnit("softfriend", false, false, false)
             elseif event == "PLAYER_SOFT_ENEMY_CHANGED" then
                 Spotter:InspectUnit("softenemy", false, false, false)
             elseif event == "PLAYER_SOFT_INTERACT_CHANGED" then
                 Spotter:InspectUnit("softinteract", false, false, false)
+            elseif event == "PLAYER_SOFT_TARGET_CHANGED" then
+                Spotter:InspectUnit("softtarget", false, false, false)
             elseif event == "GROUP_ROSTER_UPDATE" then
                 groupCacheDirty = true
                 if next(Spotter.entries) ~= nil then
@@ -4246,7 +4647,7 @@ function Spotter:Init()
                     if curZone ~= "" then
                         Spotter._lastActiveZone = curZone
                     end
-                    if (prevZone and prevZone ~= "" and curZone ~= "" and prevZone ~= curZone) or next(Spotter.entries) ~= nil then
+                    if prevZone and prevZone ~= "" and curZone ~= "" and prevZone ~= curZone then
                         Spotter:ClearTargetsOnLocationChange()
                         if C_Timer and C_Timer.After then
                             C_Timer.After(0.4, function()

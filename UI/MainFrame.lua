@@ -215,6 +215,7 @@ function UI:SetChatNavigation(opts)
     UI._pendingChatNav = opts
     if chatPanel and chatPanel.ApplyNavigation and frame and frame:IsShown() and activeTab == "chat" then
         chatPanel:ApplyNavigation(opts)
+        UI._pendingChatNav = nil
     end
     self:QueueRefresh(true)
 end
@@ -277,10 +278,10 @@ local function IsTabAllowed(tabId)
     return embeddedState.allowedSet[tabId] == true
 end
 
-local HUB_FALLBACK_ORDER = { "watchlist", "social", "clan", "nearby", "alts", "group", "chat" }
+UI._HUB_FALLBACK_ORDER = { "watchlist", "social", "clan", "nearby", "alts", "group", "chat" }
 
 local function PickFirstAllowedTab()
-    for _, id in ipairs(HUB_FALLBACK_ORDER) do
+    for _, id in ipairs(UI._HUB_FALLBACK_ORDER) do
         if IsTabAllowed(id) then
             return id
         end
@@ -1000,9 +1001,13 @@ function UI:OpenWatchlistDisambiguation(entryId)
         }
     end
     table.sort(choices, function(a, b)
-        if a.isGuild ~= b.isGuild then return a.isGuild end
-        if a.isFriend ~= b.isFriend then return a.isFriend end
-        return (a.data.level or 0) > (b.data.level or 0)
+        local ag, bg = (a.isGuild == true), (b.isGuild == true)
+        if ag ~= bg then return ag end
+        local af, bf = (a.isFriend == true), (b.isFriend == true)
+        if af ~= bf then return af end
+        local al, bl = (a.data and a.data.level or 0), (b.data and b.data.level or 0)
+        if al ~= bl then return al > bl end
+        return tostring(a.fullName or "") < tostring(b.fullName or "")
     end)
 
     local shown = math.min(#choices, 8)
@@ -1915,7 +1920,7 @@ local function OpenClanInfoModal()
         m._editMode = "OFFICERS"
         m._modeBtns = {}
         local btnLeader = Theme:CreateButton(m, 140, 22, L["Guild Leader Only"], "default")
-        Theme:AutoFitButton(btnLeader, 114, 14, 180)
+        local wLeader = Theme:AutoFitButton(btnLeader, 114, 14, 202)
         btnLeader:SetPoint("TOPLEFT", 16, -304)
         btnLeader:SetScript("OnClick", function()
             if not m._isLeader then return end
@@ -1926,7 +1931,7 @@ local function OpenClanInfoModal()
         end)
 
         local btnOff = Theme:CreateButton(m, 140, 22, L["Officers Only"], "default")
-        Theme:AutoFitButton(btnOff, 110, 14, 175)
+        local wOff = Theme:AutoFitButton(btnOff, 110, 14, 175)
         btnOff:SetPoint("LEFT", btnLeader, "RIGHT", 8, 0)
         btnOff:SetScript("OnClick", function()
             if not m._isLeader then return end
@@ -1937,7 +1942,7 @@ local function OpenClanInfoModal()
         end)
 
         local btnAll = Theme:CreateButton(m, 154, 22, L["All Guild Members"], "default")
-        Theme:AutoFitButton(btnAll, 120, 14, 185)
+        local wAll = Theme:AutoFitButton(btnAll, 120, 14, 185)
         btnAll:SetPoint("LEFT", btnOff, "RIGHT", 8, 0)
         btnAll:SetScript("OnClick", function()
             if not m._isLeader then return end
@@ -1946,6 +1951,7 @@ local function OpenClanInfoModal()
             Theme:SetButtonActive(btnOff, false, "default")
             Theme:SetButtonActive(btnAll, true, "default")
         end)
+        m:SetWidth(math.max(590, math.ceil(wLeader + wOff + wAll + 52)))
         m._btnLeader = btnLeader
         m._btnOff = btnOff
         m._btnAll = btnAll
@@ -2126,8 +2132,9 @@ local function OpenDiplomacyModal(prefillGuild, prefillStance, prefillFaction)
         m.recentGuildBtn = recentGuildBtn
 
         local tgtGuildBtn = Theme:CreateButton(m, 92, 24, L["+ Target Guild"], "default")
-        Theme:AutoFitButton(tgtGuildBtn, 82, 12, 108)
+        Theme:AutoFitButton(tgtGuildBtn, 82, 12, 136)
         tgtGuildBtn:SetPoint("RIGHT", recentGuildBtn, "LEFT", -4, 0)
+        guildIn:SetPoint("RIGHT", tgtGuildBtn, "LEFT", -6, 0)
         tgtGuildBtn:SetScript("OnClick", function()
             local ok, gName = pcall(GetGuildInfo, "target")
             local clean = ok and Safe.String(gName) or nil
@@ -3128,7 +3135,7 @@ local function OpenAllianceManagementModal()
             row.metaFs:SetWordWrap(false)
 
             row.btnToggle = Theme:CreateButton(row, 86, 20, L["Alliance Access"], "default")
-            Theme:AutoFitButton(row.btnToggle, 70, 12, 110)
+            Theme:AutoFitButton(row.btnToggle, 70, 12, 134)
             row.btnToggle:SetPoint("RIGHT", -6, 0)
             row.btnToggle:SetScript("OnClick", function()
                 local it = row.item
@@ -7441,7 +7448,10 @@ do
                     shortTxt = ("%s%s (%d)|r"):format(cHex, ShortClassLabel(locClass), cnt),
                 })
             end
-            table.sort(clsParts, function(a, b) return a.n > b.n end)
+            table.sort(clsParts, function(a, b)
+                if a.n ~= b.n then return a.n > b.n end
+                return tostring(a.fullTxt or "") < tostring(b.fullTxt or "")
+            end)
             clanPanel._onlineClassSummary = clsParts
 
             local cInfo = ns.Clan and ns.Clan.GetClanInfo and ns.Clan:GetClanInfo() or {}
@@ -7918,13 +7928,13 @@ local function CreateClanPanel(parent)
         if GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:SetText(L["Target Radar"], 1, 1, 1)
-            local eCount, aCount, sCount, totalCount = 0, 0, 0, 0
+            local eCount, aCount, sCount, totalCount, _, wCount, fCount, bCount = 0, 0, 0, 0, 0, 0, 0, 0
             if ns.Spotter and ns.Spotter.GetCounts then
-                eCount, aCount, sCount, totalCount = ns.Spotter:GetCounts()
+                eCount, aCount, sCount, totalCount, _, wCount, fCount, bCount = ns.Spotter:GetCounts()
             end
             if totalCount > 0 then
-                GameTooltip:AddLine(string.format("|cfff54747%s: %d|r  |cff40d973%s: %d|r  |cfffacc3d%s: %d|r",
-                    L["ENEMY"], eCount, L["ALLY"], aCount, L["Clan"], sCount), 1, 1, 1)
+                GameTooltip:AddLine(string.format("|cfff54747%s: %d|r  |cff40d973%s: %d|r  |cff59c7ff%s: %d|r  |cffffa633%s: %d|r  |cffe0388f%s: %d|r  |cfffacc3d%s: %d|r",
+                    L["ENEMY"], eCount, L["ALLY"], aCount, L["FRIEND"], fCount or 0, L["WATCHLIST"], wCount or 0, L["BLOCKED"], bCount or 0, L["Clan"], sCount), 1, 1, 1, true)
             else
                 GameTooltip:AddLine(L["No targets currently detected."], 0.7, 0.7, 0.7)
             end
@@ -7941,8 +7951,8 @@ local function CreateClanPanel(parent)
         bottomBar,
         radarBtn,
         L["Help: Screen Spotter & Target Radar"],
-        L["Detects Enemy, Ally, and Same-Clan players appearing on your screen and opens a floating clickable Target Selection HUD."],
-        L["Tag Ally/Enemy guilds in the Diplomacy view, then click players on the Target Radar to target them (Blizzard-legal secure click)."]
+        L["Detects nearby Watchlist, Friends, Allies, Same-Guild, Enemies, and Blocked players, displays live distance and nameplate tags, and remembers closed targets for your configured cooldown."],
+        L["Tag Ally/Enemy guilds in Diplomacy or track players via right-click, then click the Target Radar to select, whisper, invite, or filter by category."]
     )
 
     local clanInfoBtn = Theme:CreateButton(bottomBar, 102, 20, L["Clan Info"], "default")
@@ -9411,8 +9421,8 @@ local function GetSortLabel(mode)
     return L["Sort: Status"]
 end
 
-local THEME_ORDER = { "blizzard", "dark", "native" }
-local THEME_LABELS = {
+UI._THEME_ORDER = { "blizzard", "dark", "native" }
+UI._THEME_LABELS = {
     blizzard = L["Blizzard Official"],
     dark = L["Modern Theme"],
     native = L["Classic Gold"],
@@ -11068,7 +11078,7 @@ local function ApplyTheme()
         Theme:StyleButton(item.btn, item.variant)
     end
     if frame.themeBtn and frame.themeBtn:IsShown() then
-        Theme:SetButtonText(frame.themeBtn, THEME_LABELS[p.key] or L["Blizzard Official"])
+        Theme:SetButtonText(frame.themeBtn, UI._THEME_LABELS[p.key] or L["Blizzard Official"])
     end
     ReflowTabStrip()
     if frame.summaryText then
@@ -11724,7 +11734,7 @@ function UI._CreateSocialChipsBar(parentFrame, filterBar, themeTargets)
         for idx, btn in ipairs(chips) do
             if not (btn._guildOnly and not showGuild) then
                 visCount = visCount + 1
-                if idx >= 7 then hasSep = true end
+                if idx >= 6 then hasSep = true end
             end
         end
         local needNormal = 3 + (visCount * 22) + (math.max(0, visCount - 1) * 2) + (hasSep and 5 or 0)
@@ -11741,7 +11751,7 @@ function UI._CreateSocialChipsBar(parentFrame, filterBar, themeTargets)
                 if math.abs((btn:GetWidth() or 22) - chipW) >= 1 then
                     btn:SetSize(chipW, chipW)
                 end
-                if (not sepPlaced) and idx >= 7 and bar._sepLine and (cursorX + chipW + sepGap) <= maxLeft then
+                if (not sepPlaced) and idx >= 6 and bar._sepLine and (cursorX + chipW + sepGap) <= maxLeft then
                     sepPlaced = true
                     bar._sepLine:ClearAllPoints()
                     bar._sepLine:SetPoint("LEFT", bar, "LEFT", cursorX + 1, 0)
@@ -12057,10 +12067,10 @@ local function BuildMainFrame()
     themeBtn:SetScript("OnClick", function()
         if ns.db and ns.db.settings then
             local cur = ns.db.settings.theme or "blizzard"
-            local nextTheme = THEME_ORDER[1]
-            for idx, key in ipairs(THEME_ORDER) do
+            local nextTheme = UI._THEME_ORDER[1]
+            for idx, key in ipairs(UI._THEME_ORDER) do
                 if key == cur then
-                    nextTheme = THEME_ORDER[(idx % #THEME_ORDER) + 1]
+                    nextTheme = UI._THEME_ORDER[(idx % #UI._THEME_ORDER) + 1]
                     break
                 end
             end
@@ -14352,6 +14362,9 @@ function UI:Refresh(resetScroll)
 end
 
 local function MaybePromptThemePicker()
+    if Theme and Theme.IsWelcomeSetupPending and Theme:IsWelcomeSetupPending() then
+        return
+    end
     if ns.db and ns.db.settings and not ns.db.settings.themeChosen then
         local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
         if not inCombat and Theme and Theme.ShowThemeWelcomePicker then
@@ -14364,10 +14377,15 @@ local function MaybePromptTabTutorial(tabId)
     if not (tabId and Theme and Theme.PromptWindowTutorial) then
         return
     end
+    if Theme.IsFirstLoadOnboardingActive and Theme:IsFirstLoadOnboardingActive() then
+        return
+    end
     if ns.db and ns.db.settings and not ns.db.settings.themeChosen then
         return
     end
-    if _G.SocialCentralThemePicker and _G.SocialCentralThemePicker:IsShown() then
+    if (_G.SocialCentralWelcomeMenu and _G.SocialCentralWelcomeMenu:IsShown())
+        or (_G.SocialCentralThemePicker and _G.SocialCentralThemePicker:IsShown())
+    then
         return
     end
     local hBtn = frame and frame._scTabHelpBtns and frame._scTabHelpBtns[tabId]
@@ -16085,7 +16103,7 @@ function UI:Toggle()
         self:ShowHub()
         return
     end
-    if frame:IsShown() then
+    if frame:IsShown() and not embeddedState.active then
         frame:Hide()
     else
         self:ShowHub()
