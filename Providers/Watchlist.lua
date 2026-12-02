@@ -1600,15 +1600,20 @@ function Watchlist:ApplyWhoResults(matches, totalCount)
         end
     end
     if ns.Chat and ns.Chat.RecordWhoObservation and #matches > 0 then
+        local obsSrc = (pending.inlineChatOnly == true) and "chat_who" or "who"
         for _, m in ipairs(matches) do
             local p = m and m.parsed
             if p and p.displayName then
-                ns.Chat:RecordWhoObservation(p.displayName, m.level, m.classFile, m.area, m.guild, true)
+                ns.Chat:RecordWhoObservation(p.displayName, m.level, m.classFile, m.area, m.guild, true, obsSrc)
             end
         end
         ns:Emit("CHAT_UPDATED")
     end
-    if (not targetEntry) and (not pending.silent) then
+    if pending.inlineChatOnly == true then
+        if (not matchedTarget) and (not matchedStranger) and ns.Chat and ns.Chat.RecordInlineWhoMiss then
+            ns.Chat:RecordInlineWhoMiss(pending.displayName)
+        end
+    elseif (not targetEntry) and (not pending.silent) then
         if matchedStranger and matchedStranger.parsed and matchedStranger.parsed.displayName then
             local sp = matchedStranger.parsed.displayName
             local sLvl = (matchedStranger.level and matchedStranger.level > 0) and (L["Lv."] .. tostring(matchedStranger.level)) or nil
@@ -1669,7 +1674,7 @@ function Watchlist:FinishChatFilterQuery()
 end
 
 -- Shared single C_FriendList.SendWho hardware-event dispatcher (never invoked from timers/passive events).
-local function DispatchHardwareWho(self, targetId, probedAltKey, queryDisplay, fallbackSurname, fallbackFirst, silent, entry)
+local function DispatchHardwareWho(self, targetId, probedAltKey, queryDisplay, fallbackSurname, fallbackFirst, silent, entry, opts)
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
     if inCombat then
         if not silent then
@@ -1727,6 +1732,7 @@ local function DispatchHardwareWho(self, targetId, probedAltKey, queryDisplay, f
         prevWhoToUi = prevWhoToUi,
         token = token,
         silent = silent == true,
+        inlineChatOnly = (type(opts) == "table" and opts.inlineChatOnly == true) or false,
     }
     self.lastWhoSentAt = GetTime()
     self.suppressPopupUntil = GetTime() + 4.0
@@ -1770,12 +1776,16 @@ local function DispatchHardwareWho(self, targetId, probedAltKey, queryDisplay, f
                 Watchlist:FinishChatFilterQuery()
             else
                 local wasSilent = Watchlist.pending.silent
+                local wasInlineChat = Watchlist.pending.inlineChatOnly == true
+                local pendingDisp = Watchlist.pending.displayName
                 Watchlist.backoffUntil = GetTime() + 10
                 if Watchlist.pending.mode == "silent_ui" then
                     Watchlist.suppressPopupUntil = GetTime() + 0.35
                 end
                 CleanupPending(true)
-                if not wasSilent then
+                if wasInlineChat and pendingDisp and ns.Chat and ns.Chat.ClearInlineWhoState then
+                    ns.Chat:ClearInlineWhoState(pendingDisp)
+                elseif not wasSilent then
                     ns:Print(L["Check skipped: /who response timed out or was throttled."])
                 end
                 ns:Emit("WATCHLIST_UPDATED")
@@ -1788,7 +1798,7 @@ local function DispatchHardwareWho(self, targetId, probedAltKey, queryDisplay, f
 end
 
 -- Must ONLY be called directly inside a hardware event (button click, slash command, keybind).
-function Watchlist:CheckEntry(id, silent, forceWho)
+function Watchlist:CheckEntry(id, silent, forceWho, opts)
     local list = Store:GetWatchlistTable()
     local entry = list[id]
     if not entry then return false, "missing" end
@@ -1847,23 +1857,25 @@ function Watchlist:CheckEntry(id, silent, forceWho)
     end
 
     local fallbackSurname = (probedAltKey == entry.id) and entry.surname or nil
-    return DispatchHardwareWho(self, entry.id, probedAltKey, queryDisplay, fallbackSurname, entry.firstName, silent, entry)
+    return DispatchHardwareWho(self, entry.id, probedAltKey, queryDisplay, fallbackSurname, entry.firstName, silent, entry, opts)
 end
 
 -- Must ONLY be called directly inside a hardware event (Social / Nearby context click).
-function Watchlist:CheckCharacter(rawName, silent)
+function Watchlist:CheckCharacter(rawName, silent, opts)
     if type(rawName) ~= "string" or rawName == "" then return false, "invalid" end
     if ns.Social and ns.Social.RequestRosters then
         ns.Social:RequestRosters(true)
     end
+    local inlineChatOnly = (type(opts) == "table" and opts.inlineChatOnly == true) or false
+    local effectiveSilent = (silent == true) or inlineChatOnly
     local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(rawName)
     local lookupKey = parsed and parsed.lookupKey or nil
     local existing = lookupKey and self.GetEntry and self:GetEntry(lookupKey) or nil
     if existing then
-        return self:CheckEntry(existing.id, silent, true)
+        return self:CheckEntry(existing.id, effectiveSilent, true, opts)
     end
     local disp = (parsed and parsed.displayName) or rawName
-    return DispatchHardwareWho(self, lookupKey or disp:lower(), lookupKey, disp, parsed and parsed.surname or nil, parsed and parsed.firstName or nil, silent, nil)
+    return DispatchHardwareWho(self, lookupKey or disp:lower(), lookupKey, disp, parsed and parsed.surname or nil, parsed and parsed.firstName or nil, effectiveSilent, nil, opts)
 end
 
 -- Expected Information Gain (VOI) priority for /who checks (unknown & active favorites first, O(M) single pass).

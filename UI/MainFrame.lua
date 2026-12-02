@@ -447,6 +447,9 @@ local function EnsureModal()
             Theme:AutoFitButton(modalFrame.btnCancel, 88, 20)
         end
         Theme:ApplyBackdrop(modalFrame, "window")
+        if Theme.StyleEditBox and modalFrame.input then
+            Theme:StyleEditBox(modalFrame.input)
+        end
         Theme:StyleButton(modalFrame.topCloseBtn, "default")
         if modalFrame.helpBtn and modalFrame.helpBtn.RefreshTheme then
             modalFrame.helpBtn:RefreshTheme()
@@ -822,6 +825,13 @@ function UI:OpenConfirmModal(opts)
         m:SetFrameLevel(840)
     end
     Theme:ApplyBackdrop(m, "window")
+    if m.title then
+        local pal = Theme.GetPalette and Theme:GetPalette() or nil
+        if pal then
+            local gc = pal.textGold or pal.accent or { 1.0, 0.85, 0.30 }
+            m.title:SetTextColor(gc[1], gc[2], gc[3])
+        end
+    end
     Theme:StyleButton(m.topCloseBtn, "default")
     if m.helpBtn and Theme.SetHelpButtonInfo then
         Theme:SetHelpButtonInfo(
@@ -1302,6 +1312,73 @@ local function FlowButtonGroup(container, btnList, gapX, gapY, startY)
         end
     end
     return math.abs(y) + rowH
+end
+
+local function FlowClanCtxToolbar(container, btnList, gapX, gapY, splitRightFrom)
+    if not container or not btnList or #btnList == 0 then
+        return 24
+    end
+    local avail = math.floor((container:GetWidth() or 0) + 0.5)
+    if avail <= 20 then
+        avail = 320
+    end
+    local vis = {}
+    local totalW = 0
+    for i, b in ipairs(btnList) do
+        if b and b:IsShown() then
+            local bw = math.floor((b._scAutoFitW or b:GetWidth() or 60) + 0.5)
+            local helpExtra = b._pairedHelp and (math.floor((b._pairedHelp:GetWidth() or 18) + 0.5) + 4) or 0
+            local uw = bw + helpExtra
+            vis[#vis + 1] = { btn = b, uw = uw, origIdx = i }
+            totalW = totalW + uw + ((#vis > 1) and (gapX or 4) or 0)
+        end
+    end
+    if #vis > 0 and splitRightFrom and (totalW + 12) <= avail then
+        local prevL, prevR
+        for _, entry in ipairs(vis) do
+            local b = entry.btn
+            if entry.origIdx < splitRightFrom then
+                b:ClearAllPoints()
+                if not prevL then
+                    b:SetPoint("LEFT", container, "LEFT", 0, 0)
+                else
+                    b:SetPoint("LEFT", prevL, "RIGHT", gapX or 4, 0)
+                end
+                if b._pairedHelp then
+                    b._pairedHelp:ClearAllPoints()
+                    b._pairedHelp:SetPoint("LEFT", b, "RIGHT", 4, 0)
+                    prevL = b._pairedHelp
+                else
+                    prevL = b
+                end
+            end
+        end
+        for j = #vis, 1, -1 do
+            local entry = vis[j]
+            if entry.origIdx >= splitRightFrom then
+                local b = entry.btn
+                b:ClearAllPoints()
+                if b._pairedHelp then
+                    b._pairedHelp:ClearAllPoints()
+                    if not prevR then
+                        b._pairedHelp:SetPoint("RIGHT", container, "RIGHT", 0, 0)
+                    else
+                        b._pairedHelp:SetPoint("RIGHT", prevR, "LEFT", -(gapX or 4), 0)
+                    end
+                    b:SetPoint("RIGHT", b._pairedHelp, "LEFT", -4, 0)
+                else
+                    if not prevR then
+                        b:SetPoint("RIGHT", container, "RIGHT", 0, 0)
+                    else
+                        b:SetPoint("RIGHT", prevR, "LEFT", -(gapX or 4), 0)
+                    end
+                end
+                prevR = b
+            end
+        end
+        return 24
+    end
+    return FlowButtonGroup(container, btnList, gapX, gapY, 0)
 end
 
 local function OpenMotdModal()
@@ -3291,11 +3368,11 @@ local function GetRowNotifyBellState(tab, item)
         local alerts = settings and settings.alerts
         local globalActive = (not alerts) or (alerts.toast ~= false or alerts.chat == true)
         if not globalActive then
-            return true, false, L["Watchlist login alerts are disabled globally in Settings."]
+            return true, false, L["Watchlist login alerts are disabled globally in Settings."], false
         elseif isMuted then
-            return true, false, L["Login alerts muted for this player. Click to enable."]
+            return true, false, L["Login alerts muted for this player. Click to enable."], true
         end
-        return true, true, L["Login alerts active for this player. Click to mute."]
+        return true, true, L["Login alerts active for this player. Click to mute."], true
     end
 
     local isFriend = item.sources and (item.sources.friend == true or item.sources.bnet == true)
@@ -3307,11 +3384,11 @@ local function GetRowNotifyBellState(tab, item)
         local alertMode = (settings and settings.friendOnlineAlertMode) or "all"
         local globalActive = (not settings) or (settings.friendOnlineAlertToast ~= false or settings.friendOnlineAlertChat == true)
         if alertMode == "off" or not globalActive then
-            return true, false, L["Friend/Guild login alerts are disabled globally in Settings."]
+            return true, false, L["Friend/Guild login alerts are disabled globally in Settings."], false
         elseif guildOn and not isMuted then
-            return true, true, L["Login alerts active for this guildmate. Click to mute."]
+            return true, true, L["Login alerts active for this guildmate. Click to mute."], true
         end
-        return true, false, L["Guildmate login alerts are off by default. Click the bell to enable notifications for this player."]
+        return true, false, L["Guildmate login alerts are off by default. Click the bell to enable notifications for this player."], false
     end
 
     local alertMode = (settings and settings.friendOnlineAlertMode) or "all"
@@ -3321,16 +3398,16 @@ local function GetRowNotifyBellState(tab, item)
     end
 
     if alertMode == "off" or not globalActive then
-        return true, false, L["Friend online alerts are disabled globally in Settings."]
+        return true, false, L["Friend online alerts are disabled globally in Settings."], false
     elseif isMuted then
-        return true, false, L["Login alerts muted for this player. Click to enable."]
+        return true, false, L["Login alerts muted for this player. Click to enable."], true
     elseif alertMode == "favorites" then
         local isFav = (lookupKey ~= nil and ns.Store and ns.Store.IsSocialFavorite and ns.Store:IsSocialFavorite(lookupKey)) == true
         if not isFav then
-            return true, false, L["Favorites Only mode active in Settings. Click the bell to favorite and enable alerts for this player."]
+            return true, false, L["Favorites Only mode active in Settings. Click the bell to favorite and enable alerts for this player."], false
         end
     end
-    return true, true, L["Login alerts active for this player. Click to mute."]
+    return true, true, L["Login alerts active for this player. Click to mute."], false
 end
 
 local function ToggleRowNotifyBell(tab, item)
@@ -3816,14 +3893,20 @@ local function OpenRowMenu(row, item, tabOverride)
     end)
 end
 
-function UI._ComputeRowRightReserve(row, showAct, showInv, showWhisp, showMeta)
+function UI._ComputeRowRightReserve(row, showAct, showInv, showWhisp, showMeta, showBell)
     local edgePad = row._lastEdgePad or 8
     local whispGap = row._lastWhispGap or 4
     local showRem = (row.btnRemove and row.btnRemove:IsShown()) == true
-    local hasButtons = showRem or showAct or showInv or showWhisp
+    local bellShown = (showBell == nil) and ((row.btnNotifyBell and row.btnNotifyBell:IsShown()) == true) or (showBell == true)
+    local hasButtons = bellShown or showRem or showAct or showInv or showWhisp
     local reserve = hasButtons and edgePad or 10
     local prevBtn = false
+    if bellShown and row.btnNotifyBell then
+        reserve = reserve + math.ceil(row.btnNotifyBell:GetWidth() or 15)
+        prevBtn = true
+    end
     if showRem and row.btnRemove then
+        if prevBtn then reserve = reserve + whispGap end
         reserve = reserve + math.ceil(row.btnRemove:GetWidth() or 24)
         prevBtn = true
     end
@@ -3893,8 +3976,8 @@ local function CreateListRow(parent, _, rowHeight)
 
     row.btnNotifyBell = CreateFrame("Button", nil, row)
     row.btnNotifyBell:SetSize(15, 15)
-    row.btnNotifyBell:SetPoint("LEFT", row.dot, "RIGHT", 4, 0)
-    row.btnNotifyBell:SetHitRectInsets(-3, -3, -3, -3)
+    row.btnNotifyBell:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+    row.btnNotifyBell:SetHitRectInsets(-4, -4, -4, -4)
     row.btnNotifyBell.tex = row.btnNotifyBell:CreateTexture(nil, "ARTWORK")
     row.btnNotifyBell.tex:SetAllPoints()
     row.btnNotifyBell:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
@@ -3904,6 +3987,8 @@ local function CreateListRow(parent, _, rowHeight)
         ToggleRowNotifyBell(tab, row._item)
     end)
     row.btnNotifyBell:SetScript("OnEnter", function(selfBell)
+        row:_syncHover(true)
+        Theme:ApplyBackdrop(row, "surface", Theme:GetPalette())
         if not row._item or not GameTooltip then return end
         local tab = row._item._tab or activeTab
         local shown, active, tipText = GetRowNotifyBellState(tab, row._item)
@@ -3918,6 +4003,17 @@ local function CreateListRow(parent, _, rowHeight)
     end)
     row.btnNotifyBell:SetScript("OnLeave", function()
         if GameTooltip then GameTooltip:Hide() end
+        if not (row:IsMouseOver()
+            or (row.btnWhisper and row.btnWhisper:IsShown() and row.btnWhisper:IsMouseOver())
+            or (row.btnInvite and row.btnInvite:IsShown() and row.btnInvite:IsMouseOver()))
+        then
+            row:_syncHover(false)
+            if row._isExpandedSocial == true then
+                Theme:ApplyBackdrop(row, "surface", Theme:GetPalette())
+            else
+                Theme:ApplyBackdrop(row, (row._dataIdx and row._dataIdx % 2 == 1) and "row" or "rowAlt", Theme:GetPalette())
+            end
+        end
     end)
     row.btnNotifyBell:Hide()
 
@@ -3947,12 +4043,19 @@ local function CreateListRow(parent, _, rowHeight)
         local isHov = (hovered == true)
         local wantWhisper = (self._alwaysShowWhisper == true) or ((self._hasHoverWhisper == true) and isHov)
         local wantInvite = (self._alwaysShowInvite == true) or ((self._hasHoverInvite == true) and isHov)
-        local hasBtns = (self._hasHoverWhisper == true) or (self._hasHoverInvite == true)
+        local wantBell = (self._alwaysShowBell == true) or ((self._hasHoverBell == true) and isHov)
+        local hasBtns = (self._hasHoverWhisper == true) or (self._hasHoverInvite == true) or (self._hasHoverBell == true)
         if self.btnWhisper then
             self.btnWhisper:SetShown(wantWhisper)
         end
         if self.btnInvite then
             self.btnInvite:SetShown(wantInvite)
+        end
+        if self.btnNotifyBell then
+            self.btnNotifyBell:SetShown(wantBell)
+            if wantBell then
+                self.btnNotifyBell:SetAlpha(isHov and 1.0 or (self._bellRestAlpha or 0.90))
+            end
         end
         local showMeta = (self._hasMetaRight == true) and (not (hasBtns and isHov))
         if self.metaRight then
@@ -3960,12 +4063,12 @@ local function CreateListRow(parent, _, rowHeight)
         end
         if self._item and not self._item._isSocialFolderHeader and not self._item._isSocialDetailRow then
             local showAct = (self.btnAction and self.btnAction:IsShown()) == true
-            local hoverRightReserve = UI._ComputeRowRightReserve(self, showAct, wantInvite and self.btnInvite ~= nil, wantWhisper and self.btnWhisper ~= nil, showMeta and self.metaRight ~= nil)
-            local hoverBtnReserve = UI._ComputeRowRightReserve(self, showAct, wantInvite and self.btnInvite ~= nil, wantWhisper and self.btnWhisper ~= nil, false)
+            local hoverRightReserve = UI._ComputeRowRightReserve(self, showAct, wantInvite and self.btnInvite ~= nil, wantWhisper and self.btnWhisper ~= nil, showMeta and self.metaRight ~= nil, wantBell and self.btnNotifyBell ~= nil)
+            local hoverBtnReserve = UI._ComputeRowRightReserve(self, showAct, wantInvite and self.btnInvite ~= nil, wantWhisper and self.btnWhisper ~= nil, false, wantBell and self.btnNotifyBell ~= nil)
             if self._lastHoverRightReserve ~= hoverRightReserve or self._lastHoverBtnReserve ~= hoverBtnReserve then
                 self._lastHoverRightReserve = hoverRightReserve
                 self._lastHoverBtnReserve = hoverBtnReserve
-                local textLeftX = self._lastTextLeftX or (24 + (self._lastBellShown and 19 or 0) + (self._lastClassIconShown and 25 or 0))
+                local textLeftX = self._lastTextLeftX or (24 + (self._lastClassIconShown and 25 or 0))
                 UI._ApplyRowTextAnchors(self, textLeftX, hoverRightReserve, self._lastCompactMode == true, hoverBtnReserve)
             end
         end
@@ -3993,7 +4096,10 @@ local function CreateListRow(parent, _, rowHeight)
     end)
     row.btnInvite:HookScript("OnLeave", function()
         if GameTooltip then GameTooltip:Hide() end
-        if not (row:IsMouseOver() or (row.btnWhisper and row.btnWhisper:IsShown() and row.btnWhisper:IsMouseOver())) then
+        if not (row:IsMouseOver()
+            or (row.btnWhisper and row.btnWhisper:IsShown() and row.btnWhisper:IsMouseOver())
+            or (row.btnNotifyBell and row.btnNotifyBell:IsShown() and row.btnNotifyBell:IsMouseOver()))
+        then
             row:_syncHover(false)
             if row._isExpandedSocial == true then
                 Theme:ApplyBackdrop(row, "surface", Theme:GetPalette())
@@ -4030,7 +4136,10 @@ local function CreateListRow(parent, _, rowHeight)
     end)
     row.btnWhisper:HookScript("OnLeave", function()
         if GameTooltip then GameTooltip:Hide() end
-        if not (row:IsMouseOver() or (row.btnInvite and row.btnInvite:IsShown() and row.btnInvite:IsMouseOver())) then
+        if not (row:IsMouseOver()
+            or (row.btnInvite and row.btnInvite:IsShown() and row.btnInvite:IsMouseOver())
+            or (row.btnNotifyBell and row.btnNotifyBell:IsShown() and row.btnNotifyBell:IsMouseOver()))
+        then
             row:_syncHover(false)
             if row._isExpandedSocial == true then
                 Theme:ApplyBackdrop(row, "surface", Theme:GetPalette())
@@ -4357,6 +4466,7 @@ local function CreateListRow(parent, _, rowHeight)
         GameTooltip:Hide()
         if (self.btnWhisper and self.btnWhisper:IsShown() and self.btnWhisper:IsMouseOver())
             or (self.btnInvite and self.btnInvite:IsShown() and self.btnInvite:IsMouseOver())
+            or (self.btnNotifyBell and self.btnNotifyBell:IsShown() and self.btnNotifyBell:IsMouseOver())
         then
             return
         end
@@ -4930,14 +5040,20 @@ local function UpdateListRow(row, item, idx, palette)
 
     row._hasHoverWhisper = false
     row._hasHoverInvite = false
+    row._hasHoverBell = false
     row._alwaysShowWhisper = false
     row._alwaysShowInvite = false
+    row._alwaysShowBell = false
+    row._bellRestAlpha = 1.0
     row._hasMetaRight = false
     row._baseRightAnchor = nil
     row._activeRightTarget = nil
     row._isExpandedSocial = false
     if row._folderTint then
         row._folderTint:Hide()
+    end
+    if row._folderBottomRule then
+        row._folderBottomRule:Hide()
     end
     if row.detailBox then
         row.detailBox:Hide()
@@ -4966,32 +5082,46 @@ local function UpdateListRow(row, item, idx, palette)
             ft:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -2, 2)
             row._folderTint = ft
         end
+        if not row._folderBottomRule then
+            local fr = row:CreateTexture(nil, "ARTWORK", nil, 1)
+            fr:SetHeight(1)
+            fr:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 14, 1)
+            fr:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -12, 1)
+            row._folderBottomRule = fr
+        end
         local folderHex = "|cffffd24d"
         if item.folderKey == "__fav" then
-            row._folderTint:SetColorTexture(0.95, 0.74, 0.22, 0.12)
+            row._folderTint:SetColorTexture(0.95, 0.74, 0.22, 0.055)
+            row._folderBottomRule:SetColorTexture(0.95, 0.74, 0.22, 0.30)
             if row.statusBar then row.statusBar:SetColorTexture(1.0, 0.78, 0.24, 0.95) end
         elseif item.folderKey == "__wow" or item.folderKey == "__online" then
             folderHex = "|cff4ce07a"
-            row._folderTint:SetColorTexture(0.18, 0.78, 0.42, 0.11)
+            row._folderTint:SetColorTexture(0.18, 0.78, 0.42, 0.05)
+            row._folderBottomRule:SetColorTexture(0.28, 0.88, 0.48, 0.28)
             if row.statusBar then row.statusBar:SetColorTexture(0.28, 0.88, 0.48, 0.95) end
         elseif item.folderKey == "__bnet_app" then
             folderHex = "|cff58b8ff"
-            row._folderTint:SetColorTexture(0.18, 0.56, 0.92, 0.11)
+            row._folderTint:SetColorTexture(0.18, 0.56, 0.92, 0.05)
+            row._folderBottomRule:SetColorTexture(0.32, 0.74, 0.98, 0.28)
             if row.statusBar then row.statusBar:SetColorTexture(0.32, 0.74, 0.98, 0.92) end
         elseif item.folderKey == "__guild" then
             folderHex = "|cff63e29a"
-            row._folderTint:SetColorTexture(0.16, 0.68, 0.40, 0.10)
+            row._folderTint:SetColorTexture(0.16, 0.68, 0.40, 0.045)
+            row._folderBottomRule:SetColorTexture(0.25, 0.82, 0.45, 0.26)
             if row.statusBar then row.statusBar:SetColorTexture(0.25, 0.82, 0.45, 0.92) end
         elseif item.folderKey == "__offline" then
             folderHex = "|cff9da7b5"
-            row._folderTint:SetColorTexture(0.32, 0.36, 0.44, 0.10)
+            row._folderTint:SetColorTexture(0.32, 0.36, 0.44, 0.045)
+            row._folderBottomRule:SetColorTexture(0.45, 0.50, 0.58, 0.24)
             if row.statusBar then row.statusBar:SetColorTexture(0.45, 0.50, 0.58, 0.70) end
         else
             folderHex = "|cffe8c474"
-            row._folderTint:SetColorTexture(0.84, 0.66, 0.28, 0.10)
+            row._folderTint:SetColorTexture(0.84, 0.66, 0.28, 0.045)
+            row._folderBottomRule:SetColorTexture(0.92, 0.74, 0.36, 0.28)
             if row.statusBar then row.statusBar:SetColorTexture(0.92, 0.74, 0.36, 0.92) end
         end
         row._folderTint:Show()
+        row._folderBottomRule:Show()
         if row.statusBar then
             row.statusBar:SetAlpha(1.0)
         end
@@ -5031,7 +5161,7 @@ local function UpdateListRow(row, item, idx, palette)
             row.subText:SetPoint("BOTTOMLEFT", 14, 4)
             row.subText:SetPoint("RIGHT", row, "RIGHT", -12, 0)
         end
-        local arrow = item.isCollapsed and "|cffffd24d[+]|r " or "|cffffd24d[-]|r "
+        local arrow = item.isCollapsed and "|cffffd24d+|r  " or "|cff8b949e-|r  "
         row.nameText:SetAlpha(1.0)
         row.nameText:SetText(arrow .. folderHex .. (item.folderLabel or "") .. "|r")
         row.subText:SetAlpha(1.0)
@@ -5056,13 +5186,29 @@ local function UpdateListRow(row, item, idx, palette)
     local hex = effClass and Compat.ClassHex(effClass) or ((palette.key == "blizzard" and item.status ~= "offline") and "|cffffd100" or Compat.ClassHex(nil))
     local levelStr = effLevel and effLevel > 0 and (" |cff9da7b5" .. L["Lv %d"]:format(effLevel) .. "|r") or ""
 
-    local rawShowBell, bellActive = GetRowNotifyBellState(tab, item)
-    local hideBellForCompactSocial = (tab == "social" and compactRow)
-    local showBell = rawShowBell and (not hideBellForCompactSocial)
-    local showMutedBellHint = rawShowBell and hideBellForCompactSocial and (not bellActive)
-    if showBell and row.btnNotifyBell then
+    local rawShowBell, bellActive, _, bellNotable = GetRowNotifyBellState(tab, item)
+    local isManageSoc = (tab == "social" and (socialFilter == "avoid" or socialFilter == "blocked"))
+    local bellAtRest = false
+    local bellOnHover = false
+    if rawShowBell and not isManageSoc then
+        if tab == "watchlist" then
+            bellAtRest = true
+            bellOnHover = true
+            row._bellRestAlpha = bellActive and 0.74 or 1.0
+        elseif tab == "social" and not compactRow then
+            bellAtRest = (bellNotable == true)
+            bellOnHover = true
+            row._bellRestAlpha = bellActive and 0.78 or 1.0
+        end
+    end
+    row._alwaysShowBell = bellAtRest
+    row._hasHoverBell = bellOnHover and (not bellAtRest)
+    if (bellAtRest or bellOnHover) and row.btnNotifyBell then
         row.btnNotifyBell.tex:SetTexture(bellActive and BELL_ON_TEX or BELL_OFF_TEX)
-        row.btnNotifyBell:Show()
+        row.btnNotifyBell:ClearAllPoints()
+        row.btnNotifyBell:SetPoint("RIGHT", row, "RIGHT", compactRow and -5 or -8, 0)
+        row.btnNotifyBell:SetAlpha(row._bellRestAlpha or 1.0)
+        row.btnNotifyBell:SetShown(bellAtRest)
     elseif row.btnNotifyBell then
         row.btnNotifyBell:Hide()
     end
@@ -5075,14 +5221,10 @@ local function UpdateListRow(row, item, idx, palette)
         and ((item.sources and item.sources.bnet == true) or item.isSessionBNet == true or item.bnetAccountID ~= nil)
     local showAnyAvatar = showClassIcon or showBNetAvatar
     local isSocialAvatar = (tab == "social" or tab == "watchlist" or tab == "nearby") and (not isCompactRows) and showAnyAvatar
-    local leftGeomSig = (isSocialAvatar and "A:" or "S:") .. (showAnyAvatar and "C:" or "N:") .. (showBell and "B" or "_")
+    local leftGeomSig = (isSocialAvatar and "A:" or "S:") .. (showAnyAvatar and "C" or "N")
     local geomChanged = (row._scLeftGeomSig ~= leftGeomSig)
     if geomChanged then
         row._scLeftGeomSig = leftGeomSig
-        if row.btnNotifyBell then
-            row.btnNotifyBell:ClearAllPoints()
-            row.btnNotifyBell:SetPoint("LEFT", row, "LEFT", isSocialAvatar and 9 or 21, 0)
-        end
     end
     if row.classIcon then
         if showClassIcon then
@@ -5096,11 +5238,7 @@ local function UpdateListRow(row, item, idx, palette)
             if geomChanged then
                 row.classIcon:SetSize(isSocialAvatar and 24 or 20, isSocialAvatar and 24 or 20)
                 row.classIcon:ClearAllPoints()
-                if isSocialAvatar then
-                    row.classIcon:SetPoint("LEFT", row, "LEFT", showBell and 29 or 10, 0)
-                else
-                    row.classIcon:SetPoint("LEFT", row, "LEFT", showBell and 40 or 23, 0)
-                end
+                row.classIcon:SetPoint("LEFT", row, "LEFT", isSocialAvatar and 10 or 23, 0)
             end
             row.classIcon:Show()
         elseif showBNetAvatar then
@@ -5114,11 +5252,7 @@ local function UpdateListRow(row, item, idx, palette)
             if geomChanged then
                 row.classIcon:SetSize(isSocialAvatar and 24 or 20, isSocialAvatar and 24 or 20)
                 row.classIcon:ClearAllPoints()
-                if isSocialAvatar then
-                    row.classIcon:SetPoint("LEFT", row, "LEFT", showBell and 29 or 10, 0)
-                else
-                    row.classIcon:SetPoint("LEFT", row, "LEFT", showBell and 40 or 23, 0)
-                end
+                row.classIcon:SetPoint("LEFT", row, "LEFT", isSocialAvatar and 10 or 23, 0)
             end
             row.classIcon:Show()
         else
@@ -5135,7 +5269,7 @@ local function UpdateListRow(row, item, idx, palette)
         if isSocialAvatar and row.classIcon then
             row.dot:SetDrawLayer("OVERLAY", 3)
             row.dot:SetSize(9, 9)
-            row.dot:SetPoint("LEFT", row, "LEFT", (showBell and 29 or 10) + 17, -9)
+            row.dot:SetPoint("LEFT", row, "LEFT", 27, -9)
             if row.dotBg then
                 row.dotBg:ClearAllPoints()
                 row.dotBg:SetPoint("CENTER", row.dot, "CENTER", 0, 0)
@@ -5159,6 +5293,11 @@ local function UpdateListRow(row, item, idx, palette)
     local minActW = compactRow and 56 or 72
     local minWatchAddW = compactRow and 74 or 90
     local maxRowBtnW = compactRow and 106 or 155
+
+    local hasRowBellRight = (bellAtRest or bellOnHover) and (row.btnNotifyBell ~= nil)
+    local rowRightRef = hasRowBellRight and row.btnNotifyBell or row
+    local rowRightRel = hasRowBellRight and "LEFT" or "RIGHT"
+    local rowRightGap = hasRowBellRight and -5 or (compactRow and -5 or -8)
 
     local leftMostAnchor
     local itemKey = item.lookupKey or item.id
@@ -5218,11 +5357,11 @@ local function UpdateListRow(row, item, idx, palette)
                 SyncRowActionStyle(row, row.btnInvite, L["Invite"], true, minWhispW, minInvW, btnPad, maxRowBtnW)
                 row._hasHoverInvite = true
                 row.btnInvite:ClearAllPoints()
-                row.btnInvite:SetPoint("RIGHT", compactRow and -5 or -8, 0)
+                row.btnInvite:SetPoint("RIGHT", rowRightRef, rowRightRel, rowRightGap, 0)
                 row.btnWhisper:SetPoint("RIGHT", row.btnInvite, "LEFT", btnGap, 0)
             else
                 row.btnInvite:Hide()
-                row.btnWhisper:SetPoint("RIGHT", compactRow and -5 or -8, 0)
+                row.btnWhisper:SetPoint("RIGHT", rowRightRef, rowRightRel, rowRightGap, 0)
             end
         else
             row.btnInvite:Hide()
@@ -5236,7 +5375,7 @@ local function UpdateListRow(row, item, idx, palette)
             row.btnAction:SetEnabled(true)
             Theme:AutoFitButton(row.btnAction, compactRow and 62 or 76, btnPad, maxRowBtnW)
             row.btnAction:ClearAllPoints()
-            row.btnAction:SetPoint("RIGHT", compactRow and -5 or -8, 0)
+            row.btnAction:SetPoint("RIGHT", rowRightRef, rowRightRel, rowRightGap, 0)
             row.btnAction:Show()
             row._hasHoverWhisper = false
             row._hasHoverInvite = false
@@ -5256,19 +5395,14 @@ local function UpdateListRow(row, item, idx, palette)
                 Theme:StyleButton(row.btnAction, "default")
                 row.btnAction:SetEnabled(true)
                 Theme:SetButtonActive(row.btnAction, false, "default")
-                if compactRow then
-                    Theme:ConfigureIconButton(row.btnAction, 24, 22, "Interface\\Buttons\\UI-RefreshButton", {
-                        size = 17,
-                        texCoord = { 0.08, 0.92, 0.08, 0.92 },
-                        title = L["Check"],
-                        desc = L["Track login alerts, zone updates, and status via safe /who."],
-                    })
-                else
-                    Theme:SetButtonText(row.btnAction, L["Check"])
-                    Theme:AutoFitButton(row.btnAction, 70, btnPad, maxRowBtnW)
-                end
+                Theme:ConfigureIconButton(row.btnAction, 24, 22, "Interface\\Buttons\\UI-RefreshButton", {
+                    size = 17,
+                    texCoord = { 0.08, 0.92, 0.08, 0.92 },
+                    title = L["Check"],
+                    desc = L["Track login alerts, zone updates, and status via safe /who."],
+                })
                 row.btnAction:ClearAllPoints()
-                row.btnAction:SetPoint("RIGHT", compactRow and -5 or -8, 0)
+                row.btnAction:SetPoint("RIGHT", rowRightRef, rowRightRel, rowRightGap, 0)
                 row.btnAction:Show()
                 persistentActionBtn = row.btnAction
             end
@@ -5420,33 +5554,19 @@ local function UpdateListRow(row, item, idx, palette)
                 SyncRowActionStyle(row, row.btnInvite, L["Invite"], true, minWhispW, minInvW, btnPad, maxRowBtnW)
                 ApplyWhisperButtonPreference(row, row.btnWhisper, scConfirmed, true, minWhispW, minInvW, btnPad, maxRowBtnW)
                 row.btnInvite:ClearAllPoints()
-                row.btnInvite:SetPoint("RIGHT", compactRow and -5 or -8, 0)
+                row.btnInvite:SetPoint("RIGHT", rowRightRef, rowRightRel, rowRightGap, 0)
                 row.btnWhisper:ClearAllPoints()
                 row.btnWhisper:SetPoint("RIGHT", row.btnInvite, "LEFT", -4, 0)
-                if compactRow then
-                    row._hasHoverInvite = true
-                    row._hasHoverWhisper = true
-                    row.btnInvite:Hide()
-                    row.btnWhisper:Hide()
-                else
-                    row._alwaysShowInvite = true
-                    row._alwaysShowWhisper = true
-                    row.btnInvite:Show()
-                    row.btnWhisper:Show()
-                    persistentActionBtn = row.btnWhisper
-                end
+                row._hasHoverInvite = true
+                row._hasHoverWhisper = true
+                row.btnInvite:Hide()
+                row.btnWhisper:Hide()
             elseif canWhisperNow then
                 ApplyWhisperButtonPreference(row, row.btnWhisper, scConfirmed, true, minWhispW, minInvW, btnPad, maxRowBtnW)
                 row.btnWhisper:ClearAllPoints()
-                row.btnWhisper:SetPoint("RIGHT", compactRow and -5 or -8, 0)
-                if compactRow then
-                    row._hasHoverWhisper = true
-                    row.btnWhisper:Hide()
-                else
-                    row._alwaysShowWhisper = true
-                    row.btnWhisper:Show()
-                    persistentActionBtn = row.btnWhisper
-                end
+                row.btnWhisper:SetPoint("RIGHT", rowRightRef, rowRightRel, rowRightGap, 0)
+                row._hasHoverWhisper = true
+                row.btnWhisper:Hide()
             end
         end
         leftMostAnchor = persistentActionBtn
@@ -5497,31 +5617,19 @@ local function UpdateListRow(row, item, idx, palette)
         row.btnAction:SetPoint("RIGHT", compactRow and -5 or -8, 0)
         row._actionVariant = "default"
         Theme:StyleButton(row.btnAction, "default")
-        if compactRow then
-            row.btnAction:SetEnabled(true)
-            Theme:SetButtonActive(row.btnAction, isWatched == true, "default")
-            Theme:ConfigureIconButton(
-                row.btnAction,
-                24,
-                22,
-                isWatched and "Interface\\RAIDFRAME\\ReadyCheck-Ready" or "Interface\\Icons\\INV_Misc_Spyglass_03",
-                {
-                    size = 15,
-                    title = isWatched and L["Remove from Watchlist"] or ("+ " .. L["Watchlist"]),
-                    desc = isWatched and L["Click to remove from Watchlist."] or L["Track login alerts, zone updates, and status via safe /who."],
-                }
-            )
-        elseif isWatched then
-            Theme:SetButtonText(row.btnAction, L["Watched"])
-            Theme:SetButtonActive(row.btnAction, true, "default")
-            row.btnAction:SetEnabled(true)
-            Theme:AutoFitButton(row.btnAction, minWatchAddW, btnPad, maxRowBtnW)
-        else
-            Theme:SetButtonText(row.btnAction, "+ " .. L["Watchlist"])
-            Theme:SetButtonActive(row.btnAction, false, "default")
-            row.btnAction:SetEnabled(true)
-            Theme:AutoFitButton(row.btnAction, minWatchAddW, btnPad, maxRowBtnW + 10)
-        end
+        row.btnAction:SetEnabled(true)
+        Theme:SetButtonActive(row.btnAction, isWatched == true, "default")
+        Theme:ConfigureIconButton(
+            row.btnAction,
+            24,
+            22,
+            isWatched and "Interface\\RAIDFRAME\\ReadyCheck-Ready" or "Interface\\Icons\\INV_Misc_Spyglass_03",
+            {
+                size = 15,
+                title = isWatched and L["Remove from Watchlist"] or ("+ " .. L["Watchlist"]),
+                desc = isWatched and L["Click to remove from Watchlist."] or L["Track login alerts, zone updates, and status via safe /who."],
+            }
+        )
         local isSelfNearby = (Compat.IsMe and Compat.IsMe(item.displayName, item.guid)) == true
         if not isSelfNearby then
             ApplyWhisperButtonPreference(row, row.btnWhisper, scConfirmed, true, minWhispW, minInvW, btnPad, maxRowBtnW)
@@ -5584,11 +5692,12 @@ local function UpdateListRow(row, item, idx, palette)
             local maxMetaW = compactRow and 108 or 185
             row.metaRight:SetWidth(math.min(maxMetaW, math.max(12, math.ceil((row.metaRight:GetStringWidth() or 0) + 2))))
             row.metaRight:ClearAllPoints()
-            if persistentActionBtn then
+            if persistentActionBtn or (row._alwaysShowBell == true) then
+                local restRightPx = UI._ComputeRowRightReserve(row, (row.btnAction and row.btnAction:IsShown()) == true, (row._alwaysShowInvite == true) and (row.btnInvite ~= nil), (row._alwaysShowWhisper == true) and (row.btnWhisper ~= nil), false, row._alwaysShowBell == true)
                 if isCompactRows then
-                    row.metaRight:SetPoint("RIGHT", persistentActionBtn, "LEFT", -6, 0)
+                    row.metaRight:SetPoint("RIGHT", row, "RIGHT", -(restRightPx - 2), 0)
                 else
-                    row.metaRight:SetPoint("TOPRIGHT", row, "TOPRIGHT", -(UI._ComputeRowRightReserve(row, (row.btnAction and row.btnAction:IsShown()) == true, (row._alwaysShowInvite == true) and (row.btnInvite ~= nil), (row._alwaysShowWhisper == true) and (row.btnWhisper ~= nil), false) + 2), -7)
+                    row.metaRight:SetPoint("TOPRIGHT", row, "TOPRIGHT", -(restRightPx + 2), -7)
                 end
             else
                 if isCompactRows then
@@ -5606,21 +5715,23 @@ local function UpdateListRow(row, item, idx, palette)
 
     row._lastEdgePad = compactRow and 5 or 8
     row._lastWhispGap = (tab == "social") and 4 or (compactRow and 4 or 6)
+    local bellKey = (row._alwaysShowBell == true)
     local rightReservePx = UI._ComputeRowRightReserve(
         row,
         (row.btnAction and row.btnAction:IsShown()) == true,
         (row._alwaysShowInvite == true) and (row.btnInvite ~= nil),
         (row._alwaysShowWhisper == true) and (row.btnWhisper ~= nil),
-        (row._hasMetaRight == true) and (row.metaRight ~= nil)
+        (row._hasMetaRight == true) and (row.metaRight ~= nil),
+        bellKey
     )
     local subRightReservePx = isCompactRows and rightReservePx or UI._ComputeRowRightReserve(
         row,
         (row.btnAction and row.btnAction:IsShown()) == true,
         (row._alwaysShowInvite == true) and (row.btnInvite ~= nil),
         (row._alwaysShowWhisper == true) and (row.btnWhisper ~= nil),
-        false
+        false,
+        bellKey
     )
-    local bellKey = showBell == true
     local classKey = showAnyAvatar == true
     if row.subText then
         row.subText:SetShown(not isCompactRows)
@@ -5628,9 +5739,9 @@ local function UpdateListRow(row, item, idx, palette)
     local avatarKey = isSocialAvatar == true
     local textLeftX
     if avatarKey then
-        textLeftX = bellKey and 61 or 42
+        textLeftX = 42
     else
-        textLeftX = 24 + (bellKey and 19 or 0) + (classKey and 25 or 0)
+        textLeftX = 24 + (classKey and 25 or 0)
     end
     row._lastTextLeftX = textLeftX
     if row._lastLeftAnchor ~= "__row" or row._lastRightReserve ~= rightReservePx or row._lastHoverRightReserve ~= rightReservePx or row._lastHoverBtnReserve ~= subRightReservePx or row._prevTextLeftX ~= textLeftX or row._lastBellShown ~= bellKey or row._lastClassIconShown ~= classKey or row._lastCompactMode ~= isCompactRows or row._lastAvatarSocialMode ~= avatarKey then
@@ -6219,6 +6330,7 @@ local function CreateEventRow(parent, _, rowHeight)
         GameTooltip:Hide()
         if (self.btnWhisper and self.btnWhisper:IsShown() and self.btnWhisper:IsMouseOver())
             or (self.btnInvite and self.btnInvite:IsShown() and self.btnInvite:IsMouseOver())
+            or (self.btnNotifyBell and self.btnNotifyBell:IsShown() and self.btnNotifyBell:IsMouseOver())
         then
             return
         end
@@ -6424,6 +6536,12 @@ local function CreatePeerRow(parent, _, rowHeight)
     row.statusBar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 2, 4)
     row.statusBar:SetColorTexture(0.35, 0.75, 1.0, 0.80)
 
+    row.dotBg = row:CreateTexture(nil, "OVERLAY", nil, 2)
+    row.dotBg:SetSize(11, 11)
+    row.dotBg:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\dot")
+    row.dotBg:SetVertexColor(0.05, 0.05, 0.06, 0.95)
+    row.dotBg:Hide()
+
     row.dot = row:CreateTexture(nil, "ARTWORK", nil, 2)
     row.dot:SetSize(8, 8)
     row.dot:SetPoint("LEFT", 9, 0)
@@ -6431,8 +6549,8 @@ local function CreatePeerRow(parent, _, rowHeight)
     row.dot._scKeepTexture = true
 
     row.classIcon = row:CreateTexture(nil, "ARTWORK", nil, 2)
-    row.classIcon:SetSize(20, 20)
-    row.classIcon:SetPoint("LEFT", row.dot, "RIGHT", 6, 0)
+    row.classIcon:SetSize(24, 24)
+    row.classIcon:SetPoint("LEFT", row, "LEFT", 10, 0)
     row.classIcon:SetTexture(PEER_CLASS_TEX)
     row.classIcon:Hide()
 
@@ -6777,6 +6895,7 @@ local function CreatePeerRow(parent, _, rowHeight)
         GameTooltip:Hide()
         if (self.btnWhisper and self.btnWhisper:IsShown() and self.btnWhisper:IsMouseOver())
             or (self.btnInvite and self.btnInvite:IsShown() and self.btnInvite:IsMouseOver())
+            or (self.btnNotifyBell and self.btnNotifyBell:IsShown() and self.btnNotifyBell:IsMouseOver())
         then
             return
         end
@@ -6792,7 +6911,7 @@ local function CreatePeerRow(parent, _, rowHeight)
 end
 
 local function SyncPeerRowLayout(row, hasIcon, rightTxt, isCompact)
-    local leftX = hasIcon and 46 or 24
+    local leftX = hasIcon and 42 or 24
     local hasRight = type(rightTxt) == "string" and rightTxt ~= ""
     if row.rightText then
         if hasRight then
@@ -6807,6 +6926,29 @@ local function SyncPeerRowLayout(row, hasIcon, rightTxt, isCompact)
         row._lastPeerLeft = leftX
         row._lastPeerHasRight = hasRight
         row._lastPeerCompact = (isCompact == true)
+        if row.dot then
+            row.dot:ClearAllPoints()
+            if hasIcon and row.classIcon then
+                row.classIcon:SetSize(24, 24)
+                row.classIcon:ClearAllPoints()
+                row.classIcon:SetPoint("LEFT", row, "LEFT", 10, 0)
+                row.dot:SetDrawLayer("OVERLAY", 3)
+                row.dot:SetSize(9, 9)
+                row.dot:SetPoint("LEFT", row, "LEFT", 27, -9)
+                if row.dotBg then
+                    row.dotBg:ClearAllPoints()
+                    row.dotBg:SetPoint("CENTER", row.dot, "CENTER", 0, 0)
+                    row.dotBg:Show()
+                end
+            else
+                row.dot:SetDrawLayer("ARTWORK", 2)
+                row.dot:SetSize(8, 8)
+                row.dot:SetPoint("LEFT", row, "LEFT", 9, 0)
+                if row.dotBg then
+                    row.dotBg:Hide()
+                end
+            end
+        end
         row.nameText:ClearAllPoints()
         if isCompact then
             row.nameText:SetPoint("LEFT", row, "LEFT", leftX, 0)
@@ -7039,9 +7181,9 @@ local function UpdatePeerRow(row, item, idx, palette)
         if cmp > 0 then
             ver = " |cffffb833[SC v" .. item.version .. "!]|r"
         elseif cmp < 0 then
-            ver = " |cff8b949e[SC v" .. item.version .. "]|r"
+            ver = " |cff8b949e[SC]|r"
         else
-            ver = " |cff3fb950[SC v" .. item.version .. "]|r"
+            ver = " " .. scIconStr
         end
     elseif item.hasAddon then
         ver = " " .. scIconStr
@@ -8076,7 +8218,7 @@ local function CreateClanPanel(parent)
         prevNav = nb
     end
 
-    local openLfgFinderBtn = Theme:CreateButton(sidebar, 178, 28, "+ " .. L["Clans & Allies LFG"], "primary")
+    local openLfgFinderBtn = Theme:CreateButton(sidebar, 178, 26, "+ " .. L["Clans & Allies LFG"], "primary")
     openLfgFinderBtn:SetPoint("BOTTOMLEFT", sidebar, "BOTTOMLEFT", 8, 8)
     openLfgFinderBtn:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -8, 8)
     openLfgFinderBtn:SetScript("OnClick", function()
@@ -8117,15 +8259,15 @@ local function CreateClanPanel(parent)
     local guildHeroBar = CreateFrame("Frame", nil, mainCard, "BackdropTemplate")
     guildHeroBar:SetPoint("TOPLEFT", 2, -2)
     guildHeroBar:SetPoint("TOPRIGHT", -2, -2)
-    guildHeroBar:SetHeight(34)
+    guildHeroBar:SetHeight(36)
 
     local heroRankLbl = guildHeroBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    heroRankLbl:SetPoint("TOPRIGHT", -4, -3)
+    heroRankLbl:SetPoint("TOPRIGHT", -4, -4)
     heroRankLbl:SetJustifyH("RIGHT")
     heroRankLbl:SetWordWrap(false)
 
     local heroSummaryLbl = guildHeroBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    heroSummaryLbl:SetPoint("TOPLEFT", 4, -3)
+    heroSummaryLbl:SetPoint("TOPLEFT", 4, -4)
     heroSummaryLbl:SetPoint("RIGHT", heroRankLbl, "LEFT", -8, 0)
     heroSummaryLbl:SetJustifyH("LEFT")
     heroSummaryLbl:SetWordWrap(false)
@@ -8138,8 +8280,8 @@ local function CreateClanPanel(parent)
     panel._heroBottomSep = heroBottomSep
 
     local heroDetailLbl = guildHeroBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    heroDetailLbl:SetPoint("BOTTOMLEFT", 4, 4)
-    heroDetailLbl:SetPoint("BOTTOMRIGHT", -4, 4)
+    heroDetailLbl:SetPoint("BOTTOMLEFT", 4, 5)
+    heroDetailLbl:SetPoint("BOTTOMRIGHT", -4, 5)
     heroDetailLbl:SetJustifyH("LEFT")
     heroDetailLbl:SetWordWrap(false)
 
@@ -9139,8 +9281,8 @@ local function CreateClanPanel(parent)
     eventsScroll.container:Hide()
 
     local evtItems = { evtFilterBtn, evtAllyBtn, newEventBtn, pollsBtn }
-    local profItems = { profViewBtn, profFilterBtn, profSourceBtn, profBtn, profAskBtn, locksRefreshBtn, profSearch }
-    local dipItems = { dipFilterBtn, dipAddBtn, dipAllyBtn, dipAuthBtn, dipSearch }
+    local profItems = { profSearch, profViewBtn, profFilterBtn, profSourceBtn, profBtn, profAskBtn, locksRefreshBtn }
+    local dipItems = { dipSearch, dipFilterBtn, dipAddBtn, dipAllyBtn, dipAuthBtn }
     local hierItems = { hierDipBtn, hierRulesBtn, hierAllyBtn }
 
     ReflowClanPanel = function()
@@ -9205,9 +9347,25 @@ local function CreateClanPanel(parent)
         topHeader:SetPoint("TOPLEFT", panel, "TOPLEFT", leftPad, -2)
         topHeader:SetPoint("TOPRIGHT", panel, "TOPRIGHT", rightPad, -2)
 
-        local sbTargetW = (pw > 0 and pw < 560) and 112 or 160
+        local sbTargetW = (pw > 0 and pw < 560) and 112 or ((pw >= 680) and 174 or 154)
         if math.abs((sidebar:GetWidth() or 0) - sbTargetW) >= 1 then
             sidebar:SetWidth(sbTargetW)
+        end
+        if openLfgFinderBtn and openLfgFinderBtn.label then
+            local maxBtnTxtW = sbTargetW - 28
+            local lfgTxt = "+ " .. L["Clans & Allies LFG"]
+            Theme:SetButtonText(openLfgFinderBtn, lfgTxt)
+            local measured = (openLfgFinderBtn.label.GetUnboundedStringWidth and openLfgFinderBtn.label:GetUnboundedStringWidth())
+                or openLfgFinderBtn.label:GetStringWidth() or 0
+            if measured > maxBtnTxtW then
+                lfgTxt = "+ " .. L["LFG"] .. " (" .. L["Guild"] .. ")"
+                Theme:SetButtonText(openLfgFinderBtn, lfgTxt)
+                measured = (openLfgFinderBtn.label.GetUnboundedStringWidth and openLfgFinderBtn.label:GetUnboundedStringWidth())
+                    or openLfgFinderBtn.label:GetStringWidth() or 0
+                if measured > maxBtnTxtW then
+                    Theme:SetButtonText(openLfgFinderBtn, "+ " .. L["LFG"])
+                end
+            end
         end
 
         -- Layout bottom bar right-to-left (skip hidden buttons cleanly)
@@ -9222,7 +9380,9 @@ local function CreateClanPanel(parent)
         end
         ChainLeft(radarBtn)
         ChainLeft(clanInfoBtn)
-        guildMotd:SetPoint("RIGHT", cursor, (cursor == bottomBar) and "RIGHT" or "LEFT", -8, 0)
+        guildMotd:ClearAllPoints()
+        guildMotd:SetPoint("LEFT", syncStatus, "RIGHT", 8, 0)
+        guildMotd:SetPoint("RIGHT", cursor, (cursor == bottomBar) and "RIGHT" or "LEFT", -10, 0)
 
         -- Reflow active contextual toolbar
         local ctxW = math.floor((ctxBar:GetWidth() or 0) + 0.5)
@@ -9241,25 +9401,25 @@ local function CreateClanPanel(parent)
         end
         local ctxH = 24
         if clanRightView == "events" then
-            ctxH = FlowButtonGroup(eventsToolBar, evtItems, 3, 3, 0)
+            ctxH = FlowClanCtxToolbar(eventsToolBar, evtItems, 4, 3, 3)
         elseif clanRightView == "prof" or clanRightView == "locks" then
             if profSearch and profSearch.SetWidth then
-                local prw = math.max(96, math.min(185, math.floor(ctxW * 0.30)))
+                local prw = math.max(96, math.min(200, math.floor(ctxW * 0.32)))
                 if math.abs((profSearch:GetWidth() or 0) - prw) >= 1 then
                     profSearch:SetWidth(prw)
                 end
             end
-            ctxH = FlowButtonGroup(profToolBar, profItems, 3, 3, 0)
+            ctxH = FlowClanCtxToolbar(profToolBar, profItems, 4, 3, 2)
         elseif clanRightView == "diplomacy" then
             if dipSearch and dipSearch.SetWidth then
-                local drw = math.max(96, math.min(185, math.floor(ctxW * 0.28)))
+                local drw = math.max(96, math.min(200, math.floor(ctxW * 0.30)))
                 if math.abs((dipSearch:GetWidth() or 0) - drw) >= 1 then
                     dipSearch:SetWidth(drw)
                 end
             end
-            ctxH = FlowButtonGroup(dipToolBar, dipItems, 3, 3, 0)
+            ctxH = FlowClanCtxToolbar(dipToolBar, dipItems, 4, 3, 2)
         elseif clanRightView == "hierarchy" then
-            ctxH = FlowButtonGroup(hierToolBar, hierItems, 3, 3, 0)
+            ctxH = FlowButtonGroup(hierToolBar, hierItems, 4, 3, 0)
         end
         local targetCtxH = math.max(24, ctxH)
         if math.abs((ctxBar:GetHeight() or 0) - targetCtxH) >= 1 then
@@ -10784,7 +10944,7 @@ local function ApplyTheme()
         frame._blizzHeaderShelf:SetShown((not isEmbedded) and isBlizz and frame.blizzChrome ~= nil)
     end
     if frame._tabStripRule then
-        frame._tabStripRule:SetShown((not singleEmbedded) and not showEmbeddedHeaderBand)
+        frame._tabStripRule:SetShown((not singleEmbedded) and (not showEmbeddedHeaderBand) and (not showBlizzChrome))
         if isBlizz then
             frame._tabStripRule:SetColorTexture(0.76, 0.60, 0.24, 0.42)
         else
@@ -10869,6 +11029,7 @@ local function ApplyTheme()
         end
     end
 
+    local showFlatHeader = (not isEmbedded) and not (isBlizz and frame.blizzChrome)
     if isEmbedded then
         Theme:ApplyBackdrop(frame, isBlizz and "none" or "surface", p)
         if frame._solidOpaqueBg then
@@ -10883,7 +11044,32 @@ local function ApplyTheme()
         Theme:ApplyBackdrop(frame.header, "none", p)
     else
         Theme:ApplyBackdrop(frame, "window", p)
-        Theme:ApplyBackdrop(frame.header, "header", p)
+        Theme:ApplyBackdrop(frame.header, "none", p)
+    end
+    if frame.header then
+        if not frame.header._scHdrFill then
+            local hfill = frame.header:CreateTexture(nil, "BACKGROUND", nil, 0)
+            hfill:SetAllPoints(frame.header)
+            frame.header._scHdrFill = hfill
+        end
+        if not frame.header._scHdrBottomRule then
+            local hrule = frame.header:CreateTexture(nil, "ARTWORK", nil, 1)
+            hrule:SetHeight(1)
+            hrule:SetPoint("BOTTOMLEFT", frame.header, "BOTTOMLEFT", 0, 0)
+            hrule:SetPoint("BOTTOMRIGHT", frame.header, "BOTTOMRIGHT", 0, 0)
+            frame.header._scHdrBottomRule = hrule
+        end
+        if showFlatHeader then
+            local hb = p.headerBg or p.surfaceBg or { 0.09, 0.11, 0.15, 0.96 }
+            frame.header._scHdrFill:SetColorTexture(hb[1], hb[2], hb[3], hb[4] or 0.96)
+            frame.header._scHdrFill:Show()
+            local sb = p.surfaceBorder or p.windowBorder or { 0.28, 0.34, 0.42 }
+            frame.header._scHdrBottomRule:SetColorTexture(sb[1], sb[2], sb[3], 0.65)
+            frame.header._scHdrBottomRule:Show()
+        else
+            frame.header._scHdrFill:Hide()
+            frame.header._scHdrBottomRule:Hide()
+        end
     end
 
     if frame.header then
@@ -10960,8 +11146,8 @@ local function ApplyTheme()
                 frame.tabBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -59)
                 frame.tabBar:SetHeight(26)
             else
-                frame.tabBar:SetPoint("TOPLEFT", frame.header, "BOTTOMLEFT", 12, -6)
-                frame.tabBar:SetPoint("TOPRIGHT", frame.header, "BOTTOMRIGHT", -12, -6)
+                frame.tabBar:SetPoint("TOPLEFT", frame.header, "BOTTOMLEFT", 11, -6)
+                frame.tabBar:SetPoint("TOPRIGHT", frame.header, "BOTTOMRIGHT", -11, -6)
                 frame.tabBar:SetHeight(24)
             end
         end
@@ -10982,8 +11168,8 @@ local function ApplyTheme()
             frame.filterBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -93)
             frame.filterBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, -93)
         else
-            frame.filterBar:SetPoint("TOPLEFT", frame.tabBar, "BOTTOMLEFT", 0, -6)
-            frame.filterBar:SetPoint("TOPRIGHT", frame.tabBar, "BOTTOMRIGHT", 0, -6)
+            frame.filterBar:SetPoint("TOPLEFT", frame.tabBar, "BOTTOMLEFT", 0, -7)
+            frame.filterBar:SetPoint("TOPRIGHT", frame.tabBar, "BOTTOMRIGHT", 0, -7)
         end
     end
     local barRuleCol = p.surfaceBorder or p.windowBorder or { 0.40, 0.36, 0.28 }
@@ -11528,6 +11714,7 @@ function UI._CreateSocialChipsBar(parentFrame, filterBar, themeTargets)
             size = def.sz or 14,
             texCoord = def.tc,
             toggle = true,
+            quietInactive = true,
             active = (socialFilter == def.id),
             activeColor = def.activeColor,
             keepColorWhenInactive = def.keepColor == true,
@@ -11900,7 +12087,7 @@ local function BuildMainFrame()
     })
 
     local headerIcon = header:CreateTexture(nil, "ARTWORK")
-    headerIcon:SetSize(22, 22)
+    headerIcon:SetSize(20, 20)
     headerIcon:SetPoint("LEFT", 12, 0)
     headerIcon:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\icon")
     frame.headerIcon = headerIcon
@@ -12042,8 +12229,8 @@ local function BuildMainFrame()
 
     -- Tab Strip
     local tabBar = CreateFrame("Frame", nil, frame)
-    tabBar:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 12, -6)
-    tabBar:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", -12, -6)
+    tabBar:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 11, -6)
+    tabBar:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", -11, -6)
     tabBar:SetHeight(24)
     if tabBar.SetClipsChildren then
         tabBar:SetClipsChildren(true)
@@ -12055,8 +12242,8 @@ local function BuildMainFrame()
 
     local tabStripRule = frame:CreateTexture(nil, "ARTWORK", nil, 1)
     tabStripRule:SetHeight(1)
-    tabStripRule:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", -2, -2)
-    tabStripRule:SetPoint("TOPRIGHT", tabBar, "BOTTOMRIGHT", 2, -2)
+    tabStripRule:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -2)
+    tabStripRule:SetPoint("TOPRIGHT", tabBar, "BOTTOMRIGHT", 0, -2)
     tabStripRule:SetColorTexture(0.76, 0.60, 0.24, 0.42)
     frame._tabStripRule = tabStripRule
 
@@ -12370,6 +12557,44 @@ local function BuildMainFrame()
             if onEnter then onEnter(selfBtn) end
         end
     end)
+    frame.watchFilterBar = watchFilterBar
+
+    local watchHelp = AddHelp(
+        watchFilterBar,
+        watchFilterBar,
+        L["Help: Manual Watchlist & /who"],
+        L["Lets you add any character manually (or your current target / quick picker), open the searchable Battle.net Friend Picker to track all alts of any Battle.net friend, and run an official single /who query outside combat with cooldown >= 5s."],
+        L["Type Name or Name-Surname and click '+ Add', leave empty while targeting a player or click '+ Add' to pick online friends/guildmates, or click Battle.net."],
+        "RIGHT",
+        "RIGHT",
+        -2,
+        0,
+        {
+            target = watchFilterBar,
+            steps = {
+                {
+                    title = L["Tags, Groups & Alert Bells"],
+                    tag = "1/3 · " .. L["Filters"],
+                    text = L["Filter by Group tag and click any player's bell to toggle login alerts."],
+                    target = function() return frame and (frame.watchFilterBar or frame.filterBar) end,
+                },
+                {
+                    title = L["Add Characters or BNet Accounts"],
+                    tag = "2/3 · " .. L["Watchlist"],
+                    text = L["Type a name, target a player, click '+ Add' for a quick picker, or click Battle.net for the searchable Friend Picker."],
+                    target = function() return frame and frame.watchBar end,
+                },
+                {
+                    title = L["Safe Manual /who Verification"],
+                    tag = "3/3 · /who",
+                    text = L["Click Check out of combat to verify the next player via safe /who."],
+                    target = function() return frame and frame.verifyBtn end,
+                },
+            },
+        }
+    )
+    frame._scTabHelpBtns = frame._scTabHelpBtns or {}
+    frame._scTabHelpBtns.watchlist = watchHelp
 
     local altsBar = CreateFrame("Frame", nil, filterBar)
     altsBar:SetPoint("LEFT", searchBox, "RIGHT", 10, 0)
@@ -12464,7 +12689,7 @@ local function BuildMainFrame()
 
     local socialFilterBtn = Theme:CreateButton(socialBar, 24, 22, "", "default")
     socialFilterBtn:SetPoint("LEFT", socialBar, "LEFT", 0, 0)
-    Theme:ConfigureIconButton(socialFilterBtn, 24, 22, "Interface\\Icons\\INV_Misc_Bag_08", {
+    Theme:ConfigureIconButton(socialFilterBtn, 24, 22, "Interface\\Icons\\INV_Misc_Note_06", {
         size = 16,
         texCoord = { 0.08, 0.92, 0.08, 0.92 },
         toggle = true,
@@ -12804,7 +13029,7 @@ local function BuildMainFrame()
             if math.abs((searchBox:GetWidth() or 0) - searchW) >= 1 then
                 searchBox:SetWidth(searchW)
             end
-            searchBox:SetPoint("LEFT", filterBar, "LEFT", 2, 0)
+            searchBox:SetPoint("LEFT", filterBar, "LEFT", 0, 0)
             socialBar:ClearAllPoints()
             socialBar:SetPoint("LEFT", searchBox, "RIGHT", 6, 0)
             socialBar:SetPoint("RIGHT", filterBar, "RIGHT", 0, 0)
@@ -12816,7 +13041,7 @@ local function BuildMainFrame()
             local rightRel = "RIGHT"
             if socialHelp then
                 socialHelp:ClearAllPoints()
-                socialHelp:SetPoint("RIGHT", socialBar, "RIGHT", -2, 0)
+                socialHelp:SetPoint("RIGHT", socialBar, "RIGHT", 0, 0)
                 rightAnchor = socialHelp
                 rightRel = "LEFT"
             end
@@ -12848,12 +13073,13 @@ local function BuildMainFrame()
             local grpW = math.floor((groupFilterBtn._scAutoFitW or groupFilterBtn:GetWidth() or 86) + 0.5)
             local srtW = math.floor((sortBtn._scAutoFitW or sortBtn:GetWidth() or 80) + 0.5)
             local offW = frame.watchOfflineBtn and math.floor((frame.watchOfflineBtn._scAutoFitW or frame.watchOfflineBtn:GetWidth() or 70) + 0.5) or 0
-            local rightNeed = grpW + srtW + offW + 16
+            local helpW = watchHelp and 24 or 0
+            local rightNeed = grpW + srtW + offW + helpW + 22
             local searchW = compact and math.max(76, avail - rightNeed - 10) or math.max(150, avail - rightNeed - 10)
             if math.abs((searchBox:GetWidth() or 0) - searchW) >= 1 then
                 searchBox:SetWidth(searchW)
             end
-            searchBox:SetPoint("LEFT", filterBar, "LEFT", 2, 0)
+            searchBox:SetPoint("LEFT", filterBar, "LEFT", 0, 0)
             watchFilterBar:ClearAllPoints()
             watchFilterBar:SetPoint("LEFT", searchBox, "RIGHT", 6, 0)
             watchFilterBar:SetPoint("RIGHT", filterBar, "RIGHT", 0, 0)
@@ -12863,14 +13089,23 @@ local function BuildMainFrame()
 
             local rightAnchor = watchFilterBar
             local rightRel = "RIGHT"
+            local rightGap = 0
+            if watchHelp then
+                watchHelp:ClearAllPoints()
+                watchHelp:SetPoint("RIGHT", watchFilterBar, "RIGHT", 0, 0)
+                rightAnchor = watchHelp
+                rightRel = "LEFT"
+                rightGap = -4
+            end
             if frame.watchOfflineBtn then
                 frame.watchOfflineBtn:ClearAllPoints()
-                frame.watchOfflineBtn:SetPoint("RIGHT", rightAnchor, rightRel, -2, 0)
+                frame.watchOfflineBtn:SetPoint("RIGHT", rightAnchor, rightRel, rightGap, 0)
                 rightAnchor = frame.watchOfflineBtn
                 rightRel = "LEFT"
+                rightGap = -4
             end
             sortBtn:ClearAllPoints()
-            sortBtn:SetPoint("RIGHT", rightAnchor, rightRel, -4, 0)
+            sortBtn:SetPoint("RIGHT", rightAnchor, rightRel, rightGap, 0)
             groupFilterBtn:ClearAllPoints()
             groupFilterBtn:SetPoint("RIGHT", sortBtn, "LEFT", -4, 0)
 
@@ -12888,7 +13123,7 @@ local function BuildMainFrame()
             if math.abs((searchBox:GetWidth() or 0) - searchW) >= 1 then
                 searchBox:SetWidth(searchW)
             end
-            searchBox:SetPoint("LEFT", filterBar, "LEFT", 2, 0)
+            searchBox:SetPoint("LEFT", filterBar, "LEFT", 0, 0)
             nearbyBar:ClearAllPoints()
             nearbyBar:SetPoint("LEFT", searchBox, "RIGHT", 6, 0)
             nearbyBar:SetPoint("RIGHT", filterBar, "RIGHT", 0, 0)
@@ -12897,7 +13132,7 @@ local function BuildMainFrame()
             end
             if nearbyHelp then
                 nearbyHelp:ClearAllPoints()
-                nearbyHelp:SetPoint("RIGHT", nearbyBar, "RIGHT", -2, 0)
+                nearbyHelp:SetPoint("RIGHT", nearbyBar, "RIGHT", 0, 0)
             end
             if clearNearbyBtn then
                 clearNearbyBtn:ClearAllPoints()
@@ -13001,7 +13236,7 @@ local function BuildMainFrame()
         maxLetters = 64,
         placeholder = L["Character name (Name or Name-Surname)"],
     })
-    addBox:SetPoint("LEFT", 2, 1)
+    addBox:SetPoint("LEFT", 0, 0)
 
     local function HideWatchSuggestions()
         if watchSuggestFrame then
@@ -13245,43 +13480,6 @@ local function BuildMainFrame()
     end)
     themeTargets[#themeTargets + 1] = { btn = frame.verifyBtn, variant = "default" }
 
-    local watchHelp = AddHelp(
-        watchBar,
-        watchBar,
-        L["Help: Manual Watchlist & /who"],
-        L["Lets you add any character manually (or your current target / quick picker), open the searchable Battle.net Friend Picker to track all alts of any Battle.net friend, and run an official single /who query outside combat with cooldown >= 5s."],
-        L["Type Name or Name-Surname and click '+ Add', leave empty while targeting a player or click '+ Add' to pick online friends/guildmates, or click Battle.net."],
-        "RIGHT",
-        "RIGHT",
-        -2,
-        0,
-        {
-            target = watchBar,
-            steps = {
-                {
-                    title = L["Add Characters or BNet Accounts"],
-                    tag = "1/3 · " .. L["Watchlist"],
-                    text = L["Type a name, target a player, click '+ Add' for a quick picker, or click Battle.net for the searchable Friend Picker."],
-                    target = watchBar,
-                },
-                {
-                    title = L["Safe Manual /who Verification"],
-                    tag = "2/3 · /who",
-                    text = L["Click Check out of combat to verify the next player via safe /who."],
-                    target = function() return frame and frame.verifyBtn end,
-                },
-                {
-                    title = L["Tags, Groups & Alert Bells"],
-                    tag = "3/3 · " .. L["Filters"],
-                    text = L["Filter by Group tag and click any player's bell to toggle login alerts."],
-                    target = function() return frame and frame.watchFilterBar end,
-                },
-            },
-        }
-    )
-    frame._scTabHelpBtns = frame._scTabHelpBtns or {}
-    frame._scTabHelpBtns.watchlist = watchHelp
-
     ReflowWatchBar = function()
         if not watchBar or not addBox then
             return
@@ -13326,21 +13524,19 @@ local function BuildMainFrame()
         end
         watchBar._scWatchSig = sig
 
-        if watchHelp then
-            watchHelp:ClearAllPoints()
-            watchHelp:SetPoint("RIGHT", watchBar, "RIGHT", -2, 1)
-        end
-        local rightAnchor = watchHelp or watchBar
-        local rightRel = watchHelp and "LEFT" or "RIGHT"
+        local rightAnchor = watchBar
+        local rightRel = "RIGHT"
+        local rightGap = 0
         if frame.verifyBtn then
             local vSz = 22
             if math.abs((frame.verifyBtn:GetWidth() or 0) - vSz) >= 1 then
                 frame.verifyBtn:SetSize(vSz, vSz)
             end
             frame.verifyBtn:ClearAllPoints()
-            frame.verifyBtn:SetPoint("RIGHT", rightAnchor, rightRel, -4, 0)
+            frame.verifyBtn:SetPoint("RIGHT", rightAnchor, rightRel, rightGap, 0)
             rightAnchor = frame.verifyBtn
             rightRel = "LEFT"
+            rightGap = -4
         end
         if frame.bnetAddBtn then
             local bSz = 22
@@ -13348,15 +13544,16 @@ local function BuildMainFrame()
                 frame.bnetAddBtn:SetSize(bSz, bSz)
             end
             frame.bnetAddBtn:ClearAllPoints()
-            frame.bnetAddBtn:SetPoint("RIGHT", rightAnchor, rightRel, -4, 0)
+            frame.bnetAddBtn:SetPoint("RIGHT", rightAnchor, rightRel, rightGap, 0)
             rightAnchor = frame.bnetAddBtn
             rightRel = "LEFT"
+            rightGap = -4
         end
         addBtn:ClearAllPoints()
-        addBtn:SetPoint("RIGHT", rightAnchor, rightRel, -4, 0)
+        addBtn:SetPoint("RIGHT", rightAnchor, rightRel, rightGap, 0)
 
         addBox:ClearAllPoints()
-        addBox:SetPoint("LEFT", watchBar, "LEFT", 2, 1)
+        addBox:SetPoint("LEFT", watchBar, "LEFT", 0, 0)
         addBox:SetPoint("RIGHT", addBtn, "LEFT", -6, 0)
         local abH = 22
         if math.abs((addBox:GetHeight() or 0) - abH) >= 1 then
@@ -14056,7 +14253,7 @@ function UI:Refresh(resetScroll)
             frame.content:SetPoint("TOPLEFT", frame.filterBar, "BOTTOMLEFT", 0, -4)
         end
         local rightInset = isEmbedded and (singleEmbedded and -6 or -8) or (isBlizz and -14 or -12)
-        local bottomInset = isEmbedded and (singleEmbedded and 6 or 8) or (isBlizz and 18 or 16)
+        local bottomInset = isEmbedded and (singleEmbedded and 6 or 8) or (isBlizz and 18 or 14)
         frame.content:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", rightInset, bottomInset)
     end
 

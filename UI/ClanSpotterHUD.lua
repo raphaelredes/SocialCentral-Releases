@@ -884,15 +884,18 @@ local function CycleRadarPage(pageDelta)
     ApplySpotterFocusEntry(all[nextIdx], nextIdx)
 end
 
-local function ApplySpotterFrameLayout(f, showNav, actionOpen)
+local function ApplySpotterFrameLayout(f, showNav, actionOpen, hasActionNote)
     if not f then return end
     local isNav = (showNav == true)
     local isAction = (actionOpen == true)
+    local hasNote = (hasActionNote == true)
+    local actionH = hasNote and ACTION_H or 29
     local topOffset = isNav and (NAV_H + 1) or 0
-    local wantH = topOffset + PILL_H + (isAction and (2 + ACTION_H + 3) or 0)
+    local wantH = topOffset + PILL_H + (isAction and (2 + actionH + 3) or 0)
 
     local changed = (f._lastLayoutNav ~= isNav)
         or (f._lastActionOpen ~= isAction)
+        or (f._lastActionNote ~= hasNote)
         or (f._lastFrameH ~= wantH)
     if not changed then
         return
@@ -900,6 +903,7 @@ local function ApplySpotterFrameLayout(f, showNav, actionOpen)
 
     f._lastLayoutNav = isNav
     f._lastActionOpen = isAction
+    f._lastActionNote = hasNote
     f._lastFrameH = wantH
 
     if f.navBar then
@@ -929,6 +933,10 @@ local function ApplySpotterFrameLayout(f, showNav, actionOpen)
     end
 
     if f.actionPanel then
+        f.actionPanel:SetHeight(actionH)
+        if f.actionPanel.promptFs then
+            f.actionPanel.promptFs:SetShown(hasNote)
+        end
         f.actionPanel:ClearAllPoints()
         f.actionPanel:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -(topOffset + PILL_H - 1))
         f.actionPanel:SetPoint("TOPRIGHT", f, "TOPRIGHT", -5, -(topOffset + PILL_H - 1))
@@ -2106,12 +2114,15 @@ local function ApplyCompassBarVisuals(bar, entry, kin)
     end
 
     local extraPart = ""
-    if isSelected and entry.subZone and entry.subZone ~= "" then
-        extraPart = " |cff8b949e· " .. entry.subZone .. "|r"
-    elseif entry.guild and entry.guild ~= "" then
-        extraPart = " |cff8b949e· <" .. entry.guild .. ">|r"
-    elseif entry.subZone and entry.subZone ~= "" then
-        extraPart = " |cff8b949e· " .. entry.subZone .. "|r"
+    local showExtra = not (bar.subFs and bar.subFs.IsShown and bar.subFs:IsShown())
+    if showExtra then
+        if isSelected and entry.subZone and entry.subZone ~= "" then
+            extraPart = " |cff8b949e· " .. entry.subZone .. "|r"
+        elseif entry.guild and entry.guild ~= "" then
+            extraPart = " |cff8b949e· <" .. entry.guild .. ">|r"
+        elseif entry.subZone and entry.subZone ~= "" then
+            extraPart = " |cff8b949e· " .. entry.subZone .. "|r"
+        end
     end
     local distOut = distStr .. extraPart
 
@@ -2173,19 +2184,13 @@ function SpotterHUD:UpdateCompassVisuals(snap, dt)
     if mainCompassActive then
         ApplyCompassBarVisuals(f.compassBar, entry, kin)
         if f.actionPanel and f.actionPanel:IsShown() and f.actionPanel.promptFs then
-            local guildAndLoc = entry.guild and ("<" .. entry.guild .. ">") or ""
-            if entry.locationText and entry.locationText ~= "" then
-                guildAndLoc = (guildAndLoc ~= "") and (guildAndLoc .. " · " .. entry.locationText) or entry.locationText
-            end
             local noteStr = (entry.socialNote and entry.socialNote ~= "" and entry.socialNote) or (entry.reason and entry.reason ~= "" and entry.reason) or ""
-            if noteStr ~= "" then
-                guildAndLoc = (guildAndLoc ~= "") and (guildAndLoc .. " · " .. noteStr) or noteStr
+            local hasNote = (noteStr ~= "")
+            if f.actionPanel._lastPromptText ~= noteStr then
+                f.actionPanel._lastPromptText = noteStr
+                f.actionPanel.promptFs:SetText(noteStr)
             end
-            local desiredPrompt = guildAndLoc ~= "" and guildAndLoc or (entry.displayName or "?")
-            if f.actionPanel._lastPromptText ~= desiredPrompt then
-                f.actionPanel._lastPromptText = desiredPrompt
-                f.actionPanel.promptFs:SetText(desiredPrompt)
-            end
+            ApplySpotterFrameLayout(f, f._lastLayoutNav, true, hasNote)
         end
     end
     if combatCompassActive then
@@ -2508,20 +2513,13 @@ function SpotterHUD:Refresh()
 
     -- Show or hide the On-Click Interaction Drawer below the Target Pill
     if f.actionPanel and self.interactionOpen and (not self.interactionKey or self.interactionKey == compassEntry.key) then
-        local guildAndLoc = compassEntry.guild and ("<" .. compassEntry.guild .. ">") or ""
-        if compassEntry.locationText and compassEntry.locationText ~= "" then
-            guildAndLoc = (guildAndLoc ~= "") and (guildAndLoc .. " · " .. compassEntry.locationText) or compassEntry.locationText
-        end
         local noteStr = (compassEntry.socialNote and compassEntry.socialNote ~= "" and compassEntry.socialNote)
             or (compassEntry.reason and compassEntry.reason ~= "" and compassEntry.reason)
             or ""
-        if noteStr ~= "" then
-            guildAndLoc = (guildAndLoc ~= "") and (guildAndLoc .. " · " .. noteStr) or noteStr
-        end
-        local desiredPrompt = guildAndLoc ~= "" and guildAndLoc or dispName
-        if f.actionPanel._lastPromptText ~= desiredPrompt then
-            f.actionPanel._lastPromptText = desiredPrompt
-            f.actionPanel.promptFs:SetText(desiredPrompt)
+        local hasActionNote = (noteStr ~= "")
+        if f.actionPanel._lastPromptText ~= noteStr then
+            f.actionPanel._lastPromptText = noteStr
+            f.actionPanel.promptFs:SetText(noteStr)
         end
         local baseKey = (stanceVal == "ENEMY" and "ENEMY") or (stanceVal == "BLOCKED" and "BLOCKED") or "DEFAULT"
         local lookupId = compassEntry.key or compassEntry.displayName
@@ -2624,9 +2622,9 @@ function SpotterHUD:Refresh()
             f.actionPanel._lastInviteEnabled = wantInviteEnabled
             f.actionPanel.inviteBtn:SetEnabled(wantInviteEnabled)
         end
-        ApplySpotterFrameLayout(f, showNav, true)
+        ApplySpotterFrameLayout(f, showNav, true, hasActionNote)
     else
-        ApplySpotterFrameLayout(f, showNav, false)
+        ApplySpotterFrameLayout(f, showNav, false, false)
     end
     if ns.Spotter and ns.Spotter.UpdateFocusedPlateMarker then
         ns.Spotter:UpdateFocusedPlateMarker()

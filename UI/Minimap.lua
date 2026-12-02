@@ -3592,18 +3592,25 @@ local function MpCleanPreviewText(rawText)
     if ns.Safe and ns.Safe.IsSecret and ns.Safe.IsSecret(rawText) then
         return "", ""
     end
-    local s = tostring(rawText or "")
-    -- Preserve readable hyperlink labels (e.g. [Thunderfury]) while removing raw escape sequences
-    s = s:gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1")
-    s = s:gsub("|H.-|h(.-)|h", "%1")
-    s = s:gsub("|[Ww]", "")
-    s = s:gsub("|T.-|t", "")
-    s = s:gsub("|A.-|a", "")
-    s = s:gsub("|c%x%x%x%x%x%x%x%x", "")
-    s = s:gsub("|r", "")
-    s = s:gsub("[%c]+", " ")
-    s = s:gsub("%s+", " ")
-    s = s:match("^%s*(.-)%s*$") or ""
+    local s
+    if ns.Chat and ns.Chat.FormatCompactPreview then
+        s = ns.Chat:FormatCompactPreview(rawText)
+    else
+        s = tostring(rawText or "")
+        for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+            s = s:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+        end
+        s = s:gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1")
+            :gsub("|H.-|h(.-)|h", "%1")
+            :gsub("|[Ww]", "")
+            :gsub("|T.-|t", "")
+            :gsub("|A.-|a", "")
+            :gsub("|c%x%x%x%x%x%x%x%x", "")
+            :gsub("|r", "")
+            :gsub("[%c]+", " ")
+            :gsub("%s+", " ")
+            :match("^%s*(.-)%s*$") or ""
+    end
     local fullClean = MpSafeUtf8Truncate(s, 240)
     local snippet = MpSafeUtf8Truncate(s, 72)
     return snippet, fullClean
@@ -8242,6 +8249,10 @@ function QuickReply:SaveCurrentDraft()
     if self.suppressDraftSave or not self.frame or not self.activeKey or not ns.Chat or not ns.Chat.SetQuickReplyDraft then
         return
     end
+    if self._composeState and self._composeState.mode == "edit" and self._composeState.threadKey == self.activeKey then
+        ns.Chat:SetQuickReplyDraft(self.activeKey, self._composeState.prevDraft or "")
+        return
+    end
     local txt = self.frame.inputBox and self.frame.inputBox:GetText() or ""
     ns.Chat:SetQuickReplyDraft(self.activeKey, txt)
 end
@@ -8371,7 +8382,7 @@ function QuickReply:SetCombatMousePassThrough(passThrough)
             f.btnClose, f.btnHelp, f.btnLock, f.btnWindowMenu, f.btnNewChat, f.btnHeaderUnread,
             f.avatarBtn, f.btnMentionCfg, f.btnCheckWho, f.btnGenChannel, f.btnGenFilter, f.btnMsgSearch, f.btnThreadOpts,
             f.btnWhispers, f.chipsPrevBtn, f.chipsNextBtn, f.stickyHeader, f.btnScrollBottom, f.btnAllQuickReplies, f.btnInlineQuickReplies, f.btnSend,
-            f.msgSearchBar, f.msgSearchBox, f.msgSearchCloseBtn, f.msgScrollThumb,
+            f.msgSearchBar, f.msgSearchBox, f.msgSearchCloseBtn, f.msgScrollThumb, f.btnPinned, f.replyBanner, f.replyBannerClose,
         }
         f._scPassThroughTargets = singleTargets
     end
@@ -11443,7 +11454,7 @@ function QuickReply:PopulateHistoryMenu(root)
                     title = t.title or key:sub(4),
                     unread = (not (ns.Chat.IsThreadMuted and ns.Chat:IsThreadMuted(key))) and (t.unread or 0) or 0,
                     lastAt = tonumber(t.lastAt) or 0,
-                    preview = lastMsg and lastMsg.text or "",
+                    preview = lastMsg and (lastMsg.deleted and L["[Message deleted]"] or (ns.Chat.FormatCompactPreview and ns.Chat:FormatCompactPreview(lastMsg.text)) or lastMsg.text) or "",
                     count = #t.messages,
                     classFile = t.classFile,
                 }
@@ -11503,8 +11514,10 @@ function QuickReply:PopulateHistoryMenu(root)
             local hex = (entry.classFile and Compat and Compat.ClassHex) and Compat.ClassHex(entry.classFile) or (spec and spec.hex) or "|cffffffff"
             local countStr = (tonumber(entry.count) or 0) > 0 and (" |cff9da7b5(" .. tostring(entry.count) .. ")|r") or ""
             local unreadStr = (tonumber(entry.unread) or 0) > 0 and (" |cff4ade80[" .. tostring(entry.unread) .. "]|r") or ""
-            local snip = tostring(entry.preview or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("[%c]+", " ")
-            snip = QuickReply:TruncateUtf8(snip, 28)
+            local snipRaw = (ns.Chat and ns.Chat.FormatCompactPreview)
+                and ns.Chat:FormatCompactPreview(entry.preview or "")
+                or tostring(entry.preview or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("[%c]+", " ")
+            local snip = QuickReply:TruncateUtf8(snipRaw, 28)
             if streamerOn and (entry.kind == "WHISPER" or entry.kind == "BN_WHISPER" or entry.kind == "ROOM") then
                 snip = ""
             end
@@ -12527,16 +12540,21 @@ function QuickReply:ToggleWhispersDropdown(anchorBtn)
             local unreadTag = (unreadNum > 0) and (" |cff4ade80[" .. tostring(unreadNum) .. "]|r") or ""
             row.nameFs:SetText(dotTag .. muteTag .. hex .. dispTitle .. "|r" .. unreadTag)
 
-            local rawClean = tostring(entry.preview or "")
-                :gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1")
-                :gsub("|H.-|h(.-)|h", "%1")
-                :gsub("|c%x%x%x%x%x%x%x%x", "")
-                :gsub("|r", "")
-                :gsub("|T.-|t", "")
-                :gsub("|A.-|a", "")
-                :gsub("[%c]+", " ")
-                :gsub("%s+", " ")
-                :match("^%s*(.-)%s*$") or ""
+            local rawClean
+            if ns.Chat and ns.Chat.FormatCompactPreview then
+                rawClean = ns.Chat:FormatCompactPreview(entry.preview or "")
+            else
+                rawClean = tostring(entry.preview or "")
+                    :gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1")
+                    :gsub("|H.-|h(.-)|h", "%1")
+                    :gsub("|c%x%x%x%x%x%x%x%x", "")
+                    :gsub("|r", "")
+                    :gsub("|T.-|t", "")
+                    :gsub("|A.-|a", "")
+                    :gsub("[%c]+", " ")
+                    :gsub("%s+", " ")
+                    :match("^%s*(.-)%s*$") or ""
+            end
             local relTxt = (entry.lastAt and entry.lastAt > 0 and Compat and Compat.FormatRelativeTime)
                 and Compat.FormatRelativeTime(entry.lastAt, L)
                 or ""
@@ -12689,7 +12707,12 @@ function QuickReply:EnsureChipButton(idx)
             if selfBtn._chipUnread and selfBtn._chipUnread > 0 then
                 GameTooltip:AddLine(L["%d unread"]:format(selfBtn._chipUnread), 0.45, 0.85, 1.0)
             elseif selfBtn._chipHasDraft then
-                GameTooltip:AddLine(L["Draft saved"], 1.0, 0.84, 0.30)
+                local draftPrev = (ns.Chat and ns.Chat.GetQuickReplyDraft and selfBtn._threadKey) and ns.Chat:GetQuickReplyDraft(selfBtn._threadKey) or nil
+                if type(draftPrev) == "string" and draftPrev ~= "" then
+                    GameTooltip:AddLine(L["Saved draft"] .. ": \"" .. QuickReply:TruncateUtf8(draftPrev, 32) .. "\"", 1.0, 0.84, 0.30, true)
+                else
+                    GameTooltip:AddLine(L["Draft saved"], 1.0, 0.84, 0.30)
+                end
             elseif selfBtn._chipPinned then
                 GameTooltip:AddLine(L["Pinned in Quick Reply"], 1.0, 0.84, 0.30)
             end
@@ -12782,6 +12805,7 @@ function QuickReply:ApplyTheme()
     end
     if f.btnHeaderUnread then
         ns.Theme:StyleButton(f.btnHeaderUnread, "default")
+        f.btnHeaderUnread._otherUnread = nil
     end
     if f.btnGenChannel then
         ns.Theme:StyleButton(f.btnGenChannel, "default")
@@ -12792,11 +12816,24 @@ function QuickReply:ApplyTheme()
     if f.btnMsgSearch then
         ns.Theme:StyleButton(f.btnMsgSearch, "default")
     end
+    if f.btnPinned then
+        ns.Theme:StyleButton(f.btnPinned, "default")
+    end
     if f.btnThreadOpts then
         ns.Theme:StyleButton(f.btnThreadOpts, "default")
     end
     if f.btnCheckWho then
         ns.Theme:StyleButton(f.btnCheckWho, "primary")
+    end
+    if f.replyBanner then
+        ns.Theme:ApplyBackdrop(f.replyBanner, "inset", p)
+        if f.replyBanner._solidBg then
+            local rbBg = (p and p.inputBg) or (p and p.windowBg) or { 0.06, 0.08, 0.12, 0.96 }
+            f.replyBanner._solidBg:SetVertexColor(rbBg[1], rbBg[2], rbBg[3], 0.96)
+        end
+        if f.replyBannerClose then
+            ns.Theme:StyleButton(f.replyBannerClose, "default")
+        end
     end
     if f.msgSearchBar then
         ns.Theme:ApplyBackdrop(f.msgSearchBar, "surface", p)
@@ -12885,7 +12922,7 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Quick Replies & Links",
         target = "input",
         badgesKey = "TOUR_INPUT_BADGES",
-        captionKey = "Type '/' for commands or '@' to mention players (Tab or Enter completes). Use quick phrase buttons or '...' right in the box · Ctrl+F searches · Shift+Click links items when SC Chat is focused or selected.",
+        captionKey = "Type '/' for commands (or '/sil' for silent direct send) or '@' to mention players. Double-click any bubble to quote reply, right-click to react, pin, edit, or delete · Ctrl+F searches · Shift+Click links items when SC Chat is focused or selected.",
     },
     {
         titleKey = "Lock & Position",
@@ -12897,7 +12934,7 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Header Controls",
         target = "auto_close",
         badgesKey = "TOUR_HEADER_BADGES",
-        captionKey = "+: New Chat · Top '...' has Logs, History, Visibility & Fade · Bar below has Search, Lv.? check & Thread Actions (Invite, Watchlist, Mute, Copy).",
+        captionKey = "+: New Chat · Top '...' has Logs, History, Visibility & Fade · Bar below has Search, Pinned Messages (when present), Lv.? check & Thread Actions (Invite, Watchlist, Mute, Copy).",
     },
 }
 
@@ -12952,7 +12989,7 @@ local function ResolveQuickReplyTourTarget(targetKind)
     elseif targetKind == "lock" then
         return { qr.btnLock, qr.btnWindowMenu }
     elseif targetKind == "auto_close" then
-        return { qr.btnNewChat, qr.btnWindowMenu, qr.btnHelp, qr.btnMsgSearch, qr.btnThreadOpts, qr.btnCheckWho }
+        return { qr.btnNewChat, qr.btnWindowMenu, qr.btnHelp, qr.btnMsgSearch, qr.btnPinned, qr.btnThreadOpts, qr.btnCheckWho }
     end
     return qr
 end
@@ -13153,18 +13190,73 @@ function QuickReply:ShowGroupUnavailableNotice()
     self:ShowInlineNotice(L["There is no active group at the moment."], opts)
 end
 
+function QuickReply:ShowTransientStatus(text, durationSec, stateKey)
+    local f = self.frame
+    if not (f and f:IsShown() and type(text) == "string" and text ~= "") then
+        return false
+    end
+    local dur = tonumber(durationSec) or 2.6
+    local nowT = (GetTime and GetTime()) or 0
+    self._transientStatusSeq = (self._transientStatusSeq or 0) + 1
+    local seq = self._transientStatusSeq
+    self._transientStatusText = text
+    self._transientStatusUntil = nowT + dur
+    self._transientStatusKey = stateKey or ("t_" .. tostring(seq))
+    if f.statusText then
+        self.lastStatusState = self._transientStatusKey
+        f.statusText:SetWidth(260)
+        f.statusText:SetText(text)
+        f._scTitleAnchorBtn = nil
+        if f._syncTitleRightFn then
+            f._syncTitleRightFn(f)
+        end
+    end
+    if self.WakeOnUpdate then
+        self:WakeOnUpdate()
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(dur + 0.06, function()
+            if QuickReply._transientStatusSeq ~= seq then
+                return
+            end
+            QuickReply._transientStatusText = nil
+            QuickReply._transientStatusUntil = nil
+            QuickReply._transientStatusKey = nil
+            if QuickReply.frame and QuickReply.frame:IsShown() and QuickReply.WakeOnUpdate then
+                QuickReply:WakeOnUpdate()
+            end
+        end)
+    end
+    return true
+end
+
 function QuickReply:SendInstantReply(rawMsg)
     if not self.activeKey or not ns.Chat then return false end
     local clean = ns.Compat and ns.Compat.Trim and ns.Compat.Trim(rawMsg) or rawMsg
     if not clean or clean == "" then return false end
     local sent, sendMode = ns.Chat:SendOrOpenReply(self.activeKey, clean, true)
     if sent == false and sendMode == "not_in_group" then
-        self:ClearDraftAndInput()
         self:Refresh()
         self:ShowGroupUnavailableNotice()
         return false
     end
     if sent ~= false then
+        local blizzActive = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
+            or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
+            or nil
+        local blizzFocused = (blizzActive and blizzActive.HasFocus and blizzActive:HasFocus() == true) == true
+        if sendMode == "prefilled" and not blizzFocused then
+            self._combatBlockedUntil = (GetTime and GetTime() or 0) + 2.5
+            self.lastStatusState = "combat_blocked"
+            if self.frame and self.frame.statusText then
+                self.frame.statusText:SetText("|cffffb347" .. L["Unavailable during combat."] .. "|r")
+                if self.frame._syncTitleRightFn then self.frame._syncTitleRightFn(self.frame) end
+            end
+            if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+                self:ReleaseKeyboardFocus(false)
+            end
+            return false
+        end
         PushQuickReplyHistory(clean)
         if ns.Chat.MarkThreadRead then
             ns.Chat:MarkThreadRead(self.activeKey)
@@ -13174,10 +13266,7 @@ function QuickReply:SendInstantReply(rawMsg)
         self.lastInputAt = GetTime()
         self.idleCountdown = nil
         self.lastStatusState = ""
-        local blizzActive = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
-            or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
-            or nil
-        if blizzActive and blizzActive.HasFocus and blizzActive:HasFocus() then
+        if blizzFocused then
             self:Refresh()
             self:ShowActiveOfficialEditBox(blizzActive)
             if C_Timer and C_Timer.After then
@@ -13312,6 +13401,54 @@ function QuickReply:OpenQuickRepliesMenu(anchorBtn)
             end
         end)
     end)
+end
+
+local function BuildQuickReplyComposeBanner(f, Theme)
+    local rb = CreateFrame("Frame", nil, f, "BackdropTemplate")
+    rb:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 6, 33)
+    rb:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, 33)
+    rb:SetHeight(18)
+    rb:EnableMouse(true)
+    local rbSolid = rb:CreateTexture(nil, "BACKGROUND", nil, -8)
+    rbSolid:SetAllPoints(rb)
+    rbSolid:SetTexture(QR_WHITE8X8)
+    rbSolid:SetVertexColor(0.06, 0.08, 0.12, 0.96)
+    rb._solidBg = rbSolid
+    if Theme and Theme.ApplyBackdrop then
+        Theme:ApplyBackdrop(rb, "inset")
+    end
+    local accent = rb:CreateTexture(nil, "OVERLAY", nil, 1)
+    accent:SetWidth(2)
+    accent:SetPoint("TOPLEFT", rb, "TOPLEFT", 1, -2)
+    accent:SetPoint("BOTTOMLEFT", rb, "BOTTOMLEFT", 1, 2)
+    accent:SetTexture(QR_WHITE8X8)
+    accent:SetVertexColor(0.35, 0.74, 1.0, 0.95)
+    f.replyBannerAccent = accent
+    local btnClose = Theme:CreateButton(rb, 18, 16, "x", "default")
+    btnClose:SetPoint("RIGHT", rb, "RIGHT", -2, 0)
+    btnClose:SetScript("OnClick", function()
+        QuickReply:ClearComposeState()
+    end)
+    btnClose:HookScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Cancel"], 1.0, 0.85, 0.25)
+        GameTooltip:AddLine("Esc", 0.72, 0.80, 0.90)
+        GameTooltip:Show()
+    end)
+    btnClose:HookScript("OnLeave", function(selfBtn)
+        if GameTooltip and GameTooltip:IsOwned(selfBtn) then GameTooltip:Hide() end
+    end)
+    f.replyBannerClose = btnClose
+    local rbTxt = rb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    rbTxt:SetPoint("LEFT", rb, "LEFT", 7, 0)
+    rbTxt:SetPoint("RIGHT", btnClose, "LEFT", -4, 0)
+    rbTxt:SetJustifyH("LEFT")
+    rbTxt:SetWordWrap(false)
+    f.replyBannerText = rbTxt
+    rb:Hide()
+    f.replyBanner = rb
+    return rb
 end
 
 local function BuildQuickReplyPingsBar(f, Theme)
@@ -13505,11 +13642,17 @@ local function OpenQuickReplyMessageActionsMenu(msgFrame, idx, threadKeyArg)
     local msgs = (ns.Chat and ns.Chat.GetThreadMessages and ns.Chat:GetThreadMessages(k)) or (t and t.messages)
     local entry = idx and msgs and msgs[idx]
     if not (entry and MenuUtil and MenuUtil.CreateContextMenu) then return end
-    local rawPlain = tostring(entry.text or "")
-    for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
-        rawPlain = rawPlain:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+    local rawPlain
+    if ns.Chat and ns.Chat.ExtractPlainTextForCompose then
+        rawPlain = ns.Chat:ExtractPlainTextForCompose(entry, true)
+    else
+        rawPlain = tostring(entry.text or "")
+        for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+            rawPlain = rawPlain:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+        end
+        rawPlain = rawPlain:gsub("|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_(%d):[^|]*|t", "{rt%1}")
+            :gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
     end
-    rawPlain = rawPlain:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
     local senderLbl = entry.sender or (t and t.title) or "?"
     if ns.Compat and ns.Compat.IsStreamerMode and ns.Compat.IsStreamerMode()
         and ((t and t.kind == "BN_WHISPER") or tostring(senderLbl):find("#", 1, true))
@@ -13595,33 +13738,279 @@ local function OpenQuickReplyMessageActionsMenu(msgFrame, idx, threadKeyArg)
                 QuickReply:OpenThread("ch:general", true)
             end)
         end
-        if not (t and t.kind == "MENTIONS") then
+        if not (t and t.kind == "MENTIONS") and not entry.deleted and not entry.isStatusNotice and not entry.isSystem and not entry.noSenderColon and not entry.guildEventKind then
             root:CreateButton(L["Quote Reply"], function()
                 QuickReply._menuActionPicked = true
-                local snippet = QuickReply:TruncateUtf8(rawPlain, 45)
-                local quote = string.format("> %s: \"%s\" ", senderLbl, snippet)
-                if QuickReply:IsOfficialOnlyThread() then
-                    QuickReply:ActivateDockedOfficialInput(quote)
-                    return
-                end
-                local box = QuickReply.frame and QuickReply.frame.inputBox
-                if not box then return end
-                box:SetText(quote)
-                if box.SetCursorPosition then box:SetCursorPosition(#quote) end
-                QuickReply:FocusInputBox()
+                QuickReply:StartReplyToMessage(k, idx, entry)
             end)
         end
-        if k ~= "notes:self" and ns.Chat and ns.Chat.SavePersonalNote then
+        if not entry.deleted and not entry.isStatusNotice and not entry.isSystem and not entry.noSenderColon and not entry.guildEventKind and ns.Chat and ns.Chat.PinMessage and ns.Chat.GetPinnedMessages then
+            local refId = ns.Chat.GetMessageRef and ns.Chat:GetMessageRef(entry) or nil
+            local curPins = ns.Chat:GetPinnedMessages(k)
+            local alreadyPinned = false
+            local matchHead = QuickReply:TruncateUtf8(rawPlain, 18)
+            for _, pItem in ipairs(curPins) do
+                if pItem and ((refId and pItem.id == refId) or (pItem.ts == entry.ts and pItem.preview and matchHead ~= "" and pItem.preview:find(matchHead, 1, true))) then
+                    alreadyPinned = true
+                    break
+                end
+            end
+            if alreadyPinned and ns.Chat.UnpinMessage then
+                root:CreateButton(L["Unpin"], function()
+                    QuickReply._menuActionPicked = true
+                    ns.Chat:UnpinMessage(k, refId)
+                end)
+            else
+                root:CreateButton(L["Pin Message"], function()
+                    QuickReply._menuActionPicked = true
+                    ns.Chat:PinMessage(k, idx)
+                end)
+            end
+        end
+        local canReact = (not entry.deleted) and (
+            (k == "notes:self")
+            or (t and (t.kind == "WHISPER" or t.kind == "BN_WHISPER") and entry.viaAddon == true and type(entry.deliveryMsgId) == "string")
+            or (t and t.kind == "ROOM" and type(entry.roomMsgSig) == "string")
+        )
+        if canReact and ns.Chat and ns.Chat.GetReactionCatalog and ns.Chat.ToggleReaction then
+            local reactSub = root:CreateButton(L["React"])
+            for _, rDef in ipairs(ns.Chat:GetReactionCatalog()) do
+                local rId = rDef.id
+                reactSub:CreateButton("|T" .. rDef.icon .. ":12:12:0:-1|t " .. rDef.label, function()
+                    QuickReply._menuActionPicked = true
+                    ns.Chat:ToggleReaction(k, idx, rId)
+                end)
+            end
+        end
+        local canEditMsg, canDeleteMsg = false, false
+        if ns.Chat and ns.Chat.CanEditOrDeleteMessage then
+            canEditMsg, canDeleteMsg = ns.Chat:CanEditOrDeleteMessage(k, idx)
+        end
+        if canEditMsg then
+            root:CreateButton(L["Edit Message"], function()
+                QuickReply._menuActionPicked = true
+                QuickReply:StartEditMessage(k, idx, entry)
+            end)
+        end
+        if canDeleteMsg and ns.Chat and ns.Chat.DeleteMessage then
+            root:CreateButton("|cfff54747" .. L["Delete Message"] .. "|r", function()
+                QuickReply._menuActionPicked = true
+                local confirmMsg = (k == "notes:self")
+                    and L["Are you sure you want to delete this personal note?"]
+                    or L["Are you sure you want to delete this message?"]
+                if ns.UI and ns.UI.OpenConfirmModal then
+                    ns.UI:OpenConfirmModal({
+                        title = L["Delete Message"],
+                        message = confirmMsg,
+                        confirmText = L["Delete"],
+                        onConfirm = function()
+                            if ns.Chat and ns.Chat.DeleteMessage then
+                                ns.Chat:DeleteMessage(k, idx)
+                            end
+                        end,
+                    })
+                else
+                    ns.Chat:DeleteMessage(k, idx)
+                end
+            end)
+        elseif k ~= "notes:self" and not entry.deleted and ns.Chat and ns.Chat.SavePersonalNote then
             root:CreateButton(L["Save to Personal Notes"], function()
                 QuickReply._menuActionPicked = true
-                ns.Chat:SavePersonalNote("[" .. senderLbl .. "] " .. rawPlain)
-                ns:Print("%s", L["Saved to Personal Notes."])
+                if ns.Chat:SavePersonalNote("[" .. senderLbl .. "] " .. rawPlain) then
+                    QuickReply:ShowTransientStatus("|cff3fb950" .. L["Saved to Personal Notes."] .. "|r", 2.6, "saved_note")
+                    QuickReply:Refresh()
+                end
             end)
         end
-        root:CreateButton(L["Copy Message"], function()
+        if not entry.deleted then
+            root:CreateButton(L["Copy Message"], function()
+                QuickReply._menuActionPicked = true
+                if ns.UI and ns.UI.OpenCopyModal then
+                    local copyBody = rawPlain
+                    if entry.replyToSender and entry.replyToSnippet then
+                        copyBody = "> " .. tostring(entry.replyToSender) .. ": \"" .. tostring(entry.replyToSnippet) .. "\" — " .. copyBody
+                    end
+                    ns.UI:OpenCopyModal(senderLbl .. ": " .. copyBody, L["Copy Message"], L["Press Ctrl+C to copy this message."])
+                end
+            end)
+        end
+    end)
+end
+
+function QuickReply:UpdateReplyBannerUI()
+    local f = self.frame
+    if not (f and f.replyBanner and f.replyBannerText) then return end
+    local st = self._composeState
+    if st and st.threadKey == self.activeKey then
+        local isEdit = (st.mode == "edit")
+        if f.replyBannerAccent then
+            if isEdit then
+                f.replyBannerAccent:SetVertexColor(0.98, 0.72, 0.25, 0.95)
+            else
+                f.replyBannerAccent:SetVertexColor(0.35, 0.74, 1.0, 0.95)
+            end
+        end
+        if isEdit then
+            f.replyBannerText:SetText("|cffffd24d" .. L["Editing message:"] .. "|r |cffd8e0eb" .. tostring(st.snippet or "") .. "|r")
+        else
+            local head = string.format(L["Replying to %s:"], tostring(st.sender or "?"))
+            f.replyBannerText:SetText("|cff67c1ff" .. head .. "|r |cffd8e0eb\"" .. tostring(st.snippet or "") .. "\"|r")
+        end
+        f.replyBanner:Show()
+    else
+        f.replyBanner:Hide()
+    end
+    self:UpdateMsgBgAnchors(f)
+end
+
+function QuickReply:ClearComposeState(skipRestoreDraft)
+    local st = self._composeState
+    self._composeState = nil
+    local f = self.frame
+    if (not skipRestoreDraft) and st and st.mode == "edit" and f and f.inputBox and st.threadKey == self.activeKey then
+        local prevDraft = st.prevDraft or ""
+        self.suppressDraftSave = true
+        f.inputBox:SetText(prevDraft)
+        if f.inputBox.SetCursorPosition then f.inputBox:SetCursorPosition(#prevDraft) end
+        self.suppressDraftSave = false
+    end
+    self:UpdateReplyBannerUI()
+end
+
+function QuickReply:StartReplyToMessage(tKey, idx, entry)
+    if not (tKey and entry) or entry.deleted or entry.isStatusNotice or entry.isSystem or entry.noSenderColon or entry.guildEventKind then return end
+    local t = ns.Chat and ns.Chat.threads and ns.Chat.threads[tKey]
+    if t and t.kind == "MENTIONS" then return end
+    local rawPlain
+    if ns.Chat and ns.Chat.ExtractPlainTextForCompose then
+        rawPlain = ns.Chat:ExtractPlainTextForCompose(entry, false)
+    else
+        rawPlain = tostring(entry.text or "")
+        for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+            rawPlain = rawPlain:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+        end
+        rawPlain = rawPlain:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
+        rawPlain = rawPlain:gsub("[\r\n]+", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    end
+    local senderName = entry.sender or (entry.incoming == false and L["You"]) or (t and t.title) or "?"
+    if senderName:find("|", 1, true) then
+        senderName = senderName:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    end
+    local snippet = self:TruncateUtf8(rawPlain, 40)
+    if self:IsOfficialOnlyThread() then
+        local quote = string.format("> %s: \"%s\" \226\128\148 ", self:TruncateUtf8(senderName, 22), snippet)
+        self:ActivateDockedOfficialInput(quote)
+        return
+    end
+    self._composeState = {
+        mode = "reply",
+        threadKey = tKey,
+        msgIdx = idx,
+        refId = ns.Chat and ns.Chat.GetMessageRef and ns.Chat:GetMessageRef(entry) or nil,
+        sender = self:TruncateUtf8(senderName, 24),
+        snippet = snippet,
+    }
+    self:UpdateReplyBannerUI()
+    self:FocusInputBox()
+end
+
+function QuickReply:StartEditMessage(tKey, idx, entry)
+    if not (tKey and idx and entry) or not (ns.Chat and ns.Chat.CanEditOrDeleteMessage) then return end
+    local canEdit, _, errReason = ns.Chat:CanEditOrDeleteMessage(tKey, idx)
+    if not canEdit then
+        if errReason then
+            self:ShowTransientStatus("|cffffb347" .. errReason .. "|r", 2.8, "edit_err")
+        end
+        return
+    end
+    local f = self.frame
+    local box = f and f.inputBox
+    if not box then return end
+    local rawPlain
+    if ns.Chat and ns.Chat.ExtractPlainTextForCompose then
+        rawPlain = ns.Chat:ExtractPlainTextForCompose(entry, true)
+    else
+        rawPlain = tostring(entry.text or "")
+        for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+            rawPlain = rawPlain:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+        end
+        rawPlain = rawPlain:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
+    end
+    local prevDraft = (self._composeState and self._composeState.mode == "edit") and self._composeState.prevDraft or (box:GetText() or "")
+    self._composeState = {
+        mode = "edit",
+        threadKey = tKey,
+        msgIdx = idx,
+        refId = ns.Chat.GetMessageRef and ns.Chat:GetMessageRef(entry) or nil,
+        snippet = self:TruncateUtf8(rawPlain, 36),
+        prevDraft = prevDraft,
+    }
+    self.suppressDraftSave = true
+    box:SetText(rawPlain)
+    if box.SetCursorPosition then box:SetCursorPosition(#rawPlain) end
+    self.suppressDraftSave = false
+    if f._updateCharCounterFn then f._updateCharCounterFn() end
+    self:UpdateReplyBannerUI()
+    self:FocusInputBox()
+end
+
+function QuickReply:HandleBubbleDoubleClick(msgIdx, tKey)
+    if not msgIdx then return end
+    local k = (type(tKey) == "string" and tKey ~= "") and tKey or self.activeKey
+    if not k or k ~= self.activeKey then return end
+    local t = ns.Chat and ns.Chat.threads and ns.Chat.threads[k]
+    local m = t and t.messages and t.messages[msgIdx]
+    if not m or m.isStatusNotice or m.isSystem or m.noSenderColon or m.guildEventKind or m.deleted then return end
+    if t and t.kind == "MENTIONS" then return end
+    self:StartReplyToMessage(k, msgIdx, m)
+end
+
+function QuickReply:OpenPinnedMenu(anchorBtn)
+    local k = self.activeKey
+    if not (k and ns.Chat and ns.Chat.GetPinnedMessages and MenuUtil and MenuUtil.CreateContextMenu) then return end
+    local pins = ns.Chat:GetPinnedMessages(k)
+    QuickReply._ownMenuOpen = true
+    MenuUtil.CreateContextMenu(anchorBtn or self.frame, function(_, root)
+        root:CreateTitle(string.format(L["Pinned (%d)"], #pins))
+        if #pins == 0 then
+            root:CreateTitle("|cff8b949e" .. L["None"] .. "|r")
+            return
+        end
+        for i = #pins, 1, -1 do
+            local pinItem = pins[i]
+            if pinItem and pinItem.preview then
+                local lbl = QuickReply:TruncateUtf8(pinItem.preview, 44)
+                local function JumpToThisPin()
+                    QuickReply._menuActionPicked = true
+                    local foundIdx = ns.Chat.FindMessageIndexByRef and ns.Chat:FindMessageIndexByRef(k, pinItem.id)
+                    local mf = QuickReply.frame and QuickReply.frame.msgFrame
+                    if foundIdx and mf and mf.ScrollToMessageIndex then
+                        if not mf:ScrollToMessageIndex(foundIdx) and (QuickReply._searchQuery or "") ~= "" then
+                            QuickReply:ToggleMsgSearchBar(false)
+                            mf:ScrollToMessageIndex(foundIdx)
+                        end
+                        if QuickReply.UpdateMsgScrollbar then QuickReply:UpdateMsgScrollbar(QuickReply.frame) end
+                    else
+                        QuickReply:ShowTransientStatus("|cffffb347" .. L["Unable to locate that message in current history."] .. "|r", 2.6, "pin_miss")
+                    end
+                end
+                local pinRowBtn = root:CreateButton("|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:11:11:0:-1|t " .. lbl, JumpToThisPin)
+                if pinRowBtn and pinRowBtn.CreateButton then
+                    pinRowBtn:CreateButton(L["Jump to Message"], JumpToThisPin)
+                    pinRowBtn:CreateButton("|cffff8a80" .. L["Unpin"] .. "|r", function()
+                        QuickReply._menuActionPicked = true
+                        if ns.Chat and ns.Chat.UnpinMessage then
+                            ns.Chat:UnpinMessage(k, pinItem.id or i)
+                        end
+                    end)
+                end
+            end
+        end
+        root:CreateDivider()
+        root:CreateButton("|cfff54747" .. L["Unpin All"] .. "|r", function()
             QuickReply._menuActionPicked = true
-            if ns.UI and ns.UI.OpenCopyModal then
-                ns.UI:OpenCopyModal(senderLbl .. ": " .. rawPlain, L["Copy Message"], L["Press Ctrl+C to copy this message."])
+            if ns.Chat and ns.Chat.UnpinMessage then
+                ns.Chat:UnpinMessage(k, nil)
             end
         end)
     end)
@@ -13646,25 +14035,51 @@ function QuickReply:ResolveThreadWhoTarget(t)
     return disp, (parsed and parsed.lookupKey) or nil
 end
 
-function QuickReply:TriggerWhoByName(rawTarget)
+function QuickReply:TriggerWhoByName(rawTarget, opts)
     local parsed = rawTarget and ns.Compat and ns.Compat.ParseCharacterName and ns.Compat.ParseCharacterName(rawTarget)
     local disp = (parsed and parsed.displayName) or rawTarget
     if type(disp) ~= "string" or disp == "" then
         return false
     end
+    local inlineChatOnly = (type(opts) ~= "table") or (opts.inlineChatOnly ~= false)
+    local targetThreadKey = (type(opts) == "table" and opts.threadKey) or self.activeKey
+    local fromMessageClick = (type(opts) == "table" and opts.fromMessageClick == true)
     if ns.Watchlist and ns.Watchlist.CheckCharacter then
-        local ok, reason, rem = ns.Watchlist:CheckCharacter(disp, false)
+        if inlineChatOnly and ns.Chat and ns.Chat.SetInlineWhoPending then
+            ns.Chat:SetInlineWhoPending(disp, targetThreadKey, fromMessageClick)
+        end
+        local ok, reason, rem = ns.Watchlist:CheckCharacter(disp, false, {
+            inlineChatOnly = inlineChatOnly,
+            threadKey = targetThreadKey,
+            fromMessageClick = fromMessageClick,
+        })
         if ok then
-            if self.frame and self.frame:IsShown() and self.ShowInlineNotice then
+            if (not inlineChatOnly) and self.frame and self.frame:IsShown() and self.ShowInlineNotice then
                 self:ShowInlineNotice(L["Checking level & zone (/who)..."])
             end
             return true
         end
-        if self.frame and self.frame:IsShown() and self.ShowInlineNotice then
-            if reason == "combat" then
-                self:ShowInlineNotice(L["/who paused during combat to prevent UI taint."])
-            elseif reason == "cooldown" and rem then
-                self:ShowInlineNotice(L["/who cooldown active (%ds remaining)."]:format(rem))
+        if inlineChatOnly and ns.Chat and ns.Chat.ClearInlineWhoState then
+            ns.Chat:ClearInlineWhoState(disp)
+        end
+        local errMsg = nil
+        if reason == "combat" then
+            errMsg = L["/who paused during combat to prevent UI taint."]
+        elseif reason == "cooldown" and rem then
+            errMsg = L["/who cooldown active (%ds remaining)."]:format(rem)
+        elseif reason == "busy" then
+            errMsg = L["Another /who check is already in progress; wait a moment."]
+        end
+        if errMsg then
+            local preferHub = (type(opts) == "table" and opts.preferHubFeedback == true)
+            if preferHub and ns.SocialPanels and ns.SocialPanels.ShowChatInlineNotice and ns.SocialPanels:ShowChatInlineNotice(errMsg) then
+                -- Shown directly inside active Hub Chat panel
+            elseif (not preferHub) and self.frame and self.frame:IsShown() and self.ShowInlineNotice then
+                self:ShowInlineNotice(errMsg)
+            elseif ns.Chat and ns.Chat.NotifyChatInlineFeedback then
+                ns.Chat:NotifyChatInlineFeedback(errMsg)
+            else
+                ns:Print("%s", errMsg)
             end
         end
         return false
@@ -13679,7 +14094,11 @@ function QuickReply:TriggerThreadWhoCheck(t)
     if not disp then
         return false
     end
-    return self:TriggerWhoByName(disp)
+    return self:TriggerWhoByName(disp, {
+        inlineChatOnly = true,
+        threadKey = self.activeKey,
+        fromMessageClick = false,
+    })
 end
 
 local function OpenQuickReplySenderMenu(msgFrame, who)
@@ -13730,7 +14149,11 @@ local function OpenQuickReplySenderMenu(msgFrame, who)
         if not (ns.Compat and ns.Compat.IsMe and ns.Compat.IsMe(cleanName)) then
             root:CreateButton(L["Check Level & Zone (/who)"], function()
                 QuickReply._menuActionPicked = true
-                QuickReply:TriggerWhoByName(cleanName)
+                QuickReply:TriggerWhoByName(cleanName, {
+                    inlineChatOnly = true,
+                    threadKey = QuickReply.activeKey,
+                    fromMessageClick = true,
+                })
             end)
             if not (ns.Compat and ns.Compat.IsInMyGroup and ns.Compat.IsInMyGroup(cleanName)) and ns.Compat and ns.Compat.Invite then
                 root:CreateButton(L["Invite to Group"], function()
@@ -14013,7 +14436,26 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
     end
     msgFrame:SetScript("OnHyperlinkClick", function(selfMsg, link, text, button)
         if type(link) ~= "string" then return end
-        if link:find("addon:SCentral:url:", 1, true) then
+        if link:find("addon:SCentral:delnote:", 1, true) then
+            local noteId = link:match("addon:SCentral:delnote:([^|]+)")
+            if noteId and noteId ~= "" and ns.Chat and ns.Chat.DeletePersonalNote then
+                QuickReply._menuActionPicked = true
+                if ns.UI and ns.UI.OpenConfirmModal then
+                    ns.UI:OpenConfirmModal({
+                        title = L["Delete"],
+                        message = L["Are you sure you want to delete this personal note?"],
+                        confirmText = L["Delete"],
+                        onConfirm = function()
+                            if ns.Chat and ns.Chat.DeletePersonalNote then
+                                ns.Chat:DeletePersonalNote(noteId)
+                            end
+                        end,
+                    })
+                else
+                    ns.Chat:DeletePersonalNote(noteId)
+                end
+            end
+        elseif link:find("addon:SCentral:url:", 1, true) then
             local encoded = link:match("addon:SCentral:url:([^|]+)")
             if encoded and encoded ~= "" and ns.UI and ns.UI.OpenCopyModal then
                 local decoded = (ns.Chat and ns.Chat.DecodeUrlLink) and ns.Chat:DecodeUrlLink(encoded) or encoded
@@ -14035,7 +14477,13 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
             local idxStr, tKey = link:match("addon:SCentral:guildact:(%d+):([^|]+)")
             if idxStr and tKey and ns.Chat and ns.Chat.HandleGuildMilestoneHyperlink then
                 ns.Chat:HandleGuildMilestoneHyperlink(tKey, tonumber(idxStr), button, function(prefillTxt)
-                    if f and f.inputBox and not QuickReply:IsOfficialOnlyThread() then
+                    if QuickReply.activeKey ~= tKey and ns.Chat and ns.Chat.threads and ns.Chat.threads[tKey] then
+                        QuickReply:SelectThread(tKey, true)
+                    end
+                    if f and f.inputBox and not QuickReply:IsOfficialOnlyThread()
+                        and ((not f.inputBox.IsShown) or f.inputBox:IsShown())
+                        and ((not f.inputBox.IsEnabled) or f.inputBox:IsEnabled())
+                    then
                         f.inputBox:SetText(prefillTxt)
                         if f.inputBox.SetCursorPosition then f.inputBox:SetCursorPosition(#prefillTxt) end
                         if f.inputBox.SetFocus then f.inputBox:SetFocus() end
@@ -14043,6 +14491,30 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
                         ns.Chat:OpenOfficialChatForThread(tKey, prefillTxt, false)
                     end
                 end)
+            end
+        elseif link:find("addon:SCentral:jump:", 1, true) then
+            local linkTKey, idxStr = link:match("addon:SCentral:jump:([^:]+):(%d+)")
+            local msgIdx = tonumber(idxStr)
+            local tk = (linkTKey and linkTKey ~= "") and linkTKey or QuickReply.activeKey
+            local curT = tk and ns.Chat and ns.Chat.threads and ns.Chat.threads[tk]
+            local srcM = curT and curT.messages and msgIdx and curT.messages[msgIdx]
+            if srcM and ns.Chat and ns.Chat.FindMessageIndexByReply then
+                local jumpIdx = ns.Chat:FindMessageIndexByReply(tk, srcM.replyToMsgId, srcM.replyToSender, srcM.replyToSnippet)
+                if jumpIdx and f and f.msgFrame and f.msgFrame.ScrollToMessageIndex then
+                    if not f.msgFrame:ScrollToMessageIndex(jumpIdx) and (QuickReply._searchQuery or "") ~= "" then
+                        QuickReply:ToggleMsgSearchBar(false)
+                        f.msgFrame:ScrollToMessageIndex(jumpIdx)
+                    end
+                    if QuickReply.UpdateMsgScrollbar then QuickReply:UpdateMsgScrollbar(f) end
+                else
+                    QuickReply:ShowTransientStatus("|cffffb347" .. L["Unable to locate that message in current history."] .. "|r", 2.4, "jump_miss")
+                end
+            end
+        elseif link:find("addon:SCentral:react:", 1, true) then
+            local linkTKey, idxStr, reactId = link:match("addon:SCentral:react:([^:]+):(%d+):([^|]+)")
+            local tk = (linkTKey and linkTKey ~= "") and linkTKey or QuickReply.activeKey
+            if tk and idxStr and reactId and ns.Chat and ns.Chat.ToggleReaction then
+                ns.Chat:ToggleReaction(tk, tonumber(idxStr), reactId)
             end
         elseif link:find("addon:SCentral:msgact:", 1, true) then
             local idxStr, linkTKey = link:match("addon:SCentral:msgact:(%d+):?([^|]*)")
@@ -14066,11 +14538,19 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
                         local ins = (cur ~= "" and cur:sub(-1) ~= " " and " " or "") .. disp .. " "
                         pcall(typingTarget.Insert, typingTarget, ins)
                     else
-                        QuickReply:TriggerWhoByName(disp)
+                        QuickReply:TriggerWhoByName(disp, {
+                            inlineChatOnly = true,
+                            threadKey = QuickReply.activeKey,
+                            fromMessageClick = true,
+                        })
                     end
                 elseif button == "LeftButton" and IsAltKeyDown and IsAltKeyDown() and not (IsControlKeyDown and IsControlKeyDown()) and not (IsShiftKeyDown and IsShiftKeyDown()) and (not ns.db or not ns.db.settings or ns.db.settings.chatModifierQuickActions ~= false) then
                     if InCombatLockdown and InCombatLockdown() then
-                        ns:Print("%s", L["Unavailable during combat."])
+                        if ns.Chat and ns.Chat.NotifyChatInlineFeedback then
+                            ns.Chat:NotifyChatInlineFeedback(L["Unavailable during combat."], QuickReply.activeKey, "combat_action")
+                        else
+                            ns:Print("%s", L["Unavailable during combat."])
+                        end
                     elseif ns.Compat and ns.Compat.Invite then
                         local invLk = who
                         if ns.Compat.ParseCharacterFields then
@@ -14130,11 +14610,17 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
                         end
                     elseif bInfo and bInfo.bnetName and ns.Compat and ns.Compat.BNetWhisper then
                         ns.Compat.BNetWhisper(bInfo.bnetName, who)
+                    elseif isOppFac and ns.Chat and ns.Chat.NotifyChatInlineFeedback then
+                        ns.Chat:NotifyChatInlineFeedback(L["Cannot whisper opposing-faction targets unless they are Battle.net friends."], QuickReply.activeKey, "opposing_faction")
                     end
                 elseif ns.Compat and ns.Compat.Whisper then
                     local myFac = ns.Compat.PlayerFaction and ns.Compat.PlayerFaction() or nil
                     local tgtFac = ns.Compat.ResolveCharacterFaction and ns.Compat.ResolveCharacterFaction(who) or nil
-                    if not (myFac and tgtFac and tgtFac ~= myFac) then
+                    if myFac and tgtFac and tgtFac ~= myFac then
+                        if ns.Chat and ns.Chat.NotifyChatInlineFeedback then
+                            ns.Chat:NotifyChatInlineFeedback(L["Cannot whisper opposing-faction targets unless they are Battle.net friends."], QuickReply.activeKey, "opposing_faction")
+                        end
+                    else
                         ns.Compat.Whisper(who)
                     end
                 end
@@ -14151,6 +14637,13 @@ function QuickReply:UpdateMsgBgAnchors(f)
     end
     local allowPings = (f._lastPingBottomAllow ~= false)
     local searchOpen = (f.msgSearchBar and f.msgSearchBar:IsShown()) == true
+    local replyOpen = (f.replyBanner and f.replyBanner:IsShown()) == true
+    local baseBottom = allowPings and 54 or 33
+    if f.replyBanner then
+        f.replyBanner:ClearAllPoints()
+        f.replyBanner:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 6, baseBottom)
+        f.replyBanner:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, baseBottom)
+    end
     local topRef = searchOpen and f.msgSearchBar or f.chipsBar
     f.msgBg:ClearAllPoints()
     if topRef then
@@ -14158,7 +14651,7 @@ function QuickReply:UpdateMsgBgAnchors(f)
     else
         f.msgBg:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -96)
     end
-    f.msgBg:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, allowPings and 54 or 33)
+    f.msgBg:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, baseBottom + (replyOpen and 20 or 0))
     f._scMsgBgAnchorsReady = true
 end
 
@@ -14285,43 +14778,21 @@ end
 
 function QuickReply:CopyActiveThreadLog()
     local k = self.activeKey
-    local act = k and ns.Chat and ns.Chat.threads and ns.Chat.threads[k]
-    local msgs = act and ((ns.Chat.GetThreadMessages and ns.Chat:GetThreadMessages(k)) or act.messages) or nil
-    if not (act and type(msgs) == "table" and #msgs > 0) then
+    if not (k and ns.Chat and ns.Chat.BuildThreadCopyText) then
         return
     end
-    local buf = {}
-    local isGeneralCopy = (k == "ch:general")
-    local streamerOn = (Compat and Compat.IsStreamerMode and Compat.IsStreamerMode()) == true
-    for _, entry in ipairs(msgs) do
-        if (not isGeneralCopy) or (not ns.Chat.IsGeneralEntryVisible) or ns.Chat:IsGeneralEntryVisible(entry) then
-            local ts = entry.ts and entry.ts > 0 and date("[%H:%M] ", entry.ts) or ""
-            local rawTxt = tostring(entry.text or "")
-            for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
-                rawTxt = rawTxt:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
-            end
-            rawTxt = rawTxt:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
-            local shortSender = entry.sender or ""
-            if streamerOn and (act.kind == "BN_WHISPER" or act.bnetAccountID ~= nil or tostring(shortSender):find("#", 1, true)) and Compat.MaskStreamerBNetName then
-                shortSender = Compat.MaskStreamerBNetName(shortSender)
-            end
-            if entry.noSenderColon or shortSender == "" then
-                buf[#buf + 1] = ts .. rawTxt
-            else
-                buf[#buf + 1] = ts .. shortSender .. ": " .. rawTxt
-            end
+    local copyTxt, copyTitle = ns.Chat:BuildThreadCopyText(k, false)
+    if copyTxt == nil then
+        return
+    end
+    if copyTxt == "" then
+        if ns.Chat.NotifyChatInlineFeedback then
+            ns.Chat:NotifyChatInlineFeedback(L["No messages match the active filters to copy."], k, "copy_empty")
         end
+        return
     end
     if ns.UI and ns.UI.OpenCopyModal then
-        local copyTitle = act.title or k
-        if streamerOn then
-            if act.kind == "ROOM" then
-                copyTitle = L["Private Room"]
-            elseif (act.kind == "BN_WHISPER" or tostring(copyTitle):find("#", 1, true)) and Compat.MaskStreamerBNetName then
-                copyTitle = Compat.MaskStreamerBNetName(copyTitle)
-            end
-        end
-        ns.UI:OpenCopyModal(table.concat(buf, "\n"), L["Copy Chat: %s"]:format(copyTitle), L["Press Ctrl+C to copy the conversation log to clipboard."])
+        ns.UI:OpenCopyModal(copyTxt, L["Copy Chat: %s"]:format(copyTitle or k), L["Press Ctrl+C to copy the conversation log to clipboard."])
     end
 end
 
@@ -14433,19 +14904,8 @@ function QuickReply:BuildInputPlaceholder(t, titleStr, gTarget)
         return L["Click a sender name above to reply, or click 'Keywords' to configure."]
     elseif t.kind == "NOTES" then
         return L["Write a personal note..."]
-    elseif t.kind == "GENERAL" then
-        local chTok = (gTarget and gTarget.channelId and ("/" .. tostring(gTarget.channelId)))
-            or (gTarget and gTarget.isYell and "/y")
-            or "/s"
-        return string.format(L["Speak in %s..."], chTok)
-    elseif t.kind == "PUB_CHANNEL" then
-        return string.format(L["Speak in %s..."], "/" .. tostring(t.channelId or "?"))
     end
-    local cleanTitle = self:TruncateUtf8(tostring(titleStr or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""), 22)
-    if cleanTitle ~= "" then
-        return string.format(L["Message %s..."], cleanTitle)
-    end
-    return L["Type a quick reply..."]
+    return L["Type your message..."]
 end
 
 function QuickReply:SyncScrollBottomPill(f, resetCount)
@@ -14482,6 +14942,12 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
     self._menuActionPicked = false
     MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
         local titleStr = (self.frame and self.frame._headerMeta and self.frame._headerMeta.tooltipTitle) or t.title or k
+        if ns.Compat and ns.Compat.IsStreamerMode and ns.Compat.IsStreamerMode()
+            and (t.kind == "BN_WHISPER" or tostring(titleStr):find("#", 1, true))
+            and ns.Compat.MaskStreamerBNetName
+        then
+            titleStr = ns.Compat.MaskStreamerBNetName(titleStr)
+        end
         root:CreateTitle(titleStr)
         local isPlayerThread = (t.kind == "WHISPER" or t.kind == "BN_WHISPER")
         local canInv, invTarget, invBnetId = QuickReply:CanInviteThread(t)
@@ -14539,7 +15005,11 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
         if whoDisp then
             root:CreateButton(L["Check Level & Zone (/who)"], function()
                 QuickReply._menuActionPicked = true
-                QuickReply:TriggerWhoByName(whoDisp)
+                QuickReply:TriggerWhoByName(whoDisp, {
+                    inlineChatOnly = true,
+                    threadKey = k,
+                    fromMessageClick = false,
+                })
             end)
         end
         if k ~= "notes:self" and k ~= "ch:general" and ns.Chat.PopulateThreadMuteMenu then
@@ -14853,6 +15323,26 @@ function QuickReply:BuildInfoBarExtras(f, Theme)
     end)
     f.btnMsgSearch = btnMsgSearch
 
+    local btnPinned = Theme:CreateButton(infoBar, 28, 20, "", "default")
+    btnPinned:SetScript("OnClick", function(selfBtn)
+        QuickReply:OpenPinnedMenu(selfBtn)
+    end)
+    btnPinned:SetScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        local k = QuickReply.activeKey
+        local pins = (k and ns.Chat and ns.Chat.GetPinnedMessages) and ns.Chat:GetPinnedMessages(k) or {}
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(string.format(L["Pinned (%d)"], #pins), 1.0, 0.85, 0.25)
+        GameTooltip:AddLine(L["Click to jump to this message or cycle pinned items."], 0.90, 0.93, 0.96, true)
+        GameTooltip:Show()
+    end)
+    btnPinned:SetScript("OnLeave", function(selfBtn)
+        if GameTooltip and GameTooltip:IsOwned(selfBtn) then GameTooltip:Hide() end
+    end)
+    btnPinned:Hide()
+    f.btnPinned = btnPinned
+
     local btnCheckWho = Theme:CreateButton(infoBar, 38, 20, L["Lv.?"], "primary")
     Theme:AutoFitButton(btnCheckWho, 34, 10, 56)
     btnCheckWho:SetScript("OnClick", function()
@@ -14927,12 +15417,31 @@ function QuickReply:LayoutInfoBarActions(f, state)
             ns.Theme:SetButtonActive(f.btnMsgSearch, searchActive, "default")
         end
     end
+    local pinCount = tonumber(state.pinCount) or 0
+    local showPinnedBtn = (pinCount > 0) and (winW >= 250)
+    if f.btnPinned then
+        f.btnPinned:SetShown(showPinnedBtn)
+        if showPinnedBtn then
+            local pinTxt = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:11:11:0:-1|t " .. tostring(pinCount)
+            if f.btnPinned._scPinTxt ~= pinTxt then
+                f.btnPinned._scPinTxt = pinTxt
+                ns.Theme:SetButtonText(f.btnPinned, pinTxt)
+                ns.Theme:AutoFitButton(f.btnPinned, 28, 10, 52)
+            end
+        end
+    end
     if f.btnCheckWho then f.btnCheckWho:SetShown(showWhoBtn) end
     if f.btnGenFilter then
         f.btnGenFilter:SetShown(isGen)
         if isGen then
-            local gf = ns.db and ns.db.settings and ns.db.settings.generalFeedFilters
-            local anyOff = gf and (gf.loot == false or gf.achievement == false or gf.monster == false or gf.system == false or gf.public == false)
+            local anyOff = false
+            if ns.Chat and ns.Chat.GetGeneralFilterCounts then
+                local enCnt, totCnt = ns.Chat:GetGeneralFilterCounts()
+                anyOff = (tonumber(enCnt) or 0) < (tonumber(totCnt) or 0)
+            else
+                local gf = ns.db and ns.db.settings and ns.db.settings.generalFeedFilters
+                anyOff = gf and (gf.loot == false or gf.achievement == false or gf.monster == false or gf.system == false or gf.public == false or gf.sayYell == false)
+            end
             ns.Theme:SetButtonActive(f.btnGenFilter, anyOff == true, "default")
         end
     end
@@ -14965,6 +15474,7 @@ function QuickReply:LayoutInfoBarActions(f, state)
     if f.btnThreadOpts and f.btnThreadOpts:IsShown() then order[#order + 1] = f.btnThreadOpts end
     if f.btnMentionCfg and state.isMentions and f.btnMentionCfg:IsShown() then order[#order + 1] = f.btnMentionCfg end
     if f.btnMsgSearch and f.btnMsgSearch:IsShown() then order[#order + 1] = f.btnMsgSearch end
+    if f.btnPinned and f.btnPinned:IsShown() then order[#order + 1] = f.btnPinned end
     if f.btnGenFilter and f.btnGenFilter:IsShown() then order[#order + 1] = f.btnGenFilter end
     if f.btnGenChannel and f.btnGenChannel:IsShown() then order[#order + 1] = f.btnGenChannel end
     if f.btnCheckWho and f.btnCheckWho:IsShown() then order[#order + 1] = f.btnCheckWho end
@@ -15098,7 +15608,7 @@ function QuickReply:BuildMsgViewportExtras(f, Theme)
             end
             if f.msgFrame.AtBottom and f.msgFrame:AtBottom() ~= false then
                 f._scExplicitHistoryBrowse = nil
-            elseif (thumb._dragStartOff or 0) < newOff and newOff > 1 and newOff >= math.max(24, maxR - 4) then
+            elseif (thumb._dragStartOff or 0) < newOff and newOff >= 24 then
                 f._scExplicitHistoryBrowse = true
             end
             QuickReply:SyncScrollBottomPill(f, false)
@@ -15299,7 +15809,7 @@ function QuickReply:EnsureFrame()
     local btnHelp = Theme:CreateHelpButton(
         header,
         L["Quick Reply Guide"],
-        L["General keeps Say, Yell, Emotes & Public Channels unified; use the Channel and Filters pills to switch /s, /y, /1 or filter feeds, '+' to start a whisper, Search to filter messages, and Options to copy or customize."] .. "\n\n" .. L["Character tabs show Online, AFK, DND, or Offline indicators and refresh their presence automatically from time to time while chat is open."] .. "\n\n" .. L["Sticky bar shows the group or day at the top of the message list — click it to jump straight to the start of that block, or right-click a group bar for teammate actions."] .. "\n\n" .. L["Incoming messages pulse the window and tab highlights (preserving idle transparency) and auto-scroll unless you scrolled far back or jumped to another date."] .. "\n\n" .. L["Shift+Click inserts item links here only when SC Chat is focused or was your last selected window — keeping Auction House, Bag searches, and stack splits uninterrupted."],
+        L["General keeps Say, Yell, Emotes & Public Channels unified; use the Channel and Filters pills to switch /s, /y, /1 or filter feeds, '+' to start a whisper, Search to filter messages, and Options to copy or customize."] .. "\n\n" .. L["Character tabs show Online, AFK, DND, or Offline indicators and refresh their presence automatically from time to time while chat is open."] .. "\n\n" .. L["Sticky bar shows the group or day at the top of the message list — click it to jump straight to the start of that block, or right-click a group bar for teammate actions."] .. "\n\n" .. L["Double-click a bubble to quote reply."] .. "\n\n" .. L["Incoming messages pulse the window and tab highlights (preserving idle transparency) and auto-scroll unless you scrolled far back or jumped to another date."] .. "\n\n" .. L["Shift+Click inserts item links here only when SC Chat is focused or was your last selected window — keeping Auction House, Bag searches, and stack splits uninterrupted."],
         L["Click '?' anytime to reopen Chromie's step-by-step Quick Reply tour."],
         20
     )
@@ -15815,11 +16325,15 @@ function QuickReply:EnsureFrame()
             onReset = function()
                 QuickReply:SnapOverOfficialChat()
             end,
+            onBubbleDoubleClick = function(msgIdx, tKey)
+                QuickReply:HandleBubbleDoubleClick(msgIdx, tKey)
+            end,
         })
         if msgFrame.SetDragWindow then
             msgFrame:SetDragWindow(f)
         end
     end
+    BuildQuickReplyComposeBanner(f, Theme)
 
     -- Footer: Sleek full-width channel-prefixed input bar (prefix FontString cleanly separated from EditBox area)
     local btnSend = CreateFrame("Button", nil, f)
@@ -15940,8 +16454,8 @@ function QuickReply:EnsureFrame()
         end
         local len = #(inputBox:GetText() or "")
         local pSt = (curKey and ns.Chat and ns.Chat.GetPeerAddonState) and ns.Chat:GetPeerAddonState(curKey) or nil
-        local isAddonPacket = (curT.kind == "ROOM" or curKey == "ch:alliance" or (pSt and pSt.verified == true))
-        local maxChars = isAddonPacket and 180 or 255
+        local isAddonPacket = (curT.kind == "ROOM" or (pSt and pSt.verified == true))
+        local maxChars = (curKey == "ch:alliance") and 120 or (isAddonPacket and 180 or 255)
         if len >= (maxChars - 65) then
             if inputBox.SetTextInsets then inputBox:SetTextInsets(2, 52, 1, 1) end
             charCounter:SetText(string.format("%d/%d", len, maxChars))
@@ -16006,6 +16520,9 @@ function QuickReply:EnsureFrame()
         QuickReply.lastInputAt = GetTime()
         QuickReply._lastOpaqueActivityAt = QuickReply.lastInputAt
         QuickReply.idleCountdown = nil
+        if QuickReply.activeKey and ns.Chat and ns.Chat.MarkThreadRead then
+            ns.Chat:MarkThreadRead(QuickReply.activeKey, true)
+        end
         QuickReply:UpdateFocusVisuals()
         QuickReply:SyncEnterBinding()
         QuickReply:SyncQuickReplyHotkeys()
@@ -16110,6 +16627,21 @@ function QuickReply:EnsureFrame()
                 QuickReply.lastInputAt = GetTime()
                 QuickReply.idleCountdown = nil
                 QuickReply.lastStatusState = ""
+                if slashReason == "slash_prefilled" then
+                    local blizzActive = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
+                        or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
+                        or nil
+                    if blizzActive and blizzActive.HasFocus and blizzActive:HasFocus() then
+                        QuickReply._dockedOfficialFallbackHint = true
+                        QuickReply._allowTempOfficialEditUntil = (GetTime and GetTime() or 0) + 120
+                        QuickReply:ShowActiveOfficialEditBox(blizzActive)
+                        if f.statusText then
+                            QuickReply.lastStatusState = "blizz_confirm"
+                            f.statusText:SetText("|cff7aaeff" .. L["Press Enter in Official Chat"] .. "|r")
+                            if f._syncTitleRightFn then f._syncTitleRightFn(f) end
+                        end
+                    end
+                end
                 if slashReason ~= "slash_switched" then
                     QuickReply:ReleaseKeyboardFocus(slashReason == "slash_prefilled")
                 end
@@ -16117,16 +16649,12 @@ function QuickReply:EnsureFrame()
                     QuickReply:SyncEnterBinding()
                 end
             elseif slashReason == "not_in_group" then
-                QuickReply:ClearDraftAndInput()
-                QuickReply:Refresh()
                 QuickReply:ReleaseKeyboardFocus(false)
                 if QuickReply.SyncEnterBinding then
                     QuickReply:SyncEnterBinding()
                 end
                 QuickReply:ShowGroupUnavailableNotice()
             elseif slashReason == "slash_blocked" then
-                QuickReply:ClearDraftAndInput()
-                QuickReply:Refresh()
                 QuickReply:ReleaseKeyboardFocus(false)
                 if QuickReply.SyncEnterBinding then
                     QuickReply:SyncEnterBinding()
@@ -16135,8 +16663,59 @@ function QuickReply:EnsureFrame()
             return
         end
         if not QuickReply.activeKey then return end
-        local sent, sendMode = ns.Chat:SendOrOpenReply(QuickReply.activeKey, clean, true)
+        local composeSt = QuickReply._composeState
+        if composeSt and composeSt.mode == "edit" and composeSt.threadKey == QuickReply.activeKey and ns.Chat.EditMessage then
+            local targetIdx, valErr = composeSt.msgIdx, nil
+            if ns.Chat.ValidateComposeTarget then
+                targetIdx, valErr = ns.Chat:ValidateComposeTarget(composeSt.threadKey, "edit", composeSt.refId, composeSt.msgIdx)
+            end
+            if not targetIdx then
+                QuickReply:ClearComposeState(false)
+                QuickReply:ShowTransientStatus("|cffffb347" .. tostring(valErr or L["This message is no longer available."]) .. "|r", 2.6, "edit_stale")
+                return
+            end
+            local okEdit = ns.Chat:EditMessage(composeSt.threadKey, targetIdx, clean)
+            if okEdit then
+                PushQuickReplyHistory(clean)
+                QuickReply:ClearComposeState(true)
+                QuickReply.suppressDraftSave = true
+                inputBox:SetText("")
+                QuickReply.suppressDraftSave = false
+                ns.Chat:SetQuickReplyDraft(QuickReply.activeKey, "")
+                QuickReply.hasTyped = true
+                QuickReply.lastInputAt = GetTime()
+                QuickReply._lastOpaqueActivityAt = QuickReply.lastInputAt
+                QuickReply.idleCountdown = nil
+                QuickReply:Refresh()
+                QuickReply:ReleaseKeyboardFocus(false)
+                if QuickReply.SyncEnterBinding then
+                    QuickReply:SyncEnterBinding()
+                end
+            end
+            return
+        end
+        local validReplyIdx = nil
+        if composeSt and composeSt.mode == "reply" and composeSt.threadKey == QuickReply.activeKey then
+            if ns.Chat.ValidateComposeTarget then
+                local rErr
+                validReplyIdx, rErr = ns.Chat:ValidateComposeTarget(composeSt.threadKey, "reply", composeSt.refId, composeSt.msgIdx)
+                if not validReplyIdx then
+                    QuickReply:ClearComposeState(false)
+                    QuickReply:ShowTransientStatus("|cffffb347" .. tostring(rErr or L["This message is no longer available."]) .. "|r", 2.6, "reply_stale")
+                    return
+                end
+            else
+                validReplyIdx = composeSt.msgIdx
+            end
+        end
+        local sendOpts = validReplyIdx
+            and { replyTo = { refId = composeSt.refId, sender = composeSt.sender, snippet = composeSt.snippet } }
+            or nil
+        local sent, sendMode = ns.Chat:SendOrOpenReply(QuickReply.activeKey, clean, true, sendOpts)
         if sent ~= false then
+            if sendOpts then
+                QuickReply:ClearComposeState(true)
+            end
             local blizzActive = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
                 or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
                 or nil
@@ -16158,7 +16737,7 @@ function QuickReply:EnsureFrame()
             inputBox:SetText("")
             QuickReply.suppressDraftSave = false
             ns.Chat:SetQuickReplyDraft(QuickReply.activeKey, "")
-            ns.Chat:MarkThreadRead(QuickReply.activeKey)
+            ns.Chat:MarkThreadRead(QuickReply.activeKey, true)
             QuickReply.hasTyped = true
             QuickReply.hasSentInSession = true
             QuickReply.interactedOutside = false
@@ -16184,8 +16763,6 @@ function QuickReply:EnsureFrame()
                 end
             end
         elseif sendMode == "not_in_group" then
-            QuickReply:ClearDraftAndInput()
-            QuickReply:Refresh()
             QuickReply:ReleaseKeyboardFocus(false)
             if QuickReply.SyncEnterBinding then
                 QuickReply:SyncEnterBinding()
@@ -16208,14 +16785,28 @@ function QuickReply:EnsureFrame()
         selfQr._lastOpaqueActivityAt = selfQr.lastInputAt
         if item and item.isPlayerTarget and item.targetName and type(item.insert) == "string"
             and item.insert:sub(1, 3) == "/w "
-            and ns.Chat and ns.Chat.EnsureWhisperThread
+            and ns.Chat
         then
-            local wt = ns.Chat:EnsureWhisperThread(item.targetName)
-            if wt and wt.key then
+            local openKey = nil
+            if ns.Chat.OpenDirectConversation then
+                openKey = ns.Chat:OpenDirectConversation({
+                    targetName = item.targetName,
+                    bnetAccountID = item.bnetAccountID,
+                    bnetName = item.bnetName,
+                    autoProbe = true,
+                })
+                if type(openKey) == "table" then
+                    openKey = openKey.key
+                end
+            elseif ns.Chat.EnsureWhisperThread then
+                local wt = ns.Chat:EnsureWhisperThread(item.targetName)
+                openKey = wt and wt.key or nil
+            end
+            if openKey then
                 if selfQr.activeKey and ns.Chat.SetQuickReplyDraft then
                     ns.Chat:SetQuickReplyDraft(selfQr.activeKey, "")
                 end
-                selfQr:SelectThread(wt.key, true, "")
+                selfQr:SelectThread(openKey, true, "")
                 return true
             end
         end
@@ -16308,6 +16899,10 @@ function QuickReply:EnsureFrame()
     inputBox:SetScript("OnEscapePressed", function(selfBox)
         if ns.Theme and ns.Theme.IsSlashAutocompleteShown and ns.Theme:IsSlashAutocompleteShown(selfBox) then
             ns.Theme:HideSlashAutocomplete()
+            return
+        end
+        if QuickReply._composeState then
+            QuickReply:ClearComposeState()
             return
         end
         QuickReply:SaveCurrentDraft()
@@ -16499,6 +17094,11 @@ function QuickReply:EnsureFrame()
         if QuickReply._combatBlockedUntil and now < QuickReply._combatBlockedUntil then
             QuickReply.idleCountdown = nil
             SetStatusMemo(selfFrame, "combat_blocked", 0, hasDraft, "|cffffb347" .. L["Unavailable during combat."] .. "|r")
+            return
+        end
+        if QuickReply._transientStatusUntil and now < QuickReply._transientStatusUntil and QuickReply._transientStatusText then
+            QuickReply.idleCountdown = nil
+            SetStatusMemo(selfFrame, QuickReply._transientStatusKey or "transient", 0, hasDraft, QuickReply._transientStatusText)
             return
         end
         local dockedTypingNow = blizzFocusedNow and QuickReply._dockedOfficialInputActive == true
@@ -17036,11 +17636,18 @@ function QuickReply:SelectThread(threadKey, focusInput, initialText)
     end
     if self.activeKey ~= threadKey and ((self._searchQuery or "") ~= "" or (f.msgSearchBar and f.msgSearchBar:IsShown())) then
         self._searchQuery = ""
-        if f.msgSearchBox then f.msgSearchBox:SetText("") end
+        if f.msgSearchBox then
+            if f.msgSearchBox.ClearFocus then f.msgSearchBox:ClearFocus() end
+            f.msgSearchBox:SetText("")
+        end
+        if f.msgSearchMatchFs then f.msgSearchMatchFs:SetText("") end
         if f.msgSearchBar then f.msgSearchBar:Hide() end
         self:UpdateMsgBgAnchors(f)
     end
     self.activeKey = threadKey
+    if ns.Chat and ns.Chat.MarkQuickReplyThreadOpened then
+        ns.Chat:MarkQuickReplyThreadOpened(threadKey)
+    end
     if (not self._openingByDungeonAuto) and (not self._openingByPersistentAuto) and threadKey ~= "mentions:radar" then
         self._lastDestinationKey = threadKey
         self._lastManualSelectAt = (GetTime and GetTime()) or 0
@@ -17054,8 +17661,14 @@ function QuickReply:SelectThread(threadKey, focusInput, initialText)
     self._chipsFollowActive = true
     self.historyIdx = nil
     self._historyDraft = nil
+    if self._composeState and self._composeState.threadKey ~= threadKey then
+        if self._composeState.mode == "edit" and self._composeState.threadKey and ns.Chat and ns.Chat.SetQuickReplyDraft then
+            ns.Chat:SetQuickReplyDraft(self._composeState.threadKey, self._composeState.prevDraft or "")
+        end
+        self:ClearComposeState(true)
+    end
     if ns.Chat.MarkThreadRead then
-        ns.Chat:MarkThreadRead(threadKey)
+        ns.Chat:MarkThreadRead(threadKey, true)
     end
     local hasInitial = type(initialText) == "string" and initialText ~= ""
     local draft = hasInitial and initialText or (ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(threadKey) or "")
@@ -17391,6 +18004,32 @@ local function LayoutQuickReplyChipsBar(f, pending)
     end
 end
 
+function QuickReply:_EnhanceRenderedBubble(t, m, idx, threadKey, bodyTxt, p)
+    if type(m) ~= "table" then return bodyTxt end
+    if m.deleted then
+        return "|cff768390" .. L["[Message deleted]"] .. "|r"
+    end
+    if ns.Chat and ns.Chat.EnrichDisplayItemIcons then
+        bodyTxt = ns.Chat:EnrichDisplayItemIcons(bodyTxt)
+    end
+    if m.editedAt then
+        bodyTxt = bodyTxt .. " |cff768390(" .. L["edited"] .. ")|r"
+    end
+    if m.replyToSender and m.replyToSnippet then
+        local safeKey = tostring(threadKey or ""):gsub("[|%c]", "")
+        local qHeader = "|Haddon:SCentral:jump:" .. safeKey .. ":" .. tostring(idx) .. "|h|cff7cb7e8> "
+            .. tostring(m.replyToSender) .. ": \"" .. tostring(m.replyToSnippet) .. "\"|r|h\n"
+        bodyTxt = qHeader .. bodyTxt
+    end
+    if ns.Chat and ns.Chat.FormatReactionsMarkup then
+        local reactLine = ns.Chat:FormatReactionsMarkup(threadKey, idx, m, p)
+        if reactLine and reactLine ~= "" then
+            bodyTxt = bodyTxt .. "\n" .. reactLine
+        end
+    end
+    return bodyTxt
+end
+
 function QuickReply:Refresh()
     local f = self.frame
     if not f or not f:IsShown() or not ns.Chat then
@@ -17407,6 +18046,36 @@ function QuickReply:Refresh()
     end
     local t = self.activeKey and ns.Chat.threads and ns.Chat.threads[self.activeKey]
     if not t then
+        local deadKey = self.activeKey
+        if deadKey and self.drafts then
+            self.drafts[deadKey] = nil
+        end
+        local fallbackKey = nil
+        local actKey = ns.Chat.activeThreadKey
+        if actKey and actKey ~= deadKey and ns.Chat.threads and ns.Chat.threads[actKey] then
+            fallbackKey = actKey
+        elseif ns.Chat.threads and ns.Chat.threads["ch:general"] then
+            fallbackKey = "ch:general"
+        elseif ns.Chat.GetQuickReplyThreads then
+            local list = ns.Chat:GetQuickReplyThreads()
+            if list and list[1] and list[1].key then
+                fallbackKey = list[1].key
+            end
+        elseif ns.Chat.GetThreadsList then
+            local list = ns.Chat:GetThreadsList()
+            if list and list[1] and list[1].key then
+                fallbackKey = list[1].key
+            end
+        end
+        if fallbackKey and fallbackKey ~= deadKey then
+            self:SelectThread(fallbackKey, false)
+            return
+        end
+        self.activeKey = nil
+        if self._activeDockedSkinEb and self.HideTemporaryOfficialEditBox then
+            self:HideTemporaryOfficialEditBox(self._activeDockedSkinEb)
+        end
+        f:Hide()
         return
     end
     self._refreshesSinceGc = (self._refreshesSinceGc or 0) + 1
@@ -17669,16 +18338,20 @@ function QuickReply:Refresh()
     elseif t.kind == "GENERAL" then
         if gTarget and gTarget.channelId then
             local curZone = (ns.Compat and ns.Compat.CurrentZoneName and ns.Compat.CurrentZoneName()) or ""
-            local zoneSuffix = (curZone ~= "" and not gTarget.name:find(curZone, 1, true)) and (" · " .. curZone) or ""
-            chanLabel = string.format(L["Channel /%s · Sending to %s%s"], tostring(gTarget.channelId), gTarget.name, zoneSuffix)
+            local nameLow = (ns.Compat and ns.Compat.LowerUtf8) and ns.Compat.LowerUtf8(gTarget.name or "") or tostring(gTarget.name or ""):lower()
+            local zoneLow = (ns.Compat and ns.Compat.LowerUtf8) and ns.Compat.LowerUtf8(curZone) or curZone:lower()
+            local zoneSuffix = (curZone ~= "" and not nameLow:find(zoneLow, 1, true)) and (" · " .. curZone) or ""
+            chanLabel = L["Channel"] .. " /" .. tostring(gTarget.channelId) .. zoneSuffix
         else
             chanLabel = L["Say, Yell, Loot & Public Channels"]
         end
     elseif t.kind == "PUB_CHANNEL" then
         local pubName = (livePubInfo and livePubInfo.name) or t.channelName or L["Channel"]
         local curZone = (ns.Compat and ns.Compat.CurrentZoneName and ns.Compat.CurrentZoneName()) or ""
-        local zoneSuffix = (curZone ~= "" and not pubName:find(curZone, 1, true)) and (" · " .. curZone) or ""
-        chanLabel = string.format(L["Channel /%s · Sending to %s%s"], tostring(t.channelId or "?"), pubName, zoneSuffix)
+        local nameLow = (ns.Compat and ns.Compat.LowerUtf8) and ns.Compat.LowerUtf8(pubName) or tostring(pubName):lower()
+        local zoneLow = (ns.Compat and ns.Compat.LowerUtf8) and ns.Compat.LowerUtf8(curZone) or curZone:lower()
+        local zoneSuffix = (curZone ~= "" and not nameLow:find(zoneLow, 1, true)) and (" · " .. curZone) or ""
+        chanLabel = L["Channel"] .. " /" .. tostring(t.channelId or "?") .. zoneSuffix
     end
 
     local subParts = f._subPartsScratch
@@ -17689,8 +18362,8 @@ function QuickReply:Refresh()
         wipe(subParts)
     end
     subParts[1] = tcHex .. chanLabel .. "|r"
-    if isPlayerThread and pres and pres.dotTex and pres.label then
-        subParts[#subParts + 1] = "|T" .. pres.dotTex .. ":10:10:0:-1|t " .. (pres.hex or "|cff9da7b5") .. pres.label .. "|r"
+    if isPlayerThread and pres and pres.label then
+        subParts[#subParts + 1] = (pres.hex or "|cff9da7b5") .. pres.label .. "|r"
     end
     if isPlayerThread and zone ~= "" then
         subParts[#subParts + 1] = "|cffc8d1de" .. zone .. "|r"
@@ -17819,8 +18492,18 @@ function QuickReply:Refresh()
             isPlayer = isPlayerThread,
             isMentions = (t.kind == "MENTIONS"),
             canCheckWho = canCheckWho,
+            pinCount = (ns.Chat.GetPinnedMessages and #ns.Chat:GetPinnedMessages(self.activeKey)) or 0,
             toneRgb = tc,
         })
+        if self._composeState and self._composeState.threadKey == self.activeKey and ns.Chat and ns.Chat.ValidateComposeTarget then
+            local aliveIdx = ns.Chat:ValidateComposeTarget(self.activeKey, "reply", self._composeState.refId, self._composeState.msgIdx)
+            if not aliveIdx then
+                self:ClearComposeState(true)
+            elseif aliveIdx ~= self._composeState.msgIdx then
+                self._composeState.msgIdx = aliveIdx
+            end
+        end
+        self:UpdateReplyBannerUI()
         if f._syncTitleRightFn then
             f._syncTitleRightFn(f)
         else
@@ -18135,22 +18818,29 @@ function QuickReply:Refresh()
         if qFold ~= "" then
             self._qrSearchVisScratch = self._qrSearchVisScratch or {}
             wipe(self._qrSearchVisScratch)
+            local hayFn = ns.Chat and ns.Chat.GetMessageSearchHaystack
             local foldFn = ns.Chat and ns.Chat.FoldSearchText
-            local scanStart = math.max(1, msgCount - 399)
+            local scanStart = math.max(1, msgCount - 999)
+            local totalMatches = 0
             for sIdx = scanStart, msgCount do
                 local sm = msgs[sIdx]
                 if type(sm) == "table" and sm.text and ((not isGeneralThread) or (not ns.Chat) or (not ns.Chat.IsGeneralEntryVisible) or ns.Chat:IsGeneralEntryVisible(sm)) then
-                    local hay = (sm.sender or "") .. " " .. (sm.rawText or sm.text or "")
-                    local hayFold = foldFn and foldFn(ns.Chat, hay) or hay:lower()
+                    local hayFold = hayFn and hayFn(ns.Chat, sm)
+                        or (foldFn and foldFn(ns.Chat, (sm.sender or "") .. " " .. (sm.rawText or sm.text or ""))
+                        or ((sm.sender or "") .. " " .. (sm.rawText or sm.text or "")):lower())
                     if hayFold:find(qFold, 1, true) then
+                        totalMatches = totalMatches + 1
                         self._qrSearchVisScratch[#self._qrSearchVisScratch + 1] = sIdx
+                        if #self._qrSearchVisScratch > 400 then
+                            table.remove(self._qrSearchVisScratch, 1)
+                        end
                     end
                 end
             end
             visIdx = self._qrSearchVisScratch
             iterCount = #visIdx
             if f.msgSearchMatchFs then
-                f.msgSearchMatchFs:SetText(string.format(L["%d matches"], iterCount))
+                f.msgSearchMatchFs:SetText(string.format(L["%d matches"], totalMatches))
             end
         else
             if f.msgSearchMatchFs then
@@ -18259,23 +18949,6 @@ function QuickReply:Refresh()
                     elseif (not mGrpSess) and lastGroupSessKey ~= nil and not m.isStatusNotice then
                         lastGroupSessKey = nil
                     end
-                    if (not showedBreakLine) and lastMsgTs and mTs > 0 and (mTs - lastMsgTs) >= 7200 and not m.isStatusNotice then
-                        local clockTxt = date("%H:%M", mTs)
-                        local iLine = AddQrDivider("|cff8793a4— " .. clockTxt .. "|r", { isGroup = false })
-                        showedBreakLine = true
-                        if trackState and (not mGrpSess) and ns.Chat and ns.Chat.RecordTrackedSection then
-                            local combLabel = (lastDateLabel and (lastDateLabel .. " · " .. clockTxt)) or clockTxt
-                            ns.Chat:RecordTrackedSection(trackState, {
-                                kind = "DATE",
-                                stepId = i,
-                                bannerLineIdx = iLine,
-                                firstMsgLineIdx = iLine + 1,
-                                label = "|cff9db0c9" .. combLabel .. "|r",
-                                plainTitle = combLabel,
-                                rgb = { 0.50, 0.58, 0.68 },
-                            })
-                        end
-                    end
                     if mTs > 0 then
                         lastMsgTs = mTs
                     end
@@ -18305,7 +18978,7 @@ function QuickReply:Refresh()
                     if ns.Chat and ns.Chat.BuildMessageTimestampPrefix then
                         tsPart = ns.Chat:BuildMessageTimestampPrefix(m.ts, i, self.activeKey, m.isStatusNotice, isSameAuthorGroup, lastSenderTs, f.msgFrame, lastSenderTextX)
                     else
-                        local tsColor = isSameAuthorGroup and "|cff545c67" or "|cff6e7681"
+                        local tsColor = isSameAuthorGroup and "|cff6e7681" or "|cff8b949e"
                         local tsStr = m.ts and date("%H:%M", m.ts) or ""
                         local tsLink = (tsStr ~= "")
                             and (m.isStatusNotice and (tsColor .. "[" .. tsStr .. "]|r ") or ("|Haddon:SCentral:msgact:" .. tostring(i) .. ":" .. tostring(self.activeKey) .. "|h" .. tsColor .. "[" .. tsStr .. "]|r|h "))
@@ -18323,10 +18996,13 @@ function QuickReply:Refresh()
                         if mLvl > 0 then
                             m.senderLevel = mLvl
                         end
-                        local lvlTag = (mLvl > 0 and not (isPlayerThread and level > 0 and mLvl == level))
-                            and (" |cff7f8a9c[" .. L["Lv."] .. tostring(mLvl) .. "]|r")
-                            or ""
                         local cleanWho = tostring(m.senderCharName or m.sender or "?"):gsub("^<[^>]+>%s*", ""):gsub("[|\r\n]", "")
+                        local inlineWhoTag = (ns.Chat and ns.Chat.GetInlineWhoTag)
+                            and ns.Chat:GetInlineWhoTag(cleanWho, m.senderGuid, mLvl, self.activeKey, isPlayerThread)
+                            or nil
+                        local lvlTag = inlineWhoTag or ((mLvl > 0 and not (isPlayerThread and level > 0 and mLvl == level))
+                            and (" |cff7f8a9c[" .. L["Lv."] .. tostring(mLvl) .. "]|r")
+                            or "")
                         local dispSenderRaw = tostring(m.sender or "?")
                         if ns.Compat and ns.Compat.IsStreamerMode and ns.Compat.IsStreamerMode()
                             and (t.kind == "BN_WHISPER" or dispSenderRaw:find("#", 1, true))
@@ -18342,7 +19018,7 @@ function QuickReply:Refresh()
                     elseif m.incoming then
                         senderLbl = senderHex .. tostring(m.sender or "?") .. "|r"
                     else
-                        senderLbl = "|cff8cc2ff" .. L["You"] .. "|r"
+                        senderLbl = "|cffffdf85" .. L["You"] .. "|r"
                     end
                     local bodyTxt = tostring((t.kind == "MENTIONS" and m.rawText) or m.text)
                     if ns.Chat and ns.Chat.FormatRaidTargetTokens then
@@ -18359,6 +19035,7 @@ function QuickReply:Refresh()
                             bodyTxt = hlTxt
                         end
                     end
+                    bodyTxt = self:_EnhanceRenderedBubble(t, m, i, self.activeKey, bodyTxt, p)
                     local mentionBadges = ""
                     if t.kind == "MENTIONS" then
                         local chTag = m.mentionChannel and ("|cff8ab4f8[" .. m.mentionChannel .. "]|r ") or ""
@@ -18370,7 +19047,9 @@ function QuickReply:Refresh()
                         if m.deliveryState == "off" or m.deliveryState == "declined" then
                             tickPart = " |cfff54747[" .. L["off"] .. "]|r"
                         elseif i == latestOutgoingAddonIdx then
-                            if m.deliveryState == "delivered" then
+                            if m.deliveryState == "read" then
+                                tickPart = " |cff5cc8ff[" .. L["read"] .. "]|r"
+                            elseif m.deliveryState == "delivered" then
                                 tickPart = " |cff3fb950[" .. L["ok"] .. "]|r"
                             else
                                 tickPart = " |cff9da7b5[" .. L["sent"] .. "]|r"
@@ -18386,6 +19065,9 @@ function QuickReply:Refresh()
                         local cr, cg, cb = ns.Compat.ClassColor(m.classFile)
                         turnBarCol = cr and { cr, cg, cb } or nil
                     end
+                    local delLink = (t.kind == "NOTES" and m.noteId)
+                        and ("|Haddon:SCentral:delnote:" .. tostring(m.noteId) .. "|h|cffff6b6b[x]|r|h ")
+                        or ""
                     if m.guildEventKind and ns.Chat and ns.Chat.FormatGuildEventDisplayLine then
                         local guildLine = ns.Chat:FormatGuildEventDisplayLine(m, i, self.activeKey, tsPart)
                         if guildLine then
@@ -18398,9 +19080,9 @@ function QuickReply:Refresh()
                     elseif f.msgFrame._isStreamViewport and f.msgFrame.PushChatMessage then
                         local fullLineTxt
                         if isSameAuthorGroup then
-                            fullLineTxt = tsPart .. mentionBadges .. bodyTxt .. tickPart
+                            fullLineTxt = tsPart .. delLink .. mentionBadges .. bodyTxt .. tickPart
                         else
-                            fullLineTxt = tsPart .. genTagPart .. mentionBadges .. senderLbl .. ": " .. bodyTxt .. tickPart
+                            fullLineTxt = tsPart .. genTagPart .. delLink .. mentionBadges .. senderLbl .. ": " .. bodyTxt .. tickPart
                         end
                         local pSpec = f._pushSpecScratch
                         if not pSpec then
@@ -18418,9 +19100,9 @@ function QuickReply:Refresh()
                         pSpec.appendToLastTurn = isSameAuthorGroup
                         f.msgFrame:PushChatMessage(pSpec)
                     elseif isSameAuthorGroup then
-                        AddQrDivider(tsPart .. mentionBadges .. bodyTxt .. tickPart, { r = 0.93, g = 0.95, b = 0.98 })
+                        AddQrDivider(tsPart .. delLink .. mentionBadges .. bodyTxt .. tickPart, { r = 0.93, g = 0.95, b = 0.98 })
                     else
-                        local headPrefix = tsPart .. genTagPart .. mentionBadges .. senderLbl .. ": "
+                        local headPrefix = tsPart .. genTagPart .. delLink .. mentionBadges .. senderLbl .. ": "
                         AddQrDivider(headPrefix .. bodyTxt .. tickPart, { r = 0.93, g = 0.95, b = 0.98 })
                         lastSenderTextX = nil
                     end
@@ -18481,6 +19163,42 @@ function QuickReply:Refresh()
     end
     self:SyncStickySectionHeader(f)
     self:UpdateMsgScrollbar(f)
+end
+
+function QuickReply:OnOutgoingChatMessage(threadKey)
+    if type(threadKey) ~= "string" or threadKey == "" or threadKey == "notes:self" or threadKey == "mentions:radar" then
+        return
+    end
+    if ns.Compat and ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode() then
+        return
+    end
+    if ns.Chat and ns.Chat.MarkQuickReplyThreadOpened then
+        ns.Chat:MarkQuickReplyThreadOpened(threadKey)
+    end
+    if self._lastSentThreadKey ~= threadKey and self.RecordRecentSentThread then
+        self:RecordRecentSentThread(threadKey)
+    end
+    local f = self.frame
+    if not (f and f:IsShown()) then
+        return
+    end
+    if self.activeKey ~= threadKey then
+        local officialBusy = false
+        if self._dockedOfficialInputActive == true then
+            local eb = self._activeDockedSkinEb or _G.ChatFrame1EditBox
+            local ebFocused = (eb and eb.HasFocus and eb:HasFocus() == true) == true
+            local ebTxt = (eb and eb.GetText and ns.Safe and ns.Safe.String(eb:GetText())) or ""
+            officialBusy = ebFocused and (ebTxt ~= "")
+        end
+        local hasOwnTyped = (f.inputBox and (f.inputBox:GetText() or "") ~= "")
+            or (self._composeState ~= nil)
+            or officialBusy
+        if not hasOwnTyped then
+            self:SelectThread(threadKey, false)
+            return
+        end
+    end
+    self:Refresh()
 end
 
 function QuickReply:OpenThread(threadKey, focusInput, initialText)
@@ -18643,12 +19361,23 @@ function QuickReply:TriggerHotkeyIndex(idx)
     local sent, sendMode = ns.Chat:SendOrOpenReply(targetKey, msg, true)
     if sent == false and sendMode == "not_in_group" then
         if self.frame and self.frame:IsShown() then
-            self:ClearDraftAndInput()
             self:Refresh()
             self:ShowGroupUnavailableNotice()
         else
+            local gOpts = nil
             if (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("group")) and ns.UI and ns.UI.ShowHub then
-                ns:Print("%s |Haddon:SCentral:tab:group|h|cff58a6ff[%s]|r|h", L["There is no active group at the moment."], L["Open Group Tab"])
+                gOpts = {
+                    actionLabel = L["Open Group Tab"],
+                    onAction = function()
+                        if ns.UI and ns.UI.ShowHub then
+                            ns.UI:ShowHub("group")
+                        end
+                    end,
+                    fallbackChatLink = "|Haddon:SCentral:tab:group|h|cff58a6ff[" .. L["Open Group Tab"] .. "]|r|h",
+                }
+            end
+            if ns.Chat and ns.Chat.NotifyChatInlineFeedback then
+                ns.Chat:NotifyChatInlineFeedback(L["There is no active group at the moment."], gOpts)
             else
                 ns:Print("%s", L["There is no active group at the moment."])
             end
@@ -19076,6 +19805,7 @@ function QuickReply:OpenConfigModal(initialTab)
         local addReplyBox = Theme:CreateEditBox(panelReplies, { width = 280, height = 22, maxLetters = 160, placeholder = L["Add custom phrase (supports {zone})..."] })
         addReplyBox:SetPoint("BOTTOMLEFT", panelReplies, "BOTTOMLEFT", 0, 2)
         addReplyBox:SetPoint("RIGHT", addReplyBtn, "LEFT", -6, 0)
+        m.addReplyBox = addReplyBox
 
         local function SubmitNewReply()
             local txt = addReplyBox:GetText() or ""
@@ -19128,6 +19858,7 @@ function QuickReply:OpenConfigModal(initialTab)
 
         local spellBox = Theme:CreateEditBox(panelKeys, { width = 160, height = 22, maxLetters = 80, placeholder = L["Spell or ability name..."] })
         spellBox:SetPoint("LEFT", macKeyBtn, "RIGHT", 6, 0)
+        m.spellBox = spellBox
 
         m._macroChanSlash = "/p"
         local macChanBtn = Theme:CreateButton(panelKeys, 116, 22, "/p (" .. L["Party"] .. ")", "default")
@@ -19247,6 +19978,7 @@ function QuickReply:OpenConfigModal(initialTab)
         local macMsgBox = Theme:CreateEditBox(panelKeys, { width = 326, height = 22, maxLetters = 160, placeholder = L["Message to say when casting (supports {spell})..."] })
         macMsgBox:SetPoint("TOPLEFT", panelKeys, "TOPLEFT", 0, -46)
         macMsgBox:SetPoint("RIGHT", saveMacBtn, "LEFT", -6, 0)
+        m.macMsgBox = macMsgBox
 
         m._macPage = 1
         m._macNextBtn = Theme:CreateButton(panelKeys, 20, 17, ">", "default")
@@ -19256,6 +19988,9 @@ function QuickReply:OpenConfigModal(initialTab)
         m._macPageFs:SetText("1/1")
         m._macPrevBtn = Theme:CreateButton(panelKeys, 20, 17, "<", "default")
         m._macPrevBtn:SetPoint("RIGHT", m._macPageFs, "LEFT", -4, 0)
+        macTitle:SetPoint("RIGHT", m._macPrevBtn, "LEFT", -6, 0)
+        macTitle:SetJustifyH("LEFT")
+        macTitle:SetWordWrap(false)
         m._macPrevBtn:SetScript("OnClick", function()
             m._macPage = math.max(1, (m._macPage or 1) - 1)
             m:RefreshModal()
@@ -19284,8 +20019,9 @@ function QuickReply:OpenConfigModal(initialTab)
             elseif resOrErr == "combat" then
                 if m._keysStatusFs then
                     m._keysStatusFs:SetText("|cffff6b6b" .. L["Leave combat to edit ability shortcuts."] .. "|r")
+                else
+                    ns:Print(L["Leave combat to edit ability shortcuts."])
                 end
-                ns:Print(L["Leave combat to edit ability shortcuts."])
             else
                 if m._keysStatusFs then
                     m._keysStatusFs:SetText("|cffffd24d" .. L["Enter an ability name and message first."] .. "|r")
@@ -19405,6 +20141,7 @@ function QuickReply:OpenConfigModal(initialTab)
         local hkMsgBox = Theme:CreateEditBox(panelKeys, { width = 374, height = 22, maxLetters = 160, placeholder = L["Quick phrase to send on keypress..."] })
         hkMsgBox:SetPoint("TOPLEFT", panelKeys, "TOPLEFT", 0, -220)
         hkMsgBox:SetPoint("RIGHT", saveHkBtn, "LEFT", -6, 0)
+        m.hkMsgBox = hkMsgBox
 
         m._hkPage = 1
         m._hkNextBtn = Theme:CreateButton(panelKeys, 20, 17, ">", "default")
@@ -19414,6 +20151,9 @@ function QuickReply:OpenConfigModal(initialTab)
         m._hkPageFs:SetText("1/1")
         m._hkPrevBtn = Theme:CreateButton(panelKeys, 20, 17, "<", "default")
         m._hkPrevBtn:SetPoint("RIGHT", m._hkPageFs, "LEFT", -4, 0)
+        hkTitle:SetPoint("RIGHT", m._hkPrevBtn, "LEFT", -6, 0)
+        hkTitle:SetJustifyH("LEFT")
+        hkTitle:SetWordWrap(false)
         m._hkPrevBtn:SetScript("OnClick", function()
             m._hkPage = math.max(1, (m._hkPage or 1) - 1)
             m:RefreshModal()
@@ -19536,6 +20276,12 @@ function QuickReply:OpenConfigModal(initialTab)
             if m._macNextBtn then Theme:StyleButton(m._macNextBtn, "default") end
             if m._hkPrevBtn then Theme:StyleButton(m._hkPrevBtn, "default") end
             if m._hkNextBtn then Theme:StyleButton(m._hkNextBtn, "default") end
+            if Theme.StyleEditBox then
+                if m.addReplyBox then Theme:StyleEditBox(m.addReplyBox) end
+                if m.spellBox then Theme:StyleEditBox(m.spellBox) end
+                if m.macMsgBox then Theme:StyleEditBox(m.macMsgBox) end
+                if m.hkMsgBox then Theme:StyleEditBox(m.hkMsgBox) end
+            end
             for _, r in ipairs(replyRows) do
                 if r.delB then Theme:StyleButton(r.delB, "danger") end
             end

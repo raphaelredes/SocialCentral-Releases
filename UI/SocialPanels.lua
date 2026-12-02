@@ -1016,7 +1016,7 @@ local function OpenCreateRoomModal()
     if not createRoomModal then
         local m = CreateFrame("Frame", "SocialCentralCreateRoomModal", UIParent, "BackdropTemplate")
         m:Hide()
-        m:SetSize(420, 154)
+        m:SetSize(420, 168)
         m:SetPoint("CENTER")
         Theme:PrepareTopOverlayModal(m, 850)
         if m.SetClipsChildren then m:SetClipsChildren(false) end
@@ -1068,6 +1068,29 @@ local function OpenCreateRoomModal()
         input:SetPoint("RIGHT", m, "RIGHT", -16, 0)
         m.input = input
 
+        local errFs = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        errFs:SetPoint("TOPLEFT", input, "BOTTOMLEFT", 0, -6)
+        errFs:SetPoint("RIGHT", m, "RIGHT", -16, 0)
+        errFs:SetJustifyH("LEFT")
+        errFs:SetWordWrap(true)
+        errFs:SetText("")
+        errFs:Hide()
+        m.errFs = errFs
+
+        m.SetError = function(_, msg)
+            if type(msg) == "string" and msg ~= "" then
+                errFs:SetText("|cffff6b6b" .. msg .. "|r")
+                errFs:Show()
+            else
+                errFs:SetText("")
+                errFs:Hide()
+            end
+        end
+
+        input:HookScript("OnTextChanged", function()
+            if m.SetError then m:SetError(nil) end
+        end)
+
         local btnSave = Theme:CreateButton(m, 92, 24, L["Create"], "primary")
         Theme:AutoFitButton(btnSave, 86, 18, 140)
         btnSave:SetPoint("BOTTOMRIGHT", -16, 14)
@@ -1083,10 +1106,14 @@ local function OpenCreateRoomModal()
 
         local function Commit()
             if ns.Chat and ns.Chat.CreateRoom then
-                local created = ns.Chat:CreateRoom(input:GetText() or "")
+                local created, errMsg = ns.Chat:CreateRoom(input:GetText() or "", true)
                 if created then
+                    m:SetError(nil)
                     input:ClearFocus()
                     m:Hide()
+                else
+                    m:SetError(errMsg or L["Enter a valid room name."])
+                    if input.SetFocus then input:SetFocus() end
                 end
             end
         end
@@ -1107,7 +1134,9 @@ local function OpenCreateRoomModal()
     if createRoomModal.helpBtn and createRoomModal.helpBtn.RefreshTheme then createRoomModal.helpBtn:RefreshTheme() end
     Theme:StyleButton(createRoomModal.btnSave, "primary")
     Theme:StyleButton(createRoomModal.btnCancel, "default")
+    if Theme.StyleEditBox and createRoomModal.input then Theme:StyleEditBox(createRoomModal.input) end
     createRoomModal.input:SetText("")
+    if createRoomModal.SetError then createRoomModal:SetError(nil) end
     Theme:SyncSubtreeLayers(createRoomModal, 8)
     createRoomModal:Show()
     if createRoomModal.Raise then createRoomModal:Raise() end
@@ -1195,6 +1224,7 @@ local function OpenRoomInviteModal(roomId)
             m.scroll:SetData(filtered, L["No online friends found right now."], true)
         end
         input:HookScript("OnTextChanged", function()
+            if m.SetError then m:SetError(nil) end
             if not m._applyFilter then return end
             m._filterToken = (m._filterToken or 0) + 1
             local token = m._filterToken
@@ -1234,10 +1264,13 @@ local function OpenRoomInviteModal(roomId)
             r.name:SetWordWrap(false)
             r:SetScript("OnClick", function()
                 if r._item and ns.Chat and m._roomId then
-                    local ok = ns.Chat:InviteToRoom(m._roomId, r._item.displayName, r._item.bnetAccountID)
+                    local ok, errMsg = ns.Chat:InviteToRoom(m._roomId, r._item.displayName, r._item.bnetAccountID, true)
                     if ok then
+                        if m.SetError then m:SetError(nil) end
                         input:ClearFocus()
                         m:Hide()
+                    elseif m.SetError then
+                        m:SetError(errMsg)
                     end
                 end
             end)
@@ -1282,6 +1315,25 @@ local function OpenRoomInviteModal(roomId)
         btnClose:SetPoint("BOTTOMRIGHT", -16, 14)
         m.btnClose = btnClose
 
+        local errFs = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        errFs:SetPoint("BOTTOMLEFT", 16, 18)
+        errFs:SetPoint("RIGHT", btnClose, "LEFT", -8, 0)
+        errFs:SetJustifyH("LEFT")
+        errFs:SetWordWrap(true)
+        errFs:SetText("")
+        errFs:Hide()
+        m.errFs = errFs
+
+        m.SetError = function(_, msg)
+            if type(msg) == "string" and msg ~= "" then
+                errFs:SetText("|cffff6b6b" .. msg .. "|r")
+                errFs:Show()
+            else
+                errFs:SetText("")
+                errFs:Hide()
+            end
+        end
+
         btnClose:SetScript("OnClick", function() input:ClearFocus(); m:Hide() end)
         input:SetScript("OnEscapePressed", function() input:ClearFocus(); m:Hide() end)
 
@@ -1306,9 +1358,14 @@ local function OpenRoomInviteModal(roomId)
                         matchedBnetId = bInfo and bInfo.bnetAccountID or nil
                     end
                 end
-                if ns.Chat:InviteToRoom(m._roomId, targetDisp, matchedBnetId) then
+                local ok, errMsg = ns.Chat:InviteToRoom(m._roomId, targetDisp, matchedBnetId, true)
+                if ok then
+                    m:SetError(nil)
                     input:ClearFocus()
                     m:Hide()
+                else
+                    m:SetError(errMsg)
+                    if input.SetFocus then input:SetFocus() end
                 end
             end
         end
@@ -1334,6 +1391,7 @@ local function OpenRoomInviteModal(roomId)
     end
     Theme:StyleButton(roomInviteModal.btnInvite, "primary")
     Theme:StyleButton(roomInviteModal.btnClose, "default")
+    if Theme.StyleEditBox and roomInviteModal.input then Theme:StyleEditBox(roomInviteModal.input) end
     local rawOnline = ns.Social and ns.Social:GetList("all") or {}
     local roomObj = ns.Chat and ns.Chat.GetRoom and ns.Chat:GetRoom(roomId) or nil
     local members = roomObj and type(roomObj.members) == "table" and roomObj.members or nil
@@ -1360,6 +1418,7 @@ local function OpenRoomInviteModal(roomId)
     end)
     roomInviteModal._allOnline = onlineList
     roomInviteModal.input:SetText("")
+    if roomInviteModal.SetError then roomInviteModal:SetError(nil) end
     if roomInviteModal._applyFilter then
         roomInviteModal._applyFilter()
     else
@@ -4393,6 +4452,7 @@ function SocialPanels:CreateGroupPanel(parent)
         {
             id = "current",
             label = L["Group"],
+            pillLabel = L["Group"],
             tex = "Interface\\GroupFrame\\UI-Group-LeaderIcon",
             sz = 15,
             activeColor = { 0.35, 0.78, 1.0 },
@@ -4400,6 +4460,7 @@ function SocialPanels:CreateGroupPanel(parent)
         {
             id = "browse",
             label = L["Find Groups (LFG)"],
+            pillLabel = L["LFG"],
             tex = "Interface\\GossipFrame\\BattleMasterGossipIcon",
             sz = 14,
             activeColor = { 0.35, 0.90, 0.55 },
@@ -4408,6 +4469,7 @@ function SocialPanels:CreateGroupPanel(parent)
         {
             id = "recent",
             label = L["Recent Companions"],
+            pillLabel = L["Recent"],
             tex = "Interface\\Icons\\INV_Misc_PocketWatch_01",
             sz = 14,
             activeColor = { 0.45, 0.80, 1.0 },
@@ -4415,30 +4477,71 @@ function SocialPanels:CreateGroupPanel(parent)
         {
             id = "runs",
             label = L["Dungeon Log"],
+            pillLabel = L["Dungeon Log"],
             tex = "Interface\\Icons\\INV_Misc_Map_01",
             sz = 14,
             activeColor = { 0.96, 0.76, 0.22 },
             isRuns = true,
         },
     }
+    local function SyncGroupChipVisual(cb, usePill, isActive)
+        if not cb then return end
+        local def = cb._viewDef
+        if usePill and def then
+            if cb._scChipMode ~= "pill" then
+                cb._scChipMode = "pill"
+                cb._scIconToggle = nil
+                cb._scQuietInactive = nil
+                if cb._scToggleRing then
+                    for _, edge in pairs(cb._scToggleRing) do
+                        edge:Hide()
+                    end
+                end
+                if cb.ico then cb.ico:Hide() end
+                Theme:SetButtonText(cb, def.pillLabel or def.label or "")
+                Theme:AutoFitButton(cb, 52, 18, 128)
+                cb:SetHeight(22)
+            end
+            Theme:StyleButton(cb, "tab")
+            Theme:SetButtonActive(cb, isActive == true, "tab")
+        elseif def then
+            if cb._scChipMode ~= "icon" then
+                cb._scChipMode = "icon"
+                Theme:ConfigureIconButton(cb, 26, 22, def.tex, {
+                    size = def.sz or 14,
+                    toggle = true,
+                    quietInactive = true,
+                    active = (isActive == true),
+                    activeColor = def.activeColor,
+                    tooltipFn = cb._viewTooltipFn,
+                })
+            else
+                Theme:SetIconToggle(cb, isActive == true)
+            end
+        end
+    end
     panel._groupViewChips = {}
     for _, def in ipairs(viewChipDefs) do
         local cBtn = Theme:CreateButton(topCard, 26, 22, "", "default")
         cBtn._viewId = def.id
+        cBtn._viewDef = def
+        cBtn._viewTooltipFn = function()
+            if def.isRuns then
+                local rc = (ns.Group and ns.Group.GetDungeonHistoryCount and ns.Group:GetDungeonHistoryCount()) or 0
+                local ttl = L["Dungeon & Raid Log"] .. (rc > 0 and (" (" .. tostring(rc) .. ")") or "")
+                return ttl, L["Shows started dungeons and raids with all teammate names, roles, bosses defeated, and total run time from the 1st enemy pulled."]
+            end
+            return def.label
+        end
         Theme:ConfigureIconButton(cBtn, 26, 22, def.tex, {
             size = def.sz or 14,
             toggle = true,
+            quietInactive = true,
             active = (panel._view == def.id),
             activeColor = def.activeColor,
-            tooltipFn = function()
-                if def.isRuns then
-                    local rc = (ns.Group and ns.Group.GetDungeonHistoryCount and ns.Group:GetDungeonHistoryCount()) or 0
-                    local ttl = L["Dungeon & Raid Log"] .. (rc > 0 and (" (" .. tostring(rc) .. ")") or "")
-                    return ttl, L["Shows started dungeons and raids with all teammate names, roles, bosses defeated, and total run time from the 1st enemy pulled."]
-                end
-                return def.label
-            end,
+            tooltipFn = cBtn._viewTooltipFn,
         })
+        cBtn._scChipMode = "icon"
         cBtn:SetScript("OnClick", function()
             panel._view = def.id
             panel:Refresh(true)
@@ -4546,11 +4649,15 @@ function SocialPanels:CreateGroupPanel(parent)
             compact = (w < 540)
         end
         topCard._scCompact = compact
+        local wideChips = (not compact)
+        for _, cb in ipairs(panel._groupViewChips) do
+            SyncGroupChipVisual(cb, wideChips, panel._view == cb._viewId)
+        end
         local showReady = btnReady:IsShown()
         local showAuditBuffs = btnAuditBuffs:IsShown()
         local showBroadcast = btnBroadcast:IsShown()
         local sig = w .. ":" .. (compact and 1 or 0) .. ":" .. (showReady and 1 or 0) .. ":" .. (showAuditBuffs and 1 or 0) .. ":" .. (showBroadcast and 1 or 0)
-            .. ":" .. math.floor(btnView._scAutoFitW or 0) .. ":" .. math.floor(panel._groupViewChips[3]._scAutoFitW or 0)
+            .. ":" .. math.floor(btnView._scAutoFitW or 0) .. ":" .. math.floor(panel._groupViewChips[1]._scAutoFitW or 0) .. ":" .. math.floor(panel._groupViewChips[3]._scAutoFitW or 0) .. ":" .. math.floor(panel._groupViewChips[4]._scAutoFitW or 0)
         if topCard._scTopBarSig == sig then
             return
         end
@@ -4584,20 +4691,20 @@ function SocialPanels:CreateGroupPanel(parent)
                 topCard:SetHeight(targetH)
             end
         else
-            if math.abs((topCard:GetHeight() or 0) - 58) >= 1 then
-                topCard:SetHeight(58)
+            if math.abs((topCard:GetHeight() or 0) - 62) >= 1 then
+                topCard:SetHeight(62)
             end
             if not topCard._rowRule then
                 local rule = topCard:CreateTexture(nil, "ARTWORK", nil, 1)
                 rule:SetHeight(1)
-                rule:SetPoint("TOPLEFT", topCard, "TOPLEFT", 8, -32)
-                rule:SetPoint("TOPRIGHT", topCard, "TOPRIGHT", -8, -32)
+                rule:SetPoint("TOPLEFT", topCard, "TOPLEFT", 8, -34)
+                rule:SetPoint("TOPRIGHT", topCard, "TOPRIGHT", -8, -34)
                 rule:SetColorTexture(0.68, 0.62, 0.48, 0.24)
                 topCard._rowRule = rule
             else
                 topCard._rowRule:ClearAllPoints()
-                topCard._rowRule:SetPoint("TOPLEFT", topCard, "TOPLEFT", 8, -32)
-                topCard._rowRule:SetPoint("TOPRIGHT", topCard, "TOPRIGHT", -8, -32)
+                topCard._rowRule:SetPoint("TOPLEFT", topCard, "TOPLEFT", 8, -34)
+                topCard._rowRule:SetPoint("TOPRIGHT", topCard, "TOPRIGHT", -8, -34)
             end
             topCard._rowRule:Show()
 
@@ -4605,7 +4712,7 @@ function SocialPanels:CreateGroupPanel(parent)
             for _, cb in ipairs(panel._groupViewChips) do
                 cb:ClearAllPoints()
                 if not prevChip then
-                    cb:SetPoint("BOTTOMLEFT", topCard, "BOTTOMLEFT", 8, 4)
+                    cb:SetPoint("BOTTOMLEFT", topCard, "BOTTOMLEFT", 8, 5)
                 else
                     cb:SetPoint("LEFT", prevChip, "RIGHT", 4, 0)
                 end
@@ -4613,11 +4720,11 @@ function SocialPanels:CreateGroupPanel(parent)
             end
 
             btnView:ClearAllPoints()
-            btnView:SetPoint("BOTTOMRIGHT", topCard, "BOTTOMRIGHT", -8, 4)
+            btnView:SetPoint("BOTTOMRIGHT", topCard, "BOTTOMRIGHT", -8, 5)
 
-            titleLbl:SetPoint("TOPLEFT", 10, -5)
+            titleLbl:SetPoint("TOPLEFT", 10, -6)
             titleLbl:SetPoint("RIGHT", leftMostTopBtn, "LEFT", -10, 0)
-            countLbl:SetPoint("TOPLEFT", 10, -18)
+            countLbl:SetPoint("TOPLEFT", 10, -20)
             countLbl:SetPoint("RIGHT", leftMostTopBtn, "LEFT", -10, 0)
         end
     end
@@ -5039,10 +5146,9 @@ function SocialPanels:CreateGroupPanel(parent)
         Theme:ApplyBackdrop(listCard, "none", p)
         Theme:StyleButton(btnView, "default")
         if self._groupViewChips then
+            local wideChips = not (topCard._scCompact == true)
             for _, cb in ipairs(self._groupViewChips) do
-                local isAct = (self._view == cb._viewId)
-                Theme:StyleButton(cb, isAct and "primary" or "default")
-                Theme:SetButtonActive(cb, isAct, isAct and "primary" or "default")
+                SyncGroupChipVisual(cb, wideChips, self._view == cb._viewId)
             end
         end
         Theme:StyleButton(btnReady, "default")
@@ -5096,8 +5202,9 @@ function SocialPanels:CreateGroupPanel(parent)
         btnBroadcast:SetShown(self._view == "current" and (not inRaidNow) and (counts.total or 0) < 5)
         btnBroadcast:SetEnabled(not inCombat)
         if self._groupViewChips then
+            local wideChips = not (topCard._scCompact == true)
             for _, cb in ipairs(self._groupViewChips) do
-                Theme:SetIconToggle(cb, self._view == cb._viewId)
+                SyncGroupChipVisual(cb, wideChips, self._view == cb._viewId)
             end
         end
         LayoutGroupTopBar()
@@ -5374,10 +5481,13 @@ local function OpenNewDirectChatModal(opts)
                         local tLk = Compat.ParseCharacterFields and Compat.ParseCharacterFields(targetName) or targetName:lower()
                         local bInfo = tLk and ns.Social and ns.Social.GetBNetLinkInfo and ns.Social:GetBNetLinkInfo(tLk) or nil
                         if not (bInfo and bInfo.bnetAccountID) then
-                            ns:Print("%s", L["Cannot whisper opposing-faction targets unless they are Battle.net friends."])
+                            if m.SetError then
+                                m:SetError(L["Cannot whisper opposing-faction targets unless they are Battle.net friends."])
+                            end
                             return
                         end
                     end
+                    if m.SetError then m:SetError(nil) end
                     input:SetText(targetName)
                 end
             end
@@ -5502,6 +5612,7 @@ local function OpenNewDirectChatModal(opts)
         end
 
         input:HookScript("OnTextChanged", function()
+            if m.SetError then m:SetError(nil) end
             if not m._applyFilter then return end
             m._filterToken = (m._filterToken or 0) + 1
             local tok = m._filterToken
@@ -5526,11 +5637,33 @@ local function OpenNewDirectChatModal(opts)
         btnCancel:SetPoint("RIGHT", btnStart, "LEFT", -8, 0)
         m.btnCancel = btnCancel
 
+        local errFs = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        errFs:SetPoint("BOTTOMLEFT", 16, 18)
+        errFs:SetPoint("RIGHT", btnCancel, "LEFT", -8, 0)
+        errFs:SetJustifyH("LEFT")
+        errFs:SetWordWrap(true)
+        errFs:SetText("")
+        errFs:Hide()
+        m.errFs = errFs
+
+        m.SetError = function(_, msg)
+            if type(msg) == "string" and msg ~= "" then
+                errFs:SetText("|cffff6b6b" .. msg .. "|r")
+                errFs:Show()
+            else
+                errFs:SetText("")
+                errFs:Hide()
+            end
+        end
+
         local function SubmitStart()
             local txt = Compat.CleanInput(input:GetText() or "")
-            if txt and txt ~= "" and ns.Chat and ns.Chat.OpenDirectConversation then
-                input:ClearFocus()
-                m:Hide()
+            if not txt or txt == "" then
+                m:SetError(L["Enter a character name first."])
+                if input.SetFocus then input:SetFocus() end
+                return
+            end
+            if ns.Chat and ns.Chat.OpenDirectConversation then
                 local targetNameArg = txt
                 local bnetAccArg, bnetNameArg, classArg = nil, nil, nil
                 local qLk = Compat.ParseCharacterFields and Compat.ParseCharacterFields(txt) or txt:lower()
@@ -5557,10 +5690,14 @@ local function OpenNewDirectChatModal(opts)
                     local myFac = Compat.PlayerFaction and Compat.PlayerFaction() or nil
                     local tgtFac = Compat.ResolveCharacterFaction and Compat.ResolveCharacterFaction(targetNameArg) or nil
                     if myFac and tgtFac and tgtFac ~= myFac then
-                        ns:Print("%s", L["Cannot whisper opposing-faction targets unless they are Battle.net friends."])
+                        m:SetError(L["Cannot whisper opposing-faction targets unless they are Battle.net friends."])
+                        if input.SetFocus then input:SetFocus() end
                         return
                     end
                 end
+                m:SetError(nil)
+                input:ClearFocus()
+                m:Hide()
                 ns.Chat.focusInputPending = true
                 ns.Chat:OpenDirectConversation({
                     targetName = targetNameArg,
@@ -5616,6 +5753,9 @@ local function OpenNewDirectChatModal(opts)
     Theme:PrepareTopOverlayModal(newChatModal, 855)
     Theme:ApplyBackdrop(newChatModal, "window")
     Theme:ApplyBackdrop(newChatModal.listWrap, "surface")
+    if Theme.StyleEditBox and newChatModal.input then
+        Theme:StyleEditBox(newChatModal.input)
+    end
     Theme:StyleButton(newChatModal.topCloseBtn, "default")
     Theme:StyleButton(newChatModal.targetBtn, "default")
     Theme:StyleButton(newChatModal.btnStart, "primary")
@@ -5629,6 +5769,7 @@ local function OpenNewDirectChatModal(opts)
     newChatModal._onOpenedCallback = (type(opts) == "table" and opts.onOpened) or nil
     newChatModal._allOnline = onlineList
     newChatModal.input:SetText("")
+    if newChatModal.SetError then newChatModal:SetError(nil) end
     newChatModal._applyFilter()
     newChatModal:Show()
     if newChatModal.Raise then newChatModal:Raise() end
@@ -5902,13 +6043,26 @@ function SocialPanels:OpenAccountIgnoreModal(displayName, rawKey)
 
     local m = accountIgnoreModal
     Theme:PrepareTopOverlayModal(m, 855)
-    Theme:ApplyBackdrop(m, "window")
+    local pal = Theme:GetPalette()
+    Theme:ApplyBackdrop(m, "window", pal)
+    if m.title and pal then
+        local gc = pal.textGold or pal.accent or { 1.0, 0.85, 0.30 }
+        m.title:SetTextColor(gc[1], gc[2], gc[3])
+    end
+    if m.footerSep and pal then
+        local bc = pal.accentBorder or pal.border or { 0.55, 0.45, 0.25 }
+        m.footerSep:SetColorTexture(bc[1], bc[2], bc[3], 0.35)
+    end
     Theme:StyleButton(m.topClose, "default")
     Theme:StyleButton(m.btnTarget, "default")
     if m.btnRecent then Theme:StyleButton(m.btnRecent, "default") end
     Theme:StyleButton(m.btnSave, "primary")
     Theme:StyleButton(m.btnCancel, "default")
     Theme:StyleButton(m.btnRemove, "danger")
+    if Theme.StyleEditBox then
+        if m.nameIn then Theme:StyleEditBox(m.nameIn) end
+        if m.noteIn then Theme:StyleEditBox(m.noteIn) end
+    end
     for _, rb in ipairs(m.reasonBtns) do Theme:StyleButton(rb, "default") end
     for _, dbBtn in ipairs(m.durBtns) do Theme:StyleButton(dbBtn, "default") end
     if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
@@ -6170,7 +6324,12 @@ function SocialPanels:OpenAddAvoidModal(displayName, rawKey)
 
     local m = addAvoidModal
     Theme:PrepareTopOverlayModal(m, 855)
-    Theme:ApplyBackdrop(m, "window")
+    local pal = Theme:GetPalette()
+    Theme:ApplyBackdrop(m, "window", pal)
+    if m.title and pal then
+        local gc = pal.textGold or pal.accent or { 1.0, 0.85, 0.30 }
+        m.title:SetTextColor(gc[1], gc[2], gc[3])
+    end
     Theme:StyleButton(m.topClose, "default")
     Theme:StyleButton(m.btnTarget, "default")
     if m.btnRecent then Theme:StyleButton(m.btnRecent, "default") end
@@ -6178,6 +6337,10 @@ function SocialPanels:OpenAddAvoidModal(displayName, rawKey)
     Theme:StyleButton(m.btnSave, "primary")
     Theme:StyleButton(m.btnCancel, "default")
     if m.btnRemove then Theme:StyleButton(m.btnRemove, "danger") end
+    if Theme.StyleEditBox then
+        if m.nameIn then Theme:StyleEditBox(m.nameIn) end
+        if m.noteIn then Theme:StyleEditBox(m.noteIn) end
+    end
     if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
 
     local lookupInput = rawKey or displayName
@@ -6381,6 +6544,10 @@ function SocialPanels:OpenMentionKeywordsModal()
     Theme:StyleButton(m.btnSave, "primary")
     Theme:StyleButton(m.btnCancel, "default")
     Theme:StyleButton(m.btnTest, "default")
+    if Theme.StyleEditBox then
+        if m.nickIn then Theme:StyleEditBox(m.nickIn) end
+        if m.kwIn then Theme:StyleEditBox(m.kwIn) end
+    end
     if m.footerSep then
         local bc = (pal and (pal.accentBorder or pal.border)) or { 0.55, 0.45, 0.25 }
         m.footerSep:SetColorTexture(bc[1], bc[2], bc[3], 0.35)
@@ -6530,6 +6697,21 @@ function SocialPanels:OpenFilteredChatModal()
                     end)
                 end
             end)
+            local function FormatFilteredLogBody(it, streamerOn, maxLen)
+                if not it then return "" end
+                local isPrivateCh = (it.channel == "WHISPER" or it.channel == "BN_WHISPER" or it.channel == L["Whisper"] or it.channel == "Battle.net" or it.channel == L["Battle.net"])
+                if streamerOn and isPrivateCh then
+                    return L["[Hidden in Streamer Mode]"]
+                end
+                if ns.Chat and ns.Chat.FormatCompactPreview then
+                    return ns.Chat:FormatCompactPreview(it.text or "", maxLen or 240, it)
+                end
+                local txt = tostring(it.text or "")
+                for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+                    txt = txt:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+                end
+                return txt:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("[\r\n]+", " ")
+            end
             r:SetScript("OnEnter", function(selfBtn)
                 local it = selfBtn._item
                 if not (it and GameTooltip) then return end
@@ -6538,17 +6720,7 @@ function SocialPanels:OpenFilteredChatModal()
                 if streamerOn and senderTip:find("#", 1, true) and Compat.MaskStreamerBNetName then
                     senderTip = Compat.MaskStreamerBNetName(senderTip)
                 end
-                local isPrivateCh = (it.channel == "WHISPER" or it.channel == "BN_WHISPER" or it.channel == L["Whisper"] or it.channel == "Battle.net" or it.channel == L["Battle.net"])
-                local bodyTip
-                if streamerOn and isPrivateCh then
-                    bodyTip = L["[Hidden in Streamer Mode]"]
-                else
-                    bodyTip = tostring(it.text or "")
-                    for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
-                        bodyTip = bodyTip:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
-                    end
-                    bodyTip = bodyTip:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
-                end
+                local bodyTip = FormatFilteredLogBody(it, streamerOn, 240)
                 GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
                 GameTooltip:SetText(senderTip .. " · " .. (it.channel or ""), 1, 0.9, 0.55)
                 GameTooltip:AddLine(it.reason or "", 1.0, 0.45, 0.45, true)
@@ -6569,17 +6741,7 @@ function SocialPanels:OpenFilteredChatModal()
             if streamerOn and senderDisp:find("#", 1, true) and Compat.MaskStreamerBNetName then
                 senderDisp = Compat.MaskStreamerBNetName(senderDisp)
             end
-            local isPrivateCh = (item.channel == "WHISPER" or item.channel == "BN_WHISPER" or item.channel == L["Whisper"] or item.channel == "Battle.net" or item.channel == L["Battle.net"])
-            local cleanSub
-            if streamerOn and isPrivateCh then
-                cleanSub = L["[Hidden in Streamer Mode]"]
-            else
-                cleanSub = tostring(item.text or "")
-                for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
-                    cleanSub = cleanSub:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
-                end
-                cleanSub = cleanSub:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("[\r\n]+", " ")
-            end
+            local cleanSub = FormatFilteredLogBody(item, streamerOn, 140)
             r.top:SetText("|cff9da7b5" .. tsStr .. "|r " .. tagCol .. "[" .. (item.reason or "") .. "]|r  |cffffffff" .. senderDisp .. "|r  |cff8ab4f8(" .. (item.channel or "") .. ")|r")
             r.sub:SetText(cleanSub)
             r.sub:SetTextColor(pal.textMuted[1], pal.textMuted[2], pal.textMuted[3])
@@ -7259,7 +7421,8 @@ function SocialPanels:CreateChatPanel(parent)
                 {
                     title = L["Help: Conversations & Private Rooms"],
                     tag = "3/4 · " .. L["Messages"],
-                    text = L["Read full history with timestamps, level tags, item links & copy actions."]
+                    text = L["Read full history with timestamps, level tags, item links, read receipts, and copy actions."]
+                        .. "\n\n" .. L["Double-click any message to quote reply, right-click to react, pin, edit, or delete (up to 15 min), and click Pinned banners at the top to cycle or jump."]
                         .. "\n\n" .. L["Sticky bar shows the group or day at the top of the message list — click it to jump straight to the start of that block, or right-click a group bar for teammate actions."]
                         .. "\n\n" .. L["Click 'Lv.?' on unknown whispers (or Shift+Click a name unfocused) to check Level & Zone via safe /who."],
                     target = function() return panel._rightCard or panel end,
@@ -7267,7 +7430,7 @@ function SocialPanels:CreateChatPanel(parent)
                 {
                     title = L["Safe Chat Composer"],
                     tag = "4/4 · " .. L["Send"],
-                    text = L["Reply directly in Rooms or press Enter to send whispers safely."],
+                    text = L["Reply directly in Rooms or press Enter to send whispers safely, type '/' or '@' for autocomplete, or Right-Click Send (or type '/sil') for silent direct delivery."],
                     target = function() return panel._composer or panel end,
                 },
             },
@@ -7330,36 +7493,42 @@ function SocialPanels:CreateChatPanel(parent)
                 SocialPanels:OpenAccountIgnoreModal()
             end)
             if activeKey and activeThread then
-                root:CreateDivider()
-                root:CreateButton(L["Clear Active Chat"], function()
-                    local targetKey = activeKey
-                    local title = activeThread.title or activeKey
-                    if Compat.IsStreamerMode and Compat.IsStreamerMode() then
-                        if activeThread.kind == "ROOM" then
-                            title = L["Private Room"]
-                        elseif (activeThread.kind == "BN_WHISPER" or tostring(title):find("#", 1, true))
-                            and Compat.MaskStreamerBNetName
-                        then
-                            title = Compat.MaskStreamerBNetName(title)
+                local hasMsgs = type(activeThread.messages) == "table" and #activeThread.messages > 0
+                local canDel = ns.Chat.CanDeleteThread and ns.Chat:CanDeleteThread(activeKey) and OpenDeleteThreadModal
+                if hasMsgs or canDel then
+                    root:CreateDivider()
+                end
+                if hasMsgs then
+                    root:CreateButton(L["Clear Active Chat"], function()
+                        local targetKey = activeKey
+                        local title = activeThread.title or activeKey
+                        if Compat.IsStreamerMode and Compat.IsStreamerMode() then
+                            if activeThread.kind == "ROOM" then
+                                title = L["Private Room"]
+                            elseif (activeThread.kind == "BN_WHISPER" or tostring(title):find("#", 1, true))
+                                and Compat.MaskStreamerBNetName
+                            then
+                                title = Compat.MaskStreamerBNetName(title)
+                            end
                         end
-                    end
-                    local msg = L["Are you sure you want to clear all messages in '%s'?"]:format(title)
-                    if ns.UI and ns.UI.OpenConfirmModal then
-                        ns.UI:OpenConfirmModal({
-                            title = L["Clear Active Chat"],
-                            message = msg,
-                            confirmText = L["Clear"],
-                            onConfirm = function()
-                                if ns.Chat and ns.Chat.ClearHistory then
-                                    ns.Chat:ClearHistory(targetKey)
-                                end
-                            end,
-                        })
-                    elseif ns.Chat and ns.Chat.ClearHistory then
-                        ns.Chat:ClearHistory(targetKey)
-                    end
-                end)
-                if ns.Chat.CanDeleteThread and ns.Chat:CanDeleteThread(activeKey) and OpenDeleteThreadModal then
+                        local msg = L["Are you sure you want to clear all messages in '%s'?"]:format(title)
+                        if ns.UI and ns.UI.OpenConfirmModal then
+                            ns.UI:OpenConfirmModal({
+                                title = L["Clear Active Chat"],
+                                message = msg,
+                                confirmText = L["Clear"],
+                                onConfirm = function()
+                                    if ns.Chat and ns.Chat.ClearHistory then
+                                        ns.Chat:ClearHistory(targetKey)
+                                    end
+                                end,
+                            })
+                        elseif ns.Chat and ns.Chat.ClearHistory then
+                            ns.Chat:ClearHistory(targetKey)
+                        end
+                    end)
+                end
+                if canDel then
                     root:CreateButton("|cfff54747" .. L["Delete Conversation"] .. "|r", function()
                         OpenDeleteThreadModal(activeKey, activeThread.title or activeKey)
                     end)
@@ -7619,6 +7788,7 @@ function SocialPanels:CreateChatPanel(parent)
         if deleteThreadModal.helpBtn and deleteThreadModal.helpBtn.RefreshTheme then deleteThreadModal.helpBtn:RefreshTheme() end
         if deleteThreadModal.btnConfirm then Theme:StyleButton(deleteThreadModal.btnConfirm, "danger") end
         if deleteThreadModal.btnCancel then Theme:StyleButton(deleteThreadModal.btnCancel, "default") end
+        if Theme.StyleEditBox and deleteThreadModal.input then Theme:StyleEditBox(deleteThreadModal.input) end
         local delThr = ns.Chat and ns.Chat.threads and ns.Chat.threads[threadKey]
         local shownDelTitle = threadTitle or threadKey
         if Compat.IsStreamerMode and Compat.IsStreamerMode() then
@@ -7796,46 +7966,65 @@ function SocialPanels:CreateChatPanel(parent)
                         if hasOrgItems then
                             root:CreateDivider()
                         end
-                        if ns.Chat.PopulateThreadMuteMenu then
-                            local muteSub = root:CreateButton(L["Silence Notifications"])
-                            ns.Chat:PopulateThreadMuteMenu(muteSub, key, menuTitle)
-                        else
-                            local isMuted = ns.Chat:IsThreadMuted(key)
-                            root:CreateButton(isMuted and L["Unmute Conversation"] or L["Mute Conversation"], function()
-                                ns.Chat:ToggleThreadMuted(key)
-                            end)
+                        local hasMuteSection = false
+                        if key ~= "notes:self" and key ~= "ch:general" then
+                            if ns.Chat.PopulateThreadMuteMenu then
+                                local muteSub = root:CreateButton(L["Silence Notifications"])
+                                ns.Chat:PopulateThreadMuteMenu(muteSub, key, menuTitle)
+                            else
+                                local isMuted = ns.Chat:IsThreadMuted(key)
+                                root:CreateButton(isMuted and L["Unmute Conversation"] or L["Mute Conversation"], function()
+                                    ns.Chat:ToggleThreadMuted(key)
+                                end)
+                            end
+                            hasMuteSection = true
                         end
                         if (r._item.unread or 0) > 0 then
                             root:CreateButton(L["Mark Read"], function()
                                 ns.Chat:MarkThreadRead(key)
                             end)
-                        elseif key ~= "notes:self" and ns.Chat.MarkThreadUnread then
+                            hasMuteSection = true
+                        elseif key ~= "notes:self" and key ~= "ch:general" and ns.Chat.MarkThreadUnread then
                             root:CreateButton(L["Mark Unread"], function()
                                 ns.Chat:MarkThreadUnread(key)
                             end)
+                            hasMuteSection = true
                         end
-                        root:CreateDivider()
-                        root:CreateButton(L["Clear"], function()
-                            local threadTitle = menuTitle
-                            if ns.UI and ns.UI.OpenConfirmModal then
-                                ns.UI:OpenConfirmModal({
-                                    title = L["Clear"],
-                                    message = L["Are you sure you want to clear all messages in '%s'?"]:format(threadTitle),
-                                    confirmText = L["Clear"],
-                                    onConfirm = function()
-                                        if ns.Chat and ns.Chat.ClearHistory then
-                                            ns.Chat:ClearHistory(key)
-                                        end
-                                    end,
-                                })
-                            elseif ns.Chat and ns.Chat.ClearHistory then
-                                ns.Chat:ClearHistory(key)
-                            end
-                        end)
-                        if ns.Chat.CanDeleteThread and ns.Chat:CanDeleteThread(key) then
+                        local msgsTbl = (r._item and r._item.messages) or (ns.Chat.threads and ns.Chat.threads[key] and ns.Chat.threads[key].messages)
+                        local hasMsgs = type(msgsTbl) == "table" and #msgsTbl > 0
+                        local canDel = ns.Chat.CanDeleteThread and ns.Chat:CanDeleteThread(key)
+                        if (hasOrgItems or hasMuteSection) and (hasMsgs or canDel) then
+                            root:CreateDivider()
+                        end
+                        if hasMsgs then
+                            root:CreateButton(L["Clear"], function()
+                                local threadTitle = menuTitle
+                                if ns.UI and ns.UI.OpenConfirmModal then
+                                    ns.UI:OpenConfirmModal({
+                                        title = L["Clear"],
+                                        message = L["Are you sure you want to clear all messages in '%s'?"]:format(threadTitle),
+                                        confirmText = L["Clear"],
+                                        onConfirm = function()
+                                            if ns.Chat and ns.Chat.ClearHistory then
+                                                ns.Chat:ClearHistory(key)
+                                            end
+                                        end,
+                                    })
+                                elseif ns.Chat and ns.Chat.ClearHistory then
+                                    ns.Chat:ClearHistory(key)
+                                end
+                            end)
+                        end
+                        if canDel then
                             root:CreateButton("|cfff54747" .. L["Delete Conversation"] .. "|r", function()
                                 OpenDeleteThreadModal(key, menuTitle)
                             end)
+                        end
+                        if not hasOrgItems and not hasMuteSection and not hasMsgs and not canDel then
+                            local emptyBtn = root:CreateButton(L["No messages yet."], function() end)
+                            if emptyBtn and emptyBtn.SetEnabled then
+                                emptyBtn:SetEnabled(false)
+                            end
                         end
                     end)
                 else
@@ -7851,6 +8040,12 @@ function SocialPanels:CreateChatPanel(parent)
                 Theme:SetLastActiveWindow("hub_chat")
             end
             ns.Chat:SetActiveThread(r._item.key)
+            if ns.Chat and ns.Chat.MarkThreadRead then
+                ns.Chat:MarkThreadRead(r._item.key, true)
+            end
+            if panel._composeState and panel._composeState.threadKey ~= r._item.key and panel._clearHubComposeState then
+                panel._clearHubComposeState(false)
+            end
             if (r._item.kind == "WHISPER" or r._item.kind == "BN_WHISPER") and ns.Social and ns.Social.RequestRosters then
                 if not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
                     ns.Social:RequestRosters(false)
@@ -7948,8 +8143,14 @@ function SocialPanels:CreateChatPanel(parent)
             end
             if it.preview and it.preview ~= "" then
                 local isPrivatePreview = (it.kind == "WHISPER" or it.kind == "BN_WHISPER" or it.kind == "ROOM" or it.kind == "NOTES")
-                local prevShown = (streamerOn and isPrivatePreview) and L["[Hidden in Streamer Mode]"]
-                    or tostring(it.preview):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
+                local prevShown
+                if streamerOn and isPrivatePreview then
+                    prevShown = L["[Hidden in Streamer Mode]"]
+                elseif ns.Chat and ns.Chat.FormatCompactPreview then
+                    prevShown = ns.Chat:FormatCompactPreview(it.preview)
+                else
+                    prevShown = tostring(it.preview):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
+                end
                 GameTooltip:AddLine(prevShown, 0.84, 0.88, 0.94, true)
             end
             if it.pinned == true then
@@ -8317,10 +8518,7 @@ function SocialPanels:CreateChatPanel(parent)
     SetupIconBtn(btnClearNotes, 24, 20, "Interface\\Buttons\\UI-GroupLoot-Pass-Up", {
         size = 16,
         color = { 1.0, 0.45, 0.45 },
-        tooltipFn = function(selfBtn)
-            if selfBtn._confirmUntil and (GetTime and GetTime() or time()) <= selfBtn._confirmUntil then
-                return L["Confirm Clear?"], L["Click again to permanently delete all personal notes."]
-            end
+        tooltipFn = function()
             return L["Clear Notes"], L["Delete all saved personal notes."]
         end,
     })
@@ -8359,76 +8557,54 @@ function SocialPanels:CreateChatPanel(parent)
 
     local function CopyActiveThreadLog()
         local k = ns.Chat and ns.Chat.activeThreadKey
-        local act = k and ns.Chat and ns.Chat.threads and ns.Chat.threads[k]
-        local msgs = act and ((ns.Chat.GetThreadMessages and ns.Chat:GetThreadMessages(k)) or act.messages) or nil
-        if not act or not (type(msgs) == "table" and #msgs > 0) then return end
-        local buf = {}
-        local lastPairKey = nil
-        local isGeneralCopy = (k == "ch:general")
-        for _, entry in ipairs(msgs) do
-            if (not isGeneralCopy) or (not ns.Chat.IsGeneralEntryVisible) or ns.Chat:IsGeneralEntryVisible(entry) then
-                local ts = entry.ts and entry.ts > 0 and date("[%H:%M] ", entry.ts) or ""
-                local rawTxt = tostring(entry.text or "")
-                for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
-                    rawTxt = rawTxt:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
-                end
-                rawTxt = rawTxt:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
-                local shortSender = entry.sender or ""
-                if (act.kind == "WHISPER" or act.kind == "BN_WHISPER") and not entry.isStatusNotice and not entry.isSystem then
-                    if entry.targetChar and entry.targetChar ~= "" then
-                        local sLk, sFirst
-                        if Compat.ParseCharacterFields then
-                            sLk, sFirst = Compat.ParseCharacterFields(entry.sender)
-                        end
-                        sLk = sLk or tostring(entry.sender):lower()
-                        local tLk = tostring(entry.targetChar):lower()
-                        if Compat.ParseCharacterFields then
-                            local tRes = Compat.ParseCharacterFields(entry.targetChar)
-                            if tRes and tRes ~= "" then
-                                tLk = tRes
-                            end
-                        end
-                        local pKey = (sLk < tLk) and (sLk .. "|" .. tLk) or (tLk .. "|" .. sLk)
-                        if pKey ~= lastPairKey then
-                            lastPairKey = pKey
-                            local myC = entry.incoming and entry.targetChar or entry.sender
-                            local peerC = entry.incoming and entry.sender or entry.targetChar
-                            if Compat.IsStreamerMode and Compat.IsStreamerMode() and (act.kind == "BN_WHISPER" or tostring(peerC or ""):find("#", 1, true)) and Compat.MaskStreamerBNetName then
-                                peerC = Compat.MaskStreamerBNetName(peerC)
-                            end
-                            table.insert(buf, ("— %s & %s"):format(myC or "?", peerC or "?"))
-                        end
-                        if sFirst and sFirst ~= "" then
-                            shortSender = sFirst
-                        end
-                    elseif Compat.ParseCharacterFields then
-                        local _, sFirst = Compat.ParseCharacterFields(shortSender)
-                        if sFirst and sFirst ~= "" then
-                            shortSender = sFirst
-                        end
-                    end
-                end
-                if Compat.IsStreamerMode and Compat.IsStreamerMode() and (act.kind == "BN_WHISPER" or tostring(shortSender):find("#", 1, true)) and Compat.MaskStreamerBNetName then
-                    shortSender = Compat.MaskStreamerBNetName(shortSender)
-                end
-                if entry.noSenderColon or shortSender == "" then
-                    table.insert(buf, ts .. rawTxt)
-                else
-                    table.insert(buf, ts .. shortSender .. ": " .. rawTxt)
-                end
+        if not (k and ns.Chat and ns.Chat.BuildThreadCopyText) then return end
+        local copyTxt, copyTitle = ns.Chat:BuildThreadCopyText(k, true)
+        if copyTxt == nil then return end
+        if copyTxt == "" then
+            if ns.Chat.NotifyChatInlineFeedback then
+                ns.Chat:NotifyChatInlineFeedback(L["No messages match the active filters to copy."], k, "copy_empty")
             end
+            return
         end
         if ns.UI and ns.UI.OpenCopyModal then
-            local copyTitle = act.title or ""
-            if Compat.IsStreamerMode and Compat.IsStreamerMode() then
-                if act.kind == "ROOM" then
-                    copyTitle = L["Private Room"]
-                elseif (act.kind == "BN_WHISPER" or tostring(copyTitle):find("#", 1, true)) and Compat.MaskStreamerBNetName then
-                    copyTitle = Compat.MaskStreamerBNetName(copyTitle)
-                end
-            end
-            ns.UI:OpenCopyModal(table.concat(buf, "\n"), L["Copy Chat: %s"]:format(copyTitle), L["Press Ctrl+C to copy the conversation log to clipboard."])
+            ns.UI:OpenCopyModal(copyTxt, L["Copy Chat: %s"]:format(copyTitle or k), L["Press Ctrl+C to copy the conversation log to clipboard."])
         end
+    end
+
+    local function TriggerHubChatWho(rawName, threadKey, fromMessageClick)
+        if type(rawName) ~= "string" or rawName == "" then return false end
+        local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(rawName)
+        local disp = (parsed and parsed.displayName) or rawName
+        if not (ns.Watchlist and ns.Watchlist.CheckCharacter) then
+            if ns.Chat and ns.Chat.ExecuteSlashCommand then
+                return ns.Chat:ExecuteSlashCommand('/who n-"' .. disp .. '"', true)
+            end
+            return false
+        end
+        if ns.Chat and ns.Chat.SetInlineWhoPending then
+            ns.Chat:SetInlineWhoPending(disp, threadKey, fromMessageClick == true)
+        end
+        local ok, reason, rem = ns.Watchlist:CheckCharacter(disp, false, {
+            inlineChatOnly = true,
+            threadKey = threadKey,
+            fromMessageClick = (fromMessageClick == true),
+        })
+        if ok then
+            return true
+        end
+        if ns.Chat and ns.Chat.ClearInlineWhoState then
+            ns.Chat:ClearInlineWhoState(disp)
+        end
+        if panel and panel.ShowInlineNotice then
+            if reason == "combat" then
+                panel:ShowInlineNotice(L["/who paused during combat to prevent UI taint."])
+            elseif reason == "cooldown" and rem then
+                panel:ShowInlineNotice(L["/who cooldown active (%ds remaining)."]:format(rem))
+            elseif reason == "busy" then
+                panel:ShowInlineNotice(L["Another /who check is already in progress; wait a moment."])
+            end
+        end
+        return false
     end
 
     btnThreadActions:SetScript("OnClick", function(selfBtn)
@@ -8463,7 +8639,7 @@ function SocialPanels:CreateChatPanel(parent)
             local whoTarget = ns.QuickReply and ns.QuickReply.ResolveThreadWhoTarget and ns.QuickReply:ResolveThreadWhoTarget(act) or nil
             if whoTarget and ns.Watchlist and ns.Watchlist.CheckCharacter then
                 root:CreateButton(L["Check Level & Zone (/who)"], function()
-                    ns.Watchlist:CheckCharacter(whoTarget, false)
+                    TriggerHubChatWho(whoTarget, k, false)
                 end)
             end
             local actFavKey = ResolveChatFavKey(act)
@@ -8506,12 +8682,10 @@ function SocialPanels:CreateChatPanel(parent)
                         panel:Refresh()
                     end
                 end)
-            else
+            elseif k ~= "ch:general" and k ~= "notes:self" and ns.Chat and ns.Chat.MarkThreadUnread then
                 root:CreateButton(L["Mark Unread"], function()
-                    if ns.Chat and ns.Chat.MarkThreadUnread then
-                        ns.Chat:MarkThreadUnread(k)
-                        panel:Refresh()
-                    end
+                    ns.Chat:MarkThreadUnread(k)
+                    panel:Refresh()
                 end)
             end
             local hasMsgs = type(act.messages) == "table" and #act.messages > 0
@@ -8648,7 +8822,7 @@ function SocialPanels:CreateChatPanel(parent)
             whoDisp = parsed and parsed.displayName or rawTarget
         end
         if whoDisp and ns.Watchlist and ns.Watchlist.CheckCharacter then
-            ns.Watchlist:CheckCharacter(whoDisp, false)
+            TriggerHubChatWho(whoDisp, k, false)
         end
     end)
 
@@ -8703,17 +8877,82 @@ function SocialPanels:CreateChatPanel(parent)
     btnUnpinBanner:SetPoint("RIGHT", -2, 0)
     btnUnpinBanner:SetScript("OnClick", function()
         local k = ns.Chat and ns.Chat.activeThreadKey
-        if k and panel._pinnedMsgs then
+        if k and ns.Chat and ns.Chat.UnpinMessage and ns.Chat.GetPinnedMessages then
+            local pins = ns.Chat:GetPinnedMessages(k)
+            local total = #pins
+            if total > 0 then
+                local idx = math.max(1, math.min(total, tonumber(panel._pinCycleIdx and panel._pinCycleIdx[k]) or total))
+                local targetPin = pins[idx]
+                ns.Chat:UnpinMessage(k, targetPin and targetPin.id or idx)
+                if panel._pinCycleIdx then panel._pinCycleIdx[k] = nil end
+            end
+        elseif k and panel._pinnedMsgs then
             panel._pinnedMsgs[k] = nil
             panel:Refresh(false)
         end
     end)
 
+    local btnPinNext = Theme:CreateButton(pinnedBanner, 18, 18, ">", "default")
+    btnPinNext:SetPoint("RIGHT", btnUnpinBanner, "LEFT", -2, 0)
+    btnPinNext:Hide()
+    local btnPinPrev = Theme:CreateButton(pinnedBanner, 18, 18, "<", "default")
+    btnPinPrev:SetPoint("RIGHT", btnPinNext, "LEFT", -1, 0)
+    btnPinPrev:Hide()
+
+    local function CycleHubPin(delta)
+        local k = ns.Chat and ns.Chat.activeThreadKey
+        if not (k and ns.Chat and ns.Chat.GetPinnedMessages) then return end
+        local pins = ns.Chat:GetPinnedMessages(k)
+        if #pins <= 1 then return end
+        panel._pinCycleIdx = panel._pinCycleIdx or {}
+        local cur = tonumber(panel._pinCycleIdx[k]) or #pins
+        local nxt = ((cur - 1 + delta) % #pins) + 1
+        panel._pinCycleIdx[k] = nxt
+        panel:Refresh(false)
+    end
+    btnPinPrev:SetScript("OnClick", function() CycleHubPin(-1) end)
+    btnPinNext:SetScript("OnClick", function() CycleHubPin(1) end)
+
     local pinnedBannerText = pinnedBanner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     pinnedBannerText:SetPoint("LEFT", 6, 0)
-    pinnedBannerText:SetPoint("RIGHT", btnUnpinBanner, "LEFT", -4, 0)
+    pinnedBannerText:SetPoint("RIGHT", btnPinPrev, "LEFT", -4, 0)
     pinnedBannerText:SetJustifyH("LEFT")
     pinnedBannerText:SetWordWrap(false)
+
+    pinnedBanner:EnableMouse(true)
+    pinnedBanner:SetScript("OnMouseUp", function(_, btn)
+        if btn ~= "LeftButton" then return end
+        local k = ns.Chat and ns.Chat.activeThreadKey
+        if not (k and ns.Chat and ns.Chat.GetPinnedMessages and ns.Chat.FindMessageIndexByRef) then return end
+        local pins = ns.Chat:GetPinnedMessages(k)
+        if #pins == 0 then return end
+        local idx = math.max(1, math.min(#pins, tonumber(panel._pinCycleIdx and panel._pinCycleIdx[k]) or #pins))
+        local pinItem = pins[idx]
+        local msgIdx = pinItem and ns.Chat:FindMessageIndexByRef(k, pinItem.id) or nil
+        if msgIdx and panel._cw and panel._cw.msgFrame and panel._cw.msgFrame.ScrollToMessageIndex then
+            if not panel._cw.msgFrame:ScrollToMessageIndex(msgIdx) and panel._cw.threadSearch and (panel._cw.threadSearch:GetText() or "") ~= "" then
+                panel._cw.threadSearch:SetText("")
+                panel:Refresh(false)
+                panel._cw.msgFrame:ScrollToMessageIndex(msgIdx)
+            end
+            if panel._cw.UpdateChatMsgScrollbar then panel._cw.UpdateChatMsgScrollbar() end
+        elseif panel.ShowTransientStatus then
+            panel:ShowTransientStatus("|cffffb347" .. L["Unable to locate that message in current history."] .. "|r", 2.4)
+        end
+    end)
+    pinnedBanner:SetScript("OnEnter", function(selfPin)
+        if not GameTooltip then return end
+        local k = ns.Chat and ns.Chat.activeThreadKey
+        local pins = (k and ns.Chat and ns.Chat.GetPinnedMessages) and ns.Chat:GetPinnedMessages(k) or {}
+        GameTooltip:SetOwner(selfPin, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(string.format(L["Pinned (%d)"], #pins), 1.0, 0.85, 0.25)
+        GameTooltip:AddLine(L["Click to jump to this message or cycle pinned items."], 0.90, 0.93, 0.96, true)
+        GameTooltip:Show()
+    end)
+    pinnedBanner:SetScript("OnLeave", function(selfPin)
+        if GameTooltip and GameTooltip:IsOwned(selfPin) then GameTooltip:Hide() end
+    end)
 
     local replyInput
     local UpdateChatMsgScrollbar
@@ -8733,12 +8972,44 @@ function SocialPanels:CreateChatPanel(parent)
             if UpdateChatMsgScrollbar then UpdateChatMsgScrollbar() end
             if panel._syncHubStickyHeader then panel._syncHubStickyHeader() end
         end,
+        onBubbleDoubleClick = function(msgIdx, tKey)
+            if panel._startHubReplyByIndex then
+                panel._startHubReplyByIndex(tKey, msgIdx)
+            end
+        end,
     })
     msgFrame:SetPoint("TOPLEFT", 10, -60)
     msgFrame:SetPoint("BOTTOMRIGHT", -16, 40)
     msgFrame:SetScript("OnHyperlinkClick", function(selfFrame, link, text, button)
         if type(link) ~= "string" then return end
-        if link:find("addon:SCentral:delnote:", 1, true) then
+        if link:find("addon:SCentral:jump:", 1, true) then
+            local linkTKey, idxStr = link:match("addon:SCentral:jump:([^:]+):(%d+)")
+            local msgIdx = tonumber(idxStr)
+            local tk = (linkTKey and linkTKey ~= "") and linkTKey or (ns.Chat and ns.Chat.activeThreadKey)
+            local curT = tk and ns.Chat and ns.Chat.threads and ns.Chat.threads[tk]
+            local srcM = curT and curT.messages and msgIdx and curT.messages[msgIdx]
+            if srcM and ns.Chat and ns.Chat.FindMessageIndexByReply then
+                local jumpIdx = ns.Chat:FindMessageIndexByReply(tk, srcM.replyToMsgId, srcM.replyToSender, srcM.replyToSnippet)
+                if jumpIdx and msgFrame.ScrollToMessageIndex then
+                    if not msgFrame:ScrollToMessageIndex(jumpIdx) and panel._cw and panel._cw.threadSearch and (panel._cw.threadSearch:GetText() or "") ~= "" then
+                        panel._cw.threadSearch:SetText("")
+                        panel:Refresh(false)
+                        msgFrame:ScrollToMessageIndex(jumpIdx)
+                    end
+                    if UpdateChatMsgScrollbar then UpdateChatMsgScrollbar() end
+                elseif panel.ShowTransientStatus then
+                    panel:ShowTransientStatus("|cffffb347" .. L["Unable to locate that message in current history."] .. "|r", 2.4)
+                end
+            end
+            return
+        elseif link:find("addon:SCentral:react:", 1, true) then
+            local linkTKey, idxStr, reactId = link:match("addon:SCentral:react:([^:]+):(%d+):([^|]+)")
+            local tk = (linkTKey and linkTKey ~= "") and linkTKey or (ns.Chat and ns.Chat.activeThreadKey)
+            if tk and idxStr and reactId and ns.Chat and ns.Chat.ToggleReaction then
+                ns.Chat:ToggleReaction(tk, tonumber(idxStr), reactId)
+            end
+            return
+        elseif link:find("addon:SCentral:delnote:", 1, true) then
             local noteId = link:match("addon:SCentral:delnote:([^|]+)")
             if noteId and noteId ~= "" and ns.Chat and ns.Chat.DeletePersonalNote then
                 if ns.UI and ns.UI.OpenConfirmModal then
@@ -8777,15 +9048,17 @@ function SocialPanels:CreateChatPanel(parent)
                         local cur = (replyInput.GetText and replyInput:GetText()) or ""
                         local ins = (cur ~= "" and cur:sub(-1) ~= " " and " " or "") .. disp .. " "
                         pcall(replyInput.Insert, replyInput, ins)
-                    elseif ns.Watchlist and ns.Watchlist.CheckCharacter then
-                        ns.Watchlist:CheckCharacter(disp, false)
-                    elseif ns.Chat and ns.Chat.ExecuteSlashCommand then
-                        ns.Chat:ExecuteSlashCommand('/who n-"' .. disp .. '"', true)
+                    else
+                        TriggerHubChatWho(disp, ns.Chat and ns.Chat.activeThreadKey, true)
                     end
                     return
                 elseif button == "LeftButton" and IsAltKeyDown and IsAltKeyDown() and not (IsControlKeyDown and IsControlKeyDown()) and not (IsShiftKeyDown and IsShiftKeyDown()) and (not ns.db or not ns.db.settings or ns.db.settings.chatModifierQuickActions ~= false) then
                     if InCombatLockdown and InCombatLockdown() then
-                        ns:Print("%s", L["Unavailable during combat."])
+                        if ns.Chat and ns.Chat.NotifyChatInlineFeedback then
+                            ns.Chat:NotifyChatInlineFeedback(L["Unavailable during combat."], ns.Chat.activeThreadKey, "combat_action")
+                        else
+                            ns:Print("%s", L["Unavailable during combat."])
+                        end
                     elseif Compat and Compat.Invite then
                         local invLk = who:lower()
                         if Compat.ParseCharacterFields then
@@ -8846,7 +9119,7 @@ function SocialPanels:CreateChatPanel(parent)
                         end
                         if not (Compat.IsMe and Compat.IsMe(disp)) and ns.Watchlist and ns.Watchlist.CheckCharacter then
                             root:CreateButton(L["Check Level & Zone (/who)"], function()
-                                ns.Watchlist:CheckCharacter(disp, false)
+                                TriggerHubChatWho(disp, ns.Chat and ns.Chat.activeThreadKey, true)
                             end)
                         end
                         if not (Compat.IsMe and Compat.IsMe(disp)) and not (Compat.IsInMyGroup and Compat.IsInMyGroup(disp)) and Compat.Invite then
@@ -8883,6 +9156,10 @@ function SocialPanels:CreateChatPanel(parent)
                     panel:Refresh(false)
                 elseif isOppFac and bnetAccId and Compat.BNetWhisper then
                     Compat.BNetWhisper(bnetName, who)
+                elseif isOppFac then
+                    if ns.Chat and ns.Chat.NotifyChatInlineFeedback then
+                        ns.Chat:NotifyChatInlineFeedback(L["Cannot whisper opposing-faction targets unless they are Battle.net friends."], ns.Chat and ns.Chat.activeThreadKey, "opposing_faction")
+                    end
                 elseif Compat.Whisper then
                     Compat.Whisper(who)
                 end
@@ -8896,7 +9173,14 @@ function SocialPanels:CreateChatPanel(parent)
             local idxStr, tKey = link:match("addon:SCentral:guildact:(%d+):([^|]+)")
             if idxStr and tKey and ns.Chat and ns.Chat.HandleGuildMilestoneHyperlink then
                 ns.Chat:HandleGuildMilestoneHyperlink(tKey, tonumber(idxStr), button, function(prefillTxt)
-                    if replyInput and replyInput.SetText then
+                    if ns.Chat.activeThreadKey ~= tKey and ns.Chat.SetActiveThread then
+                        ns.Chat:SetActiveThread(tKey)
+                        panel:Refresh(false)
+                    end
+                    if replyInput and replyInput.SetText
+                        and ((not replyInput.IsShown) or replyInput:IsShown())
+                        and ((not replyInput.IsEnabled) or replyInput:IsEnabled())
+                    then
                         replyInput:SetText(prefillTxt)
                         if replyInput.SetCursorPosition then replyInput:SetCursorPosition(#prefillTxt) end
                         if replyInput.SetFocus then replyInput:SetFocus() end
@@ -8912,11 +9196,17 @@ function SocialPanels:CreateChatPanel(parent)
             local t = k and ns.Chat and ns.Chat.threads and ns.Chat.threads[k]
             local entry = idx and t and t.messages and t.messages[idx]
             if entry and MenuUtil and MenuUtil.CreateContextMenu then
-                local rawPlain = tostring(entry.text or "")
-                for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
-                    rawPlain = rawPlain:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+                local rawPlain
+                if ns.Chat and ns.Chat.ExtractPlainTextForCompose then
+                    rawPlain = ns.Chat:ExtractPlainTextForCompose(entry, true)
+                else
+                    rawPlain = tostring(entry.text or "")
+                    for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+                        rawPlain = rawPlain:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+                    end
+                    rawPlain = rawPlain:gsub("|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_(%d):[^|]*|t", "{rt%1}")
+                        :gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
                 end
-                rawPlain = rawPlain:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
                 local senderLbl = entry.sender or t.title or "?"
                 MenuUtil.CreateContextMenu(msgFrame, function(_, root)
                     local titleSender = senderLbl
@@ -8979,32 +9269,108 @@ function SocialPanels:CreateChatPanel(parent)
                             if replyInput.SetFocus then replyInput:SetFocus() end
                         end)
                     end
-                    if t.kind ~= "MENTIONS" then
+                    if t.kind ~= "MENTIONS" and not entry.deleted and not entry.isStatusNotice and not entry.isSystem and not entry.noSenderColon and not entry.guildEventKind then
                         root:CreateButton(L["Quote Reply"], function()
-                            local snippet = (Compat.TruncateUtf8 and Compat.TruncateUtf8(rawPlain, 45))
-                                or ((#rawPlain > 45) and (rawPlain:sub(1, 42) .. "...") or rawPlain)
-                            local quote = string.format("> %s: \"%s\" ", titleSender, snippet)
-                            replyInput:SetText(quote)
-                            if replyInput.SetCursorPosition then replyInput:SetCursorPosition(#quote) end
-                            if replyInput.SetFocus then replyInput:SetFocus() end
+                            if panel._startHubReplyByIndex then
+                                panel._startHubReplyByIndex(k, idx)
+                            end
                         end)
                     end
-                    root:CreateButton(L["Pin Message"], function()
-                        panel._pinnedMsgs = panel._pinnedMsgs or {}
-                        panel._pinnedMsgs[k] = titleSender .. ": " .. rawPlain
-                        panel:Refresh(false)
-                    end)
-                    if k ~= "notes:self" and ns.Chat and ns.Chat.SavePersonalNote then
-                        root:CreateButton(L["Save to Personal Notes"], function()
-                            ns.Chat:SavePersonalNote("[" .. titleSender .. "] " .. rawPlain)
-                            ns:Print("%s", L["Saved to Personal Notes."])
-                        end)
-                    end
-                    root:CreateButton(L["Copy Message"], function()
-                        if ns.UI and ns.UI.OpenCopyModal then
-                            ns.UI:OpenCopyModal(titleSender .. ": " .. rawPlain, L["Copy Message"], L["Press Ctrl+C to copy this message."])
+                    if not entry.deleted and not entry.isStatusNotice and not entry.isSystem and not entry.noSenderColon and not entry.guildEventKind and ns.Chat and ns.Chat.PinMessage and ns.Chat.GetPinnedMessages then
+                        local refId = ns.Chat.GetMessageRef and ns.Chat:GetMessageRef(entry) or nil
+                        local curPins = ns.Chat:GetPinnedMessages(k)
+                        local alreadyPinned = false
+                        local matchHead = (Compat and Compat.TruncateUtf8) and Compat.TruncateUtf8(rawPlain, 18) or rawPlain:sub(1, 18)
+                        for _, pItem in ipairs(curPins) do
+                            if pItem and ((refId and pItem.id == refId) or (pItem.ts == entry.ts and pItem.preview and matchHead ~= "" and pItem.preview:find(matchHead, 1, true))) then
+                                alreadyPinned = true
+                                break
+                            end
                         end
-                    end)
+                        if alreadyPinned and ns.Chat.UnpinMessage then
+                            root:CreateButton(L["Unpin"], function()
+                                ns.Chat:UnpinMessage(k, refId)
+                            end)
+                        else
+                            root:CreateButton(L["Pin Message"], function()
+                                ns.Chat:PinMessage(k, idx)
+                            end)
+                        end
+                    end
+                    local canReact = (not entry.deleted) and (
+                        (k == "notes:self")
+                        or ((t.kind == "WHISPER" or t.kind == "BN_WHISPER") and entry.viaAddon == true and type(entry.deliveryMsgId) == "string")
+                        or (t.kind == "ROOM" and type(entry.roomMsgSig) == "string")
+                    )
+                    if canReact and ns.Chat and ns.Chat.GetReactionCatalog and ns.Chat.ToggleReaction then
+                        local reactSub = root:CreateButton(L["React"])
+                        for _, rDef in ipairs(ns.Chat:GetReactionCatalog()) do
+                            local rId = rDef.id
+                            reactSub:CreateButton("|T" .. rDef.icon .. ":12:12:0:-1|t " .. rDef.label, function()
+                                ns.Chat:ToggleReaction(k, idx, rId)
+                            end)
+                        end
+                    end
+                    local canEditMsg, canDeleteMsg = false, false
+                    if ns.Chat and ns.Chat.CanEditOrDeleteMessage then
+                        canEditMsg, canDeleteMsg = ns.Chat:CanEditOrDeleteMessage(k, idx)
+                    end
+                    if canEditMsg then
+                        root:CreateButton(L["Edit Message"], function()
+                            if panel._startHubEditByIndex then
+                                panel._startHubEditByIndex(k, idx)
+                            end
+                        end)
+                    end
+                    if canDeleteMsg and ns.Chat and ns.Chat.DeleteMessage then
+                        root:CreateButton("|cfff54747" .. L["Delete Message"] .. "|r", function()
+                            local confirmMsg = (k == "notes:self")
+                                and L["Are you sure you want to delete this personal note?"]
+                                or L["Are you sure you want to delete this message?"]
+                            if ns.UI and ns.UI.OpenConfirmModal then
+                                ns.UI:OpenConfirmModal({
+                                    title = L["Delete Message"],
+                                    message = confirmMsg,
+                                    confirmText = L["Delete"],
+                                    onConfirm = function()
+                                        if ns.Chat and ns.Chat.DeleteMessage then
+                                            ns.Chat:DeleteMessage(k, idx)
+                                        end
+                                    end,
+                                })
+                            else
+                                ns.Chat:DeleteMessage(k, idx)
+                            end
+                        end)
+                    elseif k ~= "notes:self" and not entry.deleted and ns.Chat and ns.Chat.SavePersonalNote then
+                        root:CreateButton(L["Save to Personal Notes"], function()
+                            if ns.Chat:SavePersonalNote("[" .. titleSender .. "] " .. rawPlain) then
+                                if panel.ShowTransientStatus then
+                                    panel:ShowTransientStatus(
+                                        "|cff3fb950" .. L["Saved to Personal Notes."] .. "|r",
+                                        2.6,
+                                        L["Personal Notes"],
+                                        L["Saved permanently until you delete them."],
+                                        0.35, 0.90, 0.45,
+                                        "Interface\\Buttons\\UI-GuildButton-PublicNote-Up"
+                                    )
+                                else
+                                    panel:Refresh(false)
+                                end
+                            end
+                        end)
+                    end
+                    if not entry.deleted then
+                        root:CreateButton(L["Copy Message"], function()
+                            if ns.UI and ns.UI.OpenCopyModal then
+                                local copyBody = rawPlain
+                                if entry.replyToSender and entry.replyToSnippet then
+                                    copyBody = "> " .. tostring(entry.replyToSender) .. ": \"" .. tostring(entry.replyToSnippet) .. "\" — " .. copyBody
+                                end
+                                ns.UI:OpenCopyModal(titleSender .. ": " .. copyBody, L["Copy Message"], L["Press Ctrl+C to copy this message."])
+                            end
+                        end)
+                    end
                 end)
             end
         elseif not link:find("^addon:") then
@@ -9142,7 +9508,8 @@ function SocialPanels:CreateChatPanel(parent)
             bar._activeSec = nil
             bar:Hide()
         end
-        local sig = (hasPinned and "P" or "") .. (wantShow and "S" or "")
+        local hasReplyBanner = (panel._hasHubReplyBanner == true)
+        local sig = (hasPinned and "P" or "") .. (wantShow and "S" or "") .. (hasReplyBanner and "R" or "")
         if panel._msgFrameTopLayoutSig ~= sig then
             panel._msgFrameTopLayoutSig = sig
             if wantShow then
@@ -9157,7 +9524,7 @@ function SocialPanels:CreateChatPanel(parent)
             end
             msgFrame:ClearAllPoints()
             msgFrame:SetPoint("TOPLEFT", 10, (hasPinned and wantShow and -82) or ((hasPinned or wantShow) and -60) or -38)
-            msgFrame:SetPoint("BOTTOMRIGHT", -16, 40)
+            msgFrame:SetPoint("BOTTOMRIGHT", -16, hasReplyBanner and 60 or 40)
             UpdateChatMsgScrollbar()
         end
     end
@@ -9256,6 +9623,195 @@ function SocialPanels:CreateChatPanel(parent)
     composer:SetHeight(26)
     panel._composer = composer
 
+    do
+        local rb = CreateFrame("Frame", nil, rightCard, "BackdropTemplate")
+        rb:SetPoint("BOTTOMLEFT", composer, "TOPLEFT", 0, 2)
+        rb:SetPoint("BOTTOMRIGHT", composer, "TOPRIGHT", 0, 2)
+        rb:SetHeight(18)
+        Theme:ApplyBackdrop(rb, "inset")
+        local rbAcc = rb:CreateTexture(nil, "OVERLAY", nil, 1)
+        rbAcc:SetWidth(2)
+        rbAcc:SetPoint("TOPLEFT", rb, "TOPLEFT", 1, -2)
+        rbAcc:SetPoint("BOTTOMLEFT", rb, "BOTTOMLEFT", 1, 2)
+        rbAcc:SetTexture(WHITE8X8)
+        rbAcc:SetVertexColor(0.35, 0.74, 1.0, 0.95)
+        local rbClose = Theme:CreateButton(rb, 18, 16, "x", "default")
+        rbClose:SetPoint("RIGHT", rb, "RIGHT", -2, 0)
+        rbClose:HookScript("OnEnter", function(selfBtn)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+            GameTooltip:SetText(L["Cancel"], 1.0, 0.85, 0.25)
+            GameTooltip:AddLine("Esc", 0.72, 0.80, 0.90)
+            GameTooltip:Show()
+        end)
+        rbClose:HookScript("OnLeave", function(selfBtn)
+            if GameTooltip and GameTooltip:IsOwned(selfBtn) then GameTooltip:Hide() end
+        end)
+        local rbTxt = rb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        rbTxt:SetPoint("LEFT", rb, "LEFT", 7, 0)
+        rbTxt:SetPoint("RIGHT", rbClose, "LEFT", -4, 0)
+        rbTxt:SetJustifyH("LEFT")
+        rbTxt:SetWordWrap(false)
+        rb:Hide()
+        panel._replyBanner = rb
+        panel._replyBannerAccent = rbAcc
+        panel._replyBannerText = rbTxt
+        panel._replyBannerClose = rbClose
+
+        local function TruncUtf8(str, maxB)
+            if type(str) ~= "string" then return "" end
+            if Compat and Compat.TruncateUtf8 then
+                return Compat.TruncateUtf8(str, maxB)
+            end
+            return (#str > maxB) and (str:sub(1, math.max(1, maxB - 3)) .. "...") or str
+        end
+
+        function panel._syncComposerBannerUI()
+            local st = panel._composeState
+            local curKey = ns.Chat and ns.Chat.activeThreadKey
+            if st and curKey and st.threadKey == curKey then
+                local isEdit = (st.mode == "edit")
+                if isEdit then
+                    rbAcc:SetVertexColor(0.98, 0.72, 0.25, 0.95)
+                    rbTxt:SetText("|cffffd24d" .. L["Editing message:"] .. "|r |cffd8e0eb" .. tostring(st.snippet or "") .. "|r")
+                else
+                    rbAcc:SetVertexColor(0.35, 0.74, 1.0, 0.95)
+                    local head = string.format(L["Replying to %s:"], tostring(st.sender or "?"))
+                    rbTxt:SetText("|cff67c1ff" .. head .. "|r |cffd8e0eb\"" .. tostring(st.snippet or "") .. "\"|r")
+                end
+                Theme:ApplyBackdrop(rb, "inset", Theme:GetPalette())
+                rb:Show()
+                panel._hasHubReplyBanner = true
+            else
+                rb:Hide()
+                panel._hasHubReplyBanner = false
+            end
+            if panel._syncHubStickyHeader then
+                panel._syncHubStickyHeader()
+            end
+        end
+
+        function panel._clearHubComposeState(skipRestoreDraft)
+            local st = panel._composeState
+            panel._composeState = nil
+            local curKey = ns.Chat and ns.Chat.activeThreadKey
+            if (not skipRestoreDraft) and st and st.mode == "edit" then
+                local prevDraft = st.prevDraft or ""
+                if st.threadKey == curKey and replyInput and replyInput.SetText then
+                    replyInput:SetText(prevDraft)
+                    if replyInput.SetCursorPosition then replyInput:SetCursorPosition(#prevDraft) end
+                elseif st.threadKey then
+                    panel._drafts = panel._drafts or {}
+                    panel._drafts[st.threadKey] = (prevDraft ~= "") and prevDraft or nil
+                    panel._editedRestoreDraftKey = st.threadKey
+                end
+            end
+            panel._syncComposerBannerUI()
+        end
+
+        function panel._startHubReplyByIndex(tKey, msgIdx)
+            local tk = (type(tKey) == "string" and tKey ~= "") and tKey or (ns.Chat and ns.Chat.activeThreadKey)
+            local t = tk and ns.Chat and ns.Chat.threads and ns.Chat.threads[tk]
+            local m = t and t.messages and msgIdx and t.messages[msgIdx]
+            if not (t and m) or m.isStatusNotice or m.isSystem or m.noSenderColon or m.guildEventKind or m.deleted or t.kind == "MENTIONS" then
+                return
+            end
+            local rawPlain
+            if ns.Chat and ns.Chat.ExtractPlainTextForCompose then
+                rawPlain = ns.Chat:ExtractPlainTextForCompose(m, false)
+            else
+                rawPlain = tostring(m.text or "")
+                for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+                    rawPlain = rawPlain:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+                end
+                rawPlain = rawPlain:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
+                rawPlain = rawPlain:gsub("[\r\n]+", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+            end
+            local senderName = m.sender or (m.incoming == false and L["You"]) or t.title or "?"
+            if senderName:find("|", 1, true) then
+                senderName = senderName:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+            end
+            panel._composeState = {
+                mode = "reply",
+                threadKey = tk,
+                msgIdx = msgIdx,
+                refId = ns.Chat and ns.Chat.GetMessageRef and ns.Chat:GetMessageRef(m) or nil,
+                sender = TruncUtf8(senderName, 24),
+                snippet = TruncUtf8(rawPlain, 40),
+            }
+            panel._syncComposerBannerUI()
+            if replyInput and replyInput.SetFocus then replyInput:SetFocus() end
+        end
+
+        function panel._startHubEditByIndex(tKey, msgIdx)
+            local tk = (type(tKey) == "string" and tKey ~= "") and tKey or (ns.Chat and ns.Chat.activeThreadKey)
+            if not (tk and msgIdx and ns.Chat and ns.Chat.CanEditOrDeleteMessage) then return end
+            local canEdit, _, errReason = ns.Chat:CanEditOrDeleteMessage(tk, msgIdx)
+            if not canEdit then
+                if errReason and panel.ShowTransientStatus then
+                    panel:ShowTransientStatus("|cffffb347" .. errReason .. "|r", 2.8)
+                end
+                return
+            end
+            local t = ns.Chat.threads and ns.Chat.threads[tk]
+            local m = t and t.messages and t.messages[msgIdx]
+            if not (m and replyInput) then return end
+            local rawPlain
+            if ns.Chat and ns.Chat.ExtractPlainTextForCompose then
+                rawPlain = ns.Chat:ExtractPlainTextForCompose(m, true)
+            else
+                rawPlain = tostring(m.text or "")
+                for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+                    rawPlain = rawPlain:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+                end
+                rawPlain = rawPlain:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
+            end
+            local prevDraft = (panel._composeState and panel._composeState.mode == "edit") and panel._composeState.prevDraft or (replyInput:GetText() or "")
+            panel._composeState = {
+                mode = "edit",
+                threadKey = tk,
+                msgIdx = msgIdx,
+                refId = ns.Chat.GetMessageRef and ns.Chat:GetMessageRef(m) or nil,
+                snippet = TruncUtf8(rawPlain, 36),
+                prevDraft = prevDraft,
+            }
+            replyInput:SetText(rawPlain)
+            if replyInput.SetCursorPosition then replyInput:SetCursorPosition(#rawPlain) end
+            panel._syncComposerBannerUI()
+            if replyInput.SetFocus then replyInput:SetFocus() end
+        end
+
+        function panel._enhanceHubRenderedBody(activeT, entry, msgIdx, threadKey, bodyTxt, p)
+            if type(entry) ~= "table" then return bodyTxt end
+            if entry.deleted then
+                return "|cff768390" .. L["[Message deleted]"] .. "|r"
+            end
+            if ns.Chat and ns.Chat.EnrichDisplayItemIcons then
+                bodyTxt = ns.Chat:EnrichDisplayItemIcons(bodyTxt)
+            end
+            if entry.editedAt then
+                bodyTxt = bodyTxt .. " |cff768390(" .. L["edited"] .. ")|r"
+            end
+            if entry.replyToSender and entry.replyToSnippet then
+                local safeKey = tostring(threadKey or ""):gsub("[|%c]", "")
+                local qHeader = "|Haddon:SCentral:jump:" .. safeKey .. ":" .. tostring(msgIdx) .. "|h|cff7cb7e8> "
+                    .. tostring(entry.replyToSender) .. ": \"" .. tostring(entry.replyToSnippet) .. "\"|r|h\n"
+                bodyTxt = qHeader .. bodyTxt
+            end
+            if ns.Chat and ns.Chat.FormatReactionsMarkup then
+                local reactLine = ns.Chat:FormatReactionsMarkup(threadKey, msgIdx, entry, p)
+                if reactLine and reactLine ~= "" then
+                    bodyTxt = bodyTxt .. "\n" .. reactLine
+                end
+            end
+            return bodyTxt
+        end
+
+        rbClose:SetScript("OnClick", function()
+            panel._clearHubComposeState(false)
+        end)
+    end
+
     local inlineNotice = Theme:CreateInlineNoticeOverlay(rightCard, {
         topOffsetX = 2,
         topOffsetY = -2,
@@ -9304,6 +9860,36 @@ function SocialPanels:CreateChatPanel(parent)
     panel.ShowInlineNotice = function(_, msgText, opts)
         ShowInlineNotice(msgText, opts)
     end
+    panel.ShowTransientStatus = function(selfP, msgText, durationSec, titleTxt, descTxt, r, g, b, iconTex)
+        if type(msgText) ~= "string" or msgText == "" then return end
+        local dur = tonumber(durationSec) or 2.6
+        local nowT = (GetTime and GetTime()) or 0
+        selfP._hubTransientSeq = (selfP._hubTransientSeq or 0) + 1
+        local seq = selfP._hubTransientSeq
+        selfP._hubTransientText = msgText
+        selfP._hubTransientUntil = nowT + dur
+        selfP._hubTransientTitle = titleTxt or msgText
+        selfP._hubTransientDesc = descTxt or ""
+        selfP._hubTransientR = r or 0.35
+        selfP._hubTransientG = g or 0.90
+        selfP._hubTransientB = b or 0.45
+        selfP._hubTransientIcon = iconTex or "Interface\\Buttons\\UI-GuildButton-PublicNote-Up"
+        local hdrW = (selfP._cw and selfP._cw.rightHdr and selfP._cw.rightHdr.GetWidth and selfP._cw.rightHdr:GetWidth()) or 420
+        selfP:Refresh(false)
+        if hdrW > 40 and hdrW < 340 and selfP.ShowInlineNotice then
+            selfP:ShowInlineNotice(msgText, { duration = math.min(2.2, dur) })
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(dur + 0.06, function()
+                if selfP._hubTransientSeq ~= seq then
+                    return
+                end
+                selfP._hubTransientText = nil
+                selfP._hubTransientUntil = nil
+                selfP:Refresh(false)
+            end)
+        end
+    end
     SocialPanels._chatPanel = panel
     if not SocialPanels.ShowChatInlineNotice then
         function SocialPanels:ShowChatInlineNotice(msgText, opts)
@@ -9321,7 +9907,7 @@ function SocialPanels:CreateChatPanel(parent)
         composer,
         L["Help: Safe Chat Composer"],
         L["In Addon Private Rooms and verified 1-on-1 SocialCentral chats, messages send directly inside the addon via SCentral1 packets."],
-        L["Type your message and press Enter, or start with '/' for command & player suggestions (Tab or Enter completes). Delivery status & zone pings work whenever both players run SocialCentral."],
+        L["Type your message and press Enter, or start with '/' for command & player suggestions (Tab or Enter completes). Double-click a bubble to quote reply, right-click for reactions, pins, edit or delete (<=15m)."] .. "\n\n" .. L["Right-click Send (or type /sil) to send quietly without sound or alert popup."],
         "RIGHT",
         "RIGHT",
         0,
@@ -9417,16 +10003,33 @@ function SocialPanels:CreateChatPanel(parent)
         panel._replyHistDraft = nil
         if item and item.isPlayerTarget and item.targetName and type(item.insert) == "string"
             and item.insert:sub(1, 3) == "/w "
-            and ns.Chat and ns.Chat.EnsureWhisperThread and ns.Chat.SetActiveThread
+            and ns.Chat
         then
-            local wt = ns.Chat:EnsureWhisperThread(item.targetName)
-            if wt and wt.key then
+            local openKey = nil
+            if ns.Chat.OpenDirectConversation then
+                ns.Chat.focusInputPending = true
+                openKey = ns.Chat:OpenDirectConversation({
+                    targetName = item.targetName,
+                    bnetAccountID = item.bnetAccountID,
+                    bnetName = item.bnetName,
+                    autoProbe = true,
+                })
+                if type(openKey) == "table" then
+                    openKey = openKey.key
+                end
+            elseif ns.Chat.EnsureWhisperThread and ns.Chat.SetActiveThread then
+                local wt = ns.Chat:EnsureWhisperThread(item.targetName)
+                if wt and wt.key then
+                    ns.Chat.focusInputPending = true
+                    ns.Chat:SetActiveThread(wt.key)
+                    ns:Emit("CHAT_UPDATED")
+                    openKey = wt.key
+                end
+            end
+            if openKey then
                 if replyInput and replyInput.SetText then
                     replyInput:SetText("")
                 end
-                ns.Chat.focusInputPending = true
-                ns.Chat:SetActiveThread(wt.key)
-                ns:Emit("CHAT_UPDATED")
                 return true
             end
         end
@@ -9453,8 +10056,8 @@ function SocialPanels:CreateChatPanel(parent)
             end
         end
         local pSt = (activeKey and ns.Chat and ns.Chat.GetPeerAddonState) and ns.Chat:GetPeerAddonState(activeKey) or nil
-        local isAddonPacket = activeThr and (activeThr.kind == "ROOM" or activeKey == "ch:alliance" or (pSt and pSt.verified == true))
-        local maxChars = isAddonPacket and 180 or 255
+        local isAddonPacket = activeThr and (activeThr.kind == "ROOM" or (pSt and pSt.verified == true))
+        local maxChars = (activeKey == "ch:alliance") and 120 or (isAddonPacket and 180 or 255)
         if len >= (maxChars - 65) then
             if selfBox.SetTextInsets then
                 selfBox:SetTextInsets(9, 54, 2, 2)
@@ -9534,8 +10137,9 @@ function SocialPanels:CreateChatPanel(parent)
         panel._replyHistNav = false
     end)
 
-    local function SubmitReply()
+    local function SubmitReply(forceSilentArg)
         if not ns.Chat then return end
+        local isSilentClick = (forceSilentArg == true)
         local txt = replyInput:GetText() or ""
         local trimmedTxt = Compat.Trim and Compat.Trim(txt) or txt
         if trimmedTxt == "" then
@@ -9566,17 +10170,9 @@ function SocialPanels:CreateChatPanel(parent)
                     replyInput:ClearFocus()
                 end
             elseif slashReason == "not_in_group" then
-                replyInput:SetText("")
-                if panel._drafts and ns.Chat.activeThreadKey then
-                    panel._drafts[ns.Chat.activeThreadKey] = nil
-                end
                 replyInput:ClearFocus()
                 ShowGroupUnavailableNotice()
             elseif slashReason == "slash_blocked" then
-                replyInput:SetText("")
-                if panel._drafts and ns.Chat.activeThreadKey then
-                    panel._drafts[ns.Chat.activeThreadKey] = nil
-                end
                 replyInput:ClearFocus()
             end
             return
@@ -9586,8 +10182,65 @@ function SocialPanels:CreateChatPanel(parent)
             return
         end
         local key = ns.Chat.activeThreadKey
-        local okSent, sendMode = ns.Chat:SendOrOpenReply(key, txt, true)
+        local composeSt = panel._composeState
+        if composeSt and composeSt.mode == "edit" and composeSt.threadKey == key and ns.Chat.EditMessage then
+            local targetIdx, valErr = composeSt.msgIdx, nil
+            if ns.Chat.ValidateComposeTarget then
+                targetIdx, valErr = ns.Chat:ValidateComposeTarget(composeSt.threadKey, "edit", composeSt.refId, composeSt.msgIdx)
+            end
+            if not targetIdx then
+                panel._clearHubComposeState(false)
+                if panel.ShowTransientStatus then
+                    panel:ShowTransientStatus("|cffffb347" .. tostring(valErr or L["This message is no longer available."]) .. "|r", 2.6)
+                end
+                return
+            end
+            local okEdit = ns.Chat:EditMessage(composeSt.threadKey, targetIdx, trimmedTxt)
+            if okEdit then
+                if ns.Chat.RecordSentInputHistory then
+                    ns.Chat:RecordSentInputHistory(trimmedTxt)
+                end
+                panel._clearHubComposeState(true)
+                panel._replyHistIdx = nil
+                panel._replyHistDraft = nil
+                replyInput:SetText("")
+                if panel._drafts then
+                    panel._drafts[key] = nil
+                end
+                replyInput:ClearFocus()
+            end
+            return
+        end
+        local validReplyIdx = nil
+        if composeSt and composeSt.mode == "reply" and composeSt.threadKey == key then
+            if ns.Chat.ValidateComposeTarget then
+                local rErr
+                validReplyIdx, rErr = ns.Chat:ValidateComposeTarget(composeSt.threadKey, "reply", composeSt.refId, composeSt.msgIdx)
+                if not validReplyIdx then
+                    panel._clearHubComposeState(false)
+                    if panel.ShowTransientStatus then
+                        panel:ShowTransientStatus("|cffffb347" .. tostring(rErr or L["This message is no longer available."]) .. "|r", 2.6)
+                    end
+                    return
+                end
+            else
+                validReplyIdx = composeSt.msgIdx
+            end
+        end
+        local sendOpts = nil
+        if isSilentClick or validReplyIdx then
+            sendOpts = {
+                silent = isSilentClick or nil,
+                replyTo = validReplyIdx
+                    and { refId = composeSt.refId, sender = composeSt.sender, snippet = composeSt.snippet }
+                    or nil,
+            }
+        end
+        local okSent, sendMode = ns.Chat:SendOrOpenReply(key, txt, true, sendOpts)
         if okSent ~= false then
+            if sendOpts and sendOpts.replyTo then
+                panel._clearHubComposeState(true)
+            end
             if ns.Chat.RecordSentInputHistory then
                 ns.Chat:RecordSentInputHistory(trimmedTxt)
             end
@@ -9599,15 +10252,14 @@ function SocialPanels:CreateChatPanel(parent)
             end
             replyInput:ClearFocus()
         elseif sendMode == "not_in_group" then
-            replyInput:SetText("")
-            if panel._drafts then
-                panel._drafts[key] = nil
-            end
             replyInput:ClearFocus()
             ShowGroupUnavailableNotice()
         end
     end
-    btnSend:SetScript("OnClick", SubmitReply)
+    btnSend:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    btnSend:SetScript("OnClick", function(_, mouseButton)
+        SubmitReply(mouseButton == "RightButton")
+    end)
     btnQuickReply:SetScript("OnClick", function(selfBtn)
         if not (MenuUtil and MenuUtil.CreateContextMenu and ns.Chat) then return end
         local key = ns.Chat.activeThreadKey
@@ -9624,16 +10276,8 @@ function SocialPanels:CreateChatPanel(parent)
                     end
                     panel._replyHistIdx = nil
                     panel._replyHistDraft = nil
-                    replyInput:SetText("")
-                    if panel._drafts then
-                        panel._drafts[key] = nil
-                    end
                     replyInput:ClearFocus()
                 elseif sendMode == "not_in_group" then
-                    replyInput:SetText("")
-                    if panel._drafts then
-                        panel._drafts[key] = nil
-                    end
                     replyInput:ClearFocus()
                     ShowGroupUnavailableNotice()
                 end
@@ -9661,7 +10305,11 @@ function SocialPanels:CreateChatPanel(parent)
             root:CreateDivider()
             if curTxt and curTxt ~= "" then
                 root:CreateButton("+ " .. L["Save current text as Quick Reply"], function()
-                    ns.Chat:AddQuickReply(curTxt, key)
+                    if ns.Chat and ns.Chat.AddQuickReply and ns.Chat:AddQuickReply(curTxt, key) then
+                        if panel.ShowTransientStatus then
+                            panel:ShowTransientStatus("|cff3fb950" .. L["Quick Reply saved!"] .. "|r", 2.2)
+                        end
+                    end
                 end)
             end
             if #list > 0 then
@@ -9730,10 +10378,16 @@ function SocialPanels:CreateChatPanel(parent)
             return
         end
     end)
-    replyInput:SetScript("OnEnterPressed", SubmitReply)
+    replyInput:SetScript("OnEnterPressed", function()
+        SubmitReply(false)
+    end)
     replyInput:SetScript("OnEscapePressed", function(self)
         if Theme and Theme.IsSlashAutocompleteShown and Theme:IsSlashAutocompleteShown(self) then
             Theme:HideSlashAutocomplete()
+            return
+        end
+        if panel._composeState and panel._clearHubComposeState then
+            panel._clearHubComposeState(false)
             return
         end
         self:ClearFocus()
@@ -9743,7 +10397,7 @@ function SocialPanels:CreateChatPanel(parent)
             panel._inlineNotice:Hide()
         end
         if ns.Chat and ns.Chat.activeThreadKey and ns.Chat.MarkThreadRead then
-            ns.Chat:MarkThreadRead(ns.Chat.activeThreadKey)
+            ns.Chat:MarkThreadRead(ns.Chat.activeThreadKey, true)
         end
     end)
 
@@ -9779,7 +10433,14 @@ function SocialPanels:CreateChatPanel(parent)
         Theme:StyleButton(btnSend, "primary")
         Theme:StyleButton(btnQuickReply, "default")
         Theme:StyleButton(btnScrollBottom, "default")
+        Theme:ApplyBackdrop(pinnedBanner, "inset", p)
+        Theme:StyleButton(btnPinPrev, "default")
+        Theme:StyleButton(btnPinNext, "default")
         Theme:StyleButton(btnUnpinBanner, "default")
+        if panel._replyBanner then
+            Theme:ApplyBackdrop(panel._replyBanner, "inset", p)
+            if panel._replyBannerClose then Theme:StyleButton(panel._replyBannerClose, "default") end
+        end
         -- dead officialBar theme removed
         if panel.btnToggleThreads then Theme:StyleButton(panel.btnToggleThreads, "default") end
         if helpTop and helpTop.RefreshTheme then helpTop:RefreshTheme() end
@@ -9961,6 +10622,9 @@ function SocialPanels:CreateChatPanel(parent)
         peerStatusText = peerStatusText,
         pinnedBanner = pinnedBanner,
         pinnedBannerText = pinnedBannerText,
+        btnPinPrev = btnPinPrev,
+        btnPinNext = btnPinNext,
+        UpdateChatMsgScrollbar = UpdateChatMsgScrollbar,
         replyInput = replyInput,
         rightHdr = rightHdr,
         rightHdrSep = rightHdrSep,
@@ -10097,11 +10761,13 @@ function SocialPanels:CreateChatPanel(parent)
                 local msgLen = (type(msgs) == "table") and #msgs or 0
                 local lastMsgRef = (msgLen > 0) and msgs[msgLen] or nil
                 local titlePrevSig = (th.title or "") .. "\1" .. (th.preview or "")
+                local contentRev = (ns.Chat and ns.Chat._contentRevision) or 0
                 local cachedHit = rawThread
                     and rawThread._scSearchQ == qFold
                     and rawThread._scSearchCnt == msgLen
                     and rawThread._scSearchLast == lastMsgRef
                     and rawThread._scSearchTitleSig == titlePrevSig
+                    and rawThread._scSearchRev == contentRev
                 local matchCount, latestMatchText, hayHit
                 if cachedHit then
                     matchCount = rawThread._scSearchMatches or 0
@@ -10114,15 +10780,17 @@ function SocialPanels:CreateChatPanel(parent)
                     matchCount = 0
                     latestMatchText = nil
                     if type(msgs) == "table" then
+                        local hayFn = ns.Chat and ns.Chat.GetMessageSearchHaystack
                         for i = msgLen, 1, -1 do
                             local m = msgs[i]
-                            local mText = m and (m.rawText or m.text) or ""
+                            local mText = m and (m.deleted and L["[Message deleted]"] or (m.rawText or m.text)) or ""
                             local mSender = m and m.sender or ""
-                            local mFold = foldFn and foldFn(ns.Chat, mSender .. " " .. mText) or (mSender .. " " .. mText):lower()
+                            local mFold = (hayFn and m) and hayFn(ns.Chat, m)
+                                or (foldFn and foldFn(ns.Chat, mSender .. " " .. mText) or (mSender .. " " .. mText):lower())
                             if mFold:find(qFold, 1, true) then
                                 matchCount = matchCount + 1
                                 if not latestMatchText then
-                                    latestMatchText = mText
+                                    latestMatchText = (ns.Chat and ns.Chat.FormatCompactPreview) and ns.Chat:FormatCompactPreview(mText, 90, m) or mText
                                 end
                             end
                         end
@@ -10132,6 +10800,7 @@ function SocialPanels:CreateChatPanel(parent)
                         rawThread._scSearchCnt = msgLen
                         rawThread._scSearchLast = lastMsgRef
                         rawThread._scSearchTitleSig = titlePrevSig
+                        rawThread._scSearchRev = contentRev
                         rawThread._scSearchMatches = matchCount
                         rawThread._scSearchPreview = latestMatchText
                         rawThread._scSearchHayHit = hayHit
@@ -10162,11 +10831,27 @@ function SocialPanels:CreateChatPanel(parent)
                 ns.Chat:ProbePeerAddon(activeKeyNow, false)
             end
         end
+        if panel._composeState then
+            if panel._composeState.threadKey ~= activeKeyNow and panel._clearHubComposeState then
+                panel._clearHubComposeState(false)
+            elseif panel._composeState.threadKey == activeKeyNow and ns.Chat and ns.Chat.ValidateComposeTarget then
+                local aliveIdx = ns.Chat:ValidateComposeTarget(activeKeyNow, "reply", panel._composeState.refId, panel._composeState.msgIdx)
+                if not aliveIdx and panel._clearHubComposeState then
+                    panel._clearHubComposeState(true)
+                elseif aliveIdx then
+                    panel._composeState.msgIdx = aliveIdx
+                end
+            end
+        end
         panel._drafts = panel._drafts or {}
         if panel._lastDraftThreadKey ~= activeKeyNow then
             if panel._lastDraftThreadKey then
-                local prevText = cw.replyInput:GetText() or ""
-                panel._drafts[panel._lastDraftThreadKey] = (prevText ~= "") and prevText or nil
+                if panel._editedRestoreDraftKey == panel._lastDraftThreadKey then
+                    panel._editedRestoreDraftKey = nil
+                else
+                    local prevText = cw.replyInput:GetText() or ""
+                    panel._drafts[panel._lastDraftThreadKey] = (prevText ~= "") and prevText or nil
+                end
             end
             panel._lastDraftThreadKey = activeKeyNow
             local hasMatchingPending = ns.Chat and ns.Chat.pendingDraftText and ((not ns.Chat.pendingDraftThreadKey) or ns.Chat.pendingDraftThreadKey == activeKeyNow)
@@ -10318,7 +11003,7 @@ function SocialPanels:CreateChatPanel(parent)
             local hdrLvl = isDirect and (not isNotes) and ((active.level and active.level > 0 and active.level)
                 or (ns.Chat and ns.Chat.ResolvePlayerLevel and ns.Chat:ResolvePlayerLevel(active.lookupKey, shownHdrTitle, active.guid, active.bnetAccountID))) or nil
             local hdrLvlTag = (hdrLvl and hdrLvl > 0) and (" |cff9da7b5[" .. L["Lv."] .. tostring(math.floor(hdrLvl)) .. "]|r") or ""
-            local hdrOut = hdrStar .. hdrFacIco .. shownHdrTitle .. hdrLvlTag .. (isRoom and ("  |cff3fb950[" .. memberCount .. "]|r") or "") .. availHdrTag .. unreadHdrTag
+            local hdrOut = hdrStar .. hdrFacIco .. shownHdrTitle .. hdrLvlTag .. availHdrTag .. unreadHdrTag
             if qFold ~= "" and active._scSearchMatches and active._scSearchMatches > 0 then
                 hdrOut = hdrOut .. "  |cffffd24d[" .. tostring(active._scSearchMatches) .. "]|r"
             end
@@ -10482,6 +11167,7 @@ function SocialPanels:CreateChatPanel(parent)
             end
 
             local function SetPeerStatus(iconTex, r, g, b, shortTxt, tipTitle, tipDesc, texCoord)
+                cw.peerBar:Show()
                 local finalDesc = tipDesc or ""
                 if isDirect and (availState == "AFK" or availState == "DND") and type(active.peerStatusMsg) == "string" and active.peerStatusMsg ~= "" then
                     local stTag = (availState == "DND") and L["DND"] or L["AFK"]
@@ -10527,20 +11213,21 @@ function SocialPanels:CreateChatPanel(parent)
                 and ns.Chat:GetOfficialDestinationInfo(activeKey) or nil
             local isAltRedirectActive = (destInfo and destInfo.isAltRedirect == true) or false
 
-            if isNotes then
+            local nowTransient = (GetTime and GetTime()) or 0
+            if panel._hubTransientText and panel._hubTransientUntil and nowTransient < panel._hubTransientUntil then
                 SetPeerStatus(
-                    "Interface\\Buttons\\UI-GuildButton-PublicNote-Up", 1.0, 0.85, 0.35,
-                    "|cffffd24d" .. L["Personal Notes"] .. "|r",
-                    L["Personal Notes"],
-                    L["Saved permanently until you delete them."]
+                    panel._hubTransientIcon or "Interface\\Buttons\\UI-GuildButton-PublicNote-Up",
+                    panel._hubTransientR or 0.35,
+                    panel._hubTransientG or 0.90,
+                    panel._hubTransientB or 0.45,
+                    panel._hubTransientText,
+                    panel._hubTransientTitle or panel._hubTransientText,
+                    panel._hubTransientDesc or ""
                 )
-            elseif isMentions then
-                SetPeerStatus(
-                    "Interface\\AddOns\\SocialCentral\\Media\\bell-on", 1.0, 0.82, 0.24,
-                    "|cffffd24d" .. L["Mentions & Keywords Radar"] .. "|r",
-                    L["Mentions & Keywords Radar"],
-                    L["Click any sender name to whisper or open chat, or click Keywords to edit monitored words."]
-                )
+            elseif isNotes or isMentions then
+                cw.peerBar._scPeerStatusSig = "__HIDDEN__"
+                cw.peerBar:SetWidth(1)
+                cw.peerBar:Hide()
             elseif isRoom then
                 SetPeerStatus(
                     "Interface\\AddOns\\SocialCentral\\Media\\icon", 1, 1, 1,
@@ -10663,24 +11350,49 @@ function SocialPanels:CreateChatPanel(parent)
                 end
             end
 
-            if lineCount == 0 and panel._pinnedMsgs and panel._pinnedMsgs[activeKey] then
-                panel._pinnedMsgs[activeKey] = nil
-            end
-            local pinnedMsg = panel._pinnedMsgs and panel._pinnedMsgs[activeKey]
-            local hasPinnedBanner = (pinnedMsg ~= nil and pinnedMsg ~= "")
-            if hasPinnedBanner then
-                local pinSig = tostring(pinnedMsg) .. ":" .. tostring(p.key or "")
-                if cw.pinnedBanner._scPinSig ~= pinSig then
-                    cw.pinnedBanner._scPinSig = pinSig
-                    cw.pinnedBannerText:SetText("|cffffd24d[" .. L["Pinned"] .. "]|r " .. pinnedMsg)
-                    Theme:ApplyBackdrop(cw.pinnedBanner, "inset", p)
+            if qFold == "" and #(active.messages or {}) == 0 and ns.Chat and ns.Chat.UnpinMessage then
+                local curPinsEmpty = ns.Chat.GetPinnedMessages and ns.Chat:GetPinnedMessages(activeKey)
+                if type(curPinsEmpty) == "table" and #curPinsEmpty > 0 then
+                    ns.Chat:UnpinMessage(activeKey, nil)
                 end
-                cw.pinnedBanner:Show()
-            else
-                cw.pinnedBanner._scPinSig = nil
-                cw.pinnedBanner:Hide()
             end
-            panel._hasHubPinnedBanner = hasPinnedBanner
+            do
+                local pinsList = (ns.Chat and ns.Chat.GetPinnedMessages) and ns.Chat:GetPinnedMessages(activeKey) or nil
+                local pinTotal = (type(pinsList) == "table") and #pinsList or 0
+                local hasPinnedBanner = (pinTotal > 0)
+                if hasPinnedBanner then
+                    local pinIdx = math.max(1, math.min(pinTotal, tonumber(panel._pinCycleIdx and panel._pinCycleIdx[activeKey]) or pinTotal))
+                    if panel._pinCycleIdx and panel._pinCycleIdx[activeKey] then
+                        panel._pinCycleIdx[activeKey] = pinIdx
+                    end
+                    local curPin = pinsList[pinIdx]
+                    local pinTxt = (curPin and curPin.preview) or ""
+                    local pinSig = tostring(pinIdx) .. "/" .. tostring(pinTotal) .. ":" .. tostring(pinTxt) .. ":" .. tostring(p.key or "")
+                    if cw.pinnedBanner._scPinSig ~= pinSig then
+                        cw.pinnedBanner._scPinSig = pinSig
+                        local hdrTag = (pinTotal > 1)
+                            and ("|cffffd24d[" .. L["Pinned"] .. " " .. tostring(pinIdx) .. "/" .. tostring(pinTotal) .. "]|r ")
+                            or ("|cffffd24d[" .. L["Pinned"] .. "]|r ")
+                        cw.pinnedBannerText:SetText(hdrTag .. pinTxt)
+                        cw.pinnedBannerText:ClearAllPoints()
+                        cw.pinnedBannerText:SetPoint("LEFT", cw.pinnedBanner, "LEFT", 6, 0)
+                        cw.pinnedBannerText:SetPoint("RIGHT", cw.pinnedBanner, "RIGHT", (pinTotal > 1) and -62 or -24, 0)
+                        Theme:ApplyBackdrop(cw.pinnedBanner, "inset", p)
+                    end
+                    cw.btnPinPrev:SetShown(pinTotal > 1)
+                    cw.btnPinNext:SetShown(pinTotal > 1)
+                    cw.pinnedBanner:Show()
+                else
+                    cw.pinnedBanner._scPinSig = nil
+                    cw.btnPinPrev:Hide()
+                    cw.btnPinNext:Hide()
+                    cw.pinnedBanner:Hide()
+                end
+                panel._hasHubPinnedBanner = hasPinnedBanner
+            end
+            if panel._syncComposerBannerUI then
+                panel._syncComposerBannerUI()
+            end
             panel._hasHubActiveThread = true
             panel._hubLineCount = lineCount
             panel._hubSearchActive = (qFold ~= "")
@@ -10711,7 +11423,7 @@ function SocialPanels:CreateChatPanel(parent)
                 cw.btnSend._tipDesc = isNotes and L["Save personal note."]
                     or (isAlliance and L["Send to Alliance chat inside SocialCentral."]
                     or (isRoom and L["Send to Private Addon Room."]
-                    or L["Send direct in-addon message."]))
+                    or (L["Send direct in-addon message."] .. "\n" .. L["Right-click Send (or type /sil) to send quietly without sound or alert popup."])))
                 desiredPh = isNotes
                     and L["Type a personal note to save permanently..."]
                     or (isAlliance and L["Type in-addon alliance message and press Enter..."]
@@ -10885,23 +11597,6 @@ function SocialPanels:CreateChatPanel(parent)
                         elseif (not mGrpSess) and lastGroupKey ~= nil and not entry.isStatusNotice then
                             lastGroupKey = nil
                         end
-                        if (not showedBreakLine) and lastMsgTs and eTs > 0 and (eTs - lastMsgTs) >= 7200 and not entry.isStatusNotice then
-                            local clockTxt = date("%H:%M", eTs)
-                            local iLine = AddHubDivider("|cff8793a4— " .. clockTxt .. "|r", { isGroup = false })
-                            showedBreakLine = true
-                            if panel._msgTrackState and (not mGrpSess) and ns.Chat.RecordTrackedSection then
-                                local combLabel = (lastDateLabel and (lastDateLabel .. " · " .. clockTxt)) or clockTxt
-                                ns.Chat:RecordTrackedSection(panel._msgTrackState, {
-                                    kind = "DATE",
-                                    stepId = msgIdx,
-                                    bannerLineIdx = iLine,
-                                    firstMsgLineIdx = iLine + 1,
-                                    label = "|cff9db0c9" .. combLabel .. "|r",
-                                    plainTitle = combLabel,
-                                    rgb = { 0.50, 0.58, 0.68 },
-                                })
-                            end
-                        end
                         if eTs > 0 then
                             lastMsgTs = eTs
                         end
@@ -10932,7 +11627,7 @@ function SocialPanels:CreateChatPanel(parent)
                             ts = ns.Chat:BuildMessageTimestampPrefix(entry.ts, msgIdx, active.key, entry.isStatusNotice, false, nil)
                         else
                             local tsRaw = entry.ts and entry.ts > 0 and date("[%H:%M]", entry.ts) or nil
-                            ts = tsRaw and (entry.isStatusNotice and ("|cff6e7681" .. tsRaw .. "|r ") or ("|Haddon:SCentral:msgact:" .. tostring(msgIdx) .. ":" .. tostring(active.key) .. "|h|cff6e7681" .. tsRaw .. "|r|h ")) or ""
+                            ts = tsRaw and (entry.isStatusNotice and ("|cff8b949e" .. tsRaw .. "|r ") or ("|Haddon:SCentral:msgact:" .. tostring(msgIdx) .. ":" .. tostring(active.key) .. "|h|cff8b949e" .. tsRaw .. "|r|h ")) or ""
                         end
                         local bodyTxt = entry.rawText or entry.text or ""
                         if (not ns.db or not ns.db.settings or ns.db.settings.chatClickableUrls ~= false) and ns.Chat and ns.Chat.LinkifyUrls then
@@ -10955,9 +11650,14 @@ function SocialPanels:CreateChatPanel(parent)
                                 bodyTxt = hlTxt
                             end
                         end
+                        if panel._enhanceHubRenderedBody then
+                            bodyTxt = panel._enhanceHubRenderedBody(active, entry, msgIdx, active.key, bodyTxt, p)
+                        end
                         local searchHitTag = ""
-                        if qFold ~= "" and ns.Chat and ns.Chat.FoldSearchText then
-                            if ns.Chat:FoldSearchText((entry.sender or "") .. " " .. (entry.rawText or entry.text or "")):find(qFold, 1, true) then
+                        if qFold ~= "" and ns.Chat then
+                            local hayFold = ns.Chat.GetMessageSearchHaystack and ns.Chat:GetMessageSearchHaystack(entry)
+                                or (ns.Chat.FoldSearchText and ns.Chat:FoldSearchText((entry.sender or "") .. " " .. (entry.rawText or entry.text or "")))
+                            if hayFold and hayFold:find(qFold, 1, true) then
                                 searchHitTag = "|cffffd24d[»]|r "
                             end
                         end
@@ -11020,7 +11720,9 @@ function SocialPanels:CreateChatPanel(parent)
                                 if entry.deliveryState == "off" or entry.deliveryState == "declined" then
                                     tick = " |cfff54747[" .. L["off"] .. "]|r"
                                 elseif msgIdx == latestOutgoingAddonIdx then
-                                    if entry.deliveryState == "delivered" then
+                                    if entry.deliveryState == "read" then
+                                        tick = " |cff5cc8ff[" .. L["read"] .. "]|r"
+                                    elseif entry.deliveryState == "delivered" then
                                         tick = " |cff3fb950[" .. L["ok"] .. "]|r"
                                     else
                                         tick = " |cff9da7b5[" .. L["sent"] .. "]|r"
@@ -11065,11 +11767,6 @@ function SocialPanels:CreateChatPanel(parent)
                                     isSameAuthorGroup = false
                                 end
                             end
-                            local sFac = entry.senderFaction
-                            if isDirectMsg and (not sFac or sFac == "") and entry.sender and entry.sender ~= "" then
-                                sFac = (Compat.ResolveCharacterFaction and Compat.ResolveCharacterFaction(entry.sender, nil, entry.incoming and active.bnetAccountID or nil))
-                                    or (ns.Chat and ns.Chat.GetKnownCharacterFaction and ns.Chat:GetKnownCharacterFaction(entry.sender, nil, entry.incoming and active.bnetAccountID or nil))
-                            end
                             local shortSender = entry.sender or ""
                             if isDirectMsg and shortSender ~= "" and Compat.ParseCharacterFields then
                                 local _, sFirst = Compat.ParseCharacterFields(shortSender)
@@ -11083,7 +11780,6 @@ function SocialPanels:CreateChatPanel(parent)
                             then
                                 shortSender = Compat.MaskStreamerBNetName(shortSender)
                             end
-                            local sFacIco = (isDirectMsg and sFac and Compat.FactionIconMarkup and Compat.FactionIconMarkup(sFac, 12)) or ""
                             local hex = entry.classFile and Compat.ClassHex(entry.classFile) or (entry.incoming and "|cffd2a8ff" or "|cff58a6ff")
                             local msgLvlTag = ""
                             if entry.incoming and not entry.isStatusNotice then
@@ -11097,13 +11793,19 @@ function SocialPanels:CreateChatPanel(parent)
                                     end
                                 end
                             end
-                            local senderCore = sFacIco .. hex .. shortSender .. "|r"
                             local clickTarget = entry.senderCharName or entry.sender
-                            if (not isNotes) and clickTarget and clickTarget ~= "" and clickTarget ~= L["System"] then
-                                local cleanWho = tostring(clickTarget):gsub("[|\r\n]", "")
-                                if cleanWho ~= "" then
-                                    senderCore = "|Haddon:SCentral:w:" .. cleanWho .. "|h" .. senderCore .. "|h"
-                                end
+                            local cleanWho = (clickTarget and clickTarget ~= "")
+                                and tostring(clickTarget):gsub("^<[^>]+>%s*", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[|\r\n]", "")
+                                or ""
+                            local inlineWhoTag = (entry.incoming and not entry.isStatusNotice and cleanWho ~= "" and ns.Chat and ns.Chat.GetInlineWhoTag)
+                                and ns.Chat:GetInlineWhoTag(cleanWho, entry.senderGuid, mLvl, active.key, isDirectMsg)
+                                or nil
+                            if inlineWhoTag and inlineWhoTag ~= "" then
+                                msgLvlTag = inlineWhoTag
+                            end
+                            local senderCore = hex .. shortSender .. "|r"
+                            if (not isNotes) and cleanWho ~= "" and clickTarget ~= L["System"] then
+                                senderCore = "|Haddon:SCentral:w:" .. cleanWho .. "|h" .. senderCore .. "|h"
                             end
                             local senderDisp = senderCore .. msgLvlTag
                             local turnBarCol = nil
@@ -11214,6 +11916,8 @@ function SocialPanels:CreateChatPanel(parent)
             panel._activeToneRgb = nil
             panel._hasHubActiveThread = false
             panel._hasHubPinnedBanner = false
+            panel._hasHubReplyBanner = false
+            if panel._replyBanner then panel._replyBanner:Hide() end
             panel._hubLineCount = 0
             panel._hubSearchActive = false
             panel._hubIsGroupThread = false
@@ -11236,6 +11940,8 @@ function SocialPanels:CreateChatPanel(parent)
             cw.peerStatusHover._tipTitle = nil
             cw.peerStatusHover._tipDesc = nil
             cw.pinnedBanner:Hide()
+            if cw.btnPinPrev then cw.btnPinPrev:Hide() end
+            if cw.btnPinNext then cw.btnPinNext:Hide() end
             cw.btnRoomInvite:Hide()
             cw.btnLeaveRoom:Hide()
             cw.btnTargetCard:Hide()
@@ -13750,6 +14456,13 @@ function SocialPanels:CreateAltsPanel(parent)
     wideSummaryLbl:SetJustifyH("RIGHT")
     wideSummaryLbl:SetWordWrap(false)
 
+    local wideTabLine = wideTabBar:CreateTexture(nil, "ARTWORK", nil, 1)
+    wideTabLine:SetHeight(1)
+    wideTabLine:SetPoint("BOTTOMLEFT", wideTabBar, "BOTTOMLEFT", 0, 0)
+    wideTabLine:SetPoint("BOTTOMRIGHT", wideTabBar, "BOTTOMRIGHT", 0, 0)
+    wideTabLine:SetTexture(WHITE8X8)
+    wideTabLine:SetVertexColor(0.45, 0.40, 0.30, 0.35)
+
     local subArea = CreateFrame("Frame", nil, inspectorPane)
     subArea:SetPoint("TOPLEFT", wideTabBar, "BOTTOMLEFT", 0, -4)
     subArea:SetPoint("BOTTOMRIGHT", inspectorPane, "BOTTOMRIGHT", -4, 4)
@@ -15268,6 +15981,7 @@ function SocialPanels:CreateAltsPanel(parent)
         local ruleCol = (p and (p.surfaceBorder or p.windowBorder)) or { 0.45, 0.40, 0.30 }
         if rosterHdrLine then rosterHdrLine:SetVertexColor(ruleCol[1], ruleCol[2], ruleCol[3], 0.42) end
         if charHdrLine then charHdrLine:SetVertexColor(ruleCol[1], ruleCol[2], ruleCol[3], 0.42) end
+        if wideTabLine then wideTabLine:SetVertexColor(ruleCol[1], ruleCol[2], ruleCol[3], 0.35) end
         if goldBarLine then goldBarLine:SetVertexColor(ruleCol[1], ruleCol[2], ruleCol[3], 0.45) end
     end
 

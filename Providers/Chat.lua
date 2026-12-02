@@ -1413,6 +1413,22 @@ function Chat:FoldSearchText(raw)
     return s:lower()
 end
 
+function Chat:GetMessageSearchHaystack(entry)
+    if type(entry) ~= "table" then return "" end
+    local senderTxt = tostring(entry.sender or "")
+    local bodyTxt
+    if entry.deleted == true then
+        bodyTxt = L["[Message deleted]"]
+    else
+        local qPart = ""
+        if type(entry.quoteText) == "string" and entry.quoteText ~= "" then
+            qPart = " " .. tostring(entry.quoteSender or "") .. " " .. entry.quoteText
+        end
+        bodyTxt = tostring(entry.rawText or entry.text or "") .. qPart
+    end
+    return self:FoldSearchText(senderTxt .. " " .. bodyTxt)
+end
+
 function Chat:WrapColorPreservingResets(text, hexPrefix)
     if type(text) ~= "string" or text == "" then return text end
     local hex = hexPrefix or "|cffffffff"
@@ -2013,6 +2029,266 @@ function Chat:_EnforceSavedHistoryTextQuota()
     self._savedTextBytes = curBytes
 end
 
+Chat._ext = Chat._ext or {}
+do
+    local ext = Chat._ext
+    ext.MAX_PINNED_MESSAGES = 5
+    ext.EDIT_WINDOW_SECONDS = 900
+    ext.EDIT_WIRE_SLACK_SECONDS = 960
+    ext.REACTION_CATALOG = {
+        { id = "ok", label = "+1", icon = "Interface\\RAIDFRAME\\ReadyCheck-Ready" },
+        { id = "star", label = "Top", icon = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1" },
+        { id = "gg", label = "GG", icon = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_3" },
+        { id = "crown", label = "MVP", icon = "Interface\\Icons\\INV_Crown_01" },
+        { id = "skull", label = "RIP", icon = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8" },
+    }
+    ext.REACTION_BY_ID = {}
+    for _, rDef in ipairs(ext.REACTION_CATALOG) do
+        ext.REACTION_BY_ID[rDef.id] = rDef
+    end
+
+    function ext.HashStr32(s)
+        local str = tostring(s or "")
+        local h = 5381
+        for i = 1, #str do
+            h = (h * 33 + string.byte(str, i)) % 4294967296
+        end
+        return string.format("%08x", h)
+    end
+
+    function ext.ComputeRoomMsgSig(senderShort, cleanText)
+        return "r:" .. ext.HashStr32(tostring(senderShort or "") .. "|" .. tostring(cleanText or ""))
+    end
+
+    function ext.ComputeEntryRefKey(m)
+        if type(m) ~= "table" then return nil end
+        if type(m.deliveryMsgId) == "string" and m.deliveryMsgId ~= "" then
+            return m.deliveryMsgId
+        end
+        if type(m.roomMsgSig) == "string" and m.roomMsgSig ~= "" then
+            return m.roomMsgSig
+        end
+        if m.noteId and tostring(m.noteId) ~= "" then
+            return "note:" .. tostring(m.noteId)
+        end
+        return "f:" .. tostring(tonumber(m.ts) or 0) .. ":" .. ext.HashStr32(tostring(m.sender or "") .. "|" .. tostring(m.text or ""))
+    end
+
+    function ext.CloneReactionMap(src)
+        if type(src) ~= "table" then return nil end
+        local out = nil
+        for k, list in pairs(src) do
+            if ext.REACTION_BY_ID[k] and type(list) == "table" and #list > 0 then
+                local copy = {}
+                for i = 1, math.min(#list, 12) do
+                    if type(list[i]) == "string" and list[i] ~= "" then
+                        copy[#copy + 1] = list[i]
+                    end
+                end
+                if #copy > 0 then
+                    out = out or {}
+                    out[k] = copy
+                end
+            end
+        end
+        return out
+    end
+
+    function ext.ClonePinnedList(src)
+        if type(src) ~= "table" or #src == 0 then return nil end
+        local out = {}
+        local startIdx = math.max(1, #src - ext.MAX_PINNED_MESSAGES + 1)
+        for i = startIdx, #src do
+            local p = src[i]
+            if type(p) == "table" and type(p.preview) == "string" and p.preview ~= "" then
+                out[#out + 1] = {
+                    id = type(p.id) == "string" and p.id or nil,
+                    msgId = type(p.msgId) == "string" and p.msgId or nil,
+                    sig = type(p.sig) == "string" and p.sig or nil,
+                    ts = tonumber(p.ts) or nil,
+                    sender = type(p.sender) == "string" and p.sender or nil,
+                    preview = p.preview,
+                }
+            end
+        end
+        return (#out > 0) and out or nil
+    end
+
+    function ext.SanitizeQuoteSingleLine(raw, maxLen)
+        local s = tostring(raw or ""):gsub("[\r\n]+", " ")
+        for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+            s = s:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+        end
+        s = s:gsub("|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_(%d):[^|]*|t", "{rt%1}")
+        s = s:gsub("|H[^|]+|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:]+:", ""):gsub("|[rR]", ""):gsub("|T[^|]*|t", ""):gsub("|A[^|]*|a", "")
+        s = s:gsub("|", "/")
+        s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+        if maxLen and #s > maxLen then
+            s = (Compat.TruncateUtf8 and Compat.TruncateUtf8(s, math.max(8, maxLen - 3))) or s:sub(1, math.max(8, maxLen - 3))
+            s = s .. "..."
+        end
+        return s
+    end
+
+    function ext.ExtractQuoteWirePrefix(text)
+        if type(text) ~= "string" or text:sub(1, 2) ~= "> " then
+            return nil, nil, text
+        end
+        local colonPos = text:find(": \"", 3, true)
+        if not colonPos or colonPos > 48 then
+            return nil, nil, text
+        end
+        local endMarker = "\" \226\128\148 "
+        local endPos = text:find(endMarker, colonPos + 3, true)
+        if not endPos or endPos > colonPos + 96 then
+            return nil, nil, text
+        end
+        local sender = text:sub(3, colonPos - 1)
+        local snippet = text:sub(colonPos + 3, endPos - 1)
+        local body = text:sub(endPos + #endMarker)
+        if sender == "" or body == "" then
+            return nil, nil, text
+        end
+        return sender, snippet, body
+    end
+
+    function ext.FormatQuoteWireText(replyTo, bodyText, maxTotalBytes)
+        if type(replyTo) ~= "table" or not bodyText or bodyText == "" then
+            return bodyText, nil, nil
+        end
+        local rSender = ext.SanitizeQuoteSingleLine(replyTo.sender or "?", 22)
+        local rSnippet = ext.SanitizeQuoteSingleLine(replyTo.snippet or "", 40)
+        if rSender == "" or rSnippet == "" then
+            return bodyText, nil, nil
+        end
+        local prefix = "> " .. rSender .. ": \"" .. rSnippet .. "\" \226\128\148 "
+        if maxTotalBytes and (#prefix + #bodyText) > maxTotalBytes then
+            local availForSnippet = maxTotalBytes - #("> " .. rSender .. ": \"\" \226\128\148 " .. bodyText)
+            if availForSnippet >= 8 then
+                rSnippet = ext.SanitizeQuoteSingleLine(rSnippet, availForSnippet)
+                prefix = "> " .. rSender .. ": \"" .. rSnippet .. "\" \226\128\148 "
+            else
+                return bodyText, nil, nil
+            end
+        end
+        return prefix .. bodyText, rSender, rSnippet
+    end
+
+    function ext.ExtractPlainTextForCompose(entry, preserveRaidTokens)
+        if type(entry) ~= "table" then return "" end
+        local rawPlain = tostring(entry.text or "")
+        local _, _, strippedBody = ext.ExtractQuoteWirePrefix(rawPlain)
+        if strippedBody and strippedBody ~= "" then
+            rawPlain = strippedBody
+        end
+        for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+            rawPlain = rawPlain:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+        end
+        if preserveRaidTokens then
+            rawPlain = rawPlain:gsub("|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_(%d):[^|]*|t", "{rt%1}")
+        end
+        rawPlain = rawPlain
+            :gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1")
+            :gsub("|H.-|h(.-)|h", "%1")
+            :gsub("|c%x%x%x%x%x%x%x%x", "")
+            :gsub("|r", "")
+            :gsub("|T.-|t", "")
+            :gsub("|A.-|a", "")
+        if preserveRaidTokens then
+            return rawPlain:gsub("^%s+", ""):gsub("%s+$", "")
+        end
+        return rawPlain:gsub("[\r\n]+", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    end
+
+    function ext.FormatCompactPreviewText(rawText)
+        if type(rawText) ~= "string" or rawText == "" then return "" end
+        local _, _, bodyOnly = ext.ExtractQuoteWirePrefix(rawText)
+        local s = (bodyOnly and bodyOnly ~= "") and bodyOnly or rawText
+        for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+            s = s:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+        end
+        s = s
+            :gsub("|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_(%d):[^|]*|t", "{rt%1}")
+            :gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1")
+            :gsub("|H.-|h(.-)|h", "%1")
+            :gsub("|[Ww]", "")
+            :gsub("|T.-|t", "")
+            :gsub("|A.-|a", "")
+            :gsub("|c%x%x%x%x%x%x%x%x", "")
+            :gsub("|r", "")
+            :gsub("[%c]+", " ")
+            :gsub("%s+", " ")
+            :gsub("^%s+", "")
+            :gsub("%s+$", "")
+        return s
+    end
+
+    function ext.GetItemIconSafe(itemIdOrLink)
+        local numId = tonumber(itemIdOrLink)
+        if not numId and type(itemIdOrLink) == "string" then
+            numId = tonumber(itemIdOrLink:match("item:(%d+)"))
+        end
+        if not numId or numId <= 0 then
+            return nil
+        end
+        if C_Item and C_Item.GetItemIconByID then
+            local ok, tex = pcall(C_Item.GetItemIconByID, numId)
+            if ok and tex and tex ~= 0 then
+                return tex
+            end
+        end
+        if _G.GetItemIcon then
+            local ok, tex = pcall(_G.GetItemIcon, numId)
+            if ok and tex and tex ~= 0 then
+                return tex
+            end
+        end
+        if _G.GetItemInfoInstant then
+            local ok, _, _, _, _, tex = pcall(_G.GetItemInfoInstant, numId)
+            if ok and tex and tex ~= 0 then
+                return tex
+            end
+        end
+        return nil
+    end
+
+    function ext.EnrichItemHyperlinksWithIcons(text)
+        if type(text) ~= "string" or not text:find("|Hitem:", 1, true) then
+            return text
+        end
+        local parts = {}
+        local pos = 1
+        local added = 0
+        local len = #text
+        while pos <= len do
+            local hStart, hEnd, itemIdStr = text:find("|Hitem:(%d+)", pos)
+            if not hStart or added >= 3 then
+                parts[#parts + 1] = text:sub(pos)
+                break
+            end
+            local chunk = text:sub(pos, hStart - 1)
+            local hasColor = (chunk:match("|c%x%x%x%x%x%x%x%x$") ~= nil)
+            local preColor = hasColor and chunk:sub(1, -11) or chunk
+            local alreadyHasIcon = (preColor:sub(-2) == "|t" or preColor:sub(-3) == "|t ")
+            if not alreadyHasIcon then
+                local tex = ext.GetItemIconSafe(itemIdStr)
+                if tex then
+                    local ico = "|T" .. tostring(tex) .. ":12:12:0:-1|t"
+                    if hasColor then
+                        chunk = preColor .. ico .. chunk:sub(-10)
+                    else
+                        chunk = chunk .. ico
+                    end
+                    added = added + 1
+                end
+            end
+            parts[#parts + 1] = chunk .. text:sub(hStart, hEnd)
+            pos = hEnd + 1
+        end
+        return table.concat(parts)
+    end
+end
+
 local function PersistWhisperLine(threadKey, entry, unreadCount, threadObj)
     if type(threadKey) ~= "string" then
         return
@@ -2128,6 +2404,15 @@ local function PersistWhisperLine(threadKey, entry, unreadCount, threadObj)
         guildActor = entry.guildActor,
         guildRank = entry.guildRank,
         guildActionSent = entry.guildActionSent and true or nil,
+        deliveryMsgId = entry.deliveryMsgId or nil,
+        deliveryState = entry.deliveryState or nil,
+        roomMsgSig = entry.roomMsgSig or nil,
+        editedAt = entry.editedAt or nil,
+        deleted = entry.deleted and true or nil,
+        replyToMsgId = entry.replyToMsgId or nil,
+        replyToSender = entry.replyToSender or nil,
+        replyToSnippet = entry.replyToSnippet or nil,
+        reactions = Chat._ext.CloneReactionMap(entry.reactions),
     }
     table.insert(targetLines, newEntry)
     if Chat._savedTextBytes ~= nil then
@@ -2230,6 +2515,15 @@ local function RewriteThreadHistory(thread)
                 guildActor = m.guildActor,
                 guildRank = m.guildRank,
                 guildActionSent = m.guildActionSent and true or nil,
+                deliveryMsgId = m.deliveryMsgId or nil,
+                deliveryState = m.deliveryState or nil,
+                roomMsgSig = m.roomMsgSig or nil,
+                editedAt = m.editedAt or nil,
+                deleted = m.deleted and true or nil,
+                replyToMsgId = m.replyToMsgId or nil,
+                replyToSender = m.replyToSender or nil,
+                replyToSnippet = m.replyToSnippet or nil,
+                reactions = Chat._ext.CloneReactionMap(m.reactions),
             }
         end
     end
@@ -2251,6 +2545,8 @@ local function RewriteThreadHistory(thread)
             guildName = hist[storageKey].guildName
         end
     end
+    local existingRec = type(hist[storageKey]) == "table" and hist[storageKey] or nil
+    local savedPins = Chat._ext.ClonePinnedList(thread.pinnedMessages) or (existingRec and Chat._ext.ClonePinnedList(existingRec.pinnedMessages)) or nil
     hist[storageKey] = {
         title = thread.title,
         targetName = thread.targetName,
@@ -2261,6 +2557,7 @@ local function RewriteThreadHistory(thread)
         unread = isChannelLike and 0 or math.max(0, math.floor(tonumber(thread.unread) or 0)),
         lines = outLines,
         groupRosters = savedRosters,
+        pinnedMessages = savedPins,
     }
     if Chat._savedTextBytes ~= nil then
         local newBytes = Chat:_EstimateThreadRecordBytes(hist[storageKey])
@@ -2831,58 +3128,281 @@ function Chat:ResolvePlayerLevel(lookupKey, displayName, guid, bnetAccountID, ca
     return LookupLevelFromCache(lookupKey, displayName, guid, bnetAccountID, cacheOnly)
 end
 
-function Chat:RecordWhoObservation(fullName, level, classFile, area, guild, skipEmit, obsSource)
-    if type(fullName) ~= "string" or fullName == "" then return false end
-    local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(fullName)
-    local lk = parsed and parsed.lookupKey
-    if not lk or lk == "" then return false end
-    local lvl = ValidLevel(level)
-    local cleanCls = (type(classFile) == "string" and classFile ~= "") and classFile or nil
-    local cleanArea = (type(area) == "string" and area ~= "") and area or nil
-    local cleanGuild = (type(guild) == "string" and guild ~= "") and guild or nil
-    local changed = false
+do
+    local INLINE_WHO_CHANNELS = {
+        "ch:general",
+        "ch:party",
+        "ch:raid",
+        "ch:instance",
+        "ch:guild",
+        "ch:officer",
+        "ch:alliance",
+        "mentions:radar",
+    }
 
-    if lvl then
-        if whoLevelCache[lk] == nil then
-            if whoLevelCount >= MAX_WHO_LEVEL_CACHE then
-                wipe(whoLevelCache)
-                whoLevelCount = 0
+    local function CleanInlineWhoName(raw)
+        if type(raw) ~= "string" then return "" end
+        return raw:gsub("^<[^>]+>%s*", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[|\r\n]", "")
+    end
+
+    local function BackfillThreadWhoMessages(threadObj, targetLk, lvl, cleanCls)
+        if not (type(threadObj) == "table" and type(threadObj.messages) == "table") then
+            return false
+        end
+        local msgs = threadObj.messages
+        local n = #msgs
+        if n <= 0 then return false end
+        local touched = false
+        local startIdx = math.max(1, n - 150)
+        for idx = startIdx, n do
+            local m = msgs[idx]
+            if type(m) == "table" and m.incoming then
+                local rawSender = CleanInlineWhoName(m.senderCharName or m.sender)
+                local msgLk = rawSender ~= "" and Compat.ParseCharacterFields(rawSender) or nil
+                if msgLk == targetLk then
+                    if lvl and (not m.senderLevel or m.senderLevel <= 0) then
+                        m.senderLevel = lvl
+                        touched = true
+                    end
+                    if cleanCls and (not m.classFile or m.classFile == "") then
+                        m.classFile = cleanCls
+                        touched = true
+                    end
+                end
             end
-            whoLevelCount = whoLevelCount + 1
         end
-        if whoLevelCache[lk] ~= lvl then
-            whoLevelCache[lk] = lvl
-            changed = true
-        end
+        return touched
     end
 
-    local wt = Chat.threads and Chat.threads["w:" .. lk]
-    if wt then
-        if lvl and (not wt.level or wt.level <= 0 or wt.level < lvl) then
-            wt.level = lvl
-            changed = true
+    local function ResolveInlineWhoEntry(lk, parsed)
+        local store = Chat._inlineChatWho
+        if type(store) ~= "table" or not lk or lk == "" then
+            return nil, lk
         end
-        if cleanCls and (not wt.classFile or wt.classFile == "") then
-            wt.classFile = cleanCls
-            changed = true
+        if store[lk] then
+            return store[lk], lk
         end
+        local firstLow = parsed and parsed.firstName and parsed.firstName:lower() or nil
+        if firstLow and firstLow ~= "" and store[firstLow] and store[firstLow].status == "pending" then
+            local migrated = store[firstLow]
+            store[firstLow] = nil
+            migrated.lookupKey = lk
+            migrated.displayName = parsed.displayName or migrated.displayName
+            store[lk] = migrated
+            return migrated, lk
+        end
+        return nil, lk
     end
 
-    if Store and Store.RecordLiveUnitObservation and (lvl or cleanCls or cleanArea or cleanGuild) then
-        Store:RecordLiveUnitObservation(parsed.displayName, {
-            level = lvl,
-            classFile = cleanCls,
-            area = cleanArea,
-            guild = cleanGuild,
-            source = obsSource or "who",
-        })
-        changed = true
+    function Chat:SetInlineWhoPending(rawName, threadKey, fromMessageClick)
+        if type(rawName) ~= "string" or rawName == "" then return false end
+        local cleaned = CleanInlineWhoName(rawName)
+        local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(cleaned)
+        local lk = (parsed and parsed.lookupKey) or cleaned:lower()
+        if not lk or lk == "" then return false end
+        Chat._inlineChatWho = Chat._inlineChatWho or {}
+        local store = Chat._inlineChatWho
+        local count = 0
+        for _ in pairs(store) do
+            count = count + 1
+            if count >= 120 then
+                wipe(store)
+                break
+            end
+        end
+        local existing = store[lk]
+        store[lk] = {
+            status = "pending",
+            lookupKey = lk,
+            displayName = (parsed and parsed.displayName) or cleaned,
+            threadKey = threadKey or (existing and existing.threadKey) or nil,
+            fromMessageClick = (fromMessageClick == true) or (existing and existing.fromMessageClick == true) or false,
+            level = existing and existing.level or nil,
+            classFile = existing and existing.classFile or nil,
+            area = existing and existing.area or nil,
+            guild = existing and existing.guild or nil,
+            updatedAt = (GetTime and GetTime()) or 0,
+        }
+        self._contentRevision = (self._contentRevision or 0) + 1
+        QueueChatEmit(0.02)
+        return true
     end
 
-    if changed and not skipEmit then
-        QueueChatEmit(0.1)
+    function Chat:ClearInlineWhoState(rawName)
+        if type(rawName) ~= "string" or rawName == "" or type(Chat._inlineChatWho) ~= "table" then
+            return false
+        end
+        local cleaned = CleanInlineWhoName(rawName)
+        local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(cleaned)
+        local lk = (parsed and parsed.lookupKey) or cleaned:lower()
+        local rec, resolvedLk = ResolveInlineWhoEntry(lk, parsed)
+        if rec and rec.status == "pending" then
+            Chat._inlineChatWho[resolvedLk] = nil
+            self._contentRevision = (self._contentRevision or 0) + 1
+            QueueChatEmit(0.02)
+            return true
+        end
+        return false
     end
-    return changed
+
+    function Chat:RecordInlineWhoMiss(rawName)
+        if type(rawName) ~= "string" or rawName == "" then return false end
+        local cleaned = CleanInlineWhoName(rawName)
+        local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(cleaned)
+        local lk = (parsed and parsed.lookupKey) or cleaned:lower()
+        if not lk or lk == "" then return false end
+        Chat._inlineChatWho = Chat._inlineChatWho or {}
+        local rec, resolvedLk = ResolveInlineWhoEntry(lk, parsed)
+        if not rec then
+            rec = {
+                lookupKey = resolvedLk,
+                displayName = (parsed and parsed.displayName) or cleaned,
+            }
+            Chat._inlineChatWho[resolvedLk] = rec
+        end
+        rec.status = "miss"
+        rec.updatedAt = (GetTime and GetTime()) or 0
+        self._contentRevision = (self._contentRevision or 0) + 1
+        QueueChatEmit(0.02)
+        return true
+    end
+
+    function Chat:GetInlineWhoTag(rawName, _guid, baseLevel, threadKey, isPlayerThread)
+        if type(Chat._inlineChatWho) ~= "table" or type(rawName) ~= "string" or rawName == "" then
+            return nil
+        end
+        local cleaned = CleanInlineWhoName(rawName)
+        local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(cleaned)
+        local lk = (parsed and parsed.lookupKey) or cleaned:lower()
+        local rec = lk and Chat._inlineChatWho[lk]
+        if (not rec) and parsed and parsed.firstName then
+            local fLow = parsed.firstName:lower()
+            rec = Chat._inlineChatWho[fLow]
+        end
+        if not rec then
+            return nil
+        end
+        if isPlayerThread and rec.status == "found" then
+            return nil
+        end
+        local now = (GetTime and GetTime()) or 0
+        if rec.status == "pending" then
+            if (now - (rec.updatedAt or 0)) > 12 then
+                Chat._inlineChatWho[rec.lookupKey or lk] = nil
+                return nil
+            end
+            return " |cff7f8a9c[...]|r"
+        elseif rec.status == "miss" then
+            if (now - (rec.updatedAt or 0)) > 120 then
+                Chat._inlineChatWho[rec.lookupKey or lk] = nil
+                return nil
+            end
+            return " |cff8b949e[" .. L["Offline"] .. "]|r"
+        elseif rec.status == "found" then
+            local showLvl = ValidLevel(rec.level) or ValidLevel(baseLevel)
+            if not showLvl then
+                return nil
+            end
+            return " |cff9da7b5[" .. L["Lv."] .. tostring(showLvl) .. "]|r"
+        end
+        return nil
+    end
+
+    function Chat:RecordWhoObservation(fullName, level, classFile, area, guild, skipEmit, obsSource)
+        if type(fullName) ~= "string" or fullName == "" then return false end
+        local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(fullName)
+        local lk = parsed and parsed.lookupKey
+        if not lk or lk == "" then return false end
+        local lvl = ValidLevel(level)
+        local cleanCls = (type(classFile) == "string" and classFile ~= "") and classFile or nil
+        local cleanArea = (type(area) == "string" and area ~= "") and area or nil
+        local cleanGuild = (type(guild) == "string" and guild ~= "") and guild or nil
+        local changed = false
+
+        if lvl then
+            if whoLevelCache[lk] == nil then
+                if whoLevelCount >= MAX_WHO_LEVEL_CACHE then
+                    wipe(whoLevelCache)
+                    whoLevelCount = 0
+                end
+                whoLevelCount = whoLevelCount + 1
+            end
+            if whoLevelCache[lk] ~= lvl then
+                whoLevelCache[lk] = lvl
+                changed = true
+            end
+        end
+
+        local wt = Chat.threads and Chat.threads["w:" .. lk]
+        if wt then
+            if lvl and (not wt.level or wt.level <= 0 or wt.level < lvl) then
+                wt.level = lvl
+                changed = true
+            end
+            if cleanCls and (not wt.classFile or wt.classFile == "") then
+                wt.classFile = cleanCls
+                changed = true
+            end
+        end
+
+        if Store and Store.RecordLiveUnitObservation and (lvl or cleanCls or cleanArea or cleanGuild) then
+            Store:RecordLiveUnitObservation(parsed.displayName, {
+                level = lvl,
+                classFile = cleanCls,
+                area = cleanArea,
+                guild = cleanGuild,
+                source = obsSource or "who",
+            })
+            changed = true
+        end
+
+        local existingInline, resolvedLk = ResolveInlineWhoEntry(lk, parsed)
+        if existingInline or obsSource == "chat_who" then
+            Chat._inlineChatWho = Chat._inlineChatWho or {}
+            local rec = existingInline or {
+                lookupKey = resolvedLk,
+                displayName = parsed.displayName,
+            }
+            Chat._inlineChatWho[resolvedLk] = rec
+            rec.status = "found"
+            if lvl then rec.level = lvl end
+            if cleanCls then rec.classFile = cleanCls end
+            if cleanArea then rec.area = cleanArea end
+            if cleanGuild then rec.guild = cleanGuild end
+            rec.updatedAt = (GetTime and GetTime()) or 0
+            changed = true
+        end
+
+        if (lvl or cleanCls) and Chat.threads then
+            local targetTk = existingInline and existingInline.threadKey or nil
+            if targetTk and Chat.threads[targetTk] then
+                if BackfillThreadWhoMessages(Chat.threads[targetTk], lk, lvl, cleanCls) then
+                    changed = true
+                end
+            end
+            for _, chKey in ipairs(INLINE_WHO_CHANNELS) do
+                if chKey ~= targetTk and Chat.threads[chKey] then
+                    if BackfillThreadWhoMessages(Chat.threads[chKey], lk, lvl, cleanCls) then
+                        changed = true
+                    end
+                end
+            end
+            local wKey = "w:" .. lk
+            if wKey ~= targetTk and Chat.threads[wKey] then
+                if BackfillThreadWhoMessages(Chat.threads[wKey], lk, lvl, cleanCls) then
+                    changed = true
+                end
+            end
+        end
+
+        if changed then
+            self._contentRevision = (self._contentRevision or 0) + 1
+            if not skipEmit then
+                QueueChatEmit(0.1)
+            end
+        end
+        return changed
+    end
 end
 
 local function LookupGuidFromCache(lookupKey)
@@ -4136,7 +4656,7 @@ function Chat:BuildMessageTimestampPrefix(msgTs, msgIdx, threadKey, isStatusNoti
     if tsStr == "" then
         return ""
     end
-    local tsTxt = "|cff6e7681[" .. tsStr .. "]|r"
+    local tsTxt = "|cff8b949e[" .. tsStr .. "]|r"
     if (not isStatusNotice) and msgIdx and threadKey then
         return "|Haddon:SCentral:msgact:" .. tostring(msgIdx) .. ":" .. tostring(threadKey) .. "|h" .. tsTxt .. "|h "
     end
@@ -5025,6 +5545,22 @@ local function AppendMessage(thread, senderName, text, incoming, classFile, skip
         Chat:EnsureThreadHydrated(thread)
     end
     local ts = (extraFields and tonumber(extraFields.customTs)) or time()
+    local isStatus = extraFields and extraFields.isStatusNotice and true or false
+    local parsedReplySender = extraFields and extraFields.replyToSender or nil
+    local parsedReplySnippet = extraFields and extraFields.replyToSnippet or nil
+    local parsedReplyMsgId = extraFields and extraFields.replyToMsgId or nil
+    if (not isStatus) and (not parsedReplySender) and type(text) == "string" and text:sub(1, 2) == "> " then
+        local qS, qSnip, qBody = Chat._ext.ExtractQuoteWirePrefix(text)
+        if qS and qBody and qBody ~= "" then
+            parsedReplySender = qS
+            parsedReplySnippet = qSnip
+            text = qBody
+            if Chat.FindMessageIndexByReply then
+                local _, mRef = Chat:FindMessageIndexByReply(thread.key, nil, qS, qSnip)
+                parsedReplyMsgId = mRef and Chat._ext.ComputeEntryRefKey(mRef) or nil
+            end
+        end
+    end
     local isMention = false
     if incoming and (thread.kind == "ROOM" or thread.kind == "ALLIANCE" or IsPublicChannelKind(thread.kind)) then
         local myDisp = GetMyInfo()
@@ -5050,7 +5586,6 @@ local function AppendMessage(thread, senderName, text, incoming, classFile, skip
         end
     end
 
-    local isStatus = extraFields and extraFields.isStatusNotice and true or false
     local isDirectThread = (thread.kind == "WHISPER" or thread.kind == "BN_WHISPER")
     local senderDisp = senderName or "?"
     local dedupNorm = Chat:_NormalizeGeneralDedupText(text)
@@ -5137,6 +5672,13 @@ local function AppendMessage(thread, senderName, text, incoming, classFile, skip
         statusKind = extraFields and extraFields.statusKind or nil,
         deliveryMsgId = extraFields and extraFields.deliveryMsgId or nil,
         deliveryState = extraFields and extraFields.deliveryState or nil,
+        roomMsgSig = extraFields and extraFields.roomMsgSig or nil,
+        editedAt = extraFields and extraFields.editedAt or nil,
+        deleted = (extraFields and extraFields.deleted) and true or nil,
+        replyToMsgId = parsedReplyMsgId,
+        replyToSender = parsedReplySender,
+        replyToSnippet = parsedReplySnippet,
+        reactions = extraFields and Chat._ext.CloneReactionMap(extraFields.reactions) or nil,
         noteId = extraFields and extraFields.noteId or nil,
         isMention = isMention or nil,
         groupRosterId = groupRosterId,
@@ -5330,6 +5872,14 @@ local function AppendMessage(thread, senderName, text, incoming, classFile, skip
             kind = thread.kind,
             bnetAccountID = thread.bnetAccountID,
         })
+        if (not isStatus) and (not entry.isSystem) and (not entry.noSenderColon) and (not entry.guildEventKind)
+            and not (extraFields and (extraFields.isBackfill or extraFields.customTs))
+        then
+            Chat:MarkQuickReplyThreadOpened(thread.key)
+            if ns.QuickReply and ns.QuickReply.OnOutgoingChatMessage then
+                ns.QuickReply:OnOutgoingChatMessage(thread.key)
+            end
+        end
     end
 
     local shouldPersist = Chat:ShouldPersistThreadKey(thread.key)
@@ -5367,6 +5917,18 @@ local function AppendMessage(thread, senderName, text, incoming, classFile, skip
                 isViewing = isQrViewing,
                 priority = visualPrio,
             })
+        end
+    end
+    if isViewing and incoming and not isStatus and isDirectThread and extraFields and extraFields.viaAddon and extraFields.deliveryMsgId then
+        if C_Timer and C_Timer.After then
+            local viewKey = thread.key
+            C_Timer.After(0.25, function()
+                local curViewing = (ns.QuickReply and ns.QuickReply.IsViewingThread and ns.QuickReply:IsViewingThread(viewKey)) == true
+                    or (ns.UI and ns.UI.IsChatThreadVisible and ns.UI:IsChatThreadVisible(viewKey)) == true
+                if curViewing and Chat.SendReadReceipt then
+                    Chat:SendReadReceipt(viewKey)
+                end
+            end)
         end
     end
     return entry
@@ -5533,6 +6095,15 @@ function Chat:LoadGuildHistoryIfReady()
                         guildActor = line.guildActor,
                         guildRank = line.guildRank,
                         guildActionSent = line.guildActionSent and true or nil,
+                        deliveryMsgId = line.deliveryMsgId or nil,
+                        deliveryState = line.deliveryState or nil,
+                        roomMsgSig = line.roomMsgSig or nil,
+                        editedAt = line.editedAt or nil,
+                        deleted = line.deleted and true or nil,
+                        replyToMsgId = line.replyToMsgId or nil,
+                        replyToSender = line.replyToSender or nil,
+                        replyToSnippet = line.replyToSnippet or nil,
+                        reactions = Chat._ext.CloneReactionMap(line.reactions),
                     })
                     t.lastAt = math.max(t.lastAt or 0, tonumber(line.ts) or 0)
                 end
@@ -5588,6 +6159,14 @@ function Chat:EnsureThreadHydrated(threadOrKey)
     local defaultPeerFac = saved.faction or t.faction
     local myFac = Compat and Compat.PlayerFaction and Compat.PlayerFaction() or nil
     t.messages = t.messages or {}
+    if not t.pinnedMessages and type(saved.pinnedMessages) == "table" then
+        t.pinnedMessages = Chat._ext.ClonePinnedList(saved.pinnedMessages)
+    elseif not t.pinnedMessages and type(saved.pinnedMessage) == "string" and saved.pinnedMessage ~= "" then
+        t.pinnedMessages = { { id = "legacy", preview = saved.pinnedMessage } }
+    end
+    if t.pinnedMessages and #t.pinnedMessages > 0 then
+        t.pinnedMessage = t.pinnedMessages[#t.pinnedMessages].preview
+    end
     local startIdx = math.max(1, #saved.lines - limit + 1)
     for i = startIdx, #saved.lines do
         local line = saved.lines[i]
@@ -5628,6 +6207,15 @@ function Chat:EnsureThreadHydrated(threadOrKey)
                 guildActor = line.guildActor,
                 guildRank = line.guildRank,
                 guildActionSent = line.guildActionSent and true or nil,
+                deliveryMsgId = line.deliveryMsgId or nil,
+                deliveryState = line.deliveryState or nil,
+                roomMsgSig = line.roomMsgSig or nil,
+                editedAt = line.editedAt or nil,
+                deleted = line.deleted and true or nil,
+                replyToMsgId = line.replyToMsgId or nil,
+                replyToSender = line.replyToSender or nil,
+                replyToSnippet = line.replyToSnippet or nil,
+                reactions = Chat._ext.CloneReactionMap(line.reactions),
             })
             t.lastAt = math.max(t.lastAt or 0, tonumber(line.ts) or 0)
         end
@@ -5762,6 +6350,14 @@ function Chat:LoadSavedHistory()
                 local lastLine = lineCnt > 0 and saved.lines[lineCnt] or nil
                 local lastTs = math.max(tonumber(saved.updatedAt) or 0, (type(lastLine) == "table" and tonumber(lastLine.ts)) or 0)
                 t.lastAt = math.max(t.lastAt or 0, lastTs)
+                if not t.pinnedMessages and type(saved.pinnedMessages) == "table" then
+                    t.pinnedMessages = Chat._ext.ClonePinnedList(saved.pinnedMessages)
+                elseif not t.pinnedMessages and type(saved.pinnedMessage) == "string" and saved.pinnedMessage ~= "" then
+                    t.pinnedMessages = { { id = "legacy", preview = saved.pinnedMessage } }
+                end
+                if t.pinnedMessages and #t.pinnedMessages > 0 then
+                    t.pinnedMessage = t.pinnedMessages[#t.pinnedMessages].preview
+                end
                 if lineCnt > 0 then
                     t._hydrated = false
                     t._savedHistKey = threadKey
@@ -6062,6 +6658,27 @@ function Chat:ToggleQuickReplyPinned(threadKey)
     return nextState
 end
 
+function Chat:IsQuickReplyThreadOpened(threadKey)
+    if not threadKey or threadKey == "notes:self" or threadKey == "mentions:radar" or threadKey == "ch:say" or threadKey == "ch:yell" then
+        return false
+    end
+    return self.sessionQuickReplyOpened and self.sessionQuickReplyOpened[threadKey] == true or false
+end
+
+function Chat:MarkQuickReplyThreadOpened(threadKey)
+    if type(threadKey) ~= "string" or threadKey == "" or threadKey == "notes:self" or threadKey == "mentions:radar"
+        or threadKey == "ch:say" or threadKey == "ch:yell" or threadKey:sub(1, 7) == "ch:pub:"
+    then
+        return false
+    end
+    if not (self.threads and self.threads[threadKey]) then
+        return false
+    end
+    self.sessionQuickReplyOpened = self.sessionQuickReplyOpened or {}
+    self.sessionQuickReplyOpened[threadKey] = true
+    return true
+end
+
 function Chat:CloseQuickReplyTab(threadKey)
     if not threadKey or threadKey == "notes:self" or threadKey == "mentions:radar" or threadKey == "ch:general" then
         return false
@@ -6073,8 +6690,14 @@ function Chat:CloseQuickReplyTab(threadKey)
     if self.SetQuickReplyDraft then
         self:SetQuickReplyDraft(threadKey, "")
     end
+    if self.sessionQuickReplyOpened then
+        self.sessionQuickReplyOpened[threadKey] = nil
+    end
     if self.IsQuickReplyPinned and self:IsQuickReplyPinned(threadKey) and self.SetQuickReplyPinned then
         self:SetQuickReplyPinned(threadKey, false)
+    end
+    if self.sessionQuickReplyOpened then
+        self.sessionQuickReplyOpened[threadKey] = nil
     end
     if self._dungeonAutoChannelKey == threadKey then
         self._dungeonAutoChannelKey = nil
@@ -6513,6 +7136,7 @@ function Chat:GetQuickReplyThreads()
                 local hasUnread = (u > 0) and (not isMuted) and self:IsQuickReplyKindEnabled(t.kind)
                 local isPinned = isGeneral or self:IsQuickReplyPinned(key)
                 local isAutoDungeon = (self._dungeonAutoChannelKey ~= nil and self._dungeonAutoChannelKey == key)
+                local isSessionOpened = self:IsQuickReplyThreadOpened(key)
                 if isPinned and not isGeneral then
                     if key == "ch:guild" or key == "ch:officer" then
                         if not inGuild and #(t.messages or {}) == 0 then
@@ -6524,7 +7148,7 @@ function Chat:GetQuickReplyThreads()
                         end
                     end
                 end
-                if isGeneral or hasUnread or draft or isPinned or isAutoDungeon then
+                if isGeneral or hasUnread or draft or isPinned or isAutoDungeon or isSessionOpened then
                     local sortAt = math.max(t.lastAt or 0, draft and draft.updatedAt or 0)
                     local meta = STATIC_CHANNEL_ORDER[key]
                     local titleStr = (meta and L[meta.titleKey]) or t.title or t.targetName or key
@@ -6778,7 +7402,7 @@ function Chat:GetTotalUnread(includeChannels)
     return self:GetUnreadSummary().total
 end
 
-function Chat:MarkThreadRead(threadKey)
+function Chat:MarkThreadRead(threadKey, isActivelyViewing)
     local t = threadKey and self.threads[threadKey]
     if t and ((t.unread or 0) > 0 or t.hasMention) then
         if (t.unread or 0) > 0 then
@@ -6811,6 +7435,9 @@ function Chat:MarkThreadRead(threadKey)
             kind = t.kind,
             bnetAccountID = t.bnetAccountID,
         })
+    end
+    if t and isActivelyViewing == true then
+        self:SendReadReceipt(threadKey)
     end
 end
 
@@ -7032,7 +7659,7 @@ function Chat:GetThreadsList(kindFilter)
             item._searchPreview = nil
             item.statusTag = self.GetThreadAvailabilityStatus and self:GetThreadAvailabilityStatus(t.key) or nil
             item.lastAt = t.lastAt or 0
-            item.preview = lastMsg and lastMsg.text or ""
+            item.preview = lastMsg and (lastMsg.deleted and L["[Message deleted]"] or self:FormatCompactPreview(lastMsg.text)) or ""
             item.count = (t._hydrated == false) and (t._savedCount or 0) or (t.messages and #t.messages or 0)
             table.insert(out, item)
         end
@@ -8176,7 +8803,7 @@ function Chat:EnsurePersonalNotesThread()
     return t
 end
 
-function Chat:SavePersonalNote(rawText)
+function Chat:SavePersonalNote(rawText, opts)
     local text = type(rawText) == "string" and rawText or ""
     text = text:gsub("|Haddon:[^|]*|h.-|h", ""):gsub("[%c]", " "):gsub("^%s*(.-)%s*$", "%1"):gsub("%s+", " ")
     if text == "" then
@@ -8217,8 +8844,12 @@ function Chat:SavePersonalNote(rawText)
     local meDisplay = GetMyInfo()
     local _, myClass = Safe.Call(UnitClass, "player")
     local noteId = tostring(time()) .. "_" .. tostring(math.random(1000, 9999))
-    AppendMessage(t, meDisplay, cleanText, false, Safe.String(myClass), false, true, {
+    local replyTo = type(opts) == "table" and type(opts.replyTo) == "table" and opts.replyTo or nil
+    AppendMessage(t, meDisplay, self:FormatRaidTargetTokens(cleanText), false, Safe.String(myClass), false, true, {
         noteId = noteId,
+        replyToMsgId = replyTo and replyTo.refId or nil,
+        replyToSender = replyTo and Chat._ext.SanitizeQuoteSingleLine(replyTo.sender or "?", 24) or nil,
+        replyToSnippet = replyTo and Chat._ext.SanitizeQuoteSingleLine(replyTo.snippet or "", 40) or nil,
     })
     return true
 end
@@ -8246,8 +8877,404 @@ function Chat:DeletePersonalNote(noteId)
         local lastSaved = saved.lines[#saved.lines]
         saved.updatedAt = (lastSaved and lastSaved.ts) or 0
     end
+    if t then
+        self:UnpinMessage("notes:self", "note:" .. tostring(noteId))
+    end
+    self._contentRevision = (self._contentRevision or 0) + 1
     ns:Emit("CHAT_UPDATED")
     return true
+end
+
+function Chat:GetItemIconSafe(itemIdOrLink)
+    return Chat._ext.GetItemIconSafe(itemIdOrLink)
+end
+
+function Chat:EnrichDisplayItemIcons(text)
+    return Chat._ext.EnrichItemHyperlinksWithIcons(text)
+end
+
+function Chat:GetReactionCatalog()
+    return Chat._ext.REACTION_CATALOG
+end
+
+function Chat:GetMessageRef(m)
+    return Chat._ext.ComputeEntryRefKey(m)
+end
+
+function Chat:ExtractPlainTextForCompose(entry, preserveRaidTokens)
+    return Chat._ext.ExtractPlainTextForCompose(entry, preserveRaidTokens)
+end
+
+function Chat:ValidateComposeTarget(threadKey, mode, refId, fallbackIdx)
+    local t = threadKey and self.threads and self.threads[threadKey]
+    if not t or type(t.messages) ~= "table" or #t.messages == 0 then
+        return nil, L["This message is no longer available."]
+    end
+    local idx = nil
+    if refId and refId ~= "" and self.FindMessageIndexByRef then
+        idx = self:FindMessageIndexByRef(threadKey, refId)
+    end
+    if not idx and type(fallbackIdx) == "number" then
+        local m = t.messages[fallbackIdx]
+        if m and ((not refId) or refId == "" or self:GetMessageRef(m) == refId) then
+            idx = fallbackIdx
+        end
+    end
+    local target = idx and t.messages[idx] or nil
+    if not target or target.deleted or target.isStatusNotice then
+        return nil, L["This message was deleted or removed from history."]
+    end
+    if mode == "edit" then
+        local canEdit, _, errReason = self:CanEditOrDeleteMessage(threadKey, idx)
+        if not canEdit then
+            return nil, errReason or L["This message is no longer available."]
+        end
+    end
+    return idx, nil
+end
+
+function Chat:FormatCompactPreview(rawText)
+    return Chat._ext.FormatCompactPreviewText(rawText)
+end
+
+function Chat:BuildThreadCopyText(threadKey, includePairHeaders)
+    local act = threadKey and self.threads and self.threads[threadKey]
+    local msgs = act and ((self.GetThreadMessages and self:GetThreadMessages(threadKey)) or act.messages) or nil
+    if not (act and type(msgs) == "table" and #msgs > 0) then
+        return nil, nil
+    end
+    local buf = {}
+    local lastPairKey = nil
+    local isGeneralCopy = (threadKey == "ch:general")
+    local streamerOn = (Compat and Compat.IsStreamerMode and Compat.IsStreamerMode()) == true
+    local maskBNet = (act.kind == "BN_WHISPER") or (act.bnetAccountID ~= nil)
+    for _, entry in ipairs(msgs) do
+        if (not isGeneralCopy) or (not self.IsGeneralEntryVisible) or self:IsGeneralEntryVisible(entry) then
+            local ts = entry.ts and entry.ts > 0 and date("[%H:%M] ", entry.ts) or ""
+            local rawTxt
+            if entry.deleted then
+                rawTxt = L["[Message deleted]"]
+            else
+                rawTxt = tostring(entry.text or "")
+                for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+                    rawTxt = rawTxt:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+                end
+                rawTxt = rawTxt
+                    :gsub("|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_(%d):[^|]*|t", "{rt%1}")
+                    :gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1")
+                    :gsub("|H.-|h(.-)|h", "%1")
+                    :gsub("|c%x%x%x%x%x%x%x%x", "")
+                    :gsub("|r", "")
+                    :gsub("|T.-|t", "")
+                if entry.replyToSender and entry.replyToSnippet then
+                    rawTxt = "> " .. tostring(entry.replyToSender) .. ": \"" .. tostring(entry.replyToSnippet) .. "\" — " .. rawTxt
+                end
+                if entry.editedAt then
+                    rawTxt = rawTxt .. " (" .. L["edited"] .. ")"
+                end
+                if type(entry.reactions) == "table" then
+                    local rParts = {}
+                    for _, rDef in ipairs(Chat._ext.REACTION_CATALOG) do
+                        local rList = entry.reactions[rDef.id]
+                        if type(rList) == "table" and #rList > 0 then
+                            rParts[#rParts + 1] = "[" .. rDef.label .. (#rList > 1 and (" x" .. tostring(#rList)) or "") .. "]"
+                        end
+                    end
+                    if #rParts > 0 then
+                        rawTxt = rawTxt .. " " .. table.concat(rParts, " ")
+                    end
+                end
+            end
+            local shortSender = entry.sender or ""
+            if includePairHeaders and (act.kind == "WHISPER" or act.kind == "BN_WHISPER") and not entry.isStatusNotice and not entry.isSystem then
+                if entry.targetChar and entry.targetChar ~= "" then
+                    local sLk, sFirst
+                    if Compat.ParseCharacterFields then
+                        sLk, sFirst = Compat.ParseCharacterFields(entry.sender)
+                    end
+                    sLk = sLk or tostring(entry.sender):lower()
+                    local tLk = tostring(entry.targetChar):lower()
+                    if Compat.ParseCharacterFields then
+                        local tRes = Compat.ParseCharacterFields(entry.targetChar)
+                        if tRes and tRes ~= "" then
+                            tLk = tRes
+                        end
+                    end
+                    local pKey = (sLk < tLk) and (sLk .. "|" .. tLk) or (tLk .. "|" .. sLk)
+                    if pKey ~= lastPairKey then
+                        lastPairKey = pKey
+                        local myC = entry.incoming and entry.targetChar or entry.sender
+                        local peerC = entry.incoming and entry.sender or entry.targetChar
+                        if streamerOn and (maskBNet or tostring(peerC or ""):find("#", 1, true)) and Compat.MaskStreamerBNetName then
+                            peerC = Compat.MaskStreamerBNetName(peerC)
+                        end
+                        buf[#buf + 1] = ("— %s & %s"):format(myC or "?", peerC or "?")
+                    end
+                    if sFirst and sFirst ~= "" then
+                        shortSender = sFirst
+                    end
+                elseif Compat.ParseCharacterFields then
+                    local _, sFirst = Compat.ParseCharacterFields(shortSender)
+                    if sFirst and sFirst ~= "" then
+                        shortSender = sFirst
+                    end
+                end
+            end
+            if streamerOn and (maskBNet or tostring(shortSender):find("#", 1, true)) and Compat.MaskStreamerBNetName then
+                shortSender = Compat.MaskStreamerBNetName(shortSender)
+            end
+            if entry.noSenderColon or shortSender == "" then
+                buf[#buf + 1] = ts .. rawTxt
+            else
+                buf[#buf + 1] = ts .. shortSender .. ": " .. rawTxt
+            end
+        end
+    end
+    local copyTitle = act.title or threadKey
+    if streamerOn then
+        if act.kind == "ROOM" then
+            copyTitle = L["Private Room"]
+        elseif (maskBNet or tostring(copyTitle):find("#", 1, true)) and Compat.MaskStreamerBNetName then
+            copyTitle = Compat.MaskStreamerBNetName(copyTitle)
+        end
+    end
+    if #buf == 0 then
+        return "", copyTitle
+    end
+    return table.concat(buf, "\n"), copyTitle
+end
+
+function Chat:ExtractSilentCommand(rawText)
+    if type(rawText) ~= "string" then
+        return false, rawText
+    end
+    local trimmed = rawText:match("^%s*(.-)%s*$") or ""
+    local cmd, rest = trimmed:match("^/([%a]+)%s+(.+)$")
+    if not cmd or not rest or rest == "" then
+        return false, rawText
+    end
+    local low = string.lower(cmd)
+    if low == "sil" or low == "silent" or low == "silencioso" then
+        return true, rest
+    end
+    return false, rawText
+end
+
+function Chat:EditPersonalNote(noteId, newText)
+    if not noteId or noteId == "" or type(newText) ~= "string" then
+        return false
+    end
+    local clean = Compat.CleanInput(newText)
+    if not clean or clean == "" then
+        return false
+    end
+    local rendered = self:FormatRaidTargetTokens(clean)
+    local nowTs = time()
+    local found = false
+    local t = self.threads and self.threads["notes:self"]
+    if t and type(t.messages) == "table" then
+        for _, m in ipairs(t.messages) do
+            if m and m.noteId == noteId then
+                m.text = rendered
+                m.editedAt = nowTs
+                found = true
+                break
+            end
+        end
+    end
+    local hist = GetHistoryScopeTable()
+    local saved = hist and hist["notes:self"]
+    if type(saved) == "table" and type(saved.lines) == "table" then
+        for _, line in ipairs(saved.lines) do
+            if line and line.noteId == noteId then
+                line.text = rendered
+                line.editedAt = nowTs
+                found = true
+                break
+            end
+        end
+        saved.updatedAt = math.max(tonumber(saved.updatedAt) or 0, nowTs)
+    end
+    if not found then
+        return false
+    end
+    if t and type(t.pinnedMessages) == "table" then
+        local refKey = "note:" .. tostring(noteId)
+        local newPrev = Chat._ext.SanitizeQuoteSingleLine(rendered, 120)
+        for _, p in ipairs(t.pinnedMessages) do
+            if p and p.id == refKey then
+                p.preview = (p.sender and (p.sender .. ": " .. newPrev)) or newPrev
+            end
+        end
+        if #t.pinnedMessages > 0 then
+            t.pinnedMessage = t.pinnedMessages[#t.pinnedMessages].preview
+        end
+    end
+    if t and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
+        RewriteThreadHistory(t)
+    end
+    self._contentRevision = (self._contentRevision or 0) + 1
+    ns:Emit("CHAT_UPDATED")
+    return true
+end
+
+function Chat:GetPinnedMessages(threadKey)
+    local t = self.threads and self.threads[threadKey]
+    if not t then return {} end
+    if type(t.pinnedMessages) ~= "table" or #t.pinnedMessages == 0 then
+        if type(t.pinnedMessage) == "string" and t.pinnedMessage ~= "" then
+            t.pinnedMessages = {
+                { id = "legacy", preview = t.pinnedMessage },
+            }
+        else
+            return {}
+        end
+    end
+    return t.pinnedMessages
+end
+
+function Chat:FindMessageIndexByRef(threadKey, refId)
+    local t = self.threads and self.threads[threadKey]
+    if not t or type(t.messages) ~= "table" or not refId or refId == "" then
+        return nil
+    end
+    for i = #t.messages, 1, -1 do
+        local m = t.messages[i]
+        if m then
+            if m.deliveryMsgId == refId or m.roomMsgSig == refId or Chat._ext.ComputeEntryRefKey(m) == refId then
+                return i, m
+            end
+        end
+    end
+    return nil
+end
+
+function Chat:FindMessageIndexByReply(threadKey, replyMsgId, replySender, replySnippet)
+    if replyMsgId and replyMsgId ~= "" then
+        local idx, m = self:FindMessageIndexByRef(threadKey, replyMsgId)
+        if idx then return idx, m end
+    end
+    local t = self.threads and self.threads[threadKey]
+    if not t or type(t.messages) ~= "table" then
+        return nil
+    end
+    local targetSnip = Chat._ext.SanitizeQuoteSingleLine(replySnippet or "", 32):gsub("%.%.%.$", "")
+    local targetSender = Compat.LowerUtf8(Chat._ext.SanitizeQuoteSingleLine(replySender or "", 24))
+    if targetSnip == "" then return nil end
+    for i = #t.messages, 1, -1 do
+        local m = t.messages[i]
+        if m and not m.isStatusNotice then
+            local mBody = Chat._ext.SanitizeQuoteSingleLine(m.text or "", 80)
+            if mBody ~= "" and mBody:find(targetSnip, 1, true) then
+                if targetSender == "" then
+                    return i, m
+                end
+                local mSender = Compat.LowerUtf8(Chat._ext.SanitizeQuoteSingleLine(m.sender or "", 32))
+                if mSender:find(targetSender, 1, true) or targetSender:find(mSender, 1, true) or (m.incoming == false and t.kind ~= "NOTES") then
+                    return i, m
+                end
+            end
+        end
+    end
+    return nil
+end
+
+function Chat:PinMessage(threadKey, msgIndex)
+    local t = self.threads and self.threads[threadKey]
+    if not t or type(t.messages) ~= "table" then return false end
+    self:EnsureThreadHydrated(t)
+    local m = t.messages[msgIndex]
+    if not m or m.isStatusNotice or m.deleted then return false end
+    local refKey = Chat._ext.ComputeEntryRefKey(m)
+    local preview = Chat._ext.SanitizeQuoteSingleLine((m.text or ""), 120)
+    if preview == "" then return false end
+    local sender = Chat._ext.SanitizeQuoteSingleLine(m.sender or "", 28)
+    local pins = Chat._ext.ClonePinnedList(t.pinnedMessages) or {}
+    for i = #pins, 1, -1 do
+        if (pins[i].id and pins[i].id == refKey) or (pins[i].preview == preview and pins[i].ts == m.ts) then
+            table.remove(pins, i)
+        end
+    end
+    pins[#pins + 1] = {
+        id = refKey,
+        msgId = m.deliveryMsgId,
+        sig = m.roomMsgSig,
+        ts = m.ts,
+        sender = sender ~= "" and sender or nil,
+        preview = (sender ~= "" and (sender .. ": " .. preview)) or preview,
+    }
+    while #pins > Chat._ext.MAX_PINNED_MESSAGES do
+        table.remove(pins, 1)
+    end
+    t.pinnedMessages = pins
+    t.pinnedMessage = pins[#pins].preview
+    if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
+        RewriteThreadHistory(t)
+    end
+    self._contentRevision = (self._contentRevision or 0) + 1
+    ns:Emit("CHAT_UPDATED")
+    return true
+end
+
+function Chat:UnpinMessage(threadKey, pinIdOrIdx)
+    local t = self.threads and self.threads[threadKey]
+    if not t then return false end
+    self:EnsureThreadHydrated(t)
+    local pins = Chat._ext.ClonePinnedList(t.pinnedMessages) or {}
+    if pinIdOrIdx == nil then
+        t.pinnedMessages = nil
+        t.pinnedMessage = nil
+    elseif type(pinIdOrIdx) == "number" then
+        if pins[pinIdOrIdx] then
+            table.remove(pins, pinIdOrIdx)
+        end
+        t.pinnedMessages = (#pins > 0) and pins or nil
+        t.pinnedMessage = (#pins > 0) and pins[#pins].preview or nil
+    else
+        local targetId = tostring(pinIdOrIdx)
+        for i = #pins, 1, -1 do
+            if pins[i].id == targetId or pins[i].msgId == targetId or pins[i].sig == targetId then
+                table.remove(pins, i)
+            end
+        end
+        t.pinnedMessages = (#pins > 0) and pins or nil
+        t.pinnedMessage = (#pins > 0) and pins[#pins].preview or nil
+    end
+    if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
+        RewriteThreadHistory(t)
+    end
+    self._contentRevision = (self._contentRevision or 0) + 1
+    ns:Emit("CHAT_UPDATED")
+    return true
+end
+
+function Chat:CanEditOrDeleteMessage(threadKey, msgIndex)
+    local t = self.threads and self.threads[threadKey]
+    if not t or type(t.messages) ~= "table" then return false, false, nil end
+    local m = t.messages[msgIndex]
+    if not m or m.isStatusNotice or m.deleted or m.incoming ~= false then
+        return false, false, nil
+    end
+    if t.key == "notes:self" then
+        local okNote = (m.noteId ~= nil and m.noteId ~= "")
+        return okNote, okNote, nil
+    end
+    local isDirect = (t.kind == "WHISPER" or t.kind == "BN_WHISPER") and m.viaAddon == true and type(m.deliveryMsgId) == "string" and m.deliveryMsgId ~= ""
+    local isRoom = (t.kind == "ROOM") and type(m.roomMsgSig) == "string" and m.roomMsgSig ~= ""
+    if not isDirect and not isRoom then
+        return false, false, nil
+    end
+    if isRoom then
+        local room = self:GetRoom(t.roomId or (t.key:match("^room:(.+)$")))
+        if not room or not room.joined then
+            return false, false, nil
+        end
+    end
+    local nowTs = time() or 0
+    if math.abs(nowTs - (tonumber(m.ts) or 0)) > Chat._ext.EDIT_WINDOW_SECONDS then
+        return false, false, L["Message can only be edited within 15 minutes."]
+    end
+    return true, true, nil
 end
 
 function Chat:EnsureWhisperThread(rawTarget, classFile)
@@ -8306,6 +9333,8 @@ function Chat:ClearHistory(threadKey)
             t.lastReadBannerEntry = nil
             t.lastAt = 0
             t.groupRosters = nil
+            t.pinnedMessages = nil
+            t.pinnedMessage = nil
             t._hydrated = true
             t._savedCount = nil
             t._savedLastLine = nil
@@ -8338,6 +9367,8 @@ function Chat:ClearHistory(threadKey)
                 t.lastReadBannerEntry = nil
                 t.lastAt = 0
                 t.groupRosters = nil
+                t.pinnedMessages = nil
+                t.pinnedMessage = nil
                 t._hydrated = true
                 t._savedCount = nil
                 t._savedLastLine = nil
@@ -8399,6 +9430,9 @@ function Chat:DeleteThread(threadKey)
     if self.SetQuickReplyDraft then
         self:SetQuickReplyDraft(threadKey, "")
     end
+    if self.sessionQuickReplyOpened then
+        self.sessionQuickReplyOpened[threadKey] = nil
+    end
     if self._quickReplyClosedMsgCounts then
         self._quickReplyClosedMsgCounts[threadKey] = nil
     end
@@ -8427,7 +9461,7 @@ end
 -- Never reports "combat" unless InCombatLockdown/UnitAffectingCombat is actually active.
 local function GuardAddonMessaging(printNotice)
     if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
-        if printNotice then ns:Print(L["In Combat"]) end
+        if printNotice then Chat:NotifyChatInlineFeedback(L["In Combat"]) end
         return false, "combat"
     end
     if ns.Clan and ns.Clan.IsMessagingLocked then
@@ -8435,11 +9469,11 @@ local function GuardAddonMessaging(printNotice)
         if locked then
             if printNotice then
                 if reason == "combat" then
-                    ns:Print(L["In Combat"])
+                    Chat:NotifyChatInlineFeedback(L["In Combat"])
                 elseif reason == "lockdown" then
-                    ns:Print(L["Addon messaging is paused by a game chat lockdown (encounter or Mythic+ restriction)."])
+                    Chat:NotifyChatInlineFeedback(L["Addon messaging is paused by a game chat lockdown (encounter or Mythic+ restriction)."])
                 else
-                    ns:Print(L["Addon messaging channel is unavailable right now."])
+                    Chat:NotifyChatInlineFeedback(L["Addon messaging channel is unavailable right now."])
                 end
             end
             return false, reason or "locked"
@@ -8723,17 +9757,21 @@ local function SendRoomPacket(targetChar, bnetGameAccId, payload, candidateOffse
     return false, "failed"
 end
 
-function Chat:CreateRoom(rawTitle)
+function Chat:CreateRoom(rawTitle, silentUi)
     local cleanTitle = Compat.CleanPayloadField(rawTitle, 32)
     if cleanTitle == "" then
-        ns:Print(L["Enter a valid room name."])
-        return nil
+        if not silentUi then
+            ns:Print(L["Enter a valid room name."])
+        end
+        return nil, L["Enter a valid room name."]
     end
     local meDisplay, meKey = GetMyInfo()
 
     local roomId = "r" .. tostring(time() % 1000000) .. tostring(math.random(10, 99))
     local rooms = GetRoomsScopeTable()
-    if not rooms then return nil end
+    if not rooms then
+        return nil, L["Addon messaging channel is unavailable right now."]
+    end
 
     rooms[roomId] = {
         id = roomId,
@@ -8763,14 +9801,19 @@ local function CountTable(t)
     return n
 end
 
-function Chat:InviteToRoom(roomId, rawTarget, bnetAccountID)
+function Chat:InviteToRoom(roomId, rawTarget, bnetAccountID, silentUi)
     local room = self:GetRoom(roomId)
     if not room or not room.joined then
-        ns:Print(L["Select a joined room first."])
-        return false
+        local err = L["Select a joined room first."]
+        if not silentUi then ns:Print(err) end
+        return false, err
     end
-    if not GuardAddonMessaging(true) then
-        return false
+    local canSend, lockReason = GuardAddonMessaging(not silentUi)
+    if not canSend then
+        local err = (lockReason == "combat" and L["In Combat"])
+            or (lockReason == "lockdown" and L["Addon messaging is paused by a game chat lockdown (encounter or Mythic+ restriction)."])
+            or L["Addon messaging channel is unavailable right now."]
+        return false, err
     end
 
     local bnetGameId, bnetChar
@@ -8780,15 +9823,19 @@ function Chat:InviteToRoom(roomId, rawTarget, bnetAccountID)
 
     local parsed = Compat.ParseCharacterName(bnetChar or rawTarget)
     if not parsed and not bnetGameId then
-        ns:Print(L["Enter a valid Character-Realm or select an online player."])
-        return false
+        local err = L["Enter a valid Character-Realm or select an online player."]
+        if not silentUi then ns:Print(err) end
+        return false, err
     end
     if parsed and Compat.IsMe(parsed.displayName) then
-        return false
+        local err = L["You cannot invite yourself to a room."]
+        if not silentUi then ns:Print(err) end
+        return false, err
     end
     if not (parsed and room.members and room.members[parsed.lookupKey]) and CountTable(room.members) >= MAX_ROOM_MEMBERS then
-        ns:Print(L["Room member limit reached."])
-        return false
+        local err = L["Room member limit reached."]
+        if not silentUi then ns:Print(err) end
+        return false, err
     end
 
     local hostDisplay = GetMyInfo()
@@ -8814,10 +9861,11 @@ function Chat:InviteToRoom(roomId, rawTarget, bnetAccountID)
         if t then
             AppendMessage(t, L["System"], string.format(L["Invited %s to room."], parsed and parsed.displayName or "BNet"), false, nil, true, true)
         end
-        return true
+        return true, nil
     end
-    ns:Print(L["Unable to send room invite right now."])
-    return false
+    local err = L["Unable to send room invite right now."]
+    if not silentUi then ns:Print(err) end
+    return false, err
 end
 
 function Chat:AcceptRoomInvite(roomId)
@@ -8941,7 +9989,7 @@ local function EncodeAddonHyperlinks(rawText)
     return s
 end
 
-function Chat:SendRoomMessage(roomId, rawText)
+function Chat:SendRoomMessage(roomId, rawText, opts)
     if not GuardAddonMessaging(true) then
         return false
     end
@@ -8958,15 +10006,20 @@ function Chat:SendRoomMessage(roomId, rawText)
 
     local meDisplay, meKey = GetMyInfo()
     local senderShort = NonEmptyField(meDisplay, 36, meDisplay)
-    local payload = string.format("RM|%s|%s|%s", roomId, senderShort, cleanText)
+    local wireHeaderLen = #("RM|" .. tostring(roomId) .. "|" .. tostring(senderShort) .. "|")
+    local maxBody = MAX_PAYLOAD_BYTES - wireHeaderLen
+    local replyTo = type(opts) == "table" and type(opts.replyTo) == "table" and opts.replyTo or nil
+    local wireText, rSender, rSnippet = Chat._ext.FormatQuoteWireText(replyTo, cleanText, maxBody)
+    local payload = string.format("RM|%s|%s|%s", roomId, senderShort, wireText)
     if #payload > MAX_PAYLOAD_BYTES then
-        ns:Print(L["Message is too long for an addon room packet."])
+        self:NotifyChatInlineFeedback(L["Message is too long for an addon room packet."])
         return false
     end
+    local msgSig = Chat._ext.ComputeRoomMsgSig(senderShort, wireText)
 
     local now = GetTime and GetTime() or time()
     if (now - (self.lastRoomSendAt or 0)) < ROOM_SEND_COOLDOWN then
-        ns:Print(L["Please wait a moment before sending another room message."])
+        self:NotifyChatInlineFeedback(L["Please wait a moment before sending another room message."])
         return false
     end
     self.lastRoomSendAt = now
@@ -8994,6 +10047,10 @@ function Chat:SendRoomMessage(roomId, rawText)
         viaAddon = true,
         echoToOfficial = true,
         notifyKind = "ROOM",
+        roomMsgSig = msgSig,
+        replyToMsgId = (rSender and replyTo and replyTo.refId) or nil,
+        replyToSender = rSender,
+        replyToSnippet = rSnippet,
     })
     if sentCount == 0 then
         AppendMessage(t, L["System"], L["No online room peers reached yet; invite friends or guildmates."], false, nil, true, true)
@@ -9031,7 +10088,9 @@ function Chat:FormatRaidTargetTokens(rawText)
                     hex = ITEM_QUALITY_COLORS[qVal].hex
                 end
             end
-            return hex .. "|Hitem:" .. tostring(itemId) .. "::::::::80:::::|h[" .. itemLabel .. "]|h|r"
+            local icoTex = Chat._ext.GetItemIconSafe(itemId)
+            local icoPrefix = icoTex and ("|T" .. tostring(icoTex) .. ":12:12:0:-1|t") or ""
+            return icoPrefix .. hex .. "|Hitem:" .. tostring(itemId) .. "::::::::80:::::|h[" .. itemLabel .. "]|h|r"
         end
         local spellId, spellLabel = tok:match("^{spell:(%d+):([^}]+)}$")
         if spellId and spellLabel then
@@ -9052,6 +10111,504 @@ function Chat:FormatRaidTargetTokens(rawText)
         return tok
     end)
     return out
+end
+
+function Chat:_BroadcastRoomAddonPayload(room, payload)
+    if not room or not room.joined or not payload or #payload > MAX_PAYLOAD_BYTES then
+        return false
+    end
+    local myDisplay, meKey = GetMyInfo()
+    local sentCount = 0
+    local roomId = room.id
+    local bnetTargets, memberHasBNet = ResolveRuntimeRoomBNetTargets(roomId, room, meKey)
+    for key, target in pairs(room.members or {}) do
+        if key ~= meKey and not memberHasBNet[key] then
+            if SendRoomPacket(target, nil, payload) then
+                sentCount = sentCount + 1
+            end
+        end
+    end
+    for _, bnetGameId in ipairs(bnetTargets) do
+        local fbChar = self.roomBNetTargets and self.roomBNetTargets[roomId] and self.roomBNetTargets[roomId][bnetGameId] or nil
+        if fbChar == "Friend" or fbChar == "Host" then fbChar = nil end
+        if SendRoomPacket(fbChar, bnetGameId, payload) then
+            sentCount = sentCount + 1
+        end
+    end
+    return sentCount > 0
+end
+
+function Chat:SendReadReceipt(threadKey)
+    local t = self.threads and self.threads[threadKey]
+    if not t or (t.kind ~= "WHISPER" and t.kind ~= "BN_WHISPER") then
+        return false
+    end
+    if not GuardAddonMessaging(false) then
+        return false
+    end
+    local msgs = t.messages
+    if type(msgs) ~= "table" or #msgs == 0 then
+        return false
+    end
+    local newestMsgId = nil
+    for i = #msgs, math.max(1, #msgs - 30), -1 do
+        local m = msgs[i]
+        if m and m.incoming == true and m.viaAddon == true and type(m.deliveryMsgId) == "string" and m.deliveryMsgId ~= "" then
+            newestMsgId = m.deliveryMsgId
+            break
+        end
+    end
+    if not newestMsgId or t._lastReadReceiptSentId == newestMsgId then
+        return false
+    end
+    local nowMono = (GetTime and GetTime()) or 0
+    if t._lastReadReceiptAt and (nowMono - t._lastReadReceiptAt) < 1.2 then
+        return false
+    end
+    local state = self:GetPeerAddonState(t.key, t.targetName or t.title, t.bnetAccountID, false)
+    if not state or (not state.verified and not t.bnetAccountID) then
+        return false
+    end
+    local payload = "DMR|" .. newestMsgId
+    if #payload > MAX_PAYLOAD_BYTES then
+        return false
+    end
+    local target = state.targetChar or t.targetName or t.title
+    local sentOk = SendRoomPacket(target, state.bnetGameAccId, payload, nil, {
+        allowBNet = true,
+        trackCandidateKey = t.key,
+    })
+    if sentOk then
+        t._lastReadReceiptSentId = newestMsgId
+        t._lastReadReceiptAt = nowMono
+        return true
+    end
+    return false
+end
+
+function Chat:EditMessage(threadKey, msgIndex, newRawText)
+    local canEdit, _, errReason = self:CanEditOrDeleteMessage(threadKey, msgIndex)
+    if not canEdit then
+        if errReason then self:NotifyChatInlineFeedback(errReason) end
+        return false, errReason
+    end
+    local isSilEdit, strippedSilEdit = self:ExtractSilentCommand(newRawText)
+    if isSilEdit and strippedSilEdit and strippedSilEdit ~= "" then
+        newRawText = strippedSilEdit
+    end
+    local t = self.threads[threadKey]
+    local m = t.messages[msgIndex]
+    if t.key == "notes:self" then
+        return self:EditPersonalNote(m.noteId, newRawText)
+    end
+    local cleanInput = Compat.CleanInput(newRawText)
+    if not cleanInput or cleanInput == "" then
+        return false
+    end
+    local encodedBody = Compat.CleanPayloadField(EncodeAddonHyperlinks(cleanInput), 512)
+    if encodedBody == "" then return false end
+
+    if t.kind == "WHISPER" or t.kind == "BN_WHISPER" then
+        if not GuardAddonMessaging(true) then return false end
+        local wireBody = encodedBody
+        if m.replyToSender and m.replyToSnippet then
+            local qSender
+            wireBody, qSender = Chat._ext.FormatQuoteWireText({ sender = m.replyToSender, snippet = m.replyToSnippet }, encodedBody, MAX_PAYLOAD_BYTES - #("DME|" .. m.deliveryMsgId .. "|"))
+            if not qSender then
+                local msg = string.format(L["Message exceeds SocialCentral direct limit (%d bytes)."], MAX_PAYLOAD_BYTES)
+                self:NotifyChatInlineFeedback(msg)
+                return false, msg
+            end
+        end
+        local payload = "DME|" .. m.deliveryMsgId .. "|" .. wireBody
+        if #payload > MAX_PAYLOAD_BYTES then
+            local msg = string.format(L["Message exceeds SocialCentral direct limit (%d bytes)."], MAX_PAYLOAD_BYTES)
+            self:NotifyChatInlineFeedback(msg)
+            return false, msg
+        end
+        local state = self:GetPeerAddonState(t.key, t.targetName or t.title, t.bnetAccountID, true)
+        local target = (state and state.targetChar) or t.targetName or t.title
+        local sentOk = SendRoomPacket(target, state and state.bnetGameAccId or nil, payload, nil, {
+            allowBNet = true,
+            trackCandidateKey = t.key,
+        })
+        if not sentOk then
+            self:NotifyChatInlineFeedback(L["Channel throttled — wait a few seconds before trying again."])
+            return false
+        end
+    elseif t.kind == "ROOM" then
+        if not GuardAddonMessaging(true) then return false end
+        local roomId = t.roomId or t.key:match("^room:(.+)$")
+        local room = self:GetRoom(roomId)
+        local meDisplay = GetMyInfo()
+        local senderShort = NonEmptyField(meDisplay, 36, meDisplay)
+        local wireBody = encodedBody
+        if m.replyToSender and m.replyToSnippet then
+            local qSender
+            wireBody, qSender = Chat._ext.FormatQuoteWireText({ sender = m.replyToSender, snippet = m.replyToSnippet }, encodedBody, MAX_PAYLOAD_BYTES - #("RME|" .. tostring(roomId) .. "|" .. senderShort .. "|" .. m.roomMsgSig .. "|"))
+            if not qSender then
+                local msg = string.format(L["Message exceeds SocialCentral direct limit (%d bytes)."], MAX_PAYLOAD_BYTES)
+                self:NotifyChatInlineFeedback(msg)
+                return false, msg
+            end
+        end
+        local payload = "RME|" .. tostring(roomId) .. "|" .. senderShort .. "|" .. m.roomMsgSig .. "|" .. wireBody
+        if #payload > MAX_PAYLOAD_BYTES then
+            local msg = string.format(L["Message exceeds SocialCentral direct limit (%d bytes)."], MAX_PAYLOAD_BYTES)
+            self:NotifyChatInlineFeedback(msg)
+            return false, msg
+        end
+        self:_BroadcastRoomAddonPayload(room, payload)
+    end
+
+    m.text = self:FormatRaidTargetTokens(encodedBody)
+    m.editedAt = time()
+    local refKey = Chat._ext.ComputeEntryRefKey(m)
+    if type(t.pinnedMessages) == "table" then
+        local newPrev = Chat._ext.SanitizeQuoteSingleLine(m.text or "", 120)
+        local sDisp = Chat._ext.SanitizeQuoteSingleLine(m.sender or "", 28)
+        local fullPrev = (sDisp ~= "" and (sDisp .. ": " .. newPrev)) or newPrev
+        for _, p in ipairs(t.pinnedMessages) do
+            if p and p.id == refKey then
+                p.preview = fullPrev
+            end
+        end
+        if #t.pinnedMessages > 0 then
+            t.pinnedMessage = t.pinnedMessages[#t.pinnedMessages].preview
+        end
+    end
+    if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
+        RewriteThreadHistory(t)
+    end
+    self._contentRevision = (self._contentRevision or 0) + 1
+    ns:Emit("CHAT_UPDATED")
+    return true
+end
+
+function Chat:DeleteMessage(threadKey, msgIndex)
+    local _, canDelete, errReason = self:CanEditOrDeleteMessage(threadKey, msgIndex)
+    if not canDelete then
+        if errReason then self:NotifyChatInlineFeedback(errReason) end
+        return false, errReason
+    end
+    local t = self.threads[threadKey]
+    local m = t.messages[msgIndex]
+    if t.key == "notes:self" then
+        return self:DeletePersonalNote(m.noteId)
+    end
+    if t.kind == "WHISPER" or t.kind == "BN_WHISPER" then
+        if not GuardAddonMessaging(true) then return false end
+        local payload = "DMD|" .. m.deliveryMsgId
+        local state = self:GetPeerAddonState(t.key, t.targetName or t.title, t.bnetAccountID, true)
+        local target = (state and state.targetChar) or t.targetName or t.title
+        local sentOk = SendRoomPacket(target, state and state.bnetGameAccId or nil, payload, nil, {
+            allowBNet = true,
+            trackCandidateKey = t.key,
+        })
+        if not sentOk then
+            self:NotifyChatInlineFeedback(L["Channel throttled — wait a few seconds before trying again."])
+            return false
+        end
+    elseif t.kind == "ROOM" then
+        if not GuardAddonMessaging(true) then return false end
+        local roomId = t.roomId or t.key:match("^room:(.+)$")
+        local room = self:GetRoom(roomId)
+        local meDisplay = GetMyInfo()
+        local senderShort = NonEmptyField(meDisplay, 36, meDisplay)
+        local payload = "RMD|" .. tostring(roomId) .. "|" .. senderShort .. "|" .. m.roomMsgSig
+        self:_BroadcastRoomAddonPayload(room, payload)
+    end
+
+    local refKey = Chat._ext.ComputeEntryRefKey(m)
+    m.deleted = true
+    m.text = L["[Message deleted]"]
+    m.reactions = nil
+    m.replyToMsgId = nil
+    m.replyToSender = nil
+    m.replyToSnippet = nil
+    self:UnpinMessage(threadKey, refKey)
+    if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
+        RewriteThreadHistory(t)
+    end
+    self._contentRevision = (self._contentRevision or 0) + 1
+    ns:Emit("CHAT_UPDATED")
+    return true
+end
+
+function Chat:ToggleReaction(threadKey, msgIndex, reactId)
+    if not Chat._ext.REACTION_BY_ID[reactId] then return false end
+    local t = self.threads and self.threads[threadKey]
+    if not t or type(t.messages) ~= "table" then return false end
+    local m = t.messages[msgIndex]
+    if not m or m.isStatusNotice or m.deleted then return false end
+    local isNote = (t.key == "notes:self")
+    local isDirect = (t.kind == "WHISPER" or t.kind == "BN_WHISPER") and m.viaAddon == true and type(m.deliveryMsgId) == "string" and m.deliveryMsgId ~= ""
+    local isRoom = (t.kind == "ROOM") and type(m.roomMsgSig) == "string" and m.roomMsgSig ~= ""
+    if not isNote and not isDirect and not isRoom then
+        return false
+    end
+
+    local myDisplay, _, myShort = GetMyInfo()
+    local actor = (myShort and myShort ~= "" and myShort) or (myDisplay or "Player")
+    m.reactions = m.reactions or {}
+    local list = m.reactions[reactId]
+    if type(list) ~= "table" then
+        list = {}
+        m.reactions[reactId] = list
+    end
+    local existingIdx = nil
+    for i = 1, #list do
+        if list[i] == actor then
+            existingIdx = i
+            break
+        end
+    end
+    local added = false
+    if existingIdx then
+        table.remove(list, existingIdx)
+        if #list == 0 then
+            m.reactions[reactId] = nil
+        end
+    else
+        if #list < 12 then
+            list[#list + 1] = actor
+            added = true
+        end
+    end
+    if next(m.reactions) == nil then
+        m.reactions = nil
+    end
+
+    if isDirect and GuardAddonMessaging(false) then
+        local payload = "DMX|" .. m.deliveryMsgId .. "|" .. reactId .. "|" .. (added and "1" or "0")
+        local state = self:GetPeerAddonState(t.key, t.targetName or t.title, t.bnetAccountID, false)
+        local target = (state and state.targetChar) or t.targetName or t.title
+        SendRoomPacket(target, state and state.bnetGameAccId or nil, payload, nil, {
+            allowBNet = true,
+            trackCandidateKey = t.key,
+        })
+    elseif isRoom and GuardAddonMessaging(false) then
+        local roomId = t.roomId or t.key:match("^room:(.+)$")
+        local room = self:GetRoom(roomId)
+        if room and room.joined then
+            local senderShort = NonEmptyField(myDisplay, 36, myDisplay)
+            local payload = "RMX|" .. tostring(roomId) .. "|" .. senderShort .. "|" .. m.roomMsgSig .. "|" .. reactId .. "|" .. (added and "1" or "0")
+            self:_BroadcastRoomAddonPayload(room, payload)
+        end
+    end
+
+    if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
+        RewriteThreadHistory(t)
+    end
+    self._contentRevision = (self._contentRevision or 0) + 1
+    ns:Emit("CHAT_UPDATED")
+    return true
+end
+
+function Chat:FormatReactionsMarkup(threadKey, msgIndex, entry, p)
+    if type(entry) ~= "table" or type(entry.reactions) ~= "table" or next(entry.reactions) == nil then
+        return nil
+    end
+    local myDisplay, _, myShort = GetMyInfo()
+    local meActor = (myShort and myShort ~= "" and myShort) or (myDisplay or "Player")
+    local safeKey = tostring(threadKey or ""):gsub("[|%c]", "")
+    local parts = {}
+    for _, rDef in ipairs(Chat._ext.REACTION_CATALOG) do
+        local list = entry.reactions[rDef.id]
+        if type(list) == "table" and #list > 0 then
+            local mine = false
+            for i = 1, #list do
+                if list[i] == meActor then
+                    mine = true
+                    break
+                end
+            end
+            local countTxt = (#list > 1) and (" " .. tostring(#list)) or ""
+            local brkHex = mine and "|cff4fd698" or "|cff7d8c9d"
+            local numHex = mine and "|cffb8f5d6" or "|cffcfd8e3"
+            parts[#parts + 1] = "|Haddon:SCentral:react:" .. safeKey .. ":" .. tostring(msgIndex) .. ":" .. rDef.id
+                .. "|h" .. brkHex .. "[|r|T" .. rDef.icon .. ":11:11:0:-1|t" .. numHex .. countTxt .. brkHex .. "]|r|h"
+        end
+    end
+    if #parts == 0 then return nil end
+    return table.concat(parts, " ")
+end
+
+function Chat:_ApplyReactionActorState(entry, reactId, actorName, isAdd)
+    if type(entry) ~= "table" or not Chat._ext.REACTION_BY_ID[reactId] or entry.deleted then
+        return false
+    end
+    local actor = Chat._ext.SanitizeQuoteSingleLine(actorName or "?", 24)
+    if actor == "" then return false end
+    entry.reactions = entry.reactions or {}
+    local list = entry.reactions[reactId]
+    if type(list) ~= "table" then
+        list = {}
+        entry.reactions[reactId] = list
+    end
+    local foundIdx = nil
+    for i = 1, #list do
+        if list[i] == actor then
+            foundIdx = i
+            break
+        end
+    end
+    if isAdd then
+        if not foundIdx and #list < 12 then
+            list[#list + 1] = actor
+        end
+    else
+        if foundIdx then
+            table.remove(list, foundIdx)
+        end
+        if #list == 0 then
+            entry.reactions[reactId] = nil
+        end
+    end
+    if next(entry.reactions) == nil then
+        entry.reactions = nil
+    end
+    return true
+end
+
+function Chat:_HandleIncomingDirectMetaPacket(op, parts, t, peerDisplay, isFromMe)
+    if not t or type(t.messages) ~= "table" then return end
+    local msgId = parts[2]
+    if not msgId or msgId == "" then return end
+
+    if op == "DMR" then
+        local targetIdx = self:FindMessageIndexByRef(t.key, msgId)
+        local changed = false
+        for i = #t.messages, 1, -1 do
+            local m = t.messages[i]
+            if m and m.incoming == false and m.viaAddon == true and (not targetIdx or i <= targetIdx) then
+                if m.deliveryState == "sent" or m.deliveryState == "delivered" or m.deliveryMsgId == msgId then
+                    if m.deliveryState ~= "read" then
+                        m.deliveryState = "read"
+                        changed = true
+                    end
+                elseif m.deliveryState == "read" and targetIdx and i < targetIdx then
+                    break
+                end
+            end
+        end
+        if changed then
+            if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
+                RewriteThreadHistory(t)
+            end
+            self._contentRevision = (self._contentRevision or 0) + 1
+            ns:Emit("CHAT_UPDATED")
+        end
+        return
+    end
+
+    local idx, entry = self:FindMessageIndexByRef(t.key, msgId)
+    if not idx or not entry then return end
+
+    if op == "DME" then
+        if entry.incoming ~= true or entry.deleted then return end
+        if math.abs((time() or 0) - (tonumber(entry.ts) or 0)) > Chat._ext.EDIT_WIRE_SLACK_SECONDS then return end
+        local rawNew = table.concat(parts, "|", 3)
+        if not rawNew or rawNew == "" then return end
+        local rSender, rSnippet, rBody = Chat._ext.ExtractQuoteWirePrefix(rawNew)
+        if rSender and rBody and rBody ~= "" then
+            entry.replyToSender = rSender
+            entry.replyToSnippet = rSnippet
+            rawNew = rBody
+        end
+        entry.text = self:FormatRaidTargetTokens(Compat.CleanInput(rawNew) or rawNew)
+        entry.editedAt = time()
+        if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
+            RewriteThreadHistory(t)
+        end
+        self._contentRevision = (self._contentRevision or 0) + 1
+        ns:Emit("CHAT_UPDATED")
+    elseif op == "DMD" then
+        if entry.incoming ~= true or entry.deleted then return end
+        if math.abs((time() or 0) - (tonumber(entry.ts) or 0)) > Chat._ext.EDIT_WIRE_SLACK_SECONDS then return end
+        entry.deleted = true
+        entry.text = L["[Message deleted]"]
+        entry.reactions = nil
+        entry.replyToMsgId = nil
+        entry.replyToSender = nil
+        entry.replyToSnippet = nil
+        self:UnpinMessage(t.key, Chat._ext.ComputeEntryRefKey(entry))
+        if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
+            RewriteThreadHistory(t)
+        end
+        self._contentRevision = (self._contentRevision or 0) + 1
+        ns:Emit("CHAT_UPDATED")
+    elseif op == "DMX" then
+        local reactId = parts[3]
+        local flag = parts[4]
+        if self:_ApplyReactionActorState(entry, reactId, peerDisplay, flag ~= "0") then
+            if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
+                RewriteThreadHistory(t)
+            end
+            self._contentRevision = (self._contentRevision or 0) + 1
+            ns:Emit("CHAT_UPDATED")
+        end
+    end
+end
+
+function Chat:_HandleIncomingRoomMetaPacket(op, parts, cleanSender, parsedSender)
+    local roomId = CleanRoomToken(parts[2])
+    if not roomId then return end
+    local room = self:GetRoom(roomId)
+    if not room or not room.joined then return end
+    local senderShort = Compat.CleanPayloadField(parts[3], 36)
+    if senderShort == "" then senderShort = (parsedSender and parsedSender.shortName) or cleanSender end
+    local sig = parts[4]
+    if not sig or sig == "" then return end
+    local t = self.threads and self.threads["room:" .. roomId]
+    if not t or type(t.messages) ~= "table" then return end
+    self:EnsureThreadHydrated(t)
+    local idx, entry = self:FindMessageIndexByRef(t.key, sig)
+    if not idx or not entry then return end
+
+    if op == "RME" or op == "RMD" then
+        local senderFullKey = Compat.LowerUtf8(cleanSender or "")
+        local senderShortKey = Compat.LowerUtf8(senderShort or "")
+        local entryAuthorKey = Compat.LowerUtf8(entry.senderCharName or entry.sender or "")
+        local authorMatches = (entryAuthorKey ~= "" and (entryAuthorKey == senderFullKey or entryAuthorKey:sub(1, #senderShortKey) == senderShortKey))
+        if not authorMatches or entry.incoming ~= true or entry.deleted then return end
+        if math.abs((time() or 0) - (tonumber(entry.ts) or 0)) > Chat._ext.EDIT_WIRE_SLACK_SECONDS then return end
+        if op == "RME" then
+            local rawNew = table.concat(parts, "|", 5)
+            if not rawNew or rawNew == "" then return end
+            local rSender, rSnippet, rBody = Chat._ext.ExtractQuoteWirePrefix(rawNew)
+            if rSender and rBody and rBody ~= "" then
+                entry.replyToSender = rSender
+                entry.replyToSnippet = rSnippet
+                rawNew = rBody
+            end
+            entry.text = self:FormatRaidTargetTokens(Compat.CleanInput(rawNew) or rawNew)
+            entry.editedAt = time()
+        else
+            entry.deleted = true
+            entry.text = L["[Message deleted]"]
+            entry.reactions = nil
+            entry.replyToMsgId = nil
+            entry.replyToSender = nil
+            entry.replyToSnippet = nil
+            self:UnpinMessage(t.key, Chat._ext.ComputeEntryRefKey(entry))
+        end
+        if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
+            RewriteThreadHistory(t)
+        end
+        self._contentRevision = (self._contentRevision or 0) + 1
+        ns:Emit("CHAT_UPDATED")
+    elseif op == "RMX" then
+        local reactId = parts[5]
+        local flag = parts[6]
+        if self:_ApplyReactionActorState(entry, reactId, senderShort, flag ~= "0") then
+            if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
+                RewriteThreadHistory(t)
+            end
+            self._contentRevision = (self._contentRevision or 0) + 1
+            ns:Emit("CHAT_UPDATED")
+        end
+    end
 end
 
 function Chat:ReceiveAllianceMessage(senderGuild, authorName, classFile, msgText, msgId)
@@ -9097,7 +10654,14 @@ function Chat:ReceiveAllianceMessage(senderGuild, authorName, classFile, msgText
         end
         return
     end
-    AppendMessage(t, displayName, msgText, not isMe, classFile, not Chat:ShouldSaveGeneralHistory(), false, {
+    local qS, qSnip, qBody = Chat._ext.ExtractQuoteWirePrefix(msgText)
+    local displayBody = (qS and qBody and qBody ~= "") and qBody or msgText
+    local replyToMsgId
+    if qS and qBody and qBody ~= "" then
+        local _, mRef = self:FindMessageIndexByReply("ch:alliance", nil, qS, qSnip)
+        replyToMsgId = mRef and Chat._ext.ComputeEntryRefKey(mRef) or nil
+    end
+    AppendMessage(t, displayName, displayBody, not isMe, classFile, not Chat:ShouldSaveGeneralHistory(), false, {
         viaAddon = true,
         echoToOfficial = false,
         notifyKind = "ALLIANCE",
@@ -9106,10 +10670,13 @@ function Chat:ReceiveAllianceMessage(senderGuild, authorName, classFile, msgText
         previewCategory = "ROOM",
         previewChannelKind = "ALLIANCE",
         replySlash = "/al ",
+        replyToMsgId = replyToMsgId,
+        replyToSender = qS,
+        replyToSnippet = qSnip,
     })
     if not isMe and not (isSenderIgnored and ((not s) or s.accountIgnoreHideChat ~= false)) and self.EvaluateIncomingMention then
         local senderLk = (senderFull and Compat.ParseCharacterFields and Compat.ParseCharacterFields(senderFull)) or nil
-        self:EvaluateIncomingMention("ALLIANCE", msgText, displayName, senderLk, nil, classFile, L["Alliance"], "ch:alliance")
+        self:EvaluateIncomingMention("ALLIANCE", displayBody, displayName, senderLk, nil, classFile, L["Alliance"], "ch:alliance")
     end
 
     -- GreenWall Official Chat Mirror (opt-in on by default, respects Account Ignore & Focus silence)
@@ -9141,21 +10708,21 @@ end
 function Chat:SendAllianceMessage(rawText)
     if not rawText or rawText == "" then return false end
     if not ns.Clan or not ns.Clan:IsMemberAllianceAuthorized() then
-        ns:Print(L["You do not have permission to use Alliance Chat."])
+        self:NotifyChatInlineFeedback(L["You do not have permission to use Alliance Chat."])
         return false
     end
 
     local clean = Compat.CleanPayloadField(EncodeAddonHyperlinks(rawText), 512)
     if clean == "" then return false end
     if #clean > 120 then
-        ns:Print(string.format(L["Message is too long for Alliance Chat (max %d characters)."], 120))
+        self:NotifyChatInlineFeedback(string.format(L["Message is too long for Alliance Chat (max %d characters)."], 120))
         return false
     end
 
     local now = GetTime and GetTime() or time()
     local minGap = (ns.Clan and tonumber(ns.Clan.MIN_SEND_INTERVAL)) or 5.0
     if (now - (self.lastAllianceSendAt or 0)) < 1.0 or (ns.Clan and ns.Clan.lastSyncSentAt and (now - ns.Clan.lastSyncSentAt) < minGap) then
-        ns:Print(L["Please wait a moment before sending another alliance message."])
+        self:NotifyChatInlineFeedback(L["Please wait a moment before sending another alliance message."])
         return false
     end
 
@@ -10618,14 +12185,14 @@ function Chat:OpenOfficialChatForThread(threadKey, optionalDraft, isHardwareEven
             if t.kind == "PARTY" or t.kind == "RAID" or t.kind == "INSTANCE_CHAT" then
                 return false, "not_in_group"
             end
-            ns:Print(L["You are not currently in that channel."])
+            self:NotifyChatInlineFeedback(L["You are not currently in that channel."])
             return false, "not_in_channel"
         end
         prefix = STATIC_CHANNEL_ORDER[threadKey].slash .. clean
     elseif t.kind == "PUB_CHANNEL" and t.channelId then
         local liveInfo = self:GetOfficialChannelInfo(t.channelId)
         if not liveInfo then
-            ns:Print(L["You are not currently in that channel."])
+            self:NotifyChatInlineFeedback(L["You are not currently in that channel."])
             return false
         end
         prefix = liveInfo.slash .. clean
@@ -10850,7 +12417,7 @@ function Chat:ProbePeerAddon(threadKey, force)
     end
     if state.state == "offline" then
         if force then
-            ns:Print(L["Target appears offline or outside WoW right now; use official WoW/Battle.net chat."])
+            self:NotifyChatInlineFeedback(L["Target appears offline or outside WoW right now; use official WoW/Battle.net chat."])
         end
         return false, "offline"
     end
@@ -10865,7 +12432,7 @@ function Chat:ProbePeerAddon(threadKey, force)
     local lastSent = self.probeSentAt[threadKey] or 0
     if (monoNow - lastSent) < PING_COOLDOWN then
         if force and state.state ~= "checking" then
-            ns:Print(L["Verification ping was just sent; please wait a few seconds."])
+            self:NotifyChatInlineFeedback(L["Verification ping was just sent; please wait a few seconds."])
         end
         return false, "cooldown"
     end
@@ -10893,11 +12460,11 @@ function Chat:ProbePeerAddon(threadKey, force)
         self:BumpPeerStateGen()
         if force then
             if err == "throttled" then
-                ns:Print(L["Addon messaging was throttled briefly; please try again in a few seconds."])
+                self:NotifyChatInlineFeedback(L["Addon messaging was throttled briefly; please try again in a few seconds."])
             elseif err == "restricted" then
-                ns:Print(L["The game server blocked this addon verification packet."])
+                self:NotifyChatInlineFeedback(L["The game server blocked this addon verification packet."])
             else
-                ns:Print(L["Could not send verification packet to %s right now."]:format(target or "?"))
+                self:NotifyChatInlineFeedback(L["Could not send verification packet to %s right now."]:format(target or "?"))
             end
         end
         ns:Emit("CHAT_UPDATED")
@@ -12081,10 +13648,6 @@ end
 function Chat:NotifyTargetOffline(targetDisplay)
     local who = (type(targetDisplay) == "string" and targetDisplay ~= "") and targetDisplay or L["Player"]
     local msg = string.format(L["%s is offline right now."], who)
-    ns:Print("%s", msg)
-    if _G.UIErrorsFrame and _G.UIErrorsFrame.AddMessage then
-        pcall(_G.UIErrorsFrame.AddMessage, _G.UIErrorsFrame, msg, 1.0, 0.35, 0.35, 1.0)
-    end
     local opts = nil
     if (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("social")) and ns.UI and ns.UI.ShowHub then
         opts = {
@@ -12096,7 +13659,10 @@ function Chat:NotifyTargetOffline(targetDisplay)
             end,
         }
     end
-    self:NotifyChatInlineFeedback(msg, opts)
+    local shownInline = self:NotifyChatInlineFeedback(msg, opts)
+    if (not shownInline) and _G.UIErrorsFrame and _G.UIErrorsFrame.AddMessage then
+        pcall(_G.UIErrorsFrame.AddMessage, _G.UIErrorsFrame, msg, 1.0, 0.35, 0.35, 1.0)
+    end
 end
 
 --- Route a player message/conversation action to Official WoW Chat (when Official Chat Mode is chosen),
@@ -12208,7 +13774,7 @@ local function SendDirectPacket(self, t, state, payload)
     return false
 end
 
-function Chat:SendDirectMessage(threadKey, rawText, allowSilentTooLong)
+function Chat:SendDirectMessage(threadKey, rawText, allowSilentTooLong, sendOpts)
     if not GuardAddonMessaging(true) then
         return false
     end
@@ -12220,7 +13786,7 @@ function Chat:SendDirectMessage(threadKey, rawText, allowSilentTooLong)
 
     local state = self:GetPeerAddonState(threadKey)
     if not state.verified then
-        ns:Print(L["Direct addon chat requires both players to have SocialCentral active."])
+        self:NotifyChatInlineFeedback(L["Direct addon chat requires both players to have SocialCentral active."])
         return false
     end
 
@@ -12231,7 +13797,8 @@ function Chat:SendDirectMessage(threadKey, rawText, allowSilentTooLong)
 
     local meDisplay = GetMyInfo()
     local senderShort = NonEmptyField(meDisplay, 36, meDisplay)
-    local msgId = NextMsgId()
+    local isSilent = (type(sendOpts) == "table" and sendOpts.silent == true) and true or false
+    local msgId = NextMsgId() .. (isSilent and "-s" or "")
     local headerLen = #("DM|" .. msgId .. "|" .. senderShort .. "|")
     local maxBody = MAX_PAYLOAD_BYTES - headerLen
     if maxBody <= 4 then
@@ -12239,23 +13806,26 @@ function Chat:SendDirectMessage(threadKey, rawText, allowSilentTooLong)
     end
     if #cleanText > maxBody then
         if not allowSilentTooLong then
-            ns:Print(string.format(L["Message is too long for an addon packet (max ~%d characters); please shorten slightly."], math.max(80, maxBody)))
+            self:NotifyChatInlineFeedback(string.format(L["Message is too long for an addon packet (max ~%d characters); please shorten slightly."], math.max(80, maxBody)))
         end
         return false, "too_long"
     end
 
+    local replyTo = (type(sendOpts) == "table" and type(sendOpts.replyTo) == "table") and sendOpts.replyTo or nil
+    local wireText, rSender, rSnippet = Chat._ext.FormatQuoteWireText(replyTo, cleanText, maxBody)
+
     local monoNow = GetTime and GetTime() or time()
     if (monoNow - (self.lastDirectSendAt or 0)) < DIRECT_SEND_COOLDOWN then
-        ns:Print(L["Please wait a moment before sending another message."])
+        self:NotifyChatInlineFeedback(L["Please wait a moment before sending another message."])
         return false
     end
     self.lastDirectSendAt = monoNow
-    local payload = "DM|" .. msgId .. "|" .. senderShort .. "|" .. cleanText
+    local payload = "DM|" .. msgId .. "|" .. senderShort .. "|" .. wireText
 
     local sent = SendDirectPacket(self, t, state, payload)
 
     if not sent then
-        ns:Print(L["Unable to send addon message right now; peer may be offline or throttled."])
+        self:NotifyChatInlineFeedback(L["Unable to send addon message right now; peer may be offline or throttled."])
         return false
     end
 
@@ -12284,6 +13854,9 @@ function Chat:SendDirectMessage(threadKey, rawText, allowSilentTooLong)
         deliveryMsgId = msgId,
         deliveryState = "sent",
         targetChar = activePeerChar,
+        replyToMsgId = (rSender and replyTo and replyTo.refId) or nil,
+        replyToSender = rSender,
+        replyToSnippet = rSnippet,
     })
     TrackDeliveryEntry(self, msgId, t.key, entry)
     if self._MarkSiblingUnreadThreadsOnReply then
@@ -12334,13 +13907,13 @@ function Chat:SendLocationPing(threadKey)
     end
     local state = self:GetPeerAddonState(threadKey)
     if not state.verified then
-        ns:Print(L["Direct addon chat requires both players to have SocialCentral active."])
+        self:NotifyChatInlineFeedback(L["Direct addon chat requires both players to have SocialCentral active."])
         return false
     end
 
     local monoNow = GetTime and GetTime() or time()
     if (monoNow - (self.lastDirectSendAt or 0)) < DIRECT_SEND_COOLDOWN then
-        ns:Print(L["Please wait a moment before sending another message."])
+        self:NotifyChatInlineFeedback(L["Please wait a moment before sending another message."])
         return false
     end
     self.lastDirectSendAt = monoNow
@@ -12372,7 +13945,7 @@ function Chat:SendLocationPing(threadKey)
 
     local sent = SendDirectPacket(self, t, state, payload)
     if not sent then
-        ns:Print(L["Unable to send addon message right now; peer may be offline or throttled."])
+        self:NotifyChatInlineFeedback(L["Unable to send addon message right now; peer may be offline or throttled."])
         return false
     end
 
@@ -12400,6 +13973,10 @@ function Chat:IsSlashCommandText(rawText)
     if type(rawText) ~= "string" then
         return false
     end
+    local isSil = self:ExtractSilentCommand(rawText)
+    if isSil then
+        return false
+    end
     local trimmed = Compat.Trim and Compat.Trim(rawText) or rawText:match("^%s*(.-)%s*$") or ""
     if trimmed == "" or trimmed:sub(1, 2) == "//" then
         return false
@@ -12423,6 +14000,11 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
 
     local slashKey = leadSlash:upper()
 
+    if slashKey == "/SIL" or slashKey == "/SILENT" or slashKey == "/SILENCIOSO" then
+        self:NotifyChatInlineFeedback(L["Usage: /sil <message> (verified SocialCentral 1-on-1 chats only)."])
+        return false, "slash_blocked"
+    end
+
     if slashKey == "/RELOAD" or slashKey == "/RL" then
         if _G.ReloadUI then
             _G.ReloadUI()
@@ -12433,7 +14015,7 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
     end
 
     if slashKey == "/WHO" and ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
-        ns:Print(L["/who paused during combat to prevent UI taint."])
+        self:NotifyChatInlineFeedback(L["/who paused during combat to prevent UI taint."])
         return false, "slash_blocked"
     end
 
@@ -12474,7 +14056,6 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
 
     if _G.hash_SecureCmdList and _G.hash_SecureCmdList[slashKey] ~= nil then
         OpenBlizzardChatPrefill(trimmed)
-        ns:Print(L["Protected command opened in Blizzard chat bar — press Enter to run."])
         return true, "slash_prefilled"
     end
 
@@ -12544,12 +14125,13 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         or slashLow == "/alianca" or slashLow == "/aliança" or slashLow == "/alianza"
     then
         if not (ns.Clan and ns.Clan.IsMemberAllianceAuthorized and ns.Clan:IsMemberAllianceAuthorized()) then
-            ns:Print(L["You do not have permission to use Alliance Chat."])
+            self:NotifyChatInlineFeedback(L["You do not have permission to use Alliance Chat."])
             return false, "slash_blocked"
         end
         if rest ~= "" then
             local okAlly = self:SendAllianceMessage(rest)
             if okAlly then
+                self:MarkQuickReplyThreadOpened("ch:alliance")
                 if qrShown then
                     ns.QuickReply:OpenThread("ch:alliance", false)
                 elseif hubShown then
@@ -12583,6 +14165,13 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         if rest ~= "" then
             local okSent, openMode = self:OpenOfficialChatForThread(safeChanKey, rest, true)
             if okSent then
+                self:MarkQuickReplyThreadOpened(safeChanKey)
+                if qrShown then
+                    ns.QuickReply:OpenThread(safeChanKey, false)
+                elseif hubShown then
+                    self:SetActiveThread(safeChanKey)
+                    ns:Emit("CHAT_UPDATED")
+                end
                 return true, (openMode == "sent") and "slash_executed" or "slash_prefilled"
             end
             return false, (openMode == "not_in_group") and "not_in_group" or "slash_blocked"
@@ -12606,6 +14195,12 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         if info then
             self:SetGeneralTargetChannel(cid)
             if rest ~= "" then
+                if qrShown then
+                    ns.QuickReply:OpenThread("ch:general", false)
+                elseif hubShown then
+                    self:SetActiveThread("ch:general")
+                    ns:Emit("CHAT_UPDATED")
+                end
                 local okSent, openMode = self:OpenOfficialChatForThread("ch:general", rest, true)
                 if okSent then
                     return true, (openMode == "sent") and "slash_executed" or "slash_prefilled"
@@ -12638,6 +14233,15 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
             end
             return true, "slash_switched"
         end
+        if qrShown or hubShown then
+            self:SetGeneralTargetChannel(nil)
+            if qrShown then
+                ns.QuickReply:OpenThread("ch:general", false)
+            else
+                self:SetActiveThread("ch:general")
+                ns:Emit("CHAT_UPDATED")
+            end
+        end
         if OpenBlizzardChatPrefill(trimmed) then
             return true, "slash_prefilled"
         end
@@ -12654,6 +14258,15 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
                 ns:Emit("CHAT_UPDATED")
             end
             return true, "slash_switched"
+        end
+        if qrShown or hubShown then
+            self:SetGeneralTargetChannel("yell")
+            if qrShown then
+                ns.QuickReply:OpenThread("ch:general", false)
+            else
+                self:SetActiveThread("ch:general")
+                ns:Emit("CHAT_UPDATED")
+            end
         end
         if OpenBlizzardChatPrefill(trimmed) then
             return true, "slash_prefilled"
@@ -12688,7 +14301,7 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
             end
             return true, "slash_switched"
         elseif (not wKey) and (slashKey == "/R" or slashKey == "/REPLY") then
-            ns:Print(L["No recent whispers yet."])
+            self:NotifyChatInlineFeedback(L["No recent whispers yet."])
             return false, "slash_blocked"
         end
     end
@@ -12697,15 +14310,21 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         return true, "slash_prefilled"
     end
 
-    ns:Print(L["Unknown command '%s' — nothing was sent to chat."]:format(leadSlash))
+    self:NotifyChatInlineFeedback(L["Unknown command '%s' — nothing was sent to chat."]:format(leadSlash))
     return false, "slash_unknown"
 end
 
-function Chat:SendOrOpenReply(threadKey, rawText, isHardwareEvent)
+function Chat:SendOrOpenReply(threadKey, rawText, isHardwareEvent, opts)
     if self:IsSlashCommandText(rawText) then
         return self:ExecuteSlashCommand(rawText, isHardwareEvent)
     end
     if not threadKey or threadKey == "mentions:radar" then return false end
+    local silentCmd, strippedRaw = self:ExtractSilentCommand(rawText)
+    local isSilent = (type(opts) == "table" and opts.silent == true) or silentCmd
+    if silentCmd then
+        rawText = strippedRaw
+    end
+    local replyTo = (type(opts) == "table" and type(opts.replyTo) == "table") and opts.replyTo or nil
     if type(rawText) == "string" and rawText:find("{", 1, true) and self.ExpandQuickReplyText then
         rawText = self:ExpandQuickReplyText(rawText)
     end
@@ -12713,11 +14332,24 @@ function Chat:SendOrOpenReply(threadKey, rawText, isHardwareEvent)
     local sent = false
     local sendMode = nil
     if threadKey == "notes:self" then
-        sent = self:SavePersonalNote(rawText)
+        if isSilent then
+            self:NotifyChatInlineFeedback(L["Silent send works in verified Direct Addon chats."])
+            return false, "silent_unsupported"
+        end
+        sent = self:SavePersonalNote(rawText, { replyTo = replyTo })
     elseif threadKey == "ch:alliance" then
-        sent = self:SendAllianceMessage(rawText)
+        if isSilent then
+            self:NotifyChatInlineFeedback(L["Silent send works in verified Direct Addon chats."])
+            return false, "silent_unsupported"
+        end
+        local sendRaw = replyTo and Chat._ext.FormatQuoteWireText(replyTo, rawText, 120) or rawText
+        sent = self:SendAllianceMessage(sendRaw)
     elseif threadKey:sub(1, 5) == "room:" then
-        sent = self:SendRoomMessage(threadKey:sub(6), rawText)
+        if isSilent then
+            self:NotifyChatInlineFeedback(L["Silent send works in verified Direct Addon chats."])
+            return false, "silent_unsupported"
+        end
+        sent = self:SendRoomMessage(threadKey:sub(6), rawText, { replyTo = replyTo })
     else
         local t = self.threads[threadKey]
         if not t then return false end
@@ -12741,11 +14373,14 @@ function Chat:SendOrOpenReply(threadKey, rawText, isHardwareEvent)
         local handledDirect = false
         if (not addonLocked) and (not hasOfficialLink) and (t.kind == "WHISPER" or t.kind == "BN_WHISPER") and st then
             if st.verified == true then
-                local canFallbackSend = CanRunDirectOfficialSend(isHardwareEvent == true)
+                local canFallbackSend = CanRunDirectOfficialSend(isHardwareEvent == true) and (not isSilent)
                 local canAttemptDirect = (st.bnetGameAccId and self.sessionBNetPeers and self.sessionBNetPeers[st.bnetGameAccId])
                     or not (t.kind == "WHISPER" and (ResolveBNetRedirectForWhisper(t) or ResolveAltWhisperRedirect(t)))
                 if canAttemptDirect then
-                    local dmOk, dmReason = self:SendDirectMessage(threadKey, rawText, canFallbackSend)
+                    local dmOk, dmReason = self:SendDirectMessage(threadKey, rawText, canFallbackSend, {
+                        silent = isSilent,
+                        replyTo = replyTo,
+                    })
                     if dmOk then
                         sent = true
                         handledDirect = true
@@ -12764,11 +14399,19 @@ function Chat:SendOrOpenReply(threadKey, rawText, isHardwareEvent)
             end
         end
         if not handledDirect then
-            sent, sendMode = self:OpenOfficialChatForThread(threadKey, rawText, isHardwareEvent == true)
+            if isSilent then
+                self:NotifyChatInlineFeedback(L["Silent send works in verified Direct Addon chats."])
+                return false, "silent_unsupported"
+            end
+            local officialRaw = (replyTo and not hasOfficialLink) and Chat._ext.FormatQuoteWireText(replyTo, rawText, 220) or rawText
+            sent, sendMode = self:OpenOfficialChatForThread(threadKey, officialRaw, isHardwareEvent == true)
         end
     end
-    if sent ~= false and hasPayload and ns.QuickReply and ns.QuickReply.RecordRecentSentThread then
-        ns.QuickReply:RecordRecentSentThread(threadKey)
+    if sent ~= false and hasPayload then
+        self:MarkQuickReplyThreadOpened(threadKey)
+        if ns.QuickReply and ns.QuickReply.RecordRecentSentThread then
+            ns.QuickReply:RecordRecentSentThread(threadKey)
+        end
     end
     return sent, sendMode
 end
@@ -12867,7 +14510,7 @@ end
 
 function Chat:NotifyChatInlineFeedback(msgText, opts)
     if type(msgText) ~= "string" or msgText == "" then
-        return
+        return false
     end
     local shownInline = false
     if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.ShowInlineNotice then
@@ -12878,13 +14521,14 @@ function Chat:NotifyChatInlineFeedback(msgText, opts)
         shownInline = true
     end
     if not shownInline then
-        local fallbackLink = opts and opts.fallbackChatLink
+        local fallbackLink = (type(opts) == "table") and opts.fallbackChatLink or nil
         if type(fallbackLink) == "string" and fallbackLink ~= "" then
             ns:Print("%s %s", msgText, fallbackLink)
         else
             ns:Print("%s", msgText)
         end
     end
+    return shownInline
 end
 
 function Chat:SyncUncensoredChatLine(lineID, notifyIfMissing)
@@ -13314,13 +14958,42 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
                 if ackFlag == "0" then
                     rec.entry.deliveryState = (reason == "off") and "off" or "declined"
                     local who = (parsedSender and parsedSender.displayName) or senderRaw or "?"
-                    ns:Print("%s", string.format(L["%s has In-Addon Direct Chat disabled. Send via Blizzard chat instead."], who))
+                    local offMsg = string.format(L["%s has In-Addon Direct Chat disabled. Send via Blizzard chat instead."], who)
+                    local thr = rec.threadKey and Chat.threads and Chat.threads[rec.threadKey] or nil
+                    if thr then
+                        AppendMessage(thr, L["System"], offMsg, false, nil, true, true, {
+                            isStatusNotice = true,
+                            statusKind = "ADDON_FALLBACK",
+                        })
+                    else
+                        Chat:NotifyChatInlineFeedback(offMsg)
+                    end
                 else
-                    rec.entry.deliveryState = "delivered"
+                    if rec.entry.deliveryState ~= "read" then
+                        rec.entry.deliveryState = "delivered"
+                    end
                 end
             end
             Chat.deliveryIndex[msgId] = nil
+            Chat._contentRevision = (Chat._contentRevision or 0) + 1
             ns:Emit("CHAT_UPDATED")
+        end
+        return
+    end
+
+    if op == "DMR" or op == "DME" or op == "DMD" or op == "DMX" then
+        if not Chat:IsDirectChatEnabled() then return end
+        local sIgn = ns.db and ns.db.settings
+        local dmSenderName = (parsedSender and parsedSender.displayName) or cleanSenderStr or senderRaw
+        if dmSenderName and ((not sIgn) or sIgn.accountIgnoreHideChat ~= false)
+            and ns.Store and ns.Store.IsAccountIgnored and ns.Store:IsAccountIgnored(dmSenderName)
+        then
+            return
+        end
+        Chat:MarkPeerVerified(cleanSenderStr or (parsedSender and parsedSender.displayName) or senderRaw, bnGameAccId, nil, op)
+        local t = EnsureIncomingDirectThread(senderRaw, bnGameAccId)
+        if t then
+            Chat:_HandleIncomingDirectMetaPacket(op, { strsplit("|", payload) }, t, dmSenderName, false)
         end
         return
     end
@@ -13389,17 +15062,32 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
         local dedupSender = (parsedSender and parsedSender.lookupKey) or tostring(bnGameAccId or t.key)
         local isDup = IsDuplicateDirectMsg(dedupSender, msgId)
         if not isDup then
+            local silentMsg = (op == "DM" and type(msgId) == "string" and msgId:sub(-2) == "-s") and true or false
+            local replyToSender, replyToSnippet, replyToMsgId
+            if op == "DM" then
+                local qS, qSnip, qBody = Chat._ext.ExtractQuoteWirePrefix(formattedMsg)
+                if qS and qBody and qBody ~= "" then
+                    replyToSender = qS
+                    replyToSnippet = qSnip
+                    formattedMsg = qBody
+                    local _, mRef = self:FindMessageIndexByReply(t.key, nil, qS, qSnip)
+                    replyToMsgId = mRef and Chat._ext.ComputeEntryRefKey(mRef) or nil
+                end
+            end
             local sLk = displaySender and Compat.ParseCharacterFields(displaySender) or (charParsed and charParsed.lookupKey)
             local cls = (sLk and LookupClassFromCache(sLk)) or t.classFile
             local skipPersist = (t.kind == "BN_WHISPER")
             local meDisplay = GetMyInfo()
-            AppendMessage(t, displaySender, formattedMsg, true, cls, skipPersist, false, {
+            AppendMessage(t, displaySender, formattedMsg, true, cls, skipPersist, silentMsg, {
                 viaAddon = true,
                 deliveryMsgId = msgId,
                 targetChar = meDisplay,
                 senderCharName = (charParsed and charParsed.displayName) or displaySender,
                 previewCategory = (bnGameAccId ~= nil) and "BN_WHISPER" or "WHISPER",
                 previewChannelKind = (bnGameAccId ~= nil) and "BN_WHISPER" or "DIRECT",
+                replyToMsgId = replyToMsgId,
+                replyToSender = replyToSender,
+                replyToSnippet = replyToSnippet,
             })
         end
 
@@ -13414,7 +15102,7 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
         return
     end
 
-    if op ~= "RMI" and op ~= "RMJ" and op ~= "RML" and op ~= "RM" then
+    if op ~= "RMI" and op ~= "RMJ" and op ~= "RML" and op ~= "RM" and op ~= "RME" and op ~= "RMD" and op ~= "RMX" then
         return
     end
 
@@ -13427,6 +15115,11 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
     end
 
     Chat:MarkPeerVerified(cleanSenderStr or (parsedSender and parsedSender.displayName) or senderRaw, bnGameAccId, nil, op)
+
+    if op == "RME" or op == "RMD" or op == "RMX" then
+        Chat:_HandleIncomingRoomMetaPacket(op, { strsplit("|", payload) }, roomSenderName, parsedSender)
+        return
+    end
 
     local rooms = GetRoomsScopeTable()
     if not rooms then return end
@@ -13536,6 +15229,7 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
         msgText = Compat.CleanPayloadField(msgText, 240)
         local room = roomId and rooms[roomId]
         if not room or not room.joined or msgText == "" then return end
+        local roomMsgSig = Chat._ext.ComputeRoomMsgSig(senderShort or "", msgText)
 
         local senderFallback = (parsedSender and parsedSender.displayName) or "?"
         local displaySender = ResolveChatSenderDisplay(NonEmptyField(senderShort, 36, senderFallback), nil, senderFallback)
@@ -13556,12 +15250,25 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
         end
         local classFile = parsedSender and LookupClassFromCache(parsedSender.lookupKey)
         local t = EnsureThread("room:" .. roomId, "ROOM", room.title or roomId, { roomId = roomId })
+        local qS, qSnip, qBody = Chat._ext.ExtractQuoteWirePrefix(msgText)
+        local replyToSender, replyToSnippet, replyToMsgId
+        if qS and qBody and qBody ~= "" then
+            replyToSender = qS
+            replyToSnippet = qSnip
+            msgText = qBody
+            local _, mRef = self:FindMessageIndexByReply(t.key, nil, qS, qSnip)
+            replyToMsgId = mRef and Chat._ext.ComputeEntryRefKey(mRef) or nil
+        end
         AppendMessage(t, displaySender, msgText, true, classFile, not Chat:ShouldSaveGeneralHistory(), false, {
             viaAddon = true,
             notifyKind = "ROOM",
             senderCharName = displaySender,
             previewCategory = "ROOM",
             previewChannelKind = "ROOM",
+            roomMsgSig = roomMsgSig,
+            replyToMsgId = replyToMsgId,
+            replyToSender = replyToSender,
+            replyToSnippet = replyToSnippet,
         })
         if self.EvaluateIncomingMention and not Compat.IsMe(displaySender) then
             local memLk = (memAddParsed and memAddParsed.lookupKey) or (parsedSender and parsedSender.lookupKey)
@@ -14245,7 +15952,7 @@ function Chat:OpenCopyOfficialChat(maxLines, chatId)
     end
 
     if #collected == 0 then
-        ns:Print("%s", L["No chat messages captured yet on this chat window."])
+        self:NotifyChatInlineFeedback(L["No chat messages captured yet on this chat window."])
         return false
     end
 
@@ -15025,7 +16732,12 @@ function Chat:EvaluateIncomingMention(eventName, text, senderDisp, senderLookupK
     if isSayEv and s.mentionWatchSayYell == false then return false end
     if isPubEv and s.mentionWatchPublic == false then return false end
 
-    local folded = self:FoldSearchText(text)
+    local _, _, strippedQuoteBody = Chat._ext.ExtractQuoteWirePrefix(text)
+    local evalRaw = (strippedQuoteBody and strippedQuoteBody ~= "") and strippedQuoteBody or text
+    local evalClean = Chat._ext.FormatCompactPreviewText(evalRaw)
+    if evalClean == "" then return false end
+
+    local folded = self:FoldSearchText(evalClean)
     if folded == "" then return false end
     local padded = " " .. folded:gsub("[%p%s]+", " ") .. " "
 
@@ -15089,8 +16801,8 @@ function Chat:EvaluateIncomingMention(eventName, text, senderDisp, senderLookupK
         local entry = {
             ts = time(),
             sender = senderDisp or "?",
-            text = "[" .. chLbl .. "] [" .. matchedTerm .. "] " .. text,
-            rawText = text,
+            text = "[" .. chLbl .. "] [" .. matchedTerm .. "] " .. evalClean,
+            rawText = evalClean,
             incoming = true,
             classFile = classFile,
             isMention = true,
@@ -15136,7 +16848,7 @@ function Chat:EvaluateIncomingMention(eventName, text, senderDisp, senderLookupK
                     L["Whisper (/w)"])
             end
         end
-        local cleanMentionText = tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1"):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[%c]+", " ")
+        local cleanMentionText = evalClean
         ns:Emit("ADDON_MESSAGE_NOTIFY", {
             id = "mention:" .. tostring(senderLookupKey or senderDisp or "?") .. ":" .. tostring(time()),
             kind = "MENTION",
@@ -17312,6 +19024,8 @@ function Chat:GetSlashSuggestions(rawText, threadKey, maxResults)
     local isOfficer = inGuild and ((_G.C_GuildInfo and _G.C_GuildInfo.CanViewOfficerNote and _G.C_GuildInfo.CanViewOfficerNote() == true)
         or (_G.CanViewOfficerNote and _G.CanViewOfficerNote() == true)) == true
     local canAlly = (ns.Clan and ns.Clan.IsMemberAllianceAuthorized and ns.Clan:IsMemberAllianceAuthorized() == true) == true
+    local activeDirectSt = (type(threadKey) == "string" and (threadKey:sub(1, 2) == "w:" or threadKey:sub(1, 3) == "bn:")) and self:GetPeerAddonState(threadKey) or nil
+    local canSilent = (activeDirectSt and activeDirectSt.verified == true) == true
 
     local recentReplyDesc = L["Reply to last whisper"]
     local latestW, latestAt = nil, -1
@@ -17359,6 +19073,7 @@ function Chat:GetSlashSuggestions(rawText, threadKey, maxResults)
     local staticList = {
         { cmd = "/w", insert = "/w ", desc = L["Whisper"], tag = L["Chat"], aliases = { "/w", "/whisper", "/t", "/tell", "/sussurro", "/susurrar" }, available = true, takesArgs = true, baseWeight = 98, color = { 0.98, 0.55, 0.98 } },
         { cmd = "/r", insert = "/r ", desc = recentReplyDesc, tag = L["Chat"], aliases = { "/r", "/reply" }, available = true, isChannelSwitch = true, baseWeight = latestW and 99 or 90, color = { 0.98, 0.55, 0.98 } },
+        { cmd = "/sil", insert = "/sil ", desc = L["Silent send (no sound or alert popup)"], tag = L["Direct"], aliases = { "/sil", "/silent", "/silencioso" }, available = canSilent, takesArgs = true, baseWeight = canSilent and 92 or 68, color = { 0.45, 0.85, 0.96 } },
         { cmd = "/p", insert = "/p ", desc = L["Party"], tag = L["Chat"], aliases = { "/p", "/party", "/grupo" }, available = inGroup, isChannelSwitch = true, baseWeight = 96, color = { 0.48, 0.68, 1.0 } },
         { cmd = "/g", insert = "/g ", desc = L["Guild Chat"], tag = L["Chat"], aliases = { "/g", "/guild", "/guilda", "/h", "/hermandad" }, available = inGuild, isChannelSwitch = true, baseWeight = 95, color = { 0.30, 0.92, 0.45 } },
         { cmd = "/al", insert = "/al ", desc = L["Alliance Chat"], tag = L["Chat"], aliases = { "/al", "/ali", "/ally", "/alianca", "/aliança", "/alianza" }, available = canAlly, isChannelSwitch = true, baseWeight = 93, color = { 0.25, 0.85, 0.60 } },
