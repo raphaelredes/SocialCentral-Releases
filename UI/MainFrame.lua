@@ -7111,15 +7111,25 @@ do
     end
 
     local p = Theme:GetPalette()
-    Theme:ApplyBackdrop(clanPanel.sidebar, "inset", p)
+    Theme:ApplyBackdrop(clanPanel.sidebar, "none", p)
     if clanPanel.peersScroll and clanPanel.peersScroll.SetRowHeight then
         local wantPeerH = ((ns.db and ns.db.settings and ns.db.settings.compactListRows == true) and clanRightView == "peers") and 28 or 42
         clanPanel.peersScroll:SetRowHeight(wantPeerH)
     end
-    Theme:ApplyBackdrop(clanPanel.mainCard, "surface", p)
-    Theme:ApplyBackdrop(clanPanel.bottomBar, "surface", p)
+    Theme:ApplyBackdrop(clanPanel.mainCard, "none", p)
+    Theme:ApplyBackdrop(clanPanel.bottomBar, "none", p)
     if clanPanel.guildHeroBar then
-        Theme:ApplyBackdrop(clanPanel.guildHeroBar, "header", p)
+        Theme:ApplyBackdrop(clanPanel.guildHeroBar, "none", p)
+    end
+    local ruleCol = p.surfaceBorder or p.windowBorder or { 0.40, 0.36, 0.28 }
+    if clanPanel._sidebarEdge then
+        clanPanel._sidebarEdge:SetColorTexture(ruleCol[1], ruleCol[2], ruleCol[3], 0.45)
+    end
+    if clanPanel._bottomRule then
+        clanPanel._bottomRule:SetColorTexture(ruleCol[1], ruleCol[2], ruleCol[3], 0.45)
+    end
+    if clanPanel._heroBottomSep then
+        clanPanel._heroBottomSep:SetColorTexture(ruleCol[1], ruleCol[2], ruleCol[3], 0.40)
     end
 
     local info = ns.Store and ns.Store.guildInfo or {}
@@ -7127,7 +7137,7 @@ do
     local gameSum = ns.Clan and ns.Clan.GetPlayerGameSummary and ns.Clan:GetPlayerGameSummary() or {}
     if inGuild then
         clanPanel.guildName:SetText(info.name or L["Guild"])
-        clanPanel.guildCounts:SetText(string.format("%d / %d %s", info.onlineCount or 0, info.totalCount or 0, L["Online"]:lower()))
+        clanPanel.guildCounts:SetText("")
         local motd = (info.motd and info.motd ~= "") and info.motd or "-"
         clanPanel.guildMotd:SetText("|cffd8be74" .. L["MOTD"] .. ":|r " .. motd)
     else
@@ -7302,21 +7312,12 @@ do
         end
         if clanPanel.profBtn then
             clanPanel.profBtn:SetShown(isProfMode)
-            if clanPanel.profBtn._pairedHelp then
-                clanPanel.profBtn._pairedHelp:SetShown(isProfMode)
-            end
         end
         if clanPanel.profAskGuildBtn then
             clanPanel.profAskGuildBtn:SetShown(isProfMode)
-            if clanPanel.profAskGuildBtn._pairedHelp then
-                clanPanel.profAskGuildBtn._pairedHelp:SetShown(isProfMode)
-            end
         end
         if clanPanel.locksRefreshBtn then
             clanPanel.locksRefreshBtn:SetShown(isLocksMode)
-            if clanPanel.locksRefreshBtn._pairedHelp then
-                clanPanel.locksRefreshBtn._pairedHelp:SetShown(isLocksMode)
-            end
         end
     end
     if clanPanel.dipToolBar then
@@ -7353,9 +7354,6 @@ do
         end
         local spotEnabled = (ns.db and ns.db.settings and ns.db.settings.spotterEnabled == true) or (totalCount > 0)
         clanPanel.radarBtn:SetShown(spotEnabled)
-        if clanPanel.radarHelp then
-            clanPanel.radarHelp:SetShown(spotEnabled)
-        end
         if spotEnabled then
             local radarSig = curThemeKey .. ":" .. (totalCount > 0 and ((eCount > 0 and "D:" or "P:") .. tostring(totalCount)) or "I")
             if clanPanel._lastRadarSig ~= radarSig then
@@ -7897,25 +7895,36 @@ local function CreateClanPanel(parent)
         end
     end)
 
-    local statusHelp = AddHelp(
-        topHeader,
-        statusBtn,
-        L["Help: Clan Status Tag"],
-        L["Broadcasts your current activity tag (LFG, M+, Raid, PvP, etc.), optional short note, and Clan Sync toggle safely to guildmates using SocialCentral."],
-        L["Click 'My Status', pick an activity tag, toggle Clan Sync (SCentral1), or trigger a manual Sync."]
-    )
+    statusBtn:HookScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_BOTTOMLEFT")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["My Status"], 1, 0.85, 0.25)
+        GameTooltip:AddLine(L["Broadcasts your current activity tag (LFG, M+, Raid, PvP, etc.), optional short note, and Clan Sync toggle safely to guildmates using SocialCentral."], 0.86, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    statusBtn:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
 
     local guildCounts = topHeader:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     guildCounts:SetJustifyH("RIGHT")
     guildCounts:SetWordWrap(false)
-    guildCounts:SetPoint("RIGHT", -2, 0)
-    guildCounts:SetPoint("LEFT", statusHelp, "RIGHT", 8, 0)
+    guildCounts:SetPoint("RIGHT", -24, 0)
+    guildCounts:SetPoint("LEFT", statusBtn, "RIGHT", 8, 0)
 
-    -- 2. Bottom Native Utility Bar (MOTD left, 2 compact action buttons right)
+    -- 2. Bottom Minimalist Utility Bar (MOTD left, compact action buttons right, 1px top hairline rule)
     local bottomBar = CreateFrame("Frame", nil, panel, "BackdropTemplate")
     bottomBar:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 2, 2)
     bottomBar:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -2, 2)
-    bottomBar:SetHeight(28)
+    bottomBar:SetHeight(24)
+
+    local bottomRule = bottomBar:CreateTexture(nil, "ARTWORK", nil, 1)
+    bottomRule:SetHeight(1)
+    bottomRule:SetPoint("TOPLEFT", bottomBar, "TOPLEFT", 2, 0)
+    bottomRule:SetPoint("TOPRIGHT", bottomBar, "TOPRIGHT", -2, 0)
+    bottomRule:SetColorTexture(0.45, 0.40, 0.30, 0.45)
+    panel._bottomRule = bottomRule
 
     local radarBtn = Theme:CreateButton(bottomBar, 110, 20, L["Target Radar"], "default")
     Theme:AutoFitButton(radarBtn, 96, 20, 165)
@@ -7947,30 +7956,26 @@ local function CreateClanPanel(parent)
     end)
     themeTargets[#themeTargets + 1] = { btn = radarBtn, variant = "default" }
 
-    local radarHelp = AddHelp(
-        bottomBar,
-        radarBtn,
-        L["Help: Screen Spotter & Target Radar"],
-        L["Detects nearby Watchlist, Friends, Allies, Same-Guild, Enemies, and Blocked players, displays live distance and nameplate tags, and remembers closed targets for your configured cooldown."],
-        L["Tag Ally/Enemy guilds in Diplomacy or track players via right-click, then click the Target Radar to select, whisper, invite, or filter by category."]
-    )
-
     local clanInfoBtn = Theme:CreateButton(bottomBar, 102, 20, L["Clan Info"], "default")
     Theme:AutoFitButton(clanInfoBtn, 90, 20, 168)
     clanInfoBtn:SetScript("OnClick", function()
         OpenClanInfoModal()
     end)
+    clanInfoBtn:HookScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["Clan Info"], 1, 0.85, 0.25)
+        GameTooltip:AddLine(L["Click 'Clan Info' to view or edit your guild's shared management card and configure whether Officers or All Members can edit it."], 0.86, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    clanInfoBtn:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
     themeTargets[#themeTargets + 1] = { btn = clanInfoBtn, variant = "default" }
-    local clanInfoHelp = AddHelp(
-        bottomBar,
-        clanInfoBtn,
-        L["Help: Clan Management Info"],
-        L["Shared guild focus, schedule, rules, and recruitment contacts synced securely ONLY inside your active guild."],
-        L["Click 'Clan Info' to view or edit your guild's shared management card and configure whether Officers or All Members can edit it."]
-    )
 
     local syncStatus = bottomBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    syncStatus:SetPoint("LEFT", bottomBar, "LEFT", 8, 0)
+    syncStatus:SetPoint("LEFT", bottomBar, "LEFT", 6, -1)
     syncStatus:SetJustifyH("LEFT")
     syncStatus:SetWordWrap(false)
 
@@ -7996,16 +8001,23 @@ local function CreateClanPanel(parent)
         if GameTooltip and GameTooltip:IsOwned(selfFrm) then GameTooltip:Hide() end
     end)
 
-    -- 3. Left Native Communities Sidebar
+    -- 3. Left Clean Navigation Rail (1px vertical edge instead of nested box border)
     local sidebar = CreateFrame("Frame", nil, panel, "BackdropTemplate")
-    sidebar:SetPoint("TOPLEFT", panel, "TOPLEFT", 2, -32)
+    sidebar:SetPoint("TOPLEFT", panel, "TOPLEFT", 2, -30)
     sidebar:SetPoint("BOTTOMLEFT", bottomBar, "TOPLEFT", 0, 4)
-    sidebar:SetWidth(194)
+    sidebar:SetWidth(160)
+
+    local sidebarEdge = sidebar:CreateTexture(nil, "ARTWORK", nil, 1)
+    sidebarEdge:SetWidth(1)
+    sidebarEdge:SetPoint("TOPRIGHT", sidebar, "TOPRIGHT", 0, -2)
+    sidebarEdge:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", 0, 2)
+    sidebarEdge:SetColorTexture(0.45, 0.40, 0.30, 0.45)
+    panel._sidebarEdge = sidebarEdge
 
     local guildHead = CreateFrame("Frame", nil, sidebar)
-    guildHead:SetPoint("TOPLEFT", 8, -8)
-    guildHead:SetPoint("TOPRIGHT", -8, -8)
-    guildHead:SetHeight(24)
+    guildHead:SetPoint("TOPLEFT", 6, -4)
+    guildHead:SetPoint("TOPRIGHT", -6, -4)
+    guildHead:SetHeight(22)
 
     local guildName = guildHead:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     guildName:SetPoint("LEFT", 2, 0)
@@ -8096,38 +8108,38 @@ local function CreateClanPanel(parent)
     end)
     themeTargets[#themeTargets + 1] = { btn = openLfgFinderBtn, variant = "primary" }
 
-    -- 4. Right Main Content Area
+    -- 4. Right Main Content Area (flat borderless host; inner scroll lists frame themselves)
     local mainCard = CreateFrame("Frame", nil, panel, "BackdropTemplate")
     mainCard:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 6, 0)
     mainCard:SetPoint("BOTTOMRIGHT", bottomBar, "TOPRIGHT", 0, 4)
 
-    -- 4.0) Epic Guild Overview Hero Card (live members, [SC], Events, Allies/Enemies, Focus & Online Class Breakdown)
+    -- 4.0) Compact Guild Overview Strip (flat layout with 1px hairline bottom rule)
     local guildHeroBar = CreateFrame("Frame", nil, mainCard, "BackdropTemplate")
-    guildHeroBar:SetPoint("TOPLEFT", 6, -6)
-    guildHeroBar:SetPoint("TOPRIGHT", -6, -6)
-    guildHeroBar:SetHeight(42)
-    Theme:ApplyBackdrop(guildHeroBar, "header")
+    guildHeroBar:SetPoint("TOPLEFT", 2, -2)
+    guildHeroBar:SetPoint("TOPRIGHT", -2, -2)
+    guildHeroBar:SetHeight(34)
 
     local heroRankLbl = guildHeroBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    heroRankLbl:SetPoint("TOPRIGHT", -8, -5)
+    heroRankLbl:SetPoint("TOPRIGHT", -4, -3)
     heroRankLbl:SetJustifyH("RIGHT")
     heroRankLbl:SetWordWrap(false)
 
     local heroSummaryLbl = guildHeroBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    heroSummaryLbl:SetPoint("TOPLEFT", 8, -5)
+    heroSummaryLbl:SetPoint("TOPLEFT", 4, -3)
     heroSummaryLbl:SetPoint("RIGHT", heroRankLbl, "LEFT", -8, 0)
     heroSummaryLbl:SetJustifyH("LEFT")
     heroSummaryLbl:SetWordWrap(false)
 
-    local heroMidSep = guildHeroBar:CreateTexture(nil, "ARTWORK", nil, 1)
-    heroMidSep:SetHeight(1)
-    heroMidSep:SetPoint("TOPLEFT", guildHeroBar, "TOPLEFT", 8, -21)
-    heroMidSep:SetPoint("TOPRIGHT", guildHeroBar, "TOPRIGHT", -8, -21)
-    heroMidSep:SetColorTexture(0.76, 0.60, 0.24, 0.26)
+    local heroBottomSep = guildHeroBar:CreateTexture(nil, "ARTWORK", nil, 1)
+    heroBottomSep:SetHeight(1)
+    heroBottomSep:SetPoint("BOTTOMLEFT", guildHeroBar, "BOTTOMLEFT", 2, 0)
+    heroBottomSep:SetPoint("BOTTOMRIGHT", guildHeroBar, "BOTTOMRIGHT", -2, 0)
+    heroBottomSep:SetColorTexture(0.45, 0.40, 0.30, 0.40)
+    panel._heroBottomSep = heroBottomSep
 
     local heroDetailLbl = guildHeroBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    heroDetailLbl:SetPoint("BOTTOMLEFT", 8, 5)
-    heroDetailLbl:SetPoint("BOTTOMRIGHT", -8, 5)
+    heroDetailLbl:SetPoint("BOTTOMLEFT", 4, 4)
+    heroDetailLbl:SetPoint("BOTTOMRIGHT", -4, 4)
     heroDetailLbl:SetJustifyH("LEFT")
     heroDetailLbl:SetWordWrap(false)
 
@@ -8203,39 +8215,50 @@ local function CreateClanPanel(parent)
     end)
 
     local peersHelp = AddHelp(
-        peersToolBar,
-        peerSearch,
+        topHeader,
+        topHeader,
         L["Help: Clan Game Info"],
         L["Centralizes Online Guild Roster (Rank/Zone/Note + Favorite/Good/Avoid filters), Events, searchable Guild Diplomacy (Allies & Enemies), Guild Crafters, and Saved Lockouts."],
         L["Type a name, class, rank, or zone to filter the roster, right-click members for Watchlist/Favorites/Avoid/Alliance controls, or switch views in the sidebar."],
-        nil,
-        nil,
-        nil,
-        nil,
+        "RIGHT",
+        "RIGHT",
+        -2,
+        0,
         {
             target = function() return clanPanel and clanPanel.ctxBar or peersToolBar end,
             steps = {
                 {
                     title = L["Guild Hub Navigation"],
-                    tag = "1/3 · " .. L["Guild"],
+                    tag = "1/4 · " .. L["Guild"],
                     text = L["Sidebar switches Roster, Events, Diplomacy, Professions/Locks & Hierarchy."],
-                    target = sidebar,
+                    target = function() return sidebar end,
                 },
                 {
                     title = L["Help: Clan Game Info"],
-                    tag = "2/3 · " .. L["Roster & Status"],
+                    tag = "2/4 · " .. L["Roster & Status"],
                     text = L["Filter roster by status, Favorites/Good/Avoid, search Diplomacy guilds, or set Alliance & status tags."],
                     target = function() return clanPanel and clanPanel.ctxBar or peersToolBar end,
                 },
                 {
+                    title = L["Help: Guild Hierarchy & Permissions"],
+                    tag = "3/4 · " .. L["Diplomacy"] .. " & " .. L["Professions"],
+                    text = L["Configure Allied/Enemy guilds, rank delegation, crafter recipe searches, and dungeon/raid lockouts."],
+                    target = function() return clanPanel and clanPanel.guildHeroBar or topHeader end,
+                },
+                {
                     title = L["Spotter Radar & Guild Info"],
-                    tag = "3/3 · " .. L["Radar & Info"],
+                    tag = "4/4 · " .. L["Radar & Info"],
                     text = L["Toggle Target Radar, edit shared Guild card, and check sync status."],
-                    target = bottomBar,
+                    target = function() return bottomBar end,
                 },
             },
         }
     )
+    if peersHelp then
+        guildCounts:ClearAllPoints()
+        guildCounts:SetPoint("RIGHT", peersHelp, "LEFT", -6, 0)
+        guildCounts:SetPoint("LEFT", statusBtn, "RIGHT", 8, 0)
+    end
     if frame then
         frame._scTabHelpBtns = frame._scTabHelpBtns or {}
         frame._scTabHelpBtns.clan = peersHelp
@@ -8286,17 +8309,8 @@ local function CreateClanPanel(parent)
         end
     end)
     themeTargets[#themeTargets + 1] = { btn = historyBtn, variant = "default" }
-    local historyHelp = AddHelp(
-        peersToolBar,
-        historyBtn,
-        L["Help: Guild Roster History"],
-        L["Tracks recent guild member joins, departures, and rank promotions/demotions across sessions."],
-        L["Click 'History' to view and optionally copy the recent Guild Roster changelog."]
-    )
-    historyHelp:ClearAllPoints()
-    historyHelp:SetPoint("RIGHT", guildInviteBtn, "LEFT", -6, 0)
     historyBtn:ClearAllPoints()
-    historyBtn:SetPoint("RIGHT", historyHelp, "LEFT", -4, 0)
+    historyBtn:SetPoint("RIGHT", guildInviteBtn, "LEFT", -4, 0)
 
     local clanFilterBtn = Theme:CreateButton(peersToolBar, 24, 22, "", "default")
     Theme:ConfigureIconButton(clanFilterBtn, 24, 22, "Interface\\Buttons\\UI-GuildButton-PublicNote-Up", {
@@ -8310,7 +8324,7 @@ local function CreateClanPanel(parent)
             return ttl, L["Presence / Status"] .. " · " .. L["Rank"] .. " · " .. L["Class"]
         end,
     })
-    clanFilterBtn:SetPoint("RIGHT", historyBtn, "LEFT", -6, 0)
+    clanFilterBtn:SetPoint("RIGHT", historyBtn, "LEFT", -4, 0)
     clanFilterBtn:SetScript("OnClick", function(selfBtn)
         if not (MenuUtil and MenuUtil.CreateContextMenu and ns.Clan) then return end
         local ranks = ns.Clan.GetGuildRanks and ns.Clan:GetGuildRanks() or {}
@@ -8568,13 +8582,6 @@ local function CreateClanPanel(parent)
     })
     newEventBtn:SetScript("OnClick", function() OpenEventModal() end)
     themeTargets[#themeTargets + 1] = { btn = newEventBtn, variant = "primary" }
-    newEventBtn._pairedHelp = AddHelp(
-        eventsToolBar,
-        newEventBtn,
-        L["Help: Clan Event Calls"],
-        L["Creates guild-wide group calls for Dungeons, M+, Raids, World Bosses, or PvP where guildmates sign up as Tank, Healer, DPS, or Maybe."],
-        L["Click '+ Event Call' to post an event, or use the filter dropdown to inspect 'Calendar' and open the native WoW Calendar."]
-    )
 
     local pollsBtn = Theme:CreateButton(eventsToolBar, 26, 22, "", "default")
     Theme:ConfigureIconButton(pollsBtn, 26, 22, "Interface\\Icons\\INV_Misc_Note_06", {
@@ -8584,13 +8591,6 @@ local function CreateClanPanel(parent)
     })
     pollsBtn:SetScript("OnClick", function() UI:OpenGuildPollsModal() end)
     themeTargets[#themeTargets + 1] = { btn = pollsBtn, variant = "default" }
-    pollsBtn._pairedHelp = AddHelp(
-        eventsToolBar,
-        pollsBtn,
-        L["Help: Guild Polls & Voting"],
-        L["Lets officers create quick guild polls (2 to 5 choices) and guildmates vote live in real time."],
-        L["Click to view active polls, vote in 1 click, or create a new guild poll."]
-    )
 
     -- 4c) Diplomacy contextual toolbar (1 filter/sync dropdown + 1 primary button)
     local dipToolBar = CreateFrame("Frame", nil, ctxBar)
@@ -8705,13 +8705,6 @@ local function CreateClanPanel(parent)
         if GameTooltip then GameTooltip:Hide() end
     end)
     themeTargets[#themeTargets + 1] = { btn = dipAuthBtn, variant = "default" }
-    dipAuthBtn._pairedHelp = AddHelp(
-        dipToolBar,
-        dipAuthBtn,
-        L["Help: Guild Hierarchy & Permissions"],
-        L["Uses your guild's real WoW rank ladder to show permissions per rank and let the Guild Leader delegate who can define Allied/Enemy guilds, edit Guild Info, moderate Events, and access Alliance Chat."],
-        L["Click 'Diplomacy' to choose which ranks can tag Allied/Enemy guilds, 'Hierarchy Rules' for Info/Events/Alliance rank access, or click any rank row below."]
-    )
 
     local dipSearch = Theme:CreateEditBox(dipToolBar, {
         width = 128,
@@ -8819,13 +8812,6 @@ local function CreateClanPanel(parent)
         end)
     end)
     themeTargets[#themeTargets + 1] = { btn = hierDipBtn, variant = "default" }
-    hierDipBtn._pairedHelp = AddHelp(
-        hierToolBar,
-        hierDipBtn,
-        L["Help: Guild Hierarchy & Permissions"],
-        L["Uses your guild's real WoW rank ladder to show permissions per rank and let the Guild Leader delegate who can define Allied/Enemy guilds, edit Guild Info, moderate Events, and access Alliance Chat."],
-        L["Click 'Diplomacy' to choose which ranks can tag Allied/Enemy guilds, 'Hierarchy Rules' for Info/Events/Alliance rank access, or click any rank row below."]
-    )
 
     local hierRulesBtn = Theme:CreateButton(hierToolBar, 132, 22, L["Hierarchy Rules"] .. "  v", "primary")
     Theme:AutoFitButton(hierRulesBtn, 110, 14, 190)
@@ -9048,13 +9034,6 @@ local function CreateClanPanel(parent)
         end
     end)
     themeTargets[#themeTargets + 1] = { btn = profBtn, variant = "primary" }
-    profBtn._pairedHelp = AddHelp(
-        profToolBar,
-        profBtn,
-        L["Help: Clan Professions"],
-        L["Lists your auto-detected professions & skill ranks, your Alts, guildmates using SocialCentral, and guildmates whose Guild Public Note or guild chat lists crafts."],
-        L["Filter by profession or source (Online, Guild, Alts), click any crafter row to whisper or invite, or click '+ Prof' to set a craft note or publish your Guild Public Note."]
-    )
 
     local profSearch
     local profAskBtn = Theme:CreateButton(profToolBar, 24, 22, "", "default")
@@ -9085,13 +9064,6 @@ local function CreateClanPanel(parent)
         if GameTooltip then GameTooltip:Hide() end
     end)
     themeTargets[#themeTargets + 1] = { btn = profAskBtn, variant = "default" }
-    profAskBtn._pairedHelp = AddHelp(
-        profToolBar,
-        profAskBtn,
-        L["Help: Ask Guild Recipe Search"],
-        L["Queries online SocialCentral guildmates cleanly (8s cooldown, opt-in Guild Sync) to find who knows the exact item or recipe you typed."],
-        L["Type e.g. 'Crusader' or 'Flask', click 'Ask Guild' (or press Enter), then click any matching crafter to send a pre-filled Craft Request whisper."]
-    )
 
     local locksRefreshBtn = Theme:CreateButton(profToolBar, 24, 22, "", "default")
     Theme:ConfigureIconButton(locksRefreshBtn, 24, 22, "Interface\\Buttons\\UI-RefreshButton", {
@@ -9121,16 +9093,6 @@ local function CreateClanPanel(parent)
     end)
     themeTargets[#themeTargets + 1] = { btn = locksRefreshBtn, variant = "default" }
     locksRefreshBtn:Hide()
-    locksRefreshBtn._pairedHelp = AddHelp(
-        profToolBar,
-        locksRefreshBtn,
-        L["Help: Saved Lockouts"],
-        L["Displays active dungeon and raid lockouts, boss progress, reset countdowns, and your active Group Finder status across this character and your Alts."],
-        L["Switch between 'Locks' and 'Professions' in the selector or click 'Refresh' to request updated raid lockout timers from the server."]
-    )
-    if locksRefreshBtn._pairedHelp then
-        locksRefreshBtn._pairedHelp:Hide()
-    end
 
     profSearch = Theme:CreateEditBox(profToolBar, {
         width = 148,
@@ -9166,8 +9128,8 @@ local function CreateClanPanel(parent)
 
     -- Shared full-size right scroll lists
     local listHolder = CreateFrame("Frame", nil, mainCard)
-    listHolder:SetPoint("TOPLEFT", ctxBar, "BOTTOMLEFT", -2, -6)
-    listHolder:SetPoint("BOTTOMRIGHT", mainCard, "BOTTOMRIGHT", -6, 6)
+    listHolder:SetPoint("TOPLEFT", ctxBar, "BOTTOMLEFT", -2, -4)
+    listHolder:SetPoint("BOTTOMRIGHT", mainCard, "BOTTOMRIGHT", -2, 2)
 
     local peersScroll = Theme:CreateScrollList(listHolder, 42, CreatePeerRow, UpdatePeerRow)
     peersScroll.container:SetAllPoints()
@@ -9243,69 +9205,38 @@ local function CreateClanPanel(parent)
         topHeader:SetPoint("TOPLEFT", panel, "TOPLEFT", leftPad, -2)
         topHeader:SetPoint("TOPRIGHT", panel, "TOPRIGHT", rightPad, -2)
 
-        local sbTargetW = (pw > 0 and pw < 560) and 118 or 174
+        local sbTargetW = (pw > 0 and pw < 560) and 112 or 160
         if math.abs((sidebar:GetWidth() or 0) - sbTargetW) >= 1 then
             sidebar:SetWidth(sbTargetW)
         end
 
         -- Layout bottom bar right-to-left (skip hidden buttons cleanly)
         local cursor = bottomBar
-        local function ChainLeft(btn, hBtn)
+        local function ChainLeft(btn)
             if not (btn and btn:IsShown()) then
                 return
             end
-            if hBtn and hBtn:IsShown() then
-                hBtn:ClearAllPoints()
-                hBtn:SetPoint("RIGHT", cursor, (cursor == bottomBar) and "RIGHT" or "LEFT", -6, 0)
-                btn:ClearAllPoints()
-                btn:SetPoint("RIGHT", hBtn, "LEFT", -3, 0)
-            else
-                btn:ClearAllPoints()
-                btn:SetPoint("RIGHT", cursor, (cursor == bottomBar) and "RIGHT" or "LEFT", -6, 0)
-            end
+            btn:ClearAllPoints()
+            btn:SetPoint("RIGHT", cursor, (cursor == bottomBar) and "RIGHT" or "LEFT", -6, -1)
             cursor = btn
         end
-        ChainLeft(radarBtn, radarHelp)
-        ChainLeft(clanInfoBtn, clanInfoHelp)
+        ChainLeft(radarBtn)
+        ChainLeft(clanInfoBtn)
         guildMotd:SetPoint("RIGHT", cursor, (cursor == bottomBar) and "RIGHT" or "LEFT", -8, 0)
 
         -- Reflow active contextual toolbar
         local ctxW = math.floor((ctxBar:GetWidth() or 0) + 0.5)
         if ctxW <= 20 then
-            ctxW = math.max(380, pw - sbTargetW - 28)
+            ctxW = math.max(380, pw - sbTargetW - 24)
         end
         local rightReserved = math.floor((guildInviteBtn._scAutoFitW or guildInviteBtn:GetWidth() or 26) + 0.5)
             + math.floor((historyBtn._scAutoFitW or historyBtn:GetWidth() or 24) + 0.5)
-            + math.floor((historyHelp:GetWidth() or 16) + 0.5)
             + fltW
-            + math.floor((peersHelp:GetWidth() or 16) + 0.5)
-            + 38
+            + 20
         if peerSearch and peerSearch.SetWidth then
-            local psw = math.floor(math.max(76, math.min(180, ctxW - rightReserved)) + 0.5)
+            local psw = math.floor(math.max(96, math.min(260, ctxW - rightReserved)) + 0.5)
             if math.abs((peerSearch:GetWidth() or 0) - psw) >= 1 then
                 peerSearch:SetWidth(psw)
-            end
-        end
-        if not peersToolBar._legendBtn then
-            peersToolBar._legendBtn = Theme:CreateLegendTag(peersToolBar, function()
-                return {
-                    { tex = "Interface\\Buttons\\UI-GuildButton-PublicNote-Up", title = L["Filters"], desc = L["Presence / Status"] .. " · " .. L["Rank"] .. " · " .. L["Class"] },
-                    { tex = "Interface\\Icons\\INV_Misc_PocketWatch_01", title = L["Guild Roster History"] },
-                    { tex = "Interface\\PaperDollInfoFrame\\Character-Plus", title = L["Guild Invite"] },
-                    { tex = (FRIENDS_TEXTURE_ONLINE or "Interface\\FriendsFrame\\StatusIcon-Online"), title = L["Online"] .. " / " .. L["Offline"], desc = L["Live Guild member online status"] },
-                    { title = "|cffffd24d*|r · |cff3fb950[SC]|r · [AFK] · [DND]", desc = L["Favorite · SocialCentral · Away · Busy"] },
-                }
-            end)
-        end
-        if peersToolBar._legendBtn then
-            local legW = math.floor((peersToolBar._legendBtn:GetWidth() or 68) + 0.5)
-            local searchRight = math.floor((peerSearch and peerSearch:GetWidth() or 120) + 0.5) + 28
-            if (ctxW - rightReserved - searchRight) >= (legW + 10) then
-                peersToolBar._legendBtn:ClearAllPoints()
-                peersToolBar._legendBtn:SetPoint("RIGHT", clanFilterBtn, "LEFT", -6, 0)
-                peersToolBar._legendBtn:Show()
-            else
-                peersToolBar._legendBtn:Hide()
             end
         end
         local ctxH = 24
@@ -9313,7 +9244,7 @@ local function CreateClanPanel(parent)
             ctxH = FlowButtonGroup(eventsToolBar, evtItems, 3, 3, 0)
         elseif clanRightView == "prof" or clanRightView == "locks" then
             if profSearch and profSearch.SetWidth then
-                local prw = math.max(96, math.min(170, math.floor(ctxW * 0.28)))
+                local prw = math.max(96, math.min(185, math.floor(ctxW * 0.30)))
                 if math.abs((profSearch:GetWidth() or 0) - prw) >= 1 then
                     profSearch:SetWidth(prw)
                 end
@@ -9321,7 +9252,7 @@ local function CreateClanPanel(parent)
             ctxH = FlowButtonGroup(profToolBar, profItems, 3, 3, 0)
         elseif clanRightView == "diplomacy" then
             if dipSearch and dipSearch.SetWidth then
-                local drw = math.max(96, math.min(165, math.floor(ctxW * 0.26)))
+                local drw = math.max(96, math.min(185, math.floor(ctxW * 0.28)))
                 if math.abs((dipSearch:GetWidth() or 0) - drw) >= 1 then
                     dipSearch:SetWidth(drw)
                 end
@@ -9337,8 +9268,8 @@ local function CreateClanPanel(parent)
         if listHolder._scAnchorCtx ~= ctxBar then
             listHolder._scAnchorCtx = ctxBar
             listHolder:ClearAllPoints()
-            listHolder:SetPoint("TOPLEFT", ctxBar, "BOTTOMLEFT", -2, -6)
-            listHolder:SetPoint("BOTTOMRIGHT", mainCard, "BOTTOMRIGHT", -6, 6)
+            listHolder:SetPoint("TOPLEFT", ctxBar, "BOTTOMLEFT", -2, -4)
+            listHolder:SetPoint("BOTTOMRIGHT", mainCard, "BOTTOMRIGHT", -2, 2)
         end
     end
     panel:SetScript("OnSizeChanged", function()
@@ -9360,7 +9291,6 @@ local function CreateClanPanel(parent)
     panel.statusBtn = statusBtn
     panel.clanInfoBtn = clanInfoBtn
     panel.radarBtn = radarBtn
-    panel.radarHelp = radarHelp
     panel.syncStatus = syncStatus
     panel.eventsScroll = eventsScroll
     panel.peerSearch = peerSearch
@@ -9462,8 +9392,8 @@ local function ReflowTabStrip()
     local stripSig = table.concat(sigParts, "|")
     if frame.tabBar._scLastStripSig ~= stripSig then
         frame.tabBar._scLastStripSig = stripSig
-        local pad = isBlizz and 18 or 16
-        local gap = 4
+        local pad = isBlizz and 14 or 12
+        local gap = 3
         local minW = (avail < 260) and 38 or 46
         local widths = {}
         local function MeasureAll(p)
@@ -10347,7 +10277,11 @@ local function BuildEmbeddedHostQuickButton(parent, winKey)
                         ns.LFGFrameTab:SyncAllEmbeddedTabStates()
                     end
                     if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
-                    ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
+                    if ns.BuildSettingsLink then
+                        ns:Print("%s %s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."], ns:BuildSettingsLink("overview", "windows"))
+                    else
+                        ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
+                    end
                 end)
             end
             root:CreateButton(L["Settings"], function()
@@ -10653,7 +10587,7 @@ local function AnchorEmbeddedTabBar(isCompact)
     frame.tabBar:ClearAllPoints()
     frame.tabBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -5)
     frame.tabBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -rightReserve, -5)
-    frame.tabBar:SetHeight(26)
+    frame.tabBar:SetHeight(24)
 end
 
 function UI:EnsureMainFrameDraggable()
@@ -10967,7 +10901,7 @@ local function ApplyTheme()
         else
             frame.header:SetPoint("TOPLEFT", 1, -1)
             frame.header:SetPoint("TOPRIGHT", -1, -1)
-            frame.header:SetHeight(42)
+            frame.header:SetHeight(34)
         end
     end
 
@@ -11026,9 +10960,9 @@ local function ApplyTheme()
                 frame.tabBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -59)
                 frame.tabBar:SetHeight(26)
             else
-                frame.tabBar:SetPoint("TOPLEFT", frame.header, "BOTTOMLEFT", 12, -8)
-                frame.tabBar:SetPoint("TOPRIGHT", frame.header, "BOTTOMRIGHT", -12, -8)
-                frame.tabBar:SetHeight(26)
+                frame.tabBar:SetPoint("TOPLEFT", frame.header, "BOTTOMLEFT", 12, -6)
+                frame.tabBar:SetPoint("TOPRIGHT", frame.header, "BOTTOMRIGHT", -12, -6)
+                frame.tabBar:SetHeight(24)
             end
         end
     end
@@ -11048,13 +10982,17 @@ local function ApplyTheme()
             frame.filterBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -93)
             frame.filterBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, -93)
         else
-            frame.filterBar:SetPoint("TOPLEFT", frame.tabBar, "BOTTOMLEFT", 0, -8)
-            frame.filterBar:SetPoint("TOPRIGHT", frame.tabBar, "BOTTOMRIGHT", 0, -8)
+            frame.filterBar:SetPoint("TOPLEFT", frame.tabBar, "BOTTOMLEFT", 0, -6)
+            frame.filterBar:SetPoint("TOPRIGHT", frame.tabBar, "BOTTOMRIGHT", 0, -6)
         end
     end
+    local barRuleCol = p.surfaceBorder or p.windowBorder or { 0.40, 0.36, 0.28 }
     if frame.socialChipsBar then
         frame.socialChipsBar:SetFrameLevel(interactiveBase + 8)
-        Theme:ApplyBackdrop(frame.socialChipsBar, "surface", p)
+        Theme:ApplyBackdrop(frame.socialChipsBar, "none", p)
+        if frame.socialChipsBar._bottomRule then
+            frame.socialChipsBar._bottomRule:SetColorTexture(barRuleCol[1], barRuleCol[2], barRuleCol[3], 0.40)
+        end
         if frame.socialChipsBar.chips then
             for _, cb in ipairs(frame.socialChipsBar.chips) do
                 local isAct = (socialFolderFilter == "all" and socialFilter == cb._chipId)
@@ -11069,7 +11007,10 @@ local function ApplyTheme()
     end
     if frame.watchBar then
         frame.watchBar:SetFrameLevel(interactiveBase + 8)
-        Theme:ApplyBackdrop(frame.watchBar, "surface", p)
+        Theme:ApplyBackdrop(frame.watchBar, "none", p)
+        if frame.watchBar._bottomRule then
+            frame.watchBar._bottomRule:SetColorTexture(barRuleCol[1], barRuleCol[2], barRuleCol[3], 0.40)
+        end
     end
     if frame.content then frame.content:SetFrameLevel(interactiveBase + 8) end
     if frame.grip then frame.grip:SetFrameLevel(interactiveBase + 35) end
@@ -11082,10 +11023,11 @@ local function ApplyTheme()
     for _, item in ipairs(themeTargets) do
         Theme:StyleButton(item.btn, item.variant)
     end
-    if frame.themeBtn and frame.themeBtn:IsShown() then
-        Theme:SetButtonText(frame.themeBtn, UI._THEME_LABELS[p.key] or L["Blizzard Official"])
-    end
     ReflowTabStrip()
+    if frame.verText then
+        local vc = p.textDim or p.textMuted
+        if vc then frame.verText:SetTextColor(vc[1], vc[2], vc[3]) end
+    end
     if frame.summaryText then
         local c = (isBlizz and p.textGold) or p.textMuted
         frame.summaryText:SetTextColor(c[1], c[2], c[3])
@@ -11189,17 +11131,10 @@ local function ApplyTheme()
             end
         end
     end
-    if frame.watchLegendBtn and frame.watchLegendBtn.RefreshTheme then frame.watchLegendBtn:RefreshTheme() end
-    if frame.socialChipsBar and frame.socialChipsBar.legendBtn and frame.socialChipsBar.legendBtn.RefreshTheme then
-        frame.socialChipsBar.legendBtn:RefreshTheme()
-    end
     if scrollList then
         scrollList:RefreshTheme()
     end
     if clanPanel then
-        if clanPanel.peersToolBar and clanPanel.peersToolBar._legendBtn and clanPanel.peersToolBar._legendBtn.RefreshTheme then
-            clanPanel.peersToolBar._legendBtn:RefreshTheme()
-        end
         if clanPanel.eventsScroll then clanPanel.eventsScroll:RefreshTheme() end
         if clanPanel.peersScroll then clanPanel.peersScroll:RefreshTheme() end
     end
@@ -11478,10 +11413,15 @@ end
 
 function UI._CreateSocialChipsBar(parentFrame, filterBar, themeTargets)
     local bar = CreateFrame("Frame", nil, parentFrame, "BackdropTemplate")
-    bar:SetPoint("TOPLEFT", filterBar, "BOTTOMLEFT", 0, -4)
-    bar:SetPoint("TOPRIGHT", filterBar, "BOTTOMRIGHT", 0, -4)
-    bar:SetHeight(28)
-    Theme:ApplyBackdrop(bar, "surface")
+    bar:SetPoint("TOPLEFT", filterBar, "BOTTOMLEFT", 0, -2)
+    bar:SetPoint("TOPRIGHT", filterBar, "BOTTOMRIGHT", 0, -2)
+    bar:SetHeight(24)
+    local bottomRule = bar:CreateTexture(nil, "ARTWORK", nil, 1)
+    bottomRule:SetHeight(1)
+    bottomRule:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
+    bottomRule:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
+    bottomRule:SetColorTexture(0.45, 0.40, 0.30, 0.40)
+    bar._bottomRule = bottomRule
     bar:Hide()
     parentFrame.socialChipsBar = bar
 
@@ -11678,29 +11618,6 @@ function UI._CreateSocialChipsBar(parentFrame, filterBar, themeTargets)
     sepLine:Hide()
     bar._sepLine = sepLine
 
-    local legendBtn = Theme:CreateLegendTag(bar, function()
-        local items = {}
-        local showGuild = (not Compat or not Compat.ShouldShowGuildFeatures) or Compat.ShouldShowGuildFeatures()
-        for _, def in ipairs(chipDefs) do
-            if not def.guildOnly or showGuild then
-                items[#items + 1] = { tex = def.tex, title = def.title }
-            end
-        end
-        items[#items + 1] = { tex = "Interface\\Icons\\INV_Misc_Bag_08", title = L["Social Folders"], desc = L["Filters"] .. " · " .. L["Organize Social Folders"] }
-        items[#items + 1] = { tex = "Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up", title = L["Sort Order"] }
-        items[#items + 1] = { tex = "Interface\\PaperDollInfoFrame\\Character-Plus", title = "+ " .. L["Friend"] }
-        items[#items + 1] = {
-            tex = (offlineBtn._scShowOffline and (FRIENDS_TEXTURE_DND or "Interface\\FriendsFrame\\StatusIcon-DnD") or (FRIENDS_TEXTURE_ONLINE or "Interface\\FriendsFrame\\StatusIcon-Online")),
-            title = L["Show Offline"],
-            desc = L["Green = Online Only · Red = Showing Offline"],
-        }
-        items[#items + 1] = { tex = "Interface\\AddOns\\SocialCentral\\Media\\bell-on", title = L["Login Alerts"], desc = L["Bell ON = Notify when online"] }
-        items[#items + 1] = { title = "|cffffd24d*|r · |cff3fb950[SC]|r · |TInterface\\ChatFrame\\UI-ChatIcon-BattleNet:12:12:0:0|t", desc = L["Favorite · SocialCentral · Battle.net"] }
-        items[#items + 1] = { title = "|TInterface\\RAIDFRAME\\ReadyCheck-Ready:12:12:0:0|t · |TInterface\\RAIDFRAME\\ReadyCheck-NotReady:12:12:0:0|t", desc = L["Good Partner (+)"] .. " · " .. L["Flag: Avoid"] }
-        return items
-    end)
-    bar.legendBtn = legendBtn
-
     UI._ReflowSocialChipsBar = function()
         if not bar then return end
         local avail = math.floor((bar:GetWidth() or 0) + 0.5)
@@ -11775,18 +11692,6 @@ function UI._CreateSocialChipsBar(parentFrame, filterBar, themeTargets)
         end
         if bar._sepLine and not sepPlaced then
             bar._sepLine:Hide()
-        end
-        if legendBtn then
-            local legW = math.floor((legendBtn:GetWidth() or 68) + 0.5)
-            if (maxLeft - cursorX) >= (legW + 6) then
-                legendBtn:ClearAllPoints()
-                legendBtn:SetPoint("RIGHT", rightAnchor, "LEFT", -5, 0)
-                legendBtn:Show()
-                rightAnchor = legendBtn
-                maxLeft = maxLeft - legW - 5
-            else
-                legendBtn:Hide()
-            end
         end
         if summaryText then
             local st = bar._stats
@@ -11941,7 +11846,7 @@ local function BuildMainFrame()
     local header = CreateFrame("Frame", nil, frame, "BackdropTemplate")
     header:SetPoint("TOPLEFT", 1, -1)
     header:SetPoint("TOPRIGHT", -1, -1)
-    header:SetHeight(42)
+    header:SetHeight(34)
     header:EnableMouse(true)
     frame.header = header
 
@@ -12029,7 +11934,7 @@ local function BuildMainFrame()
     frame.closeBtn = closeBtn
     frame.blizzCloseBtn = closeBtn
 
-    local settingsBtn = Theme:CreateButton(header, 90, 24, L["Settings"], "default")
+    local settingsBtn = Theme:CreateButton(header, 90, 22, L["Settings"], "default")
     Theme:AutoFitButton(settingsBtn, 82, 18, 132)
     settingsBtn:SetPoint("RIGHT", header, "RIGHT", -2, 0)
     settingsBtn:SetScript("OnClick", function()
@@ -12066,29 +11971,7 @@ local function BuildMainFrame()
     settingsCompactBtn:Hide()
     frame.settingsCompactBtn = settingsCompactBtn
 
-    local themeBtn = Theme:CreateButton(header, 116, 24, L["Blizzard Official"], "default")
-    Theme:AutoFitButton(themeBtn, 104, 18, 152)
-    themeBtn:SetPoint("RIGHT", settingsBtn, "LEFT", -6, 0)
-    themeBtn:SetScript("OnClick", function()
-        if ns.db and ns.db.settings then
-            local cur = ns.db.settings.theme or "blizzard"
-            local nextTheme = UI._THEME_ORDER[1]
-            for idx, key in ipairs(UI._THEME_ORDER) do
-                if key == cur then
-                    nextTheme = UI._THEME_ORDER[(idx % #UI._THEME_ORDER) + 1]
-                    break
-                end
-            end
-            ns.db.settings.theme = nextTheme
-            ns.db.settings.themeChosen = true
-            Theme:NotifyChanged()
-        end
-    end)
-    themeBtn:Hide()
-    frame.themeBtn = themeBtn
-    themeTargets[#themeTargets + 1] = { btn = themeBtn, variant = "default" }
-
-    local updateBtn = Theme:CreateButton(header, 82, 24, L["Update"], "default")
+    local updateBtn = Theme:CreateButton(header, 82, 22, L["Update"], "default")
     Theme:AutoFitButton(updateBtn, 76, 16, 145)
     updateBtn:SetPoint("RIGHT", settingsBtn, "LEFT", -6, 0)
     updateBtn:SetScript("OnClick", function()
@@ -12159,9 +12042,9 @@ local function BuildMainFrame()
 
     -- Tab Strip
     local tabBar = CreateFrame("Frame", nil, frame)
-    tabBar:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 12, -8)
-    tabBar:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", -12, -8)
-    tabBar:SetHeight(26)
+    tabBar:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 12, -6)
+    tabBar:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", -12, -6)
+    tabBar:SetHeight(24)
     if tabBar.SetClipsChildren then
         tabBar:SetClipsChildren(true)
     end
@@ -12195,7 +12078,7 @@ local function BuildMainFrame()
     wipe(tabOrder)
     local prevTab
     for _, def in ipairs(tabDefs) do
-        local btn = Theme:CreateButton(tabBar, def.width, 26, def.label, "tab")
+        local btn = Theme:CreateButton(tabBar, def.width, 24, def.label, "tab")
         if btn.SetClipsChildren then
             btn:SetClipsChildren(true)
         end
@@ -12228,9 +12111,14 @@ local function BuildMainFrame()
                     return
                 end
             end
-            if self._scTruncated then
+            local tipTab = tabButtons[def.id]
+            if (tipTab and tipTab._tipSummary and tipTab._tipSummary ~= "") or self._scTruncated then
                 GameTooltip:SetOwner(self, "ANCHOR_TOP")
-                GameTooltip:SetText(self._scFullText or self:GetText() or "")
+                GameTooltip:ClearLines()
+                GameTooltip:SetText(self._scFullText or def.label, 1.0, 0.85, 0.25, 1, true)
+                if tipTab and tipTab._tipSummary and tipTab._tipSummary ~= "" then
+                    GameTooltip:AddLine(tipTab._tipSummary, 0.88, 0.90, 0.94, true)
+                end
                 GameTooltip:Show()
             end
         end)
@@ -12482,35 +12370,6 @@ local function BuildMainFrame()
             if onEnter then onEnter(selfBtn) end
         end
     end)
-    frame.watchLegendBtn = Theme:CreateLegendTag(watchFilterBar, function()
-        return {
-            { tex = "Interface\\Icons\\INV_Misc_GroupLooking", title = L["Groups"], desc = L["All Groups"] .. " / " .. L["Favorites"] },
-            { tex = "Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up", title = L["Sort Order"] },
-            {
-                tex = (frame.watchOfflineBtn._scShowOffline and (FRIENDS_TEXTURE_DND or "Interface\\FriendsFrame\\StatusIcon-DnD") or (FRIENDS_TEXTURE_ONLINE or "Interface\\FriendsFrame\\StatusIcon-Online")),
-                title = L["Show Offline"],
-                desc = L["Green = Online Only · Red = Showing Offline"],
-            },
-            { tex = "Interface\\PaperDollInfoFrame\\Character-Plus", title = L["Add to Watchlist"] },
-            { tex = "Interface\\ChatFrame\\UI-ChatIcon-BattleNet", title = L["Add Battle.net Account to Watchlist"], desc = "|cff70b5f9[" .. L["All Alts"] .. "]|r" },
-            { tex = "Interface\\Buttons\\UI-RefreshButton", title = L["Verify next Watchlist player"] },
-            { tex = (FRIENDS_TEXTURE_ONLINE or "Interface\\FriendsFrame\\StatusIcon-Online"), title = L["Online"] .. " / " .. L["Offline"] .. " / " .. L["Unchecked"], desc = L["Green = Online · Grey = Offline · Amber = /who pending"] },
-            { title = "|cffffd24d*|r · |cff3fb950[SC]|r · |TInterface\\AddOns\\SocialCentral\\Media\\bell-on:12:12:0:0|t", desc = L["Favorite · SocialCentral · Login Alerts"] },
-        }
-    end)
-    frame.watchLegendBtn:Hide()
-
-    local watchFilterHelp = AddHelp(
-        watchFilterBar,
-        watchFilterBar,
-        L["Help: Search, Groups & Sort"],
-        L["Filters your Watchlist by text, Favorites (*), or custom Group tags, and sorts by Online status, Name, or Recent."],
-        L["Right-click any character on the Watchlist to mark Favorite or assign a Group tag, then filter or cycle sorting here."],
-        "RIGHT",
-        "RIGHT",
-        -2,
-        0
-    )
 
     local altsBar = CreateFrame("Frame", nil, filterBar)
     altsBar:SetPoint("LEFT", searchBox, "RIGHT", 10, 0)
@@ -12989,9 +12848,8 @@ local function BuildMainFrame()
             local grpW = math.floor((groupFilterBtn._scAutoFitW or groupFilterBtn:GetWidth() or 86) + 0.5)
             local srtW = math.floor((sortBtn._scAutoFitW or sortBtn:GetWidth() or 80) + 0.5)
             local offW = frame.watchOfflineBtn and math.floor((frame.watchOfflineBtn._scAutoFitW or frame.watchOfflineBtn:GetWidth() or 70) + 0.5) or 0
-            local helpW = watchFilterHelp and 24 or 0
-            local rightNeed = grpW + srtW + offW + helpW + 20
-            local searchW = compact and math.max(76, avail - rightNeed - 10) or math.max(130, math.min(240, avail - rightNeed - 12))
+            local rightNeed = grpW + srtW + offW + 16
+            local searchW = compact and math.max(76, avail - rightNeed - 10) or math.max(150, avail - rightNeed - 10)
             if math.abs((searchBox:GetWidth() or 0) - searchW) >= 1 then
                 searchBox:SetWidth(searchW)
             end
@@ -13005,15 +12863,9 @@ local function BuildMainFrame()
 
             local rightAnchor = watchFilterBar
             local rightRel = "RIGHT"
-            if watchFilterHelp then
-                watchFilterHelp:ClearAllPoints()
-                watchFilterHelp:SetPoint("RIGHT", watchFilterBar, "RIGHT", -2, 0)
-                rightAnchor = watchFilterHelp
-                rightRel = "LEFT"
-            end
             if frame.watchOfflineBtn then
                 frame.watchOfflineBtn:ClearAllPoints()
-                frame.watchOfflineBtn:SetPoint("RIGHT", rightAnchor, rightRel, -4, 0)
+                frame.watchOfflineBtn:SetPoint("RIGHT", rightAnchor, rightRel, -2, 0)
                 rightAnchor = frame.watchOfflineBtn
                 rightRel = "LEFT"
             end
@@ -13021,16 +12873,6 @@ local function BuildMainFrame()
             sortBtn:SetPoint("RIGHT", rightAnchor, rightRel, -4, 0)
             groupFilterBtn:ClearAllPoints()
             groupFilterBtn:SetPoint("RIGHT", sortBtn, "LEFT", -4, 0)
-            if frame.watchLegendBtn then
-                local legW = math.floor((frame.watchLegendBtn:GetWidth() or 68) + 0.5)
-                if avail >= 470 and (avail - searchW - rightNeed) >= (legW + 12) then
-                    frame.watchLegendBtn:ClearAllPoints()
-                    frame.watchLegendBtn:SetPoint("RIGHT", groupFilterBtn, "LEFT", -6, 0)
-                    frame.watchLegendBtn:Show()
-                else
-                    frame.watchLegendBtn:Hide()
-                end
-            end
 
             if math.abs((filterBar:GetHeight() or 0) - 26) >= 1 then
                 filterBar:SetHeight(26)
@@ -13043,9 +12885,6 @@ local function BuildMainFrame()
             local clrW = math.floor((clearNearbyBtn._scAutoFitW or clearNearbyBtn:GetWidth() or 64) + 0.5)
             local helpW = nearbyHelp and 24 or 0
             local searchW = math.max(110, avail - clrW - helpW - 22)
-            if not compact then
-                searchW = math.min(340, searchW)
-            end
             if math.abs((searchBox:GetWidth() or 0) - searchW) >= 1 then
                 searchBox:SetWidth(searchW)
             end
@@ -13142,22 +12981,27 @@ local function BuildMainFrame()
     end)
     ReflowFilterBar()
 
-    -- Watchlist Input Bar
+    -- Watchlist Input Bar (clean borderless row with subtle 1px bottom rule)
     local watchBar = CreateFrame("Frame", nil, frame, "BackdropTemplate")
-    watchBar:SetPoint("TOPLEFT", filterBar, "BOTTOMLEFT", 0, -6)
-    watchBar:SetPoint("TOPRIGHT", filterBar, "BOTTOMRIGHT", 0, -6)
-    watchBar:SetHeight(30)
-    Theme:ApplyBackdrop(watchBar, "surface")
+    watchBar:SetPoint("TOPLEFT", filterBar, "BOTTOMLEFT", 0, -4)
+    watchBar:SetPoint("TOPRIGHT", filterBar, "BOTTOMRIGHT", 0, -4)
+    watchBar:SetHeight(26)
+    local watchBottomRule = watchBar:CreateTexture(nil, "ARTWORK", nil, 1)
+    watchBottomRule:SetHeight(1)
+    watchBottomRule:SetPoint("BOTTOMLEFT", watchBar, "BOTTOMLEFT", 0, 0)
+    watchBottomRule:SetPoint("BOTTOMRIGHT", watchBar, "BOTTOMRIGHT", 0, 0)
+    watchBottomRule:SetColorTexture(0.45, 0.40, 0.30, 0.40)
+    watchBar._bottomRule = watchBottomRule
     frame.watchBar = watchBar
 
     addBox = Theme:CreateEditBox(watchBar, {
         name = "SocialCentralAddInput",
         width = 210,
-        height = 24,
+        height = 22,
         maxLetters = 64,
         placeholder = L["Character name (Name or Name-Surname)"],
     })
-    addBox:SetPoint("LEFT", 4, 0)
+    addBox:SetPoint("LEFT", 2, 1)
 
     local function HideWatchSuggestions()
         if watchSuggestFrame then
@@ -13471,7 +13315,7 @@ local function BuildMainFrame()
                 end
                 Theme:SetButtonText(addBtn, "+ " .. L["Add"])
                 Theme:AutoFitButton(addBtn, 72, 16, 118)
-                addBtn:SetHeight(24)
+                addBtn:SetHeight(22)
                 Theme:StyleButton(addBtn, "primary")
             end
         end
@@ -13484,12 +13328,12 @@ local function BuildMainFrame()
 
         if watchHelp then
             watchHelp:ClearAllPoints()
-            watchHelp:SetPoint("RIGHT", watchBar, "RIGHT", -4, 0)
+            watchHelp:SetPoint("RIGHT", watchBar, "RIGHT", -2, 1)
         end
         local rightAnchor = watchHelp or watchBar
         local rightRel = watchHelp and "LEFT" or "RIGHT"
         if frame.verifyBtn then
-            local vSz = compact and 22 or 24
+            local vSz = 22
             if math.abs((frame.verifyBtn:GetWidth() or 0) - vSz) >= 1 then
                 frame.verifyBtn:SetSize(vSz, vSz)
             end
@@ -13499,7 +13343,7 @@ local function BuildMainFrame()
             rightRel = "LEFT"
         end
         if frame.bnetAddBtn then
-            local bSz = compact and 22 or 24
+            local bSz = 22
             if math.abs((frame.bnetAddBtn:GetWidth() or 0) - bSz) >= 1 then
                 frame.bnetAddBtn:SetSize(bSz, bSz)
             end
@@ -13512,14 +13356,14 @@ local function BuildMainFrame()
         addBtn:SetPoint("RIGHT", rightAnchor, rightRel, -4, 0)
 
         addBox:ClearAllPoints()
-        addBox:SetPoint("LEFT", watchBar, "LEFT", 4, 0)
+        addBox:SetPoint("LEFT", watchBar, "LEFT", 2, 1)
         addBox:SetPoint("RIGHT", addBtn, "LEFT", -6, 0)
-        local abH = compact and 22 or 24
+        local abH = 22
         if math.abs((addBox:GetHeight() or 0) - abH) >= 1 then
             addBox:SetHeight(abH)
         end
-        if math.abs((watchBar:GetHeight() or 0) - 30) >= 1 then
-            watchBar:SetHeight(30)
+        if math.abs((watchBar:GetHeight() or 0) - 26) >= 1 then
+            watchBar:SetHeight(26)
         end
     end
     watchBar:SetScript("OnSizeChanged", function()
@@ -13529,7 +13373,7 @@ local function BuildMainFrame()
 
     -- Content Area
     local content = CreateFrame("Frame", nil, frame)
-    content:SetPoint("TOPLEFT", watchBar, "BOTTOMLEFT", 0, -8)
+    content:SetPoint("TOPLEFT", watchBar, "BOTTOMLEFT", 0, -4)
     content:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -12, 16)
     frame.content = content
 
@@ -13625,6 +13469,9 @@ local function BuildMainFrame()
 
     -- Use HookScript so Theme:MakeMovable OnShow/OnHide drag & position hooks stay intact.
     frame:HookScript("OnShow", function()
+        if Theme and Theme.SetLastActiveWindow then
+            Theme:SetLastActiveWindow((activeTab == "chat") and "hub_chat" or "hub_other")
+        end
         if not embeddedState.active and UIParent and frame:GetParent() ~= UIParent then
             RestoreStandalonePlacement()
         end
@@ -13689,7 +13536,19 @@ local function BuildMainFrame()
         if altsPanel and altsPanel:IsShown() and altsPanel.Relayout then altsPanel:Relayout() end
     end)
 
+    frame:HookScript("OnMouseDown", function()
+        if Theme and Theme.SetLastActiveWindow then
+            Theme:SetLastActiveWindow((activeTab == "chat") and "hub_chat" or "hub_other")
+        end
+    end)
+
     frame:HookScript("OnHide", function()
+        if Theme and Theme.GetLastActiveWindow then
+            local curWin = Theme:GetLastActiveWindow()
+            if curWin == "hub_chat" or curWin == "hub_other" then
+                Theme:SetLastActiveWindow("external")
+            end
+        end
         if ticker then
             ticker:Cancel()
             ticker = nil
@@ -13795,6 +13654,9 @@ local function IsSocialHostFrame(hostFrame)
 end
 
 local function TriggerTabRefresh(tabId)
+    if Theme and Theme.SetLastActiveWindow and frame and frame:IsShown() then
+        Theme:SetLastActiveWindow((tabId == "chat") and "hub_chat" or "hub_other")
+    end
     if tabId == "social" and ns.Social then
         if ns.Social.EnsureFullGuildScan then ns.Social:EnsureFullGuildScan() end
         ns.Social:RequestRosters(false)
@@ -13874,16 +13736,29 @@ function UI:Refresh(resetScroll)
     local clanTotal = (clanEvents + clanLfg) > 0 and (clanEvents + clanLfg) or nil
 
     local counts = {
-        watchlist = watchCount,
-        social = socialCount,
         clan = clanTotal,
-        nearby = nearbyCount,
-        alts = altsCount,
         group = groupCount > 0 and groupCount or nil,
         chat = chatUnread > 0 and chatUnread or nil,
     }
 
+    local stSoc = (ns.Social and ns.Social.GetDirectoryStats) and ns.Social:GetDirectoryStats() or nil
+    local gInfoTab = ns.Store and ns.Store.guildInfo
+    local tabSummaries = {
+        watchlist = string.format("%d %s · %d %s · %d %s", on, L["Online"], off, L["Offline"], unk, L["Unchecked"]),
+        social = stSoc
+            and string.format("%d %s · %s: %d/%d · BNet: %d/%d", stSoc.onlineTotal or 0, L["Online"], L["Friends"], stSoc.friendOnline or 0, stSoc.friendTotal or 0, (stSoc.bnetOnlineWoW or 0) + (stSoc.bnetOnlineApp or 0), stSoc.bnetTotal or 0)
+            or tostring(socialCount),
+        chat = (chatUnread > 0) and string.format("%s: %d", L["Unread"], chatUnread) or nil,
+        clan = (gInfoTab and gInfoTab.inGuild)
+            and string.format("%d/%d %s · %s: %d", gInfoTab.onlineCount or 0, gInfoTab.totalCount or 0, L["Online"], L["Events"], clanEvents)
+            or L["No guild"],
+        group = (groupCount > 0) and string.format("%s: %d", L["Group"], groupCount) or L["You are not in a group."],
+        nearby = string.format("%d %s", nearbyCount, L["Nearby"]),
+        alts = string.format("%d %s · %s", altsCount, L["Alts"], (ns.Store and Compat.FormatMoney(ns.Store:GetTotalAltsGold(altScope, true))) or "0g"),
+    }
+
     for id, info in pairs(tabButtons) do
+        info._tipSummary = tabSummaries[id]
         local label
         if counts[id] then
             if id == "chat" then
@@ -13906,58 +13781,23 @@ function UI:Refresh(resetScroll)
         ReflowTabStrip()
     end
 
-    if activeTab == "social" and ns.Social and ns.Social.GetDirectoryStats then
-        local st = ns.Social:GetDirectoryStats()
-        frame.summaryText:SetText(string.format(
-            "|cff3fb950%s: %d|r  ·  |cffc8d1dc%s:|r %d/%d  ·  |cff70b5f9BNet:|r %d/%d",
-            L["Online"], st.onlineTotal or 0,
-            L["Friends"], st.friendOnline or 0, st.friendTotal or 0,
-            (st.bnetOnlineWoW or 0) + (st.bnetOnlineApp or 0), st.bnetTotal or 0
-        ))
+    if activeTab == "social" and stSoc then
+        frame.summaryText:SetText("")
         if frame._embedSummaryText then
-            frame._embedSummaryText:SetText(string.format("|cff3fb950%d|r / %d %s", st.onlineTotal or 0, st.dirTotal or 0, L["Online"]))
+            frame._embedSummaryText:SetText(string.format("|cff3fb950%d|r / %d %s", stSoc.onlineTotal or 0, stSoc.dirTotal or 0, L["Online"]))
         end
     elseif activeTab == "nearby" and ns.Nearby then
-        frame.summaryText:SetText(string.format("|cff6ec1e4%s: %d|r", L["Nearby"], nearbyCount))
+        frame.summaryText:SetText(string.format("%d %s", nearbyCount, L["Nearby"]))
         if frame._embedSummaryText then
             frame._embedSummaryText:SetText(string.format("|cff6ec1e4%d|r %s", nearbyCount, L["Nearby"]))
         end
-    elseif activeTab == "alts" and ns.Store then
-        frame.summaryText:SetText("|cffffd24d" .. L["Total Gold"] .. ":|r " .. Compat.FormatMoney(ns.Store:GetTotalAltsGold(altScope, true)))
-        if frame._embedSummaryText then
-            frame._embedSummaryText:SetText("")
-        end
-    elseif activeTab == "chat" and ns.Chat then
-        local totalThreads = (ns.Chat.GetThreadsList and #ns.Chat:GetThreadsList()) or 0
-        if chatUnread > 0 then
-            frame.summaryText:SetText(string.format("|cffff5555%s: %d|r  ·  |cff9da7b5%s: %d|r", L["Unread"], chatUnread, L["Chat"], totalThreads))
-        else
-            frame.summaryText:SetText(string.format("|cff6ec1e4%s: %d|r", L["Chat"], totalThreads))
-        end
-        if frame._embedSummaryText then
-            frame._embedSummaryText:SetText("")
-        end
-    elseif activeTab == "clan" then
-        local gInfo = ns.Store and ns.Store.guildInfo
-        if gInfo and gInfo.inGuild then
-            frame.summaryText:SetText(string.format("|cff3fb950%s: %d/%d|r  ·  |cffffd24d%s: %d|r", L["Online"], gInfo.onlineCount or 0, gInfo.totalCount or 0, L["Events"], clanEvents))
-        else
-            frame.summaryText:SetText("|cff9da7b5" .. L["No guild"] .. "|r")
-        end
-        if frame._embedSummaryText then
-            frame._embedSummaryText:SetText("")
-        end
-    elseif activeTab == "group" then
-        if groupCount > 0 then
-            frame.summaryText:SetText(string.format("|cff3fb950%s: %d|r", L["Group"], groupCount))
-        else
-            frame.summaryText:SetText("|cff9da7b5" .. L["You are not in a group."] .. "|r")
-        end
+    elseif activeTab == "alts" or activeTab == "chat" or activeTab == "clan" or activeTab == "group" then
+        frame.summaryText:SetText("")
         if frame._embedSummaryText then
             frame._embedSummaryText:SetText("")
         end
     elseif ns.Watchlist then
-        frame.summaryText:SetText(string.format("|cff3fb950%s: %d|r  ·  |cff9da7b5%s: %d|r  ·  |cffffb833%s: %d|r", L["Online"], on, L["Offline"], off, L["Unchecked"], unk))
+        frame.summaryText:SetText(string.format("%d/%d %s", on, watchCount, L["Online"]:lower()))
         if frame._embedSummaryText then
             frame._embedSummaryText:SetText(string.format("|cff3fb950%d|r · |cff9da7b5%d|r · |cffffb833%d|r", on, off, unk))
         end
@@ -13976,11 +13816,11 @@ function UI:Refresh(resetScroll)
             elseif isCompactHdr then
                 Theme:SetButtonText(frame.updateBtn, "v" .. remoteVer)
                 Theme:AutoFitButton(frame.updateBtn, 52, 10, 86)
-                frame.updateBtn:SetHeight(24)
+                frame.updateBtn:SetHeight(22)
             else
                 Theme:SetButtonText(frame.updateBtn, L["Update %s"]:format("v" .. remoteVer))
                 Theme:AutoFitButton(frame.updateBtn, 76, 16, 155)
-                frame.updateBtn:SetHeight(24)
+                frame.updateBtn:SetHeight(22)
             end
             Theme:SetButtonActive(frame.updateBtn, true, "primary")
             frame.updateBtn:ClearAllPoints()
@@ -14197,23 +14037,23 @@ function UI:Refresh(resetScroll)
         frame._scContentAnchorSig = contentAnchorSig
         frame.content:ClearAllPoints()
         if activeTab == "watchlist" then
-            frame.content:SetPoint("TOPLEFT", frame.watchBar, "BOTTOMLEFT", 0, -6)
+            frame.content:SetPoint("TOPLEFT", frame.watchBar, "BOTTOMLEFT", 0, -4)
         elseif activeTab == "social" and frame.socialChipsBar then
-            frame.content:SetPoint("TOPLEFT", frame.socialChipsBar, "BOTTOMLEFT", 0, -5)
+            frame.content:SetPoint("TOPLEFT", frame.socialChipsBar, "BOTTOMLEFT", 0, -4)
         elseif isFullPanel then
             if isEmbedded then
                 if singleEmbedded then
                     frame.content:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -6)
                 else
-                    frame.content:SetPoint("TOPLEFT", frame.tabBar, "BOTTOMLEFT", 0, -8)
+                    frame.content:SetPoint("TOPLEFT", frame.tabBar, "BOTTOMLEFT", 0, -6)
                 end
             elseif isBlizz then
                 frame.content:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -93)
             else
-                frame.content:SetPoint("TOPLEFT", frame.tabBar, "BOTTOMLEFT", 0, -10)
+                frame.content:SetPoint("TOPLEFT", frame.tabBar, "BOTTOMLEFT", 0, -8)
             end
         else
-            frame.content:SetPoint("TOPLEFT", frame.filterBar, "BOTTOMLEFT", 0, -6)
+            frame.content:SetPoint("TOPLEFT", frame.filterBar, "BOTTOMLEFT", 0, -4)
         end
         local rightInset = isEmbedded and (singleEmbedded and -6 or -8) or (isBlizz and -14 or -12)
         local bottomInset = isEmbedded and (singleEmbedded and 6 or 8) or (isBlizz and 18 or 16)
@@ -15951,7 +15791,11 @@ end
 
 function UI:OpenGroupBrowseView()
     if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group") then
-        ns:Print("%s", L["This module is disabled in Settings."])
+        if ns.PrintDisabledModuleNotice then
+            ns:PrintDisabledModuleNotice("overview", "windows")
+        else
+            ns:Print("%s", L["This module is disabled in Settings."])
+        end
         return
     end
     self:ShowHub("group")
@@ -15966,7 +15810,11 @@ end
 
 function UI:OpenGroupRunsView()
     if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group") then
-        ns:Print("%s", L["This module is disabled in Settings."])
+        if ns.PrintDisabledModuleNotice then
+            ns:PrintDisabledModuleNotice("overview", "windows")
+        else
+            ns:Print("%s", L["This module is disabled in Settings."])
+        end
         return
     end
     self:ShowHub("group")
@@ -15981,7 +15829,11 @@ end
 
 function UI:OpenGroupRecentView()
     if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group") then
-        ns:Print("%s", L["This module is disabled in Settings."])
+        if ns.PrintDisabledModuleNotice then
+            ns:PrintDisabledModuleNotice("overview", "windows")
+        else
+            ns:Print("%s", L["This module is disabled in Settings."])
+        end
         return
     end
     self:ShowHub("group")
@@ -16006,7 +15858,11 @@ end
 
 function UI:OpenTab(tabId)
     if tabId and Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled(tabId) then
-        ns:Print("%s", L["This module is disabled in Settings."])
+        if ns.PrintDisabledModuleNotice then
+            ns:PrintDisabledModuleNotice("overview", "windows")
+        else
+            ns:Print("%s", L["This module is disabled in Settings."])
+        end
         return
     end
     if not frame then

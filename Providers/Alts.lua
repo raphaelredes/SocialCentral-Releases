@@ -3225,7 +3225,11 @@ local function EnsureMailRecipientPicker()
                     EnsureMailRecipientPicker()
                     ns:Emit("SETTINGS_UPDATED")
                     if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
-                    ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
+                    if ns.BuildSettingsLink then
+                        ns:Print("%s %s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."], ns:BuildSettingsLink("overview", "windows"))
+                    else
+                        ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
+                    end
                 end)
                 root:CreateButton(L["Settings"], function()
                     if ns.Settings and ns.Settings.Open then ns.Settings:Open("overview") end

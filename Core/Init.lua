@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.35"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.35" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.36"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.36" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -272,6 +272,7 @@ local DEFAULTS = {
         spotterIgnoreGroup = true,     -- ignore current party/raid members from automatic radar popups
         spotterSound = true,        -- subtle chime when an Enemy/Ally/Watchlist player appears
         spotterAutoShowHUD = true,  -- auto-open floating HUD pill on flagged sighting (out of combat)
+        spotterFadeDelay = 5,       -- seconds without HUD interaction before Target Radar turns semi-transparent (default 5s)
         spotterToastDuration = 10,  -- seconds each Target Radar target toast stays visible before auto-dismissing (default 10s)
         spotterReAlertCooldownMin = 5, -- minutes before re-showing/re-alerting a target after closing Target Radar HUD (1..30)
         spotterPromptAnswered = true, -- keep HUD clutter-free without unsolicited confirmation popups
@@ -484,6 +485,19 @@ local function SyncRuntimeProfileVisuals()
     end
 end
 
+function ns:BuildSettingsLink(tabId, sectionKey, labelText)
+    local tab = (type(tabId) == "string" and tabId ~= "") and tabId or "overview"
+    local sec = (type(sectionKey) == "string" and sectionKey ~= "") and sectionKey or ""
+    local lbl = (type(labelText) == "string" and labelText ~= "") and labelText or L["Settings"]
+    local payload = (sec ~= "") and (tab .. ":" .. sec) or tab
+    return "|Haddon:SCentral:cfg:" .. payload .. "|h|cff58a6ff[" .. lbl .. "]|r|h"
+end
+
+function ns:PrintDisabledModuleNotice(tabId, sectionKey)
+    local link = self:BuildSettingsLink(tabId or "overview", sectionKey or "windows")
+    self:Print("%s %s", L["This module is disabled in Settings."], link)
+end
+
 local boot = {}
 
 local function HandleSlash(raw)
@@ -493,7 +507,7 @@ local function HandleSlash(raw)
 
     if cmd == "add" and rest ~= "" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("watchlist") then
-            ns:Print("%s", L["This module is disabled in Settings."])
+            ns:PrintDisabledModuleNotice("overview", "windows")
             return
         end
         if ns.Watchlist and ns.Watchlist.Add then
@@ -501,7 +515,7 @@ local function HandleSlash(raw)
         end
     elseif (cmd == "check" or cmd == "who") and rest ~= "" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("watchlist") then
-            ns:Print("%s", L["This module is disabled in Settings."])
+            ns:PrintDisabledModuleNotice("overview", "windows")
             return
         end
         if ns.Watchlist and ns.Watchlist.AddAndCheck then
@@ -509,7 +523,7 @@ local function HandleSlash(raw)
         end
     elseif cmd == "check" or cmd == "who" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("watchlist") then
-            ns:Print("%s", L["This module is disabled in Settings."])
+            ns:PrintDisabledModuleNotice("overview", "windows")
             return
         end
         if ns.Watchlist and ns.Watchlist.CheckNext then
@@ -539,7 +553,7 @@ local function HandleSlash(raw)
         end
     elseif cmd == "recipes" or cmd == "recipe" or cmd == "crafts" or cmd == "receitas" or cmd == "receita" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("alts") then
-            ns:Print("%s", L["This module is disabled in Settings."])
+            ns:PrintDisabledModuleNotice("overview", "windows")
             return
         end
         ns:NavigateToModule("alts", {
@@ -550,7 +564,7 @@ local function HandleSlash(raw)
         })
     elseif cmd == "al" or cmd == "alliance" then
         if ns.Compat and ns.Compat.IsModuleEnabled and (not ns.Compat.IsModuleEnabled("clan") or not ns.Compat.IsModuleEnabled("chat")) then
-            ns:Print("%s", L["This module is disabled in Settings."])
+            ns:PrintDisabledModuleNotice("overview", "windows")
             return
         end
         if rest and rest ~= "" then
@@ -598,7 +612,7 @@ local function HandleSlash(raw)
         end
     elseif cmd == "radar" or cmd == "spotter" or cmd == "targets" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("radar") then
-            ns:Print("%s", L["This module is disabled in Settings."])
+            ns:PrintDisabledModuleNotice("overview", "windows")
             return
         end
         if ns.SpotterHUD and ns.SpotterHUD.Toggle then
@@ -607,7 +621,7 @@ local function HandleSlash(raw)
     elseif cmd == "toast" or cmd == "test" or cmd == "notify" then
         if rest == "radar" or rest == "hud" or rest == "spotter" then
             if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("radar") then
-                ns:Print("%s", L["This module is disabled in Settings."])
+                ns:PrintDisabledModuleNotice("overview", "windows")
                 return
             end
             if ns.SpotterHUD and ns.SpotterHUD.Toggle then
@@ -618,7 +632,7 @@ local function HandleSlash(raw)
         end
     elseif cmd == "preview" or cmd == "msgpreview" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
-            ns:Print("%s", L["This module is disabled in Settings."])
+            ns:PrintDisabledModuleNotice("overview", "windows")
             return
         end
         if ns.MinimapPreview and ns.MinimapPreview.ShowTestPreview then
@@ -626,7 +640,7 @@ local function HandleSlash(raw)
         end
     elseif cmd == "mentions" or cmd == "keywords" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
-            ns:Print("%s", L["This module is disabled in Settings."])
+            ns:PrintDisabledModuleNotice("overview", "windows")
             return
         end
         if rest == "config" or rest == "edit" then
@@ -723,7 +737,7 @@ local function HandleSlash(raw)
         end
     elseif cmd == "runs" or cmd == "dungeons" or cmd == "masmorras" or cmd == "historico" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("group") then
-            ns:Print("%s", L["This module is disabled in Settings."])
+            ns:PrintDisabledModuleNotice("overview", "windows")
             return
         end
         if ns.UI and ns.UI.OpenGroupRunsView then
@@ -733,7 +747,7 @@ local function HandleSlash(raw)
         end
     elseif cmd == "quickreply" or cmd == "qr" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
-            ns:Print("%s", L["This module is disabled in Settings."])
+            ns:PrintDisabledModuleNotice("overview", "windows")
             return
         end
         if ns.QuickReply and ns.QuickReply.OpenPreviewOrLatest then
@@ -1544,7 +1558,7 @@ end
 function ns:NavigateToModule(modName, opts)
     opts = opts or {}
     if (modName == "chat" or modName == "rooms") and ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
-        ns:Print("%s", L["This module is disabled in Settings."])
+        ns:PrintDisabledModuleNotice("overview", "windows")
         return false
     end
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
@@ -1658,9 +1672,15 @@ ns.RegisterEvent(navRegenHost, "PLAYER_REGEN_ENABLED", function()
 end)
 
 if EventRegistry and EventRegistry.RegisterCallback then
-    EventRegistry:RegisterCallback("SetItemRef", function(_, link, _, button)
+    EventRegistry:RegisterCallback("SetItemRef", function(_, link, text, button)
         if ns.Safe and ns.Safe.IsSecret and ns.Safe.IsSecret(link) then return end
         if type(link) ~= "string" then return end
+        if link:sub(1, 16) == "censoredmessage:" then
+            if ns.Chat and ns.Chat.HandleCensoredMessageHyperlink then
+                ns.Chat:HandleCensoredMessageHyperlink(link, text, button, true)
+            end
+            return
+        end
         if link:sub(1, 7) == "player:" then
             local s = ns.db and ns.db.settings
             if s and s.chatModifierQuickActions == false then return end
@@ -1703,9 +1723,34 @@ if EventRegistry and EventRegistry.RegisterCallback then
             if ns.UI and ns.UI.OpenUpdateModal then
                 ns.UI:OpenUpdateModal()
             end
+        elseif link:find("addon:SCentral:cfg:", 1, true) then
+            local payload = link:match("addon:SCentral:cfg:([^|]+)") or ""
+            local tabId, secKey = payload:match("^([^:]+):?(.*)$")
+            tabId = (tabId and tabId ~= "") and tabId or "overview"
+            secKey = (secKey and secKey ~= "") and secKey or nil
+            ns:RunAfterCombat("open_cfg_" .. tabId, function()
+                if ns.Settings and ns.Settings.Open then
+                    ns.Settings:Open(tabId, secKey)
+                end
+            end, L["Will finish right after combat ends."])
+        elseif link:find("addon:SCentral:blizzsocial", 1, true) then
+            ns:RunAfterCombat("open_blizz_social", function()
+                if ns.Theme and ns.Theme.OpenBlizzardSocialOptions then
+                    ns.Theme:OpenBlizzardSocialOptions()
+                end
+            end, L["Will finish right after combat ends."])
+        elseif link:find("addon:SCentral:tab:", 1, true) then
+            local targetTab = link:match("addon:SCentral:tab:([^|]+)")
+            if targetTab and targetTab ~= "" then
+                if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled(targetTab) then
+                    ns:PrintDisabledModuleNotice("overview", "windows")
+                    return
+                end
+                ns:NavigateToModule(targetTab)
+            end
         elseif link:find("addon:SCentral:lfgapply:", 1, true) then
             if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("lfg") then
-                ns:Print("%s", L["This module is disabled in Settings."])
+                ns:PrintDisabledModuleNotice("overview", "windows")
                 return
             end
             local payload = link:match("addon:SCentral:lfgapply:([^|]+)")
@@ -1720,27 +1765,27 @@ if EventRegistry and EventRegistry.RegisterCallback then
             end
         elseif link:find("addon:SCentral:clanlfg", 1, true) then
             if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("lfg") then
-                ns:Print("%s", L["This module is disabled in Settings."])
+                ns:PrintDisabledModuleNotice("overview", "windows")
                 return
             end
             local lfgKey = link:match("addon:SCentral:clanlfg:([^|]+)")
             ns:NavigateToModule("lfg", { clanRightView = "browse", lfgSelectKey = lfgKey })
         elseif link:find("addon:SCentral:clanevt:", 1, true) then
             if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("clan") then
-                ns:Print("%s", L["This module is disabled in Settings."])
+                ns:PrintDisabledModuleNotice("overview", "windows")
                 return
             end
             local eventId = link:match("addon:SCentral:clanevt:([^|]+)")
             ns:NavigateToModule("clan", { clanRightView = "events", eventId = eventId })
         elseif link:find("addon:SCentral:diplomacy", 1, true) then
             if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("clan") then
-                ns:Print("%s", L["This module is disabled in Settings."])
+                ns:PrintDisabledModuleNotice("overview", "windows")
                 return
             end
             ns:NavigateToModule("diplomacy", { clanRightView = "diplomacy" })
         elseif link:find("addon:SCentral:spotter", 1, true) then
             if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("radar") then
-                ns:Print("%s", L["This module is disabled in Settings."])
+                ns:PrintDisabledModuleNotice("overview", "windows")
                 return
             end
             if ns.SpotterHUD and ns.SpotterHUD.Show then
@@ -1748,7 +1793,7 @@ if EventRegistry and EventRegistry.RegisterCallback then
             end
         elseif link:find("addon:SCentral:target:", 1, true) then
             if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("radar") then
-                ns:Print("%s", L["This module is disabled in Settings."])
+                ns:PrintDisabledModuleNotice("overview", "windows")
                 return
             end
             local targetKey = link:match("addon:SCentral:target:([^|]+)")
@@ -1784,7 +1829,7 @@ if EventRegistry and EventRegistry.RegisterCallback then
             end
         elseif link:find("addon:SCentral:mentions", 1, true) then
             if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
-                ns:Print("%s", L["This module is disabled in Settings."])
+                ns:PrintDisabledModuleNotice("overview", "windows")
                 return
             end
             ns:NavigateToModule("chat", { threadKey = "mentions:radar" })
@@ -1800,7 +1845,7 @@ if EventRegistry and EventRegistry.RegisterCallback then
             end
         elseif link:find("addon:SCentral:buffaudit", 1, true) then
             if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("group") then
-                ns:Print("%s", L["This module is disabled in Settings."])
+                ns:PrintDisabledModuleNotice("overview", "windows")
                 return
             end
             if ns.Group and ns.Group.OpenMissingBuffsDraft then

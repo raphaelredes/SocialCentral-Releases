@@ -2426,7 +2426,11 @@ function Clan:SendAllianceChat(rawText)
         return false
     end
     if not (ns.db and ns.db.settings and ns.db.settings.clanSync) then
-        ns:Print(L["Enable Clan guild sync (opt-in) in Settings or above to sync with guildmates."])
+        if ns.BuildSettingsLink then
+            ns:Print("%s %s", L["Enable Clan guild sync (opt-in) in Settings or above to sync with guildmates."], ns:BuildSettingsLink("general", "guild"))
+        else
+            ns:Print(L["Enable Clan guild sync (opt-in) in Settings or above to sync with guildmates."])
+        end
         return false
     end
     if not self:IsMemberAllianceAuthorized() then
@@ -3652,7 +3656,11 @@ end
 
 function Clan:RequestClanSync()
     if not (ns.db and ns.db.settings and ns.db.settings.clanSync) then
-        ns:Print(L["Enable Clan guild sync (opt-in) in Settings or above to sync with guildmates."])
+        if ns.BuildSettingsLink then
+            ns:Print("%s %s", L["Enable Clan guild sync (opt-in) in Settings or above to sync with guildmates."], ns:BuildSettingsLink("general", "guild"))
+        else
+            ns:Print(L["Enable Clan guild sync (opt-in) in Settings or above to sync with guildmates."])
+        end
         return false
     end
     self:RequestExternalLFGCatchup()
@@ -5118,7 +5126,11 @@ end
 
 function Clan:RequestGuildRecipeSearch(queryText, itemID)
     if not (ns.db and ns.db.settings and ns.db.settings.clanSync) then
-        ns:Print(L["Enable Clan guild sync (opt-in) in Settings or above to sync with guildmates."])
+        if ns.BuildSettingsLink then
+            ns:Print("%s %s", L["Enable Clan guild sync (opt-in) in Settings or above to sync with guildmates."], ns:BuildSettingsLink("general", "guild"))
+        else
+            ns:Print(L["Enable Clan guild sync (opt-in) in Settings or above to sync with guildmates."])
+        end
         return false, "sync_off"
     end
     if not (IsInGuild and IsInGuild()) then

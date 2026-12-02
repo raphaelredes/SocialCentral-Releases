@@ -1843,14 +1843,56 @@ function Theme:StyleEditBox(box)
     end
 end
 
+function Theme:SetLastActiveWindow(ctx)
+    self._lastActiveWindow = ctx or "external"
+    self._lastActiveWindowAt = (_G.GetTime and _G.GetTime()) or 0
+end
+
+function Theme:GetLastActiveWindow()
+    return self._lastActiveWindow or "external", self._lastActiveWindowAt or 0
+end
+
+function Theme:IsFrameMouseOverSafe(frm)
+    if not frm then
+        return false
+    end
+    local okForb, isForb = pcall(frm.IsForbidden, frm)
+    if not okForb or isForb then
+        return false
+    end
+    local okVis, isVis = pcall(frm.IsVisible, frm)
+    if not okVis or not isVis then
+        return false
+    end
+    if frm.IsMouseOver then
+        local okHov, isHov = pcall(frm.IsMouseOver, frm)
+        return okHov and isHov == true
+    end
+    return false
+end
+
+function Theme:IsExternalLinkTargetHovered()
+    return self:IsFrameMouseOverSafe(_G.AuctionFrame)
+        or self:IsFrameMouseOverSafe(_G.AuctionHouseFrame)
+        or self:IsFrameMouseOverSafe(_G.MailFrame)
+        or self:IsFrameMouseOverSafe(_G.BankFrame)
+        or self:IsFrameMouseOverSafe(_G.GuildBankFrame)
+        or self:IsFrameMouseOverSafe(_G.ProfessionsFrame)
+        or self:IsFrameMouseOverSafe(_G.TradeSkillFrame)
+        or self:IsFrameMouseOverSafe(_G.CraftFrame)
+end
+
 --- Create a crisp, theme-aware, responsively padded EditBox (replaces inconsistent InputBoxTemplate 9-slices).
 function Theme:InstallEditBoxLinkHook()
     if self._editBoxLinkHooked then return end
     self._editBoxLinkHooked = true
     local function HandleChatEditInsertLink(text)
         if ns.Safe and ns.Safe.IsSecret and ns.Safe.IsSecret(text) then
+            Theme._explicitChatLinkOnce = nil
             return
         end
+        local explicitOnce = Theme._explicitChatLinkOnce == true
+        Theme._explicitChatLinkOnce = nil
         if type(text) ~= "string" or text == "" then
             return
         end
@@ -1864,14 +1906,18 @@ function Theme:InstallEditBoxLinkHook()
         local blizzBox = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
             or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
             or nil
-        if blizzBox and blizzBox.IsVisible and blizzBox:IsVisible()
-            and ((not blizzBox.HasFocus) or blizzBox:HasFocus())
-            and ((not blizzBox.GetEffectiveAlpha) or (blizzBox:GetEffectiveAlpha() or 0) > 0.05)
-        then
-            if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() then
+        if blizzBox and blizzBox.HasFocus and blizzBox:HasFocus() then
+            if ns.QuickReply and ns.QuickReply.IsDockedOfficialFocused and ns.QuickReply:IsDockedOfficialFocused() then
+                if ns.QuickReply.ShowActiveOfficialEditBox then
+                    ns.QuickReply:ShowActiveOfficialEditBox(blizzBox)
+                end
+                Theme:SetLastActiveWindow("quick_reply")
+                ns.QuickReply.interactedOutside = false
                 ns.QuickReply.lastInputAt = monoNow
                 ns.QuickReply._lastOpaqueActivityAt = monoNow
                 ns.QuickReply.idleCountdown = nil
+            else
+                Theme:SetLastActiveWindow("blizz_chat")
             end
             if _G.StackSplitFrame and _G.StackSplitFrame.IsShown and _G.StackSplitFrame:IsShown() and not (InCombatLockdown and InCombatLockdown()) then
                 pcall(_G.StackSplitFrame.Hide, _G.StackSplitFrame)
@@ -1879,19 +1925,42 @@ function Theme:InstallEditBoxLinkHook()
             return
         end
         local box = Theme._focusedEditBox
+        local kbFocus = _G.GetCurrentKeyBoardFocus and _G.GetCurrentKeyBoardFocus() or nil
+        local qrInBox = ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame.inputBox or nil
+        if kbFocus then
+            local okForb, isForb = pcall(kbFocus.IsForbidden, kbFocus)
+            if not okForb or isForb then
+                return
+            end
+            local okVis, kbVis = pcall(kbFocus.IsVisible, kbFocus)
+            if okVis and kbVis then
+                if kbFocus == Theme._focusedEditBox or kbFocus == qrInBox or kbFocus == Theme._activeChatReplyBox then
+                    box = kbFocus
+                elseif not explicitOnce then
+                    -- Respect external focused EditBoxes (Auction House search, Mail, Bags search, etc.) without hijacking focus.
+                    return
+                end
+            end
+        end
         local useQrOfficial = false
         local focusQrInput = false
         if not (box and box.HasFocus and box:HasFocus() and box:IsVisible() and (not box.IsEnabled or box:IsEnabled())) then
             box = nil
+            local lastWin = Theme:GetLastActiveWindow()
+            local extPanelHovered = (not explicitOnce) and Theme:IsExternalLinkTargetHovered()
             local hubChatVisible = (ns.UI and ns.UI.IsChatTabVisible and ns.UI:IsChatTabVisible()
                 and Theme._activeChatReplyBox and Theme._activeChatReplyBox.IsVisible and Theme._activeChatReplyBox:IsVisible()
                 and (not Theme._activeChatReplyBox.IsEnabled or Theme._activeChatReplyBox:IsEnabled())) == true
             local qr = ns.QuickReply and ns.QuickReply.frame
-            local qrUsable = (qr and qr.IsVisible and qr:IsVisible()
-                and (not ns.QuickReply._combatFaded)
-                and (not qr.GetAlpha or qr:GetAlpha() > 0.1)) == true
-            local qrHovered = (qrUsable and qr.IsMouseOver and qr:IsMouseOver()) == true
-            if qrUsable and ((not hubChatVisible) or qrHovered) then
+            local qrVisible = (qr and qr.IsVisible and qr:IsVisible() and (not ns.QuickReply._combatFaded)) == true
+            local qrOpaqueReady = (qrVisible and (not qr.GetAlpha or qr:GetAlpha() >= 0.85)) == true
+            local qrSelected = (not extPanelHovered) and (
+                (explicitOnce and qrVisible)
+                or (qrOpaqueReady and lastWin == "quick_reply" and (not ns.QuickReply.interactedOutside))
+            )
+            local hubSelected = (not extPanelHovered) and hubChatVisible and (explicitOnce or lastWin == "hub_chat")
+            local qrHovered = (qrVisible and qr.IsMouseOver and qr:IsMouseOver()) == true
+            if qrSelected and ((not hubSelected) or lastWin == "quick_reply" or qrHovered) then
                 if ns.QuickReply.IsOfficialOnlyThread and ns.QuickReply:IsOfficialOnlyThread() then
                     useQrOfficial = true
                 elseif qr.inputBox and qr.inputBox.IsVisible and qr.inputBox:IsVisible()
@@ -1900,17 +1969,8 @@ function Theme:InstallEditBoxLinkHook()
                     box = qr.inputBox
                     focusQrInput = true
                 end
-            elseif hubChatVisible then
+            elseif hubSelected then
                 box = Theme._activeChatReplyBox
-            elseif qrUsable then
-                if ns.QuickReply.IsOfficialOnlyThread and ns.QuickReply:IsOfficialOnlyThread() then
-                    useQrOfficial = true
-                elseif qr.inputBox and qr.inputBox.IsVisible and qr.inputBox:IsVisible()
-                    and (not qr.inputBox.IsEnabled or qr.inputBox:IsEnabled())
-                then
-                    box = qr.inputBox
-                    focusQrInput = true
-                end
             end
         end
         if useQrOfficial and ns.QuickReply and ns.QuickReply.ActivateDockedOfficialInput then
@@ -1935,6 +1995,9 @@ function Theme:InstallEditBoxLinkHook()
                         ins = ins .. " "
                     end
                     pcall(activeEb.Insert, activeEb, ins)
+                end
+                if ns.QuickReply.ShowActiveOfficialEditBox and activeEb then
+                    ns.QuickReply:ShowActiveOfficialEditBox(activeEb)
                 end
                 if _G.StackSplitFrame and _G.StackSplitFrame.IsShown and _G.StackSplitFrame:IsShown() and not (InCombatLockdown and InCombatLockdown()) then
                     pcall(_G.StackSplitFrame.Hide, _G.StackSplitFrame)
@@ -2449,6 +2512,21 @@ function Theme:HandleGameHyperlinkClick(link, text, button, ownerFrame, insertBo
     if type(link) ~= "string" or link == "" or link:find("^addon:") then
         return false
     end
+    if link:sub(1, 16) == "censoredmessage:" then
+        local clickBtn = button or "LeftButton"
+        if ns.Chat and ns.Chat.HandleCensoredMessageHyperlink then
+            return ns.Chat:HandleCensoredMessageHyperlink(link, text, clickBtn, false)
+        end
+        local blizzFrame = _G.DEFAULT_CHAT_FRAME or _G.ChatFrame1 or ownerFrame
+        if _G.ChatFrame_OnHyperlinkShow then
+            pcall(_G.ChatFrame_OnHyperlinkShow, blizzFrame, link, text, clickBtn)
+            return true
+        elseif _G.SetItemRef and not (InCombatLockdown and InCombatLockdown()) then
+            pcall(_G.SetItemRef, link, text, clickBtn, blizzFrame)
+            return true
+        end
+        return false
+    end
     local isShiftOnly = (button == "LeftButton")
         and (IsShiftKeyDown and IsShiftKeyDown())
         and not (IsAltKeyDown and IsAltKeyDown())
@@ -2506,10 +2584,14 @@ function Theme:HandleGameHyperlinkClick(link, text, button, ownerFrame, insertBo
                 return true
             end
         end
-        if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown()
+        local isQrMsgSource = (insertBox ~= nil and ns.QuickReply and ns.QuickReply.frame and insertBox == ns.QuickReply.frame.inputBox)
+        local isHubMsgSource = (insertBox ~= nil and insertBox == Theme._activeChatReplyBox)
+        if isQrMsgSource
+            and ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown()
             and ns.QuickReply.IsOfficialOnlyThread and ns.QuickReply:IsOfficialOnlyThread()
             and ns.QuickReply.ActivateDockedOfficialInput
         then
+            Theme:SetLastActiveWindow("quick_reply")
             if ns.QuickReply:ActivateDockedOfficialInput("") then
                 local activeEb = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
                     or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
@@ -2532,6 +2614,11 @@ function Theme:HandleGameHyperlinkClick(link, text, button, ownerFrame, insertBo
             end
         end
         if insertBox and insertBox.IsVisible and insertBox:IsVisible() and (not insertBox.IsEnabled or insertBox:IsEnabled()) and insertBox.Insert then
+            if isQrMsgSource then
+                Theme:SetLastActiveWindow("quick_reply")
+            elseif isHubMsgSource then
+                Theme:SetLastActiveWindow("hub_chat")
+            end
             local cur = insertBox.GetText and insertBox:GetText() or ""
             local pos = insertBox.GetCursorPosition and insertBox:GetCursorPosition() or #cur
             local ins = ((pos > 0 and cur:sub(pos, pos) ~= " ") and " " or "") .. text .. " "
@@ -2672,6 +2759,11 @@ function Theme:CreateEditBox(parent, opts)
     box:SetScript("OnEditFocusGained", function(self)
         self._scFocused = true
         Theme._focusedEditBox = self
+        if self == Theme._activeChatReplyBox then
+            Theme:SetLastActiveWindow("hub_chat")
+        elseif ns.QuickReply and ns.QuickReply.frame and self == ns.QuickReply.frame.inputBox then
+            Theme:SetLastActiveWindow("quick_reply")
+        end
         self:UpdatePlaceholder()
         Theme:StyleEditBox(self)
     end)
@@ -5080,7 +5172,11 @@ function Theme:PromptWindowTutorial(spec)
                 SocialCentralCharDB.settings.tutorialDismissAll = true
             end
             self._pendingTutorialPrompts = nil
-            ns:Print(L["Chromie auto-guides off. Click [?] anytime."])
+            if ns.BuildSettingsLink then
+                ns:Print("%s %s", L["Chromie auto-guides off. Click [?] anytime."], ns:BuildSettingsLink("general", "guides"))
+            else
+                ns:Print(L["Chromie auto-guides off. Click [?] anytime."])
+            end
             if type(spec.onSkip) == "function" then
                 pcall(spec.onSkip)
             end
@@ -10282,5 +10378,521 @@ function Theme:UpdateSlashAutocomplete(editBox, threadKey, opts)
     RefreshSlashPopupLayout(p)
     p:Show()
     if p.Raise then p:Raise() end
+    return true
+end
+
+local function IsSafeBlizzFrameShown(frm)
+    if not frm or not frm.IsForbidden then
+        return false
+    end
+    local okF, forb = pcall(frm.IsForbidden, frm)
+    if not okF or forb then
+        return false
+    end
+    return (frm.IsShown and frm:IsShown()) == true
+end
+
+function Theme:ShowBlizzardSocialFilterGuide()
+    if not self.ShowNpcGuide then
+        return false
+    end
+    if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+        return false
+    end
+    local function TargetSettingsSearchBox()
+        local sp = _G.SettingsPanel
+        if not IsSafeBlizzFrameShown(sp) then
+            return nil
+        end
+        local sb = sp.SearchBox
+        if IsSafeBlizzFrameShown(sb) then
+            return sb
+        end
+        return sp
+    end
+    local spRef = _G.SettingsPanel
+    if spRef and not self._blizzSocialGuideHideHooked and spRef.HookScript and spRef.IsForbidden then
+        local okF, forb = pcall(spRef.IsForbidden, spRef)
+        if okF and not forb then
+            self._blizzSocialGuideHideHooked = true
+            pcall(spRef.HookScript, spRef, "OnHide", function()
+                if Theme and Theme.HideNpcGuide then
+                    Theme:HideNpcGuide("blizz_social_filter_guide")
+                end
+            end)
+        end
+    end
+    return self:ShowNpcGuide({
+        key = "blizz_social_filter_guide",
+        title = L["Find Mature Language Filter"],
+        doneLabel = L["Got it!"],
+        defaultTarget = TargetSettingsSearchBox,
+        isAnchorVisible = function()
+            return IsSafeBlizzFrameShown(_G.SettingsPanel)
+        end,
+        steps = {
+            {
+                title = L["Find Mature Language Filter"],
+                tag = "|cff1d4ed8" .. L["Settings Search"] .. "|r",
+                text = L["Type |cff1d4ed8mature|r or search in Social Options to turn Mature Language Filter on or off."],
+                target = TargetSettingsSearchBox,
+            },
+        },
+    }) ~= nil
+end
+
+function Theme:OpenBlizzardSocialOptions()
+    if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+        if ns.Print then
+            ns:Print("%s", L["Unavailable during combat."])
+        end
+        return false
+    end
+    local opened = false
+    local blizzSettings = _G.Settings
+    if blizzSettings and blizzSettings.OpenToCategory then
+        local targetId = nil
+        if blizzSettings.GetCategory then
+            local candidates = {
+                _G.SOCIAL_LABEL,
+                "Social",
+                blizzSettings.SOCIAL_CATEGORY_ID,
+            }
+            for i = 1, #candidates do
+                local cand = candidates[i]
+                if cand ~= nil and cand ~= "" then
+                    local okCat, cat = pcall(blizzSettings.GetCategory, cand)
+                    if okCat and cat and cat.GetID then
+                        local okId, cid = pcall(cat.GetID, cat)
+                        if okId and cid then
+                            targetId = cid
+                            break
+                        end
+                    end
+                end
+            end
+        end
+        if not targetId and blizzSettings.GetAllCategories then
+            local okAll, cats = pcall(blizzSettings.GetAllCategories)
+            if okAll and type(cats) == "table" then
+                local want = type(_G.SOCIAL_LABEL) == "string" and _G.SOCIAL_LABEL:lower() or "social"
+                local function FindInCatList(list, depth)
+                    if type(list) ~= "table" or depth > 3 then
+                        return nil
+                    end
+                    for _, cat in ipairs(list) do
+                        if cat and cat.GetName and cat.GetID then
+                            local okN, cname = pcall(cat.GetName, cat)
+                            if okN and type(cname) == "string" then
+                                local clow = cname:lower()
+                                if clow == want or clow == "social" then
+                                    local okId, cid = pcall(cat.GetID, cat)
+                                    if okId and cid then
+                                        return cid
+                                    end
+                                end
+                            end
+                            if cat.GetSubcategories then
+                                local okSub, subs = pcall(cat.GetSubcategories, cat)
+                                if okSub and type(subs) == "table" then
+                                    local found = FindInCatList(subs, depth + 1)
+                                    if found then
+                                        return found
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    return nil
+                end
+                targetId = FindInCatList(cats, 1)
+            end
+        end
+        if not targetId then
+            targetId = blizzSettings.SOCIAL_CATEGORY_ID
+        end
+        if targetId and pcall(blizzSettings.OpenToCategory, targetId) then
+            opened = true
+        end
+    end
+    if not opened then
+        local sp = _G.SettingsPanel
+        if sp and sp.Open and sp.IsForbidden then
+            local okF, forb = pcall(sp.IsForbidden, sp)
+            if okF and not forb then
+                opened = pcall(sp.Open, sp)
+            end
+        elseif _G.InterfaceOptionsFrame_OpenToCategory then
+            opened = pcall(_G.InterfaceOptionsFrame_OpenToCategory, _G.SOCIAL_LABEL or "Social")
+        end
+    end
+    if opened then
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.15, function()
+                Theme:ShowBlizzardSocialFilterGuide()
+            end)
+        else
+            self:ShowBlizzardSocialFilterGuide()
+        end
+    end
+    return opened
+end
+
+local function SyncInlineNoticeProgressBar(overlay)
+    local card = overlay and overlay._card
+    local bar = card and card._progressBar
+    if not (bar and overlay._totalDuration and overlay._totalDuration > 0) then
+        return
+    end
+    local frac = math.max(0.0, math.min(1.0, (overlay._remaining or 0) / overlay._totalDuration))
+    local fullW = math.max(8, (card:GetWidth() or 220) - 4)
+    bar:SetWidth(math.max(1, math.floor(fullW * frac + 0.5)))
+end
+
+local function InlineNoticeOverlayOnUpdate(overlay, elapsed)
+    local dt = math.min(0.1, math.max(0, tonumber(elapsed) or 0))
+    if (overlay._fadeElapsed or 0) < 0.14 then
+        overlay._fadeElapsed = math.min(0.14, (overlay._fadeElapsed or 0) + dt)
+        local alphaFrac = math.max(0.05, math.min(1.0, overlay._fadeElapsed / 0.14))
+        overlay:SetAlpha(alphaFrac)
+    elseif overlay:GetAlpha() < 0.99 then
+        overlay:SetAlpha(1.0)
+    end
+    local card = overlay._card
+    local closeBtn = card and card._closeBtn
+    local actionBtn = card and card._actionBtn
+    local bar = card and card._progressBar
+    local isHov = (card and card.IsMouseOver and card:IsMouseOver() == true)
+        or (closeBtn and closeBtn.IsMouseOver and closeBtn:IsMouseOver() == true)
+        or (actionBtn and actionBtn:IsShown() and actionBtn.IsMouseOver and actionBtn:IsMouseOver() == true)
+    if isHov then
+        overlay._remaining = math.max(overlay._remaining or 0, 2.2)
+        if bar and not overlay._pausedVisual then
+            overlay._pausedVisual = true
+            bar:SetVertexColor(0.45, 0.78, 1.0, 0.90)
+            SyncInlineNoticeProgressBar(overlay)
+        end
+        return
+    end
+    if bar and overlay._pausedVisual then
+        overlay._pausedVisual = nil
+        bar:SetVertexColor(0.96, 0.54, 0.24, 0.92)
+    end
+    overlay._remaining = (overlay._remaining or 4.0) - dt
+    overlay._barAccum = (overlay._barAccum or 0) + dt
+    if overlay._barAccum >= 0.033 then
+        overlay._barAccum = 0
+        SyncInlineNoticeProgressBar(overlay)
+    end
+    if overlay._remaining <= 0 then
+        overlay:Hide()
+    end
+end
+
+function Theme:RefreshInlineNoticeOverlayTheme(overlay, pal)
+    if not (overlay and overlay._card) then
+        return
+    end
+    local p = pal or self:GetPalette()
+    local card = overlay._card
+    if overlay._scrim then
+        overlay._scrim:SetVertexColor(0.01, 0.01, 0.02, 0.80)
+    end
+    self:ApplyBackdrop(card, "surface", p)
+    if card.SetBackdropBorderColor then
+        card:SetBackdropBorderColor(0.95, 0.50, 0.28, 0.96)
+    end
+    if card._solidBg then
+        local bg = (p and (p.windowBg or p.surfaceBg)) or { 0.08, 0.08, 0.10, 1.0 }
+        card._solidBg:SetVertexColor(bg[1], bg[2], bg[3], 1.0)
+    end
+    if card._title then
+        local tc = (p and (p.textGold or p.accent)) or { 1.0, 0.85, 0.35 }
+        card._title:SetTextColor(tc[1], tc[2], tc[3])
+    end
+    if card._hdrRule then
+        local rc = (p and (p.surfaceBorder or p.windowBorder)) or { 0.45, 0.40, 0.30 }
+        card._hdrRule:SetColorTexture(rc[1], rc[2], rc[3], 0.35)
+    end
+    if card._closeBtn then
+        self:StyleButton(card._closeBtn, "default")
+    end
+    if card._actionBtn and card._actionBtn:IsShown() then
+        self:StyleButton(card._actionBtn, overlay._actionVariant or "primary")
+    end
+end
+
+function Theme:ReflowInlineNoticeOverlay(overlay)
+    if not (overlay and overlay._card and overlay._txt) then
+        return
+    end
+    local card = overlay._card
+    local txt = overlay._txt
+    local pFrm = overlay._parentFrame
+    local availW = (overlay.GetWidth and overlay:GetWidth()) or 0
+    local availH = (overlay.GetHeight and overlay:GetHeight()) or 0
+    if availW <= 40 and pFrm and pFrm.GetWidth then
+        availW = math.max(220, (pFrm:GetWidth() or 380) - 8)
+    end
+    if availH <= 40 and pFrm and pFrm.GetHeight then
+        availH = math.max(100, (pFrm:GetHeight() or 220) - 32)
+    end
+    if availW <= 40 then availW = 360 end
+    if availH <= 40 then availH = 180 end
+
+    local maxCardW = overlay._maxWidth or 390
+    local cardW = math.max(196, math.min(maxCardW, availW - 24))
+    txt:SetWidth(math.max(140, cardW - 24))
+    local txtH = math.max(16, math.ceil((txt.GetStringHeight and txt:GetStringHeight()) or 16))
+    local hasAction = (overlay._onActionFn ~= nil and card._actionBtn ~= nil)
+    if hasAction then
+        self:SetButtonText(card._actionBtn, overlay._actionLabel or L["Settings"])
+        self:AutoFitButton(card._actionBtn, 72, 16, math.max(96, cardW - 24))
+        card._actionBtn:SetHeight(22)
+        self:StyleButton(card._actionBtn, overlay._actionVariant or "primary")
+        card._actionBtn:Show()
+    elseif card._actionBtn then
+        card._actionBtn:Hide()
+    end
+    local footNeed = hasAction and 32 or 24
+    local needWithHint = 34 + txtH + footNeed
+    if needWithHint > math.max(82, availH - 12) and cardW < (availW - 10) then
+        cardW = math.max(cardW, math.floor(availW - 10))
+        txt:SetWidth(math.max(140, cardW - 24))
+        txtH = math.max(16, math.ceil((txt.GetStringHeight and txt:GetStringHeight()) or 16))
+        if hasAction then
+            self:AutoFitButton(card._actionBtn, 72, 16, math.max(96, cardW - 24))
+            card._actionBtn:SetHeight(22)
+        end
+        needWithHint = 34 + txtH + footNeed
+    end
+    local actW = hasAction and (card._actionBtn:GetWidth() or 90) or 0
+    local remHintW = hasAction and (cardW - actW - 28) or (cardW - 24)
+    local showHint = (remHintW >= 78) and ((hasAction and (needWithHint <= math.max(92, availH - 8))) or (not hasAction and (needWithHint <= math.max(82, availH - 10))))
+    if card._hint then
+        card._hint:ClearAllPoints()
+        card._hint:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, hasAction and 11 or 7)
+        if hasAction and card._actionBtn then
+            card._hint:SetPoint("RIGHT", card._actionBtn, "LEFT", -8, 0)
+        else
+            card._hint:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+        end
+        card._hint:SetShown(showHint)
+    end
+    local footerReserve = hasAction and 34 or (showHint and 24 or 8)
+    if card._textClip then
+        card._textClip:ClearAllPoints()
+        card._textClip:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -32)
+        card._textClip:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -12, footerReserve)
+    end
+    local needH = 34 + txtH + (hasAction and 32 or (showHint and 24 or 10))
+    local cardH = math.min(math.max(66, needH), math.max(66, availH - 10))
+    card:SetSize(cardW, cardH)
+    SyncInlineNoticeProgressBar(overlay)
+end
+
+function Theme:CreateInlineNoticeOverlay(parentFrame, opts)
+    opts = opts or {}
+    local overlay = CreateFrame("Frame", nil, parentFrame)
+    overlay._parentFrame = parentFrame
+    overlay._maxWidth = opts.maxWidth or 390
+    overlay:SetPoint("TOPLEFT", opts.topAnchor or parentFrame, opts.topPoint or "TOPLEFT", opts.topOffsetX or 2, opts.topOffsetY or -2)
+    overlay:SetPoint("BOTTOMRIGHT", opts.bottomAnchor or parentFrame, opts.bottomPoint or "BOTTOMRIGHT", opts.bottomOffsetX or -2, opts.bottomOffsetY or 2)
+    overlay:EnableMouse(true)
+    if overlay.SetClipsChildren then
+        pcall(overlay.SetClipsChildren, overlay, true)
+    end
+
+    local scrim = overlay:CreateTexture(nil, "BACKGROUND", nil, -4)
+    scrim:SetAllPoints(overlay)
+    scrim:SetTexture(WHITE8X8)
+    scrim:SetVertexColor(0.01, 0.01, 0.02, 0.80)
+    overlay._scrim = scrim
+
+    local card = CreateFrame("Frame", nil, overlay, "BackdropTemplate")
+    card:SetPoint("CENTER", overlay, "CENTER", 0, 0)
+    card:SetSize(280, 92)
+    card:EnableMouse(true)
+    if card.SetClipsChildren then
+        pcall(card.SetClipsChildren, card, true)
+    end
+    overlay._card = card
+
+    local solidBg = card:CreateTexture(nil, "BACKGROUND", nil, -8)
+    solidBg:SetAllPoints(card)
+    solidBg:SetTexture(WHITE8X8)
+    solidBg:SetVertexColor(0.09, 0.09, 0.11, 1.0)
+    card._solidBg = solidBg
+
+    local accent = card:CreateTexture(nil, "OVERLAY", nil, 1)
+    accent:SetWidth(3)
+    accent:SetPoint("TOPLEFT", card, "TOPLEFT", 1, -2)
+    accent:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 1, 4)
+    accent:SetTexture(WHITE8X8)
+    accent:SetVertexColor(0.96, 0.54, 0.24, 1.0)
+
+    local ico = card:CreateTexture(nil, "OVERLAY", nil, 2)
+    ico:SetSize(15, 15)
+    ico:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -8)
+    ico:SetTexture("Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew")
+
+    local closeBtn = self:CreateButton(card, 18, 18, "x", "default")
+    closeBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -6, -6)
+    closeBtn:HookScript("OnEnter", function(selfBtn)
+        if GameTooltip then
+            GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+            GameTooltip:SetText(L["Close"], 1.0, 0.85, 0.25, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    closeBtn:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    closeBtn:SetScript("OnClick", function()
+        overlay:Hide()
+    end)
+    card._closeBtn = closeBtn
+
+    local title = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    title:SetPoint("LEFT", ico, "RIGHT", 6, 0)
+    title:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
+    title:SetJustifyH("LEFT")
+    title:SetWordWrap(false)
+    title:SetText(L["Notice"])
+    card._title = title
+
+    local hdrRule = card:CreateTexture(nil, "ARTWORK", nil, 1)
+    hdrRule:SetHeight(1)
+    hdrRule:SetPoint("TOPLEFT", card, "TOPLEFT", 8, -26)
+    hdrRule:SetPoint("TOPRIGHT", card, "TOPRIGHT", -8, -26)
+    hdrRule:SetColorTexture(0.55, 0.50, 0.38, 0.35)
+    card._hdrRule = hdrRule
+
+    local textClip = CreateFrame("Frame", nil, card)
+    textClip:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -32)
+    textClip:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -12, 10)
+    if textClip.SetClipsChildren then
+        pcall(textClip.SetClipsChildren, textClip, true)
+    end
+    card._textClip = textClip
+
+    local txt = textClip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    txt:SetPoint("TOPLEFT", textClip, "TOPLEFT", 0, 0)
+    txt:SetJustifyH("LEFT")
+    txt:SetJustifyV("TOP")
+    txt:SetWordWrap(true)
+    if txt.SetNonSpaceWrap then
+        txt:SetNonSpaceWrap(true)
+    end
+    if txt.SetSpacing then
+        txt:SetSpacing(2)
+    end
+    txt:SetTextColor(0.96, 0.97, 0.99)
+    overlay._txt = txt
+
+    local hint = card:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hint:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 7)
+    hint:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+    hint:SetJustifyH("LEFT")
+    hint:SetWordWrap(false)
+    hint:SetText(L["Click to dismiss"])
+    card._hint = hint
+
+    local actionBtn = self:CreateButton(card, 110, 22, L["Settings"], "primary")
+    actionBtn:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 7)
+    actionBtn:HookScript("OnEnter", function(selfBtn)
+        if GameTooltip and overlay._actionTip and overlay._actionTip ~= "" then
+            GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+            GameTooltip:SetText(overlay._actionLabel or L["Settings"], 1.0, 0.85, 0.25, 1, true)
+            GameTooltip:AddLine(overlay._actionTip, 0.88, 0.90, 0.94, true)
+            GameTooltip:Show()
+        end
+    end)
+    actionBtn:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    actionBtn:SetScript("OnClick", function()
+        local fn = overlay._onActionFn
+        overlay:Hide()
+        if type(fn) == "function" then
+            pcall(fn)
+        end
+    end)
+    actionBtn:Hide()
+    card._actionBtn = actionBtn
+
+    local progressBar = card:CreateTexture(nil, "OVERLAY", nil, 3)
+    progressBar:SetHeight(2)
+    progressBar:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 2, 1)
+    progressBar:SetWidth(200)
+    progressBar:SetTexture(WHITE8X8)
+    progressBar:SetVertexColor(0.96, 0.54, 0.24, 0.92)
+    card._progressBar = progressBar
+
+    local function DismissOverlay()
+        overlay:Hide()
+    end
+    overlay:SetScript("OnMouseUp", DismissOverlay)
+    card:SetScript("OnMouseUp", DismissOverlay)
+    overlay:SetScript("OnSizeChanged", function(selfOv)
+        if selfOv:IsShown() then
+            Theme:ReflowInlineNoticeOverlay(selfOv)
+        end
+    end)
+    overlay:SetScript("OnHide", function(selfOv)
+        selfOv:SetScript("OnUpdate", nil)
+        selfOv._pausedVisual = nil
+        if GameTooltip and GameTooltip.IsOwned then
+            if (closeBtn and GameTooltip:IsOwned(closeBtn)) or (actionBtn and GameTooltip:IsOwned(actionBtn)) then
+                GameTooltip:Hide()
+            end
+        end
+        if selfOv._onHideCallback then
+            selfOv._onHideCallback()
+        end
+    end)
+    overlay._onUpdateFn = InlineNoticeOverlayOnUpdate
+    self:RefreshInlineNoticeOverlayTheme(overlay)
+    overlay:Hide()
+    return overlay
+end
+
+function Theme:ShowInlineNoticeOverlay(overlay, msgText, opts)
+    if not (overlay and overlay._txt) then
+        return false
+    end
+    opts = opts or {}
+    local clean = type(msgText) == "string" and msgText or tostring(msgText or "")
+    overlay._seq = (overlay._seq or 0) + 1
+    overlay._txt:SetText(clean)
+    local dur = opts.duration or ((#clean <= 65) and 4.0 or math.min(10.5, 4.2 + (#clean / 35)))
+    overlay._totalDuration = dur
+    overlay._remaining = dur
+    overlay._fadeElapsed = 0
+    overlay._barAccum = 0
+    overlay._pausedVisual = nil
+    overlay._actionLabel = opts.actionLabel
+    overlay._actionTip = opts.actionTip
+    overlay._actionVariant = opts.actionVariant or "primary"
+    overlay._onActionFn = opts.onAction
+    self:RefreshInlineNoticeOverlayTheme(overlay)
+    if not opts.preserveLevel then
+        local pFrm = overlay._parentFrame
+        local minLvl = ((pFrm and pFrm.GetFrameLevel and pFrm:GetFrameLevel()) or 2) + (opts.levelOffset or 14)
+        overlay:SetFrameLevel(math.max(overlay:GetFrameLevel() or 2, minLvl))
+    end
+    if overlay._card and overlay._card.SetFrameLevel then
+        overlay._card:SetFrameLevel((overlay:GetFrameLevel() or 2) + 2)
+    end
+    overlay:SetAlpha(0.05)
+    overlay:Show()
+    if overlay._card then
+        overlay._card:Show()
+    end
+    self:ReflowInlineNoticeOverlay(overlay)
+    overlay:SetScript("OnUpdate", overlay._onUpdateFn or InlineNoticeOverlayOnUpdate)
+    if overlay.Raise then
+        overlay:Raise()
+    end
     return true
 end

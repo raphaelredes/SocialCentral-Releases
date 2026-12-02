@@ -22,6 +22,15 @@ local SpotterHUD = {
     _compassEntry = nil,
     _kinematicsElapsed = 0,
     _combatKinElapsed = 0,
+    _lastHudActiveMono = 0,
+    _hudFadeAlpha = 1.0,
+    _hudFadeTarget = 1.0,
+    _hudFadePhase = "opaque",
+    _ownMenuOpen = false,
+    _fadeDriverFrame = nil,
+    _fadeWakeTimer = nil,
+    _lastTargetedMatchedKey = nil,
+    _fadedHiddenInCombat = nil,
 }
 
 local HUD_WIDTH = 312
@@ -30,6 +39,7 @@ local PILL_H = 44
 local ACTION_H = 44
 local MAX_NAV_NUMS = 7
 local PAGE_SIZE = 5
+local HUD_TRANSPARENT_ALPHA = 0.35
 
 local STANCE_RGB = {
     ENEMY     = { 0.96, 0.28, 0.28 },
@@ -46,6 +56,325 @@ local function GetSpotterTotalCount()
         return total or 0
     end
     return 0
+end
+
+local function GetSpotterHudTiming()
+    if ns.Spotter and ns.Spotter.GetToastTimingSettings then
+        local fadeSec, hideSec = ns.Spotter:GetToastTimingSettings()
+        return fadeSec, hideSec
+    end
+    local s = ns.db and ns.db.settings
+    local rawFade = s and tonumber(s.spotterFadeDelay)
+    local fadeSec = (rawFade and rawFade >= 2) and math.min(30, math.floor(rawFade + 0.5)) or 5
+    local rawHide = s and tonumber(s.spotterToastDuration)
+    local hideSec = (rawHide and rawHide >= 5) and math.min(60, math.floor(rawHide + 0.5)) or 10
+    if hideSec < (fadeSec + 2) then
+        hideSec = fadeSec + 2
+    end
+    return fadeSec, hideSec
+end
+
+local function IsSpotterHudMenuOpen(selfObj)
+    if not selfObj or not selfObj._ownMenuOpen then
+        return false
+    end
+    local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
+    if mgr and mgr.IsAnyMenuOpen then
+        if mgr:IsAnyMenuOpen() == true then
+            return true
+        end
+        selfObj._ownMenuOpen = false
+        return false
+    end
+    if _G.DropDownList1 and _G.DropDownList1.IsShown and _G.DropDownList1:IsShown() then
+        return true
+    end
+    selfObj._ownMenuOpen = false
+    return false
+end
+
+local function IsSpotterTooltipOwnedByHud(selfObj)
+    local gt = _G.GameTooltip
+    if not (gt and gt.IsShown and gt:IsShown() and gt.GetOwner) then
+        return false
+    end
+    local owner = gt:GetOwner()
+    if not owner then return false end
+    local f = selfObj.frame
+    local cf = selfObj.combatArrowFrame
+    if owner == f or owner == cf then return true end
+    local cur = owner
+    for _ = 1, 4 do
+        local parent = cur.GetParent and cur:GetParent() or nil
+        if not parent then break end
+        if parent == f or parent == cf then
+            return true
+        end
+        cur = parent
+    end
+    return false
+end
+
+local function IsSpotterHudHovered(selfObj)
+    local f = selfObj.frame
+    if f and f.IsShown and f:IsShown() then
+        if f.IsMouseOver and f:IsMouseOver() then
+            return true
+        end
+        if f.actionPanel and f.actionPanel.IsShown and f.actionPanel:IsShown()
+            and f.actionPanel.IsMouseOver and f.actionPanel:IsMouseOver()
+        then
+            return true
+        end
+    end
+    local cf = selfObj.combatArrowFrame
+    if cf and cf.IsShown and cf:IsShown() and cf.IsMouseOver and cf:IsMouseOver() then
+        return true
+    end
+    return IsSpotterTooltipOwnedByHud(selfObj)
+end
+
+local function ShouldSpotterHudStayOpaque(selfObj)
+    if not selfObj then return false end
+    if selfObj.interactionOpen == true then
+        return true
+    end
+    local f = selfObj.frame
+    if f and f._scDragging then
+        return true
+    end
+    if IsSpotterHudMenuOpen(selfObj) then
+        return true
+    end
+    if Theme and Theme.IsNpcGuideShown and (Theme:IsNpcGuideShown("spotter_radar") or Theme:IsNpcGuideShown("spotter_plate")) then
+        return true
+    end
+    return IsSpotterHudHovered(selfObj)
+end
+
+local function ApplySpotterHudAlpha(selfObj, alpha)
+    local a = math.max(0.0, math.min(1.0, tonumber(alpha) or 1.0))
+    local f = selfObj.frame
+    if f and f.SetAlpha then
+        pcall(f.SetAlpha, f, a)
+    end
+    local cf = selfObj.combatArrowFrame
+    if cf and cf.SetAlpha then
+        pcall(cf.SetAlpha, cf, a)
+    end
+end
+
+local function CancelSpotterFadeWakeTimer(selfObj)
+    if selfObj and selfObj._fadeWakeTimer and selfObj._fadeWakeTimer.Cancel then
+        pcall(selfObj._fadeWakeTimer.Cancel, selfObj._fadeWakeTimer)
+    end
+    if selfObj then
+        selfObj._fadeWakeTimer = nil
+    end
+end
+
+local function AttachSpotterFadeOnUpdate(selfObj, attach, stepFn)
+    local drv = selfObj._fadeDriverFrame
+    if not drv then
+        if not attach then return end
+        drv = CreateFrame("Frame", nil, UIParent)
+        selfObj._fadeDriverFrame = drv
+    end
+    if attach then
+        if not drv._scAttached then
+            drv._scAttached = true
+            drv:SetScript("OnUpdate", stepFn)
+        end
+    elseif drv._scAttached then
+        drv._scAttached = false
+        drv:SetScript("OnUpdate", nil)
+    end
+end
+
+local function FinishSpotterAutoHide(selfObj)
+    CancelSpotterFadeWakeTimer(selfObj)
+    AttachSpotterFadeOnUpdate(selfObj, false)
+    if ns.Spotter and ns.Spotter.SnoozeActiveTargets then
+        ns.Spotter:SnoozeActiveTargets(nil)
+    end
+    local f = selfObj.frame
+    local mainVisible = (f and f.IsShown and f:IsShown()) == true
+    if mainVisible and InCombatLockdown and InCombatLockdown() then
+        selfObj._fadedHiddenInCombat = true
+        selfObj.pendingAction = "hide"
+        selfObj.manualPinnedEmpty = false
+        selfObj._manualOpenMode = false
+        selfObj.interactionOpen = false
+        selfObj.interactionKey = nil
+        selfObj._hudFadeAlpha = 0.0
+        selfObj._hudFadeTarget = 0.0
+        selfObj._hudFadePhase = "hiding"
+        ApplySpotterHudAlpha(selfObj, 0.0)
+        return
+    end
+    selfObj:Hide()
+end
+
+local function ScheduleSpotterFadeWakeTimer(selfObj, delaySec)
+    CancelSpotterFadeWakeTimer(selfObj)
+    if not (C_Timer and C_Timer.NewTimer) then
+        return
+    end
+    local waitSec = math.max(0.05, tonumber(delaySec) or 0.25)
+    selfObj._fadeWakeTimer = C_Timer.NewTimer(waitSec, function()
+        selfObj._fadeWakeTimer = nil
+        if selfObj._StepIdleFade then
+            selfObj:_StepIdleFade(0, false)
+        end
+    end)
+end
+
+function SpotterHUD:_StepIdleFade(elapsed, instant)
+    local selfObj = self
+    local f = selfObj.frame
+    local cf = selfObj.combatArrowFrame
+    local mainVisible = (f and f.IsShown and f:IsShown()) == true
+    local combatVisible = (cf and cf.IsShown and cf:IsShown()) == true
+    if not mainVisible and not combatVisible then
+        CancelSpotterFadeWakeTimer(selfObj)
+        AttachSpotterFadeOnUpdate(selfObj, false)
+        selfObj._hudFadePhase = "opaque"
+        selfObj._hudFadeTarget = 1.0
+        selfObj._hudFadeAlpha = 1.0
+        return
+    end
+    if mainVisible and selfObj._fadedHiddenInCombat and selfObj.pendingAction == "hide" and InCombatLockdown and InCombatLockdown() then
+        CancelSpotterFadeWakeTimer(selfObj)
+        AttachSpotterFadeOnUpdate(selfObj, false)
+        selfObj._hudFadePhase = "hiding"
+        selfObj._hudFadeTarget = 0.0
+        selfObj._hudFadeAlpha = 0.0
+        ApplySpotterHudAlpha(selfObj, 0.0)
+        return
+    end
+
+    local now = (GetTime and GetTime()) or 0
+    if not selfObj._lastHudActiveMono or selfObj._lastHudActiveMono <= 0 then
+        selfObj._lastHudActiveMono = now
+    end
+
+    local fadeSec, hideSec = GetSpotterHudTiming()
+    local stayOpaque = ShouldSpotterHudStayOpaque(selfObj)
+    local targetAlpha = 1.0
+    local nextCheckDelay = nil
+
+    if stayOpaque then
+        selfObj._lastHudActiveMono = now
+        selfObj._hudFadePhase = "opaque"
+        targetAlpha = 1.0
+        nextCheckDelay = 0.28
+    elseif selfObj._hudFadePhase == "hiding" then
+        targetAlpha = 0.0
+    else
+        local idleElapsed = math.max(0, now - selfObj._lastHudActiveMono)
+        if idleElapsed >= hideSec then
+            selfObj._hudFadePhase = "hiding"
+            targetAlpha = 0.0
+        elseif idleElapsed >= fadeSec then
+            selfObj._hudFadePhase = "transparent"
+            targetAlpha = HUD_TRANSPARENT_ALPHA
+            nextCheckDelay = math.max(0.05, hideSec - idleElapsed + 0.02)
+        else
+            selfObj._hudFadePhase = "opaque"
+            targetAlpha = 1.0
+            nextCheckDelay = math.max(0.05, fadeSec - idleElapsed + 0.02)
+        end
+    end
+
+    selfObj._hudFadeTarget = targetAlpha
+    local cur = tonumber(selfObj._hudFadeAlpha)
+    if cur == nil then
+        cur = targetAlpha
+    end
+
+    if instant or not elapsed or elapsed <= 0 then
+        cur = targetAlpha
+    elseif math.abs(cur - targetAlpha) <= 0.015 then
+        cur = targetAlpha
+    else
+        local speed = (cur < targetAlpha) and 7.0 or (targetAlpha <= 0.01 and 1.15 or 1.45)
+        local step = math.min(0.10, math.max(0.005, elapsed * speed))
+        if cur < targetAlpha then
+            cur = math.min(targetAlpha, cur + step)
+        else
+            cur = math.max(targetAlpha, cur - step)
+        end
+    end
+
+    selfObj._hudFadeAlpha = cur
+    ApplySpotterHudAlpha(selfObj, cur)
+
+    if math.abs(cur - targetAlpha) > 0.015 then
+        CancelSpotterFadeWakeTimer(selfObj)
+        if not selfObj._fadeOnUpdateFn then
+            selfObj._fadeOnUpdateFn = function(_, dt)
+                selfObj:_StepIdleFade(dt, false)
+            end
+        end
+        AttachSpotterFadeOnUpdate(selfObj, true, selfObj._fadeOnUpdateFn)
+        return
+    end
+
+    AttachSpotterFadeOnUpdate(selfObj, false)
+    if selfObj._hudFadePhase == "hiding" and targetAlpha <= 0.01 then
+        FinishSpotterAutoHide(selfObj)
+        return
+    end
+    if nextCheckDelay then
+        ScheduleSpotterFadeWakeTimer(selfObj, nextCheckDelay)
+    else
+        CancelSpotterFadeWakeTimer(selfObj)
+    end
+end
+
+local function BindSpotterHoverWake(widgets)
+    if type(widgets) ~= "table" then return end
+    for _, w in ipairs(widgets) do
+        if w and w.HookScript and not w._scFadeHoverBound then
+            w._scFadeHoverBound = true
+            w:HookScript("OnEnter", function()
+                SpotterHUD:_StepIdleFade(0, false)
+            end)
+            w:HookScript("OnLeave", function()
+                ScheduleSpotterFadeWakeTimer(SpotterHUD, 0.08)
+            end)
+        end
+    end
+end
+
+function SpotterHUD:NoteHudActivity(syncProvider)
+    local nowMono = (GetTime and GetTime()) or 0
+    self._lastHudActiveMono = nowMono
+    self._fadedHiddenInCombat = nil
+    if self._hudFadePhase == "hiding" then
+        self._hudFadePhase = "opaque"
+    end
+    self._hudFadeTarget = 1.0
+    if syncProvider and self._compassEntry then
+        local nowWall = time()
+        self._compassEntry.toastShownAt = nowWall
+        self._compassEntry.lastSeen = nowWall
+    end
+    if (self.frame and self.frame:IsShown()) or (self.combatArrowFrame and self.combatArrowFrame:IsShown()) then
+        self:_StepIdleFade(0, false)
+    end
+end
+
+function SpotterHUD:SyncIdleFade()
+    self:_StepIdleFade(0, false)
+end
+
+function SpotterHUD:StartAutoFadeOut()
+    if self._hudFadePhase == "hiding" then
+        return
+    end
+    self._hudFadePhase = "hiding"
+    self:_StepIdleFade(0, false)
 end
 
 local function ShowHUDTooltip(owner, titleText, line1, line2)
@@ -117,6 +446,10 @@ local function OpenTargetContextMenu(anchor, entry)
     end
 
     local canInvite, targetName, bnetAccId, isCrossFac, _, bnetName = ResolveSpotterContactState(entry)
+    SpotterHUD._ownMenuOpen = true
+    if SpotterHUD.NoteHudActivity then
+        SpotterHUD:NoteHudActivity(true)
+    end
     MenuUtil.CreateContextMenu(anchor, function(_, root)
         root:CreateTitle(entry.displayName or "?")
 
@@ -439,6 +772,7 @@ local function HandleTargetClick(entry)
         SpotterHUD.interactionOpen = true
         SpotterHUD.interactionKey = entry.key
     end
+    SpotterHUD:NoteHudActivity(true)
     if InCombatLockdown and InCombatLockdown() then
         SpotterHUD:UpdateTargetVisuals()
     else
@@ -505,6 +839,7 @@ local function ApplySpotterFocusEntry(entry, idx)
     if SpotterHUD.interactionOpen then
         SpotterHUD.interactionKey = entry.key
     end
+    SpotterHUD:NoteHudActivity(true)
     SpotterHUD:Refresh()
     if ns.Spotter and ns.Spotter.UpdateFocusedPlateMarker then
         ns.Spotter:UpdateFocusedPlateMarker()
@@ -752,6 +1087,7 @@ local function BuildSpotterNavBar(f)
     filterBtn:SetScript("OnClick", function()
         SpotterHUD.filterMode = "ALL"
         SpotterHUD.focusedKey = nil
+        SpotterHUD:NoteHudActivity(true)
         SpotterHUD:Refresh()
     end)
     filterBtn:SetScript("OnEnter", function(selfBtn)
@@ -1029,6 +1365,7 @@ function SpotterHUD:BuildFrame()
         elseif SpotterHUD.filterMode and SpotterHUD.filterMode ~= "ALL" and GetSpotterTotalCount() > 0 then
             SpotterHUD.filterMode = "ALL"
             SpotterHUD.focusedKey = nil
+            SpotterHUD:NoteHudActivity(true)
             SpotterHUD:Refresh()
         end
     end)
@@ -1090,7 +1427,7 @@ function SpotterHUD:BuildFrame()
             f,
             L["Target Radar & Proximity Tracking"],
             L["The Target Radar detects nearby Watchlist, Friends, Allies, Same-Guild, Enemies, and Blocked players, displays live distance and nameplate tags, and remembers targets you closed for a few minutes before alerting again."],
-            L["Left-click the Radar pill to target and expand quick actions; right-click to Whisper, Invite, check /who, or filter by category; scroll wheel or numbers switch targets. Closing [X] snoozes shown targets for your configured cooldown."],
+            L["Left-click the Radar pill to target and expand quick actions; right-click to Whisper, Invite, check /who, or filter by category; scroll wheel or numbers switch targets. Idle targets turn transparent and auto-hide shortly after (hovering restores opacity). Closing [X] snoozes shown targets immediately."],
             19,
             { target = f }
         )
@@ -1280,7 +1617,30 @@ function SpotterHUD:BuildFrame()
         end,
     })
 
+    BindSpotterHoverWake({
+        f, compassBar, navBar, actionPanel, closeBtn, f.helpBtn,
+        navBar.prevPageBtn, navBar.prevBtn, navBar.nextBtn, navBar.nextPageBtn, navBar.filterBtn,
+        actionPanel.whisperBtn, actionPanel.scoutBtn, actionPanel.inviteBtn, actionPanel.watchBtn,
+    })
+    BindSpotterHoverWake(navBar.numBtns)
+
+    f:HookScript("OnShow", function()
+        SpotterHUD._hudFadeAlpha = 1.0
+        SpotterHUD._hudFadeTarget = 1.0
+        SpotterHUD._hudFadePhase = "opaque"
+        SpotterHUD._fadedHiddenInCombat = nil
+        ApplySpotterHudAlpha(SpotterHUD, 1.0)
+        SpotterHUD:NoteHudActivity(false)
+    end)
+
     f:HookScript("OnHide", function()
+        CancelSpotterFadeWakeTimer(SpotterHUD)
+        AttachSpotterFadeOnUpdate(SpotterHUD, false)
+        SpotterHUD._hudFadePhase = "opaque"
+        SpotterHUD._hudFadeTarget = 1.0
+        SpotterHUD._hudFadeAlpha = 1.0
+        SpotterHUD._fadedHiddenInCombat = nil
+        ApplySpotterHudAlpha(SpotterHUD, 1.0)
         SpotterHUD:SyncTickerState(nil)
         if ns.NotificationToast and ns.NotificationToast.LayoutStack then
             ns.NotificationToast:LayoutStack()
@@ -1408,12 +1768,25 @@ function SpotterHUD:BuildCombatArrowFrame()
     subFs:Hide()
     cf.subFs = subFs
 
+    BindSpotterHoverWake({ cf })
+
     cf:HookScript("OnShow", function()
+        SpotterHUD._hudFadeAlpha = 1.0
+        SpotterHUD._hudFadeTarget = 1.0
+        SpotterHUD._hudFadePhase = "opaque"
+        ApplySpotterHudAlpha(SpotterHUD, 1.0)
+        SpotterHUD:NoteHudActivity(false)
         if ns.NotificationToast and ns.NotificationToast.LayoutStack then
             ns.NotificationToast:LayoutStack()
         end
     end)
     cf:HookScript("OnHide", function()
+        CancelSpotterFadeWakeTimer(SpotterHUD)
+        AttachSpotterFadeOnUpdate(SpotterHUD, false)
+        SpotterHUD._hudFadePhase = "opaque"
+        SpotterHUD._hudFadeTarget = 1.0
+        SpotterHUD._hudFadeAlpha = 1.0
+        ApplySpotterHudAlpha(SpotterHUD, 1.0)
         SpotterHUD:SyncTickerState(nil)
         if ns.NotificationToast and ns.NotificationToast.LayoutStack then
             ns.NotificationToast:LayoutStack()
@@ -1488,9 +1861,16 @@ function SpotterHUD:ShowCombatArrowFallback()
         cf:SetPoint("TOP", self.frame, "TOP", 0, 0)
     end
     local lvlPart = (entry.level and tonumber(entry.level) and tonumber(entry.level) > 0) and (" |cff8b949e" .. tostring(entry.level) .. "|r") or ""
+    local wasCombatShown = (cf.IsShown and cf:IsShown()) == true
     cf.nameFs:SetText(string.format("%s[%s]|r %s%s|r%s", colHex, stanceTag, classHex, entry.displayName or "?", lvlPart))
     cf.distFs:SetText(entry.locationText and entry.locationText ~= "" and ("|cff8b949e" .. entry.locationText .. "|r") or ("|cff8b949e" .. L["In Combat"] .. "|r"))
     cf.subFs:SetText(entry.locationText or (entry.guild and ("<" .. entry.guild .. ">") or ""))
+    if not wasCombatShown then
+        self._hudFadeAlpha = 1.0
+        self._hudFadeTarget = 1.0
+        self._hudFadePhase = "opaque"
+        ApplySpotterHudAlpha(self, 1.0)
+    end
     cf:Show()
     self:UpdateCompassVisuals(true, 0.04)
 end
@@ -1970,6 +2350,8 @@ function SpotterHUD:Refresh()
             if canAutoCombatShow and (not s or (s.spotterEnabled ~= false and s.spotterAutoShowHUD ~= false)) then
                 self.pendingAction = "show"
                 self:ShowCombatArrowFallback()
+            elseif self.combatArrowFrame and self.combatArrowFrame:IsShown() and GetSpotterTotalCount() == 0 then
+                self.combatArrowFrame:Hide()
             end
         else
             self:UpdateTargetVisuals()
@@ -2014,16 +2396,20 @@ function SpotterHUD:Refresh()
                 return
             end
         elseif not self._manualOpenMode and not hasAutoTarget then
-            local hovered = f.IsMouseOver and f:IsMouseOver() == true
-            local targetedAny = false
-            if self._compassEntry then
-                local cg, ck, cf, cs = ReadCurrentTargetIdentity()
-                targetedAny = IsEntryCurrentlyTargeted(self._compassEntry, cg, ck, cf, cs)
+            local stayOpaque = ShouldSpotterHudStayOpaque(self)
+            if not stayOpaque then
+                if (self._hudFadeAlpha or 1.0) > 0.03 then
+                    self:StartAutoFadeOut()
+                else
+                    self:Hide()
+                    return
+                end
+            elseif self._hudFadePhase == "hiding" then
+                self:NoteHudActivity(false)
             end
-            if not hovered and not self.interactionOpen and not targetedAny then
-                self:Hide()
-                return
-            end
+        elseif hasAutoTarget and self._hudFadePhase == "hiding" then
+            self._hudFadePhase = "opaque"
+            self:_StepIdleFade(0, false)
         end
     end
 
@@ -2355,6 +2741,10 @@ function SpotterHUD:ShowRadarTutorial(forceShow)
                 title = L["Target Radar Controls"],
                 text = L["Left-click the Radar pill outside combat to target and open quick actions; right-click for Whisper, /who location check, Diplomacy, or Category Filters; scroll wheel or numbers switch targets."],
             },
+            {
+                title = L["Auto Transparency & Hiding"],
+                text = L["Idle targets gently turn transparent and auto-hide shortly after so they never stay stuck on screen. Hover or click anytime to wake them back up."],
+            },
         },
     }
     if not forceShow and Theme and Theme.PromptWindowTutorial then
@@ -2387,7 +2777,11 @@ end
 function SpotterHUD:Show(forceUser)
     if not (ns.Spotter and ns.Spotter.IsEnabled and ns.Spotter:IsEnabled()) then
         if forceUser and ns.Print then
-            ns:Print(L["Clan Radar notifications disabled. Re-enable anytime in Settings."])
+            if ns.BuildSettingsLink then
+                ns:Print("%s %s", L["Clan Radar notifications disabled. Re-enable anytime in Settings."], ns:BuildSettingsLink("radar", "radar"))
+            else
+                ns:Print(L["Clan Radar notifications disabled. Re-enable anytime in Settings."])
+            end
         end
         return
     end
@@ -2416,15 +2810,26 @@ function SpotterHUD:Show(forceUser)
         return
     end
     if InCombatLockdown and InCombatLockdown() then
+        local wasHiddenInCombat = self._fadedHiddenInCombat == true
+        self._fadedHiddenInCombat = nil
         self.pendingAction = "show"
         self.pendingRefresh = true
         if not self.frame:IsShown() then
             self:ShowCombatArrowFallback()
         else
+            if forceUser or wasHiddenInCombat or self._hudFadePhase == "hiding" then
+                self._hudFadeAlpha = 1.0
+                self._hudFadeTarget = 1.0
+                self._hudFadePhase = "opaque"
+                ApplySpotterHudAlpha(self, 1.0)
+                self:NoteHudActivity(forceUser == true)
+            end
             self:UpdateTargetVisuals()
         end
         return
     end
+    self.pendingAction = nil
+    self._fadedHiddenInCombat = nil
     if tCount > 0 or forceUser then
         self:ShowNameplateTutorialIfNeeded()
     end
@@ -2432,12 +2837,21 @@ function SpotterHUD:Show(forceUser)
         if self.combatArrowFrame then
             self.combatArrowFrame:Hide()
         end
+        self._hudFadeAlpha = 1.0
+        self._hudFadeTarget = 1.0
+        self._hudFadePhase = "opaque"
+        ApplySpotterHudAlpha(self, 1.0)
         self.frame:Show()
     end
     self:Refresh()
     local totalAfter = GetSpotterTotalCount()
     if totalAfter > 0 or self.manualPinnedEmpty then
+        self._hudFadeAlpha = 1.0
+        self._hudFadeTarget = 1.0
+        self._hudFadePhase = "opaque"
+        ApplySpotterHudAlpha(self, 1.0)
         self.frame:Show()
+        self:NoteHudActivity(forceUser == true)
         self:UpdateCompassVisuals(true, 0.04)
     end
     if ns.NotificationToast and ns.NotificationToast.LayoutStack then
@@ -2449,8 +2863,15 @@ function SpotterHUD:Show(forceUser)
 end
 
 function SpotterHUD:Hide()
+    CancelSpotterFadeWakeTimer(self)
+    AttachSpotterFadeOnUpdate(self, false)
+    self._hudFadePhase = "opaque"
+    self._hudFadeTarget = 1.0
+    self._hudFadeAlpha = 1.0
+    self._fadedHiddenInCombat = nil
     if self.combatArrowFrame then
         self.combatArrowFrame:Hide()
+        ApplySpotterHudAlpha(self, 1.0)
     end
     self.manualPinnedEmpty = false
     self._manualOpenMode = false
@@ -2467,11 +2888,21 @@ function SpotterHUD:Hide()
     self.frame._lastActionOpen = false
     self.frame._lastFrameH = nil
     if InCombatLockdown and InCombatLockdown() then
-        self.pendingAction = "hide"
+        if self.frame:IsShown() then
+            self.pendingAction = "hide"
+            self._fadedHiddenInCombat = true
+            self._hudFadeAlpha = 0.0
+            self._hudFadeTarget = 0.0
+            ApplySpotterHudAlpha(self, 0.0)
+        else
+            self.pendingAction = nil
+            self._fadedHiddenInCombat = nil
+        end
         self:SyncTickerState(nil)
         return
     end
     self.frame:Hide()
+    ApplySpotterHudAlpha(self, 1.0)
     self:SyncTickerState(nil)
     if ns.NotificationToast and ns.NotificationToast.LayoutStack then
         ns.NotificationToast:LayoutStack()
@@ -2497,7 +2928,11 @@ function SpotterHUD:Toggle()
     if not (ns.Spotter and ns.Spotter.IsEnabled and ns.Spotter:IsEnabled()) then
         self:Hide()
         if ns.Print then
-            ns:Print(L["Clan Radar notifications disabled. Re-enable anytime in Settings."])
+            if ns.BuildSettingsLink then
+                ns:Print("%s %s", L["Clan Radar notifications disabled. Re-enable anytime in Settings."], ns:BuildSettingsLink("radar", "radar"))
+            else
+                ns:Print(L["Clan Radar notifications disabled. Re-enable anytime in Settings."])
+            end
         end
         return
     end
@@ -2521,10 +2956,14 @@ function SpotterHUD:OnAlert(alert)
     local s = ns.db and ns.db.settings
     if not s or s.spotterAutoShowHUD ~= false then
         self.userClosed = false
-        if not self.frame or not self.frame:IsShown() then
+        if (not self.frame or not self.frame:IsShown()) and (not self.combatArrowFrame or not self.combatArrowFrame:IsShown()) then
             self.filterMode = "ALL"
             self:Show(false)
             return
+        elseif self._fadedHiddenInCombat or self._hudFadePhase ~= "opaque" or (self._lastAlertWakeKey ~= alert.key) then
+            self._lastAlertWakeKey = alert.key
+            self._fadedHiddenInCombat = nil
+            self:NoteHudActivity(false)
         end
     end
     self:Refresh()
@@ -2554,7 +2993,27 @@ function SpotterHUD:Init()
         ef:SetScript("OnEvent", function(_, event)
             if event == "PLAYER_TARGET_CHANGED" then
                 if (SpotterHUD.frame and SpotterHUD.frame:IsShown()) or (SpotterHUD.combatArrowFrame and SpotterHUD.combatArrowFrame:IsShown()) then
+                    local spotter = ns.Spotter
+                    local matchedKey = nil
+                    if spotter and spotter.entries then
+                        local cg, ck, cf, cs = ReadCurrentTargetIdentity()
+                        if cg or ck then
+                            for _, cand in pairs(spotter.entries) do
+                                if IsEntryCurrentlyTargeted(cand, cg, ck, cf, cs) then
+                                    matchedKey = cand.key
+                                    break
+                                end
+                            end
+                        end
+                    end
+                    local targetChangedToTracked = (matchedKey ~= nil and matchedKey ~= SpotterHUD._lastTargetedMatchedKey)
+                    SpotterHUD._lastTargetedMatchedKey = matchedKey
+                    if targetChangedToTracked then
+                        SpotterHUD:NoteHudActivity(false)
+                    end
                     SpotterHUD:UpdateTargetVisuals()
+                else
+                    SpotterHUD._lastTargetedMatchedKey = nil
                 end
             elseif event == "PLAYER_REGEN_ENABLED" then
                 local act = SpotterHUD.pendingAction
@@ -2593,8 +3052,13 @@ function SpotterHUD:Init()
         ns:On("SETTINGS_UPDATED", function()
             if not (ns.Spotter and ns.Spotter.IsEnabled and ns.Spotter:IsEnabled()) then
                 SpotterHUD:Hide()
-            elseif SpotterHUD.frame then
-                SpotterHUD:UpdateAppearance()
+            else
+                if SpotterHUD.frame then
+                    SpotterHUD:UpdateAppearance()
+                end
+                if (SpotterHUD.frame and SpotterHUD.frame:IsShown()) or (SpotterHUD.combatArrowFrame and SpotterHUD.combatArrowFrame:IsShown()) then
+                    SpotterHUD:SyncIdleFade()
+                end
             end
         end)
         if Theme and Theme.RegisterListener then

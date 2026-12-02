@@ -302,6 +302,8 @@ local guildPatchScratch = {
 local function IsGuildOrSocialUiOpen()
     local sc = _G.SocialCentralFrame
     if sc and sc.IsShown and sc:IsShown() then return true end
+    local qr = _G.SocialCentralQuickReplyFrame or (ns.QuickReply and ns.QuickReply.frame)
+    if qr and qr.IsShown and qr:IsShown() then return true end
     local fr = _G.SocialUIFrame or _G.FriendsFrame
     if fr and fr.IsShown and fr:IsShown() then return true end
     local cf = _G.CommunitiesFrame or _G.GuildFrame
@@ -1979,7 +1981,9 @@ function Social:EnsureUiPollTicker()
             StopSocialUiTicker()
             return
         end
-        Social:RequestRosters(false)
+        if not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
+            Social:RequestRosters(false)
+        end
         Social:Scan()
     end)
 end

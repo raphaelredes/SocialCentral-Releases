@@ -1618,7 +1618,11 @@ local function CreateRightSideTab(parent, name, lastNative, tooltipTitle, toolti
                         ns:Emit("CLAN_UPDATED")
                         if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
                         if ns.UI and ns.UI.QueueRefresh then ns.UI:QueueRefresh(false) end
-                        ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
+                        if ns.BuildSettingsLink then
+                            ns:Print("%s %s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."], ns:BuildSettingsLink("overview", "windows"))
+                        else
+                            ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
+                        end
                     end)
                 end
                 root:CreateButton(L["Settings"], function()
@@ -8478,7 +8482,11 @@ local function BuildLfgQuickOptionsMenu(root, includeMirrorOption)
         ns:Emit("SETTINGS_UPDATED")
         ns:Emit("CLAN_UPDATED")
         if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
-        ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
+        if ns.BuildSettingsLink then
+            ns:Print("%s %s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."], ns:BuildSettingsLink("overview", "windows"))
+        else
+            ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
+        end
     end)
     root:CreateButton(L["Settings"], function()
         if ns.Settings and ns.Settings.Open then ns.Settings:Open() end
@@ -11637,7 +11645,11 @@ function LFGFrameTab:PopulateOfficialChatMenu(root, opts)
             LFGFrameTab:RefreshOfficialChatQuickButton()
             ns:Emit("SETTINGS_UPDATED")
             if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
-            ns:Print("%s", L["Official Chat [SC] button hidden. Re-enable anytime in Settings (/sc)."])
+            if ns.BuildSettingsLink then
+                ns:Print("%s %s", L["Official Chat [SC] button hidden. Re-enable anytime in Settings (/sc)."], ns:BuildSettingsLink("general", "official"))
+            else
+                ns:Print("%s", L["Official Chat [SC] button hidden. Re-enable anytime in Settings (/sc)."])
+            end
         end)
         root:CreateButton(L["Disable Official Chat Enhancements"], function()
             if ns.db and ns.db.settings then
@@ -11647,7 +11659,11 @@ function LFGFrameTab:PopulateOfficialChatMenu(root, opts)
             ns:Emit("SETTINGS_UPDATED")
             ns:Emit("CHAT_UPDATED")
             if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
-            ns:Print("%s", L["Official Chat enhancements disabled. Re-enable anytime in Settings (/sc)."])
+            if ns.BuildSettingsLink then
+                ns:Print("%s %s", L["Official Chat enhancements disabled. Re-enable anytime in Settings (/sc)."], ns:BuildSettingsLink("general", "official"))
+            else
+                ns:Print("%s", L["Official Chat enhancements disabled. Re-enable anytime in Settings (/sc)."])
+            end
         end)
         root:CreateButton(L["Settings"], function()
             if ns.Settings and ns.Settings.Open then ns.Settings:Open("general") end
@@ -11858,7 +11874,11 @@ function LFGFrameTab:AttachProfessionButton()
                     LFGFrameTab:RefreshProfessionQuickButton()
                     ns:Emit("SETTINGS_UPDATED")
                     if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
-                    ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
+                    if ns.BuildSettingsLink then
+            ns:Print("%s %s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."], ns:BuildSettingsLink("overview", "windows"))
+        else
+            ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
+        end
                 end)
                 root:CreateButton(L["Settings"], function()
                     if ns.Settings and ns.Settings.Open then ns.Settings:Open("overview") end
@@ -12376,7 +12396,11 @@ function LFGFrameTab:OpenOfficialModule(moduleId, forceKeepOpen)
                 return
             end
         end
-        ns:Print("%s", L["This module is disabled in Settings."])
+        if ns.PrintDisabledModuleNotice then
+            ns:PrintDisabledModuleNotice("overview", "windows")
+        else
+            ns:Print("%s", L["This module is disabled in Settings."])
+        end
         return
     end
     if IsCombatLocked() then
@@ -12393,10 +12417,18 @@ function LFGFrameTab:OpenOfficialModule(moduleId, forceKeepOpen)
     end
     if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled(mod) then
         if mod == "lfg" then
-            ns:Print("%s", L["Group Finder (I) integration is disabled in Settings."])
+            if ns.BuildSettingsLink then
+                ns:Print("%s %s", L["Group Finder (I) integration is disabled in Settings."], ns:BuildSettingsLink("overview", "windows"))
+            else
+                ns:Print("%s", L["Group Finder (I) integration is disabled in Settings."])
+            end
             return
         elseif mod == "alts" or mod == "buffs" then
-            ns:Print("%s", L["This module is disabled in Settings."])
+            if ns.PrintDisabledModuleNotice then
+                ns:PrintDisabledModuleNotice("overview", "windows")
+            else
+                ns:Print("%s", L["This module is disabled in Settings."])
+            end
             return
         end
         if ns.UI and ns.UI.ShowHub then

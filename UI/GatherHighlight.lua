@@ -597,7 +597,11 @@ local function OpenToggleBtnContextMenu(anchorBtn)
                 ns.db.settings.gatherHighlightPromptAnswered = true
                 ns:Emit("SETTINGS_UPDATED")
             end
-            ns:Print("%s", L["Collectibles Highlight disabled."])
+            if ns.BuildSettingsLink then
+                ns:Print("%s %s", L["Collectibles Highlight disabled."], ns:BuildSettingsLink("radar", "gather"))
+            else
+                ns:Print("%s", L["Collectibles Highlight disabled."])
+            end
         end)
         root:CreateDivider()
         root:CreateCheckbox(L["Lock button position"], function()
@@ -1425,7 +1429,11 @@ function GatherUI:ShowInteractKeyTipGuide(tipFrame)
                         ns.db.settings.gatherHighlightPromptAnswered = true
                         ns:Emit("SETTINGS_UPDATED")
                     end
-                    ns:Print("%s", L["Collectibles Highlight disabled."])
+                    if ns.BuildSettingsLink then
+                        ns:Print("%s %s", L["Collectibles Highlight disabled."], ns:BuildSettingsLink("radar", "gather"))
+                    else
+                        ns:Print("%s", L["Collectibles Highlight disabled."])
+                    end
                 end,
                 midActionLabel = L["Set Keybind"],
                 onMidAction = function()

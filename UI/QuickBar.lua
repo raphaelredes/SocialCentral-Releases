@@ -599,7 +599,11 @@ local function PopulateBarControlsMenu(menuRoot)
     end)
     menuRoot:CreateButton(L["Hide Quick Bar"], function()
         QuickBar:SetEnabled(false)
-        ns:Print("%s", L["Quick Access Bar hidden. Re-enable anytime in Settings or Minimap menu."])
+        if ns.BuildSettingsLink then
+            ns:Print("%s %s", L["Quick Access Bar hidden. Re-enable anytime in Settings or Minimap menu."], ns:BuildSettingsLink("overview", "quickbar"))
+        else
+            ns:Print("%s", L["Quick Access Bar hidden. Re-enable anytime in Settings or Minimap menu."])
+        end
     end)
     menuRoot:CreateDivider()
     menuRoot:CreateButton(L["Open Settings"], function()

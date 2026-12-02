@@ -1947,7 +1947,11 @@ local function DescribeDisableTarget(item)
         DrainToastQueueAndResetElapsed(removedActive)
         Toast:SortActiveItems()
         Toast:LayoutStack()
-        ns:Print("|cff9da7b5%s|r %s", label, L["disabled. Re-enable anytime in Settings -> Notifications."])
+        if ns.BuildSettingsLink then
+            ns:Print("|cff9da7b5%s|r %s %s", label, L["disabled. Re-enable anytime in Settings -> Notifications."], ns:BuildSettingsLink("notifications", "toast"))
+        else
+            ns:Print("|cff9da7b5%s|r %s", label, L["disabled. Re-enable anytime in Settings -> Notifications."])
+        end
     end
 
     local playerMuteLabel, playerMuteFn
@@ -1982,7 +1986,11 @@ local function DescribeDisableTarget(item)
             DrainToastQueueAndResetElapsed(removedActive)
             Toast:LayoutStack()
             if ns.UI and ns.UI.QueueRefresh then ns.UI:QueueRefresh(false) end
-            ns:Print(L["Notifications muted for %s."]:format(safeSenderName))
+            if ns.BuildSettingsLink then
+                ns:Print("%s %s", L["Notifications muted for %s."]:format(safeSenderName), ns:BuildSettingsLink("notifications", "muted"))
+            else
+                ns:Print(L["Notifications muted for %s."]:format(safeSenderName))
+            end
         end
     elseif item.threadKey and item.threadKey ~= "" and ns.Chat and ns.Chat.ToggleThreadMuted then
         local isMuted = ns.Chat.IsThreadMuted and ns.Chat:IsThreadMuted(item.threadKey)
@@ -1991,7 +1999,11 @@ local function DescribeDisableTarget(item)
             playerMuteFn = function()
                 ns.Chat:ToggleThreadMuted(item.threadKey)
                 Toast:DismissItem(item)
-                ns:Print(L["Notifications muted for %s."]:format(safeSenderName))
+                if ns.BuildSettingsLink then
+                    ns:Print("%s %s", L["Notifications muted for %s."]:format(safeSenderName), ns:BuildSettingsLink("notifications", "muted"))
+                else
+                    ns:Print(L["Notifications muted for %s."]:format(safeSenderName))
+                end
             end
         end
     end

@@ -1627,7 +1627,18 @@ function Watchlist:ApplyWhoResults(matches, totalCount)
             local missMsg = string.format(L["No /who result found for %s (offline or in another layer)."], pending.displayName or "?")
             ns:Print("%s", missMsg)
             if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.ShowInlineNotice then
-                ns.QuickReply:ShowInlineNotice(missMsg)
+                local noticeOpts = nil
+                if (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("watchlist")) and ns.UI and ns.UI.ShowHub then
+                    noticeOpts = {
+                        actionLabel = L["Open Watchlist"],
+                        onAction = function()
+                            if ns.UI and ns.UI.ShowHub then
+                                ns.UI:ShowHub("watchlist")
+                            end
+                        end,
+                    }
+                end
+                ns.QuickReply:ShowInlineNotice(missMsg, noticeOpts)
             end
         end
     end
@@ -2590,7 +2601,11 @@ local function EnsureOfficialPopupAlertBanner()
                 HideOfficialPopupAlertBanner()
                 ns:Emit("SETTINGS_UPDATED")
                 if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
-                ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
+                if ns.BuildSettingsLink then
+                    ns:Print("%s %s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."], ns:BuildSettingsLink("general", "social"))
+                else
+                    ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
+                end
             end)
             root:CreateButton(L["Settings"], function()
                 if ns.Settings and ns.Settings.Open then ns.Settings:Open("general") end

@@ -318,12 +318,33 @@ local TELEPORT_SPELL_IDS = {
     [23442] = true, -- Dimensional Ripper - Everlook
 }
 
+local DEFAULT_FADE_DELAY_SECONDS = 5
+
 local function GetSpotterToastDuration()
     local v = ns.db and ns.db.settings and tonumber(ns.db.settings.spotterToastDuration)
     if v and v >= 3 then
         return math.min(120, math.floor(v + 0.5))
     end
     return DEFAULT_TOAST_DURATION_SECONDS
+end
+
+local function GetSpotterFadeDelay()
+    local v = ns.db and ns.db.settings and tonumber(ns.db.settings.spotterFadeDelay)
+    if v and v >= 2 then
+        return math.min(30, math.floor(v + 0.5))
+    end
+    return DEFAULT_FADE_DELAY_SECONDS
+end
+
+local function GetSpotterEffectiveToastTiming()
+    local fadeSec = GetSpotterFadeDelay()
+    local rawHideSec = GetSpotterToastDuration()
+    local hideSec = math.max(fadeSec + 2, rawHideSec)
+    return fadeSec, hideSec
+end
+
+function Spotter:GetToastTimingSettings()
+    return GetSpotterEffectiveToastTiming()
 end
 
 function Spotter:GetReAlertCooldownSeconds()
@@ -3959,12 +3980,17 @@ function Spotter:CleanupAbsentTargets(silent)
     local fGuid = fExists and Safe.String(Safe.Call(UnitGUID, "focus")) or nil
     local mGuid = mExists and Safe.String(Safe.Call(UnitGUID, "mouseover")) or nil
 
-    local toastDur = GetSpotterToastDuration()
+    local _, toastDur = GetSpotterEffectiveToastTiming()
     local reAlertSec = self:GetReAlertCooldownSeconds()
     local curZone = Compat.CurrentZoneName and Compat.CurrentZoneName() or nil
     local hudFrame = ns.SpotterHUD and ns.SpotterHUD.frame
-    local hudHovered = hudFrame and hudFrame:IsShown() and hudFrame.IsMouseOver and hudFrame:IsMouseOver() == true
+    local hudCombatFrame = ns.SpotterHUD and ns.SpotterHUD.combatArrowFrame
+    local hudHovered = (hudFrame and hudFrame:IsShown() and hudFrame.IsMouseOver and hudFrame:IsMouseOver() == true)
+        or (hudCombatFrame and hudCombatFrame:IsShown() and hudCombatFrame.IsMouseOver and hudCombatFrame:IsMouseOver() == true)
     local hudDrawerOpen = ns.SpotterHUD and ns.SpotterHUD.interactionOpen == true
+    local hudShown = (hudFrame and hudFrame:IsShown() == true) or (hudCombatFrame and hudCombatFrame:IsShown() == true)
+    -- Give the HUD ~0.85s grace beyond hideSec to complete its smooth fade-out before pruning entries.
+    local expireDur = hudShown and (toastDur + 0.85) or toastDur
 
     local hasLiveObs = false
     local hasActiveToast = false
@@ -4031,13 +4057,13 @@ function Spotter:CleanupAbsentTargets(silent)
                 removeEntry = true
             end
         else
-            if isCurTarget or isCurFocus or isCurMouseover or isHudFocused then
+            if isHudFocused then
                 entry.toastShownAt = now
                 entry.lastSeen = now
                 toastAge = 0
                 hasLiveObs = true
                 hasActiveToast = true
-            elseif entry.onScreen then
+            elseif isCurTarget or isCurFocus or isCurMouseover or entry.onScreen then
                 entry.lastSeen = now
                 hasLiveObs = true
                 hasActiveToast = true
@@ -4045,8 +4071,8 @@ function Spotter:CleanupAbsentTargets(silent)
                 hasActiveToast = true
             end
 
-            if toastAge >= toastDur then
-                if entry.onScreen or self.manualTracked[key] then
+            if toastAge >= expireDur then
+                if entry.onScreen or self.manualTracked[key] or isCurTarget or isCurFocus then
                     -- Keep passive nameplate badge & manual radar list intact while suppressing auto-HUD popup loop.
                     entry._autoToastExpired = true
                     self.toastExpiredUntil[key] = now + reAlertSec
@@ -4056,7 +4082,7 @@ function Spotter:CleanupAbsentTargets(silent)
                     removeEntry = true
                 end
             elseif not hasLiveObs then
-                local rem = math.max(1.0, toastDur - toastAge)
+                local rem = math.max(1.0, expireDur - toastAge)
                 if rem < minRemaining then
                     minRemaining = rem
                 end

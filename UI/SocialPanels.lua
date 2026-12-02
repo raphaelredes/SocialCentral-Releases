@@ -2066,32 +2066,39 @@ end
 
 local function CreateGroupCompCard(panel, topCard)
     local card = CreateFrame("Frame", nil, panel, "BackdropTemplate")
-    card:SetPoint("TOPLEFT", topCard, "BOTTOMLEFT", 0, -6)
-    card:SetPoint("TOPRIGHT", topCard, "BOTTOMRIGHT", 0, -6)
-    card:SetHeight(48)
+    card:SetPoint("TOPLEFT", topCard, "BOTTOMLEFT", 0, -4)
+    card:SetPoint("TOPRIGHT", topCard, "BOTTOMRIGHT", 0, -4)
+    card:SetHeight(40)
     card:EnableMouse(true)
 
+    local bottomRule = card:CreateTexture(nil, "ARTWORK", nil, 1)
+    bottomRule:SetHeight(1)
+    bottomRule:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 2, 0)
+    bottomRule:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -2, 0)
+    bottomRule:SetColorTexture(0.45, 0.40, 0.30, 0.40)
+    card._bottomRule = bottomRule
+
     local line1Right = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    line1Right:SetPoint("TOPRIGHT", -10, -7)
+    line1Right:SetPoint("TOPRIGHT", -6, -4)
     line1Right:SetJustifyH("RIGHT")
     line1Right:SetWordWrap(false)
     card.line1Right = line1Right
 
     local line1 = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    line1:SetPoint("TOPLEFT", 10, -7)
+    line1:SetPoint("TOPLEFT", 6, -4)
     line1:SetPoint("RIGHT", line1Right, "LEFT", -8, 0)
     line1:SetJustifyH("LEFT")
     line1:SetWordWrap(false)
     card.line1 = line1
 
     local line2Right = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    line2Right:SetPoint("BOTTOMRIGHT", -10, 7)
+    line2Right:SetPoint("BOTTOMRIGHT", -6, 5)
     line2Right:SetJustifyH("RIGHT")
     line2Right:SetWordWrap(false)
     card.line2Right = line2Right
 
     local line2 = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    line2:SetPoint("BOTTOMLEFT", 10, 7)
+    line2:SetPoint("BOTTOMLEFT", 6, 5)
     line2:SetPoint("RIGHT", line2Right, "LEFT", -8, 0)
     line2:SetJustifyH("LEFT")
     line2:SetWordWrap(false)
@@ -2122,12 +2129,21 @@ local function UpdateGroupCompCard(panel, comp, instStat)
     if not showComp then return end
 
     local pal = Theme:GetPalette()
-    Theme:ApplyBackdrop(card, "surface", pal)
+    Theme:ApplyBackdrop(card, "none", pal)
+    if card._bottomRule then
+        local rc = pal and (pal.surfaceBorder or pal.windowBorder) or { 0.45, 0.40, 0.30 }
+        card._bottomRule:SetColorTexture(rc[1], rc[2], rc[3], 0.38)
+    end
 
     local cardW = (card.GetWidth and card:GetWidth()) or 520
     if cardW <= 20 then cardW = 520 end
 
     if comp and comp.counts and (comp.counts.total or 0) > 0 then
+        if math.abs((card:GetHeight() or 0) - 40) >= 1 then
+            card:SetHeight(40)
+        end
+        card.line2:Show()
+        card.line2Right:Show()
         local c = comp.counts
         local tIco = "|TInterface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES:13:13:0:0:64:64:0:19:22:41|t "
         local hIco = "|TInterface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES:13:13:0:0:64:64:20:39:1:20|t "
@@ -2185,10 +2201,10 @@ local function UpdateGroupCompCard(panel, comp, instStat)
         card.line2Right:SetText(synRight)
         card.line2Right:SetWidth(math.min(math.floor(cardW * 0.50), math.max(24, math.ceil((card.line2Right:GetStringWidth() or 0) + 2))))
     else
+        if math.abs((card:GetHeight() or 0) - 22) >= 1 then
+            card:SetHeight(22)
+        end
         local rec = (ns.Clan and ns.Clan.GetRecommendedRolesForCharacter) and ns.Clan:GetRecommendedRolesForCharacter() or nil
-        local usedH = instStat and instStat.used or 0
-        local maxH = instStat and instStat.max or 5
-        local instCol = (usedH >= maxH) and "|cffff5555" or ((usedH == maxH - 1) and "|cffffb833" or "|cff3fb950")
         card.line1Right:SetWidth(0)
         if rec then
             card.line1:SetText("|cffffd24d" .. L["Character Readiness & Suggested Roles"] .. ":|r " .. (rec.whoDesc or ""))
@@ -2198,23 +2214,17 @@ local function UpdateGroupCompCard(panel, comp, instStat)
             card.line1:SetText("|cffffd24d" .. L["Character Readiness & Suggested Roles"] .. "|r")
             card.line1Right:SetText("")
         end
-        card.line2:SetText(instCol .. L["Instances (1h): %d/%d"]:format(usedH, maxH) .. "|r")
-        local r2Txt
-        if usedH > 0 and instStat and (instStat.nextSlotSecs or 0) > 0 and ns.Clan and ns.Clan.FormatResetDuration then
-            r2Txt = "|cffffb833" .. L["Next slot frees in %s"]:format(ns.Clan:FormatResetDuration(instStat.nextSlotSecs)) .. "|r"
-        else
-            r2Txt = "|cff8b949e" .. L["Available now (max 5 dungeons per hour)"] .. "|r"
-        end
-        card.line2Right:SetWidth(0)
-        card.line2Right:SetText(r2Txt)
-        card.line2Right:SetWidth(math.min(math.floor(cardW * 0.62), math.max(24, math.ceil((card.line2Right:GetStringWidth() or 0) + 2))))
+        card.line2:SetText("")
+        card.line2Right:SetText("")
+        card.line2:Hide()
+        card.line2Right:Hide()
     end
 end
 
 local function CreateRaidGridFrame(listCard, panel)
     local sf = CreateFrame("ScrollFrame", "SocialCentralRaidGridScroll", listCard, "UIPanelScrollFrameTemplate")
-    sf:SetPoint("TOPLEFT", 6, -6)
-    sf:SetPoint("BOTTOMRIGHT", -24, 6)
+    sf:SetPoint("TOPLEFT", 2, -2)
+    sf:SetPoint("BOTTOMRIGHT", -20, 2)
     sf:Hide()
     if Theme and Theme.StyleScrollFrame then
         Theme:StyleScrollFrame(sf)
@@ -2542,7 +2552,11 @@ function SocialPanels:ShowDungeonLogFirstRunPrompt(runRec)
                 ns:SetAccountTutorialShown("dungeonLogPromptShown", true)
             end
             m:Hide()
-            ns:Print("%s", L["Dungeon & Raid recording disabled. Re-enable anytime in Settings -> Summary & Windows -> Dungeon & Raid Group Log."])
+            if ns.BuildSettingsLink then
+                ns:Print("%s %s", L["Dungeon & Raid recording disabled. Re-enable anytime in Settings -> Summary & Windows -> Dungeon & Raid Group Log."], ns:BuildSettingsLink("overview", "runs"))
+            else
+                ns:Print("%s", L["Dungeon & Raid recording disabled. Re-enable anytime in Settings -> Summary & Windows -> Dungeon & Raid Group Log."])
+            end
             ns:Emit("GROUP_UPDATED")
             if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
         end)
@@ -4570,20 +4584,20 @@ function SocialPanels:CreateGroupPanel(parent)
                 topCard:SetHeight(targetH)
             end
         else
-            if math.abs((topCard:GetHeight() or 0) - 72) >= 1 then
-                topCard:SetHeight(72)
+            if math.abs((topCard:GetHeight() or 0) - 58) >= 1 then
+                topCard:SetHeight(58)
             end
             if not topCard._rowRule then
                 local rule = topCard:CreateTexture(nil, "ARTWORK", nil, 1)
                 rule:SetHeight(1)
-                rule:SetPoint("TOPLEFT", topCard, "TOPLEFT", 8, -39)
-                rule:SetPoint("TOPRIGHT", topCard, "TOPRIGHT", -8, -39)
+                rule:SetPoint("TOPLEFT", topCard, "TOPLEFT", 8, -32)
+                rule:SetPoint("TOPRIGHT", topCard, "TOPRIGHT", -8, -32)
                 rule:SetColorTexture(0.68, 0.62, 0.48, 0.24)
                 topCard._rowRule = rule
             else
                 topCard._rowRule:ClearAllPoints()
-                topCard._rowRule:SetPoint("TOPLEFT", topCard, "TOPLEFT", 8, -39)
-                topCard._rowRule:SetPoint("TOPRIGHT", topCard, "TOPRIGHT", -8, -39)
+                topCard._rowRule:SetPoint("TOPLEFT", topCard, "TOPLEFT", 8, -32)
+                topCard._rowRule:SetPoint("TOPRIGHT", topCard, "TOPRIGHT", -8, -32)
             end
             topCard._rowRule:Show()
 
@@ -4591,7 +4605,7 @@ function SocialPanels:CreateGroupPanel(parent)
             for _, cb in ipairs(panel._groupViewChips) do
                 cb:ClearAllPoints()
                 if not prevChip then
-                    cb:SetPoint("BOTTOMLEFT", topCard, "BOTTOMLEFT", 8, 6)
+                    cb:SetPoint("BOTTOMLEFT", topCard, "BOTTOMLEFT", 8, 4)
                 else
                     cb:SetPoint("LEFT", prevChip, "RIGHT", 4, 0)
                 end
@@ -4599,42 +4613,12 @@ function SocialPanels:CreateGroupPanel(parent)
             end
 
             btnView:ClearAllPoints()
-            btnView:SetPoint("BOTTOMRIGHT", topCard, "BOTTOMRIGHT", -8, 6)
+            btnView:SetPoint("BOTTOMRIGHT", topCard, "BOTTOMRIGHT", -8, 4)
 
-            if not topCard._legendBtn then
-                topCard._legendBtn = Theme:CreateLegendTag(topCard, function()
-                    return {
-                        { tex = "Interface\\GroupFrame\\UI-Group-LeaderIcon", title = L["Current Group"] },
-                        { tex = "Interface\\GossipFrame\\BattleMasterGossipIcon", title = L["Find Groups (LFG)"] },
-                        { tex = "Interface\\Icons\\INV_Misc_PocketWatch_01", title = L["Recent Companions"] },
-                        { tex = "Interface\\Icons\\INV_Misc_Map_01", title = L["Dungeon & Raid Log"] },
-                        { tex = "Interface\\Buttons\\UI-OptionsButton", title = L["More"] },
-                        { tex = 135964, title = L["Raid & Party Buff Auditor"] },
-                        { tex = "Interface\\RAIDFRAME\\ReadyCheck-Ready", title = L["Ready Check"] },
-                        { tex = 132333, title = L["Broadcast Group to Clan & Friends"] },
-                        { title = "|cff58a6ff[T]|r · |cff3fb950[H]|r · |cffff7b72[D]|r", desc = L["Tank · Healer · DPS Role"] },
-                        { title = "|cff58a6ff[MT]|r · |cffffb833[MA]|r · |cfff2c94c[ML]|r", desc = L["Main Tank · Main Assist · Master Looter"] },
-                        { tex = (FRIENDS_TEXTURE_ONLINE or "Interface\\FriendsFrame\\StatusIcon-Online"), title = L["Online"] .. " / " .. L["Group"], desc = L["Confirmed online (Group, Friends, Guild, BNet, Watchlist)"] },
-                        { tex = (FRIENDS_TEXTURE_OFFLINE or "Interface\\FriendsFrame\\StatusIcon-Offline"), title = L["Offline"], desc = L["Confirmed offline in Friends, Guild, or Watchlist"] },
-                        { tex = (FRIENDS_TEXTURE_AFK or "Interface\\FriendsFrame\\StatusIcon-Away"), title = L["Unverified History"], desc = L["Outside Friends/Guild — right-click to add to Watchlist (/who)"] },
-                        { title = "|cffffd24d*|r · |cff3fb950[SC]|r · |TInterface\\RAIDFRAME\\ReadyCheck-Ready:12:12:0:0|t · |TInterface\\RAIDFRAME\\ReadyCheck-NotReady:12:12:0:0|t", desc = L["Favorite · SocialCentral · Good Partner · Avoid"] },
-                    }
-                end)
-            end
-            local showGrpLeg = (w >= 540)
-            topCard._legendBtn:SetShown(showGrpLeg)
-            if showGrpLeg then
-                topCard._legendBtn:ClearAllPoints()
-                topCard._legendBtn:SetPoint("RIGHT", btnView, "LEFT", -6, 0)
-            end
-
-            titleLbl:SetPoint("TOPLEFT", 10, -6)
+            titleLbl:SetPoint("TOPLEFT", 10, -5)
             titleLbl:SetPoint("RIGHT", leftMostTopBtn, "LEFT", -10, 0)
-            countLbl:SetPoint("TOPLEFT", 10, -22)
+            countLbl:SetPoint("TOPLEFT", 10, -18)
             countLbl:SetPoint("RIGHT", leftMostTopBtn, "LEFT", -10, 0)
-        end
-        if compact and topCard._legendBtn then
-            topCard._legendBtn:Hide()
         end
     end
     topCard:SetScript("OnSizeChanged", LayoutGroupTopBar)
@@ -4643,7 +4627,7 @@ function SocialPanels:CreateGroupPanel(parent)
     local compCard = CreateGroupCompCard(panel, topCard)
 
     local listCard = CreateFrame("Frame", nil, panel, "BackdropTemplate")
-    listCard:SetPoint("TOPLEFT", compCard, "BOTTOMLEFT", 0, -6)
+    listCard:SetPoint("TOPLEFT", compCard, "BOTTOMLEFT", 0, -4)
     listCard:SetPoint("BOTTOMRIGHT", 0, 0)
     panel.listCard = listCard
     CreateRaidGridFrame(listCard, panel)
@@ -5028,8 +5012,8 @@ function SocialPanels:CreateGroupPanel(parent)
             row.subText:SetPoint("RIGHT", row, "RIGHT", -10, 0)
         end
     end)
-    scroll.container:SetPoint("TOPLEFT", 6, -6)
-    scroll.container:SetPoint("BOTTOMRIGHT", -6, 6)
+    scroll.container:SetPoint("TOPLEFT", 0, -2)
+    scroll.container:SetPoint("BOTTOMRIGHT", 0, 0)
 
     function panel:RefreshTheme(skipRender)
         local p = Theme:GetPalette()
@@ -5045,8 +5029,14 @@ function SocialPanels:CreateGroupPanel(parent)
         end
         self._lastThemeKey = p.key
         Theme:ApplyBackdrop(topCard, "surface", p)
-        if compCard then Theme:ApplyBackdrop(compCard, "surface", p) end
-        Theme:ApplyBackdrop(listCard, "surface", p)
+        if compCard then
+            Theme:ApplyBackdrop(compCard, "none", p)
+            if compCard._bottomRule then
+                local rc = p.surfaceBorder or p.windowBorder or { 0.45, 0.40, 0.30 }
+                compCard._bottomRule:SetColorTexture(rc[1], rc[2], rc[3], 0.38)
+            end
+        end
+        Theme:ApplyBackdrop(listCard, "none", p)
         Theme:StyleButton(btnView, "default")
         if self._groupViewChips then
             for _, cb in ipairs(self._groupViewChips) do
@@ -5060,7 +5050,6 @@ function SocialPanels:CreateGroupPanel(parent)
         Theme:StyleButton(btnBroadcast, "primary")
         Theme:StyleButton(recentFilterBtn, "default")
         Theme:SetIconToggle(recentFilterBtn, self._recentFilter ~= "ALL", { 0.96, 0.76, 0.22 })
-        if topCard._legendBtn and topCard._legendBtn.RefreshTheme then topCard._legendBtn:RefreshTheme() end
         if helpTop and helpTop.RefreshTheme then helpTop:RefreshTheme() end
         if self.runsView and self.runsView.RefreshTheme then
             self.runsView:RefreshTheme(skipRender)
@@ -5120,8 +5109,8 @@ function SocialPanels:CreateGroupPanel(parent)
             Theme:SetIconToggle(recentFilterBtn, panel._recentFilter ~= "ALL", { 0.96, 0.76, 0.22 })
         end
         scroll.container:ClearAllPoints()
-        scroll.container:SetPoint("TOPLEFT", 6, showRecentSearch and -32 or -6)
-        scroll.container:SetPoint("BOTTOMRIGHT", -6, 6)
+        scroll.container:SetPoint("TOPLEFT", 0, showRecentSearch and -28 or -2)
+        scroll.container:SetPoint("BOTTOMRIGHT", 0, 0)
 
         local instStat = (ns.Group and ns.Group.GetHourlyInstanceStatus and ns.Group:GetHourlyInstanceStatus()) or { used = 0, max = 5 }
         local comp = (ns.Group and ns.Group.GetCompositionAnalysis) and ns.Group:GetCompositionAnalysis() or nil
@@ -5132,9 +5121,9 @@ function SocialPanels:CreateGroupPanel(parent)
         end
         listCard:ClearAllPoints()
         if panel.compCard and panel.compCard:IsShown() then
-            listCard:SetPoint("TOPLEFT", panel.compCard, "BOTTOMLEFT", 0, -6)
+            listCard:SetPoint("TOPLEFT", panel.compCard, "BOTTOMLEFT", 0, -4)
         else
-            listCard:SetPoint("TOPLEFT", topCard, "BOTTOMLEFT", 0, -8)
+            listCard:SetPoint("TOPLEFT", topCard, "BOTTOMLEFT", 0, -4)
         end
         listCard:SetPoint("BOTTOMRIGHT", 0, 0)
 
@@ -6701,6 +6690,10 @@ local function IsChatThreadOnline(item)
     if k == "NOTES" or k == "MENTIONS" or k == "ROOM" or k == "GUILD" or k == "OFFICER" or k == "ALLIANCE" or k == "PARTY" or k == "RAID" or k == "INSTANCE_CHAT" or k == "LOCAL_SAY" or k == "LOCAL_YELL" or k == "GENERAL" or k == "PUB_CHANNEL" then
         return true
     end
+    local pres = (item.key and ns.Chat and ns.Chat.GetThreadPresenceStatus) and ns.Chat:GetThreadPresenceStatus(item.key) or nil
+    if pres and pres.status ~= "unknown" and pres.status ~= "checking" then
+        return pres.isOnline == true
+    end
     local lk = ResolveChatFavKey(item)
     if lk and Store and Store.socialByLookup then
         local sRow = Store.socialByLookup[lk]
@@ -6982,7 +6975,13 @@ function SocialPanels:CreateChatPanel(parent)
     local topBar = CreateFrame("Frame", nil, panel, "BackdropTemplate")
     topBar:SetPoint("TOPLEFT", 0, 0)
     topBar:SetPoint("TOPRIGHT", 0, 0)
-    topBar:SetHeight(34)
+    topBar:SetHeight(28)
+    local topRule = topBar:CreateTexture(nil, "ARTWORK", nil, 1)
+    topRule:SetHeight(1)
+    topRule:SetPoint("BOTTOMLEFT", topBar, "BOTTOMLEFT", 0, 0)
+    topRule:SetPoint("BOTTOMRIGHT", topBar, "BOTTOMRIGHT", 0, 0)
+    topRule:SetColorTexture(0.45, 0.40, 0.30, 0.40)
+    topBar._bottomRule = topRule
     panel.topBar = topBar
 
     local filterDefs = {
@@ -7095,7 +7094,7 @@ function SocialPanels:CreateChatPanel(parent)
         Theme:SetButtonActive(btnFilterMenu, panel._filter ~= "all", "default")
     end
 
-    btnFilterMenu:SetPoint("TOPLEFT", topBar, "TOPLEFT", 8, -6)
+    btnFilterMenu:SetPoint("TOPLEFT", topBar, "TOPLEFT", 2, -2)
     btnFilterMenu:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     btnFilterMenu:HookScript("OnEnter", function(selfBtn)
         if not GameTooltip then return end
@@ -7251,7 +7250,8 @@ function SocialPanels:CreateChatPanel(parent)
                 {
                     title = L["Conversation List"],
                     tag = "2/4 · " .. L["Threads"],
-                    text = L["Select a chat on the left, drag pinned chats to reorder, or right-click to Pin, Mute, or filter General."],
+                    text = L["Select a chat on the left, drag pinned chats to reorder, or right-click to Pin, Mute, or filter General."]
+                        .. "\n\n" .. L["Character conversations show live Online, AFK, DND, or Offline status dots and refresh presence periodically while Conversations is open."],
                     target = function()
                         return (panel._leftCard and panel._leftCard:IsShown() and panel._leftCard) or panel._rightCard or panel
                     end,
@@ -7416,61 +7416,33 @@ function SocialPanels:CreateChatPanel(parent)
         topBar._scChatTopSig = sig
 
         btnFilterMenu:ClearAllPoints()
-        btnFilterMenu:SetPoint("TOPLEFT", topBar, "TOPLEFT", 8, -6)
+        btnFilterMenu:SetPoint("TOPLEFT", topBar, "TOPLEFT", 2, -2)
         btnChatOffline:ClearAllPoints()
-        btnChatOffline:SetPoint("LEFT", btnFilterMenu, "RIGHT", 10, 0)
+        btnChatOffline:SetPoint("LEFT", btnFilterMenu, "RIGHT", 8, 0)
         btnUnreadQuick:ClearAllPoints()
         btnUnreadQuick:SetPoint("LEFT", btnChatOffline, "RIGHT", 4, 0)
 
         helpTop:ClearAllPoints()
-        helpTop:SetPoint("TOPRIGHT", topBar, "TOPRIGHT", -8, -8)
+        helpTop:SetPoint("TOPRIGHT", topBar, "TOPRIGHT", -2, -4)
 
         btnManageMenu:ClearAllPoints()
         btnRoomMenu:ClearAllPoints()
         btnNewChat:ClearAllPoints()
 
         if twoRows then
-            if math.abs((topBar:GetHeight() or 0) - 60) >= 1 then
-                topBar:SetHeight(60)
+            if math.abs((topBar:GetHeight() or 0) - 54) >= 1 then
+                topBar:SetHeight(54)
             end
-            btnManageMenu:SetPoint("TOPRIGHT", topBar, "TOPRIGHT", -8, -32)
+            btnManageMenu:SetPoint("TOPRIGHT", topBar, "TOPRIGHT", -2, -28)
             btnRoomMenu:SetPoint("RIGHT", btnManageMenu, "LEFT", -4, 0)
             btnNewChat:SetPoint("RIGHT", btnRoomMenu, "LEFT", -4, 0)
         else
-            if math.abs((topBar:GetHeight() or 0) - 34) >= 1 then
-                topBar:SetHeight(34)
+            if math.abs((topBar:GetHeight() or 0) - 28) >= 1 then
+                topBar:SetHeight(28)
             end
             btnManageMenu:SetPoint("RIGHT", helpTop, "LEFT", -4, 0)
             btnRoomMenu:SetPoint("RIGHT", btnManageMenu, "LEFT", -4, 0)
             btnNewChat:SetPoint("RIGHT", btnRoomMenu, "LEFT", -4, 0)
-        end
-        if not topBar._legendBtn then
-            topBar._legendBtn = Theme:CreateLegendTag(topBar, function()
-                return {
-                    { tex = "Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up", title = L["Conversation Type"] },
-                    {
-                        tex = (btnChatOffline._scShowOffline and (FRIENDS_TEXTURE_DND or "Interface\\FriendsFrame\\StatusIcon-DnD") or (FRIENDS_TEXTURE_ONLINE or "Interface\\FriendsFrame\\StatusIcon-Online")),
-                        title = L["Show Offline"],
-                        desc = L["Green = Online Only · Red = Showing Offline"],
-                    },
-                    { tex = "Interface\\AddOns\\SocialCentral\\Media\\bell-on", title = L["Unread"] },
-                    { tex = "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up", title = L["New 1-on-1 Chat"] },
-                    { tex = "Interface\\AddOns\\SocialCentral\\Media\\toast-party", title = L["+ Room"] },
-                    { tex = "Interface\\Buttons\\UI-OptionsButton", title = L["More"] },
-                    { title = "|cffff7fff" .. L["Whisper"] .. "|r · |cff7aaeff" .. L["Group"] .. "|r · |cffff8a2e" .. L["Raid"] .. "|r · |cff47ef66" .. L["Guild"] .. "|r · |cff1ad1ffBNet|r · |cffbd80ff" .. L["Private Rooms"] .. "|r", desc = L["Chat Colors"] },
-                    { title = "|cffffd24d*|r · |cff3fb950[SC]|r · |TInterface\\ChatFrame\\UI-ChatIcon-BattleNet:12:12:0:0|t", desc = L["Favorite · SocialCentral · Battle.net"] },
-                }
-            end)
-        end
-        if topBar._legendBtn then
-            local legW = math.floor((topBar._legendBtn:GetWidth() or 68) + 0.5)
-            if (not twoRows) and (topW - leftW - rightW) >= (legW + 16) then
-                topBar._legendBtn:ClearAllPoints()
-                topBar._legendBtn:SetPoint("RIGHT", btnNewChat, "LEFT", -8, 0)
-                topBar._legendBtn:Show()
-            else
-                topBar._legendBtn:Hide()
-            end
         end
     end
     topBar:SetScript("OnSizeChanged", ReflowChatTopBar)
@@ -7478,9 +7450,9 @@ function SocialPanels:CreateChatPanel(parent)
 
     -- Pending room invite banner (auto-hidden when empty)
     local inviteBar = CreateFrame("Frame", nil, panel, "BackdropTemplate")
-    inviteBar:SetPoint("TOPLEFT", topBar, "BOTTOMLEFT", 0, -6)
-    inviteBar:SetPoint("TOPRIGHT", topBar, "BOTTOMRIGHT", 0, -6)
-    inviteBar:SetHeight(30)
+    inviteBar:SetPoint("TOPLEFT", topBar, "BOTTOMLEFT", 0, -4)
+    inviteBar:SetPoint("TOPRIGHT", topBar, "BOTTOMRIGHT", 0, -4)
+    inviteBar:SetHeight(28)
     inviteBar:Hide()
 
     local invText = inviteBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -7875,7 +7847,18 @@ function SocialPanels:CreateChatPanel(parent)
             if curKb and curKb.ClearFocus then
                 pcall(curKb.ClearFocus, curKb)
             end
+            if Theme and Theme.SetLastActiveWindow then
+                Theme:SetLastActiveWindow("hub_chat")
+            end
             ns.Chat:SetActiveThread(r._item.key)
+            if (r._item.kind == "WHISPER" or r._item.kind == "BN_WHISPER") and ns.Social and ns.Social.RequestRosters then
+                if not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
+                    ns.Social:RequestRosters(false)
+                end
+            end
+            if r._item.kind == "WHISPER" and ns.Chat.SyncChatThreadPresenceNow then
+                ns.Chat:SyncChatThreadPresenceNow(r._item.key)
+            end
             if ns.Chat.ShouldAutoProbe and ns.Chat.ProbePeerAddon then
                 if ns.Chat:ShouldAutoProbe(r._item.key) then
                     ns.Chat:ProbePeerAddon(r._item.key, false)
@@ -7940,6 +7923,16 @@ function SocialPanels:CreateChatPanel(parent)
                 end
             end
             GameTooltip:AddLine(kindLbl, 0.72, 0.80, 0.90, true)
+            local presTip = ((it.kind == "WHISPER" or it.kind == "BN_WHISPER") and ns.Chat and ns.Chat.GetThreadPresenceStatus) and ns.Chat:GetThreadPresenceStatus(it.key) or nil
+            if presTip and presTip.label then
+                local srcPart = presTip.sourceLabel and (" (" .. presTip.sourceLabel .. ")") or ""
+                local chkPart = (presTip.checkedAt and presTip.checkedAt > 0 and Compat and Compat.FormatRelativeTime)
+                    and (" · " .. string.format(L["Last checked: %s"], Compat.FormatRelativeTime(presTip.checkedAt, L)))
+                    or ""
+                local cr, cg, cb = 0.72, 0.80, 0.90
+                if presTip.color then cr, cg, cb = presTip.color[1], presTip.color[2], presTip.color[3] end
+                GameTooltip:AddLine(string.format(L["Status: %s"], presTip.label) .. srcPart .. chkPart, cr, cg, cb, true)
+            end
             local muteTxt = (ns.Chat and ns.Chat.FormatThreadMuteStatus) and ns.Chat:FormatThreadMuteStatus(it.key) or nil
             if muteTxt and muteTxt ~= "" then
                 GameTooltip:AddLine(muteTxt, 1.0, 0.68, 0.30, true)
@@ -8125,7 +8118,9 @@ function SocialPanels:CreateChatPanel(parent)
             or (ns.Chat and ns.Chat.GetKnownCharacterFaction and ns.Chat:GetKnownCharacterFaction(item.targetName, nil, item.bnetAccountID))) or nil
         local facIco = (rowFac and Compat.FactionIconMarkup and Compat.FactionIconMarkup(rowFac, 12)) or ""
         local hex = item.classFile and Compat.ClassHex(item.classFile) or "|cffffffff"
-        local isOfflineDirect = isDirectRow and (not IsChatThreadOnline(item)) and not hasUnread
+        local presRow = (isDirectRow and ns.Chat and ns.Chat.GetThreadPresenceStatus) and ns.Chat:GetThreadPresenceStatus(item.key) or nil
+        local presDot = (presRow and presRow.dotTex) and ("|T" .. presRow.dotTex .. ":10:10:0:-1|t ") or ""
+        local isOfflineDirect = isDirectRow and ((presRow and presRow.status == "offline") or (not presRow and not IsChatThreadOnline(item))) and not hasUnread
         local streamerOn = Compat.IsStreamerMode and Compat.IsStreamerMode()
         local rowTitle = item.title or ""
         if streamerOn then
@@ -8135,9 +8130,9 @@ function SocialPanels:CreateChatPanel(parent)
                 rowTitle = Compat.MaskStreamerBNetName(rowTitle)
             end
         end
-        r.title:SetAlpha(isOfflineDirect and 0.60 or ((isSel or hasUnread) and 1.0 or 0.88))
-        r.sub:SetAlpha(isOfflineDirect and 0.56 or (hasUnread and 0.98 or 0.88))
-        r.title:SetText(favStar .. pinTag .. mentionTag .. facIco .. hex .. rowTitle .. "|r" .. availTag .. mutedTag)
+        r.title:SetAlpha(isOfflineDirect and 0.62 or ((isSel or hasUnread) and 1.0 or 0.90))
+        r.sub:SetAlpha(isOfflineDirect and 0.58 or (hasUnread and 0.98 or 0.88))
+        r.title:SetText(favStar .. pinTag .. mentionTag .. presDot .. facIco .. hex .. rowTitle .. "|r" .. availTag .. mutedTag)
 
         local draftTxt = panel._drafts and panel._drafts[item.key]
         local isPrivatePreview = (item.kind == "WHISPER" or item.kind == "BN_WHISPER" or item.kind == "ROOM" or item.kind == "NOTES")
@@ -9261,35 +9256,14 @@ function SocialPanels:CreateChatPanel(parent)
     composer:SetHeight(26)
     panel._composer = composer
 
-    local inlineNotice = CreateFrame("Frame", nil, rightCard, "BackdropTemplate")
-    inlineNotice:SetHeight(24)
-    inlineNotice:SetPoint("BOTTOMLEFT", rightCard, "BOTTOMLEFT", 10, 36)
-    inlineNotice:SetPoint("BOTTOMRIGHT", rightCard, "BOTTOMRIGHT", -10, 36)
-    inlineNotice:SetFrameLevel((rightCard:GetFrameLevel() or 2) + 10)
-    local inSolid = inlineNotice:CreateTexture(nil, "BACKGROUND", nil, -8)
-    inSolid:SetAllPoints()
-    inSolid:SetTexture(WHITE8X8)
-    inSolid:SetVertexColor(0.11, 0.10, 0.10, 1.0)
-    inlineNotice._solidBg = inSolid
-    local inAccent = inlineNotice:CreateTexture(nil, "OVERLAY", nil, 1)
-    inAccent:SetWidth(3)
-    inAccent:SetPoint("TOPLEFT", inlineNotice, "TOPLEFT", 1, -2)
-    inAccent:SetPoint("BOTTOMLEFT", inlineNotice, "BOTTOMLEFT", 1, 2)
-    inAccent:SetTexture(WHITE8X8)
-    inAccent:SetVertexColor(0.95, 0.42, 0.30, 1.0)
-    local inIco = inlineNotice:CreateTexture(nil, "OVERLAY", nil, 2)
-    inIco:SetSize(14, 14)
-    inIco:SetPoint("LEFT", inAccent, "RIGHT", 6, 0)
-    inIco:SetTexture("Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew")
-    local inTxt = inlineNotice:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    inTxt:SetPoint("LEFT", inIco, "RIGHT", 6, 0)
-    inTxt:SetPoint("RIGHT", inlineNotice, "RIGHT", -8, 0)
-    inTxt:SetJustifyH("LEFT")
-    inTxt:SetWordWrap(false)
-    inTxt:SetTextColor(1.0, 0.88, 0.72)
-    inlineNotice._txt = inTxt
-    Theme:ApplyBackdrop(inlineNotice, "surface")
-    inlineNotice:Hide()
+    local inlineNotice = Theme:CreateInlineNoticeOverlay(rightCard, {
+        topOffsetX = 2,
+        topOffsetY = -2,
+        bottomOffsetX = -2,
+        bottomOffsetY = 2,
+        maxWidth = 420,
+    })
+    inlineNotice:SetFrameLevel((rightCard:GetFrameLevel() or 2) + 16)
     panel._inlineNotice = inlineNotice
     panel:HookScript("OnHide", function()
         if panel._inlineNotice then panel._inlineNotice:Hide() end
@@ -9298,30 +9272,47 @@ function SocialPanels:CreateChatPanel(parent)
         end
     end)
 
-    local function ShowInlineNotice(msgText)
-        local n = panel._inlineNotice
-        if not (n and n._txt) then return end
-        n._seq = (n._seq or 0) + 1
-        local seq = n._seq
-        n._txt:SetText(msgText or "")
-        local pal = Theme:GetPalette()
-        Theme:ApplyBackdrop(n, "surface", pal)
-        if n.SetBackdropBorderColor then
-            n:SetBackdropBorderColor(0.95, 0.42, 0.30, 0.95)
+    local function ShowInlineNotice(msgText, opts)
+        if not (panel._inlineNotice and Theme and Theme.ShowInlineNoticeOverlay) then
+            return
         end
-        if n._solidBg then
-            local sBg = (pal and pal.surfaceBg) or { 0.11, 0.10, 0.10, 1.0 }
-            n._solidBg:SetVertexColor(sBg[1], sBg[2], sBg[3], 1.0)
+        local ovOpts = {}
+        if type(opts) == "table" then
+            for k, v in pairs(opts) do
+                ovOpts[k] = v
+            end
         end
-        n:SetFrameLevel((rightCard:GetFrameLevel() or 2) + 10)
-        n:Show()
-        if n.Raise then n:Raise() end
-        if C_Timer and C_Timer.After then
-            C_Timer.After(3.2, function()
-                if panel._inlineNotice and panel._inlineNotice._seq == seq then
-                    panel._inlineNotice:Hide()
-                end
-            end)
+        ovOpts.levelOffset = 16
+        Theme:ShowInlineNoticeOverlay(panel._inlineNotice, msgText, ovOpts)
+    end
+
+    local function ShowGroupUnavailableNotice()
+        local opts = nil
+        if (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("group")) and ns.UI and ns.UI.ShowHub then
+            opts = {
+                actionLabel = L["Open Group Tab"],
+                onAction = function()
+                    if ns.UI and ns.UI.ShowHub then
+                        ns.UI:ShowHub("group")
+                    end
+                end,
+            }
+        end
+        ShowInlineNotice(L["There is no active group at the moment."], opts)
+    end
+
+    panel.ShowInlineNotice = function(_, msgText, opts)
+        ShowInlineNotice(msgText, opts)
+    end
+    SocialPanels._chatPanel = panel
+    if not SocialPanels.ShowChatInlineNotice then
+        function SocialPanels:ShowChatInlineNotice(msgText, opts)
+            local p = self._chatPanel
+            if p and p.IsShown and p:IsShown() and p.ShowInlineNotice then
+                p:ShowInlineNotice(msgText, opts)
+                return true
+            end
+            return false
         end
     end
 
@@ -9580,7 +9571,7 @@ function SocialPanels:CreateChatPanel(parent)
                     panel._drafts[ns.Chat.activeThreadKey] = nil
                 end
                 replyInput:ClearFocus()
-                ShowInlineNotice(L["There is no active group at the moment."])
+                ShowGroupUnavailableNotice()
             elseif slashReason == "slash_blocked" then
                 replyInput:SetText("")
                 if panel._drafts and ns.Chat.activeThreadKey then
@@ -9613,7 +9604,7 @@ function SocialPanels:CreateChatPanel(parent)
                 panel._drafts[key] = nil
             end
             replyInput:ClearFocus()
-            ShowInlineNotice(L["There is no active group at the moment."])
+            ShowGroupUnavailableNotice()
         end
     end
     btnSend:SetScript("OnClick", SubmitReply)
@@ -9644,7 +9635,7 @@ function SocialPanels:CreateChatPanel(parent)
                         panel._drafts[key] = nil
                     end
                     replyInput:ClearFocus()
-                    ShowInlineNotice(L["There is no active group at the moment."])
+                    ShowGroupUnavailableNotice()
                 end
             end
             root:CreateTitle(L["Quick Replies"])
@@ -9748,6 +9739,9 @@ function SocialPanels:CreateChatPanel(parent)
         self:ClearFocus()
     end)
     replyInput:HookScript("OnEditFocusGained", function()
+        if panel._inlineNotice and panel._inlineNotice.IsShown and panel._inlineNotice:IsShown() then
+            panel._inlineNotice:Hide()
+        end
         if ns.Chat and ns.Chat.activeThreadKey and ns.Chat.MarkThreadRead then
             ns.Chat:MarkThreadRead(ns.Chat.activeThreadKey)
         end
@@ -9755,7 +9749,11 @@ function SocialPanels:CreateChatPanel(parent)
 
     function panel:RefreshTheme()
         local p = Theme:GetPalette()
-        Theme:ApplyBackdrop(topBar, "surface", p)
+        Theme:ApplyBackdrop(topBar, "none", p)
+        if topBar._bottomRule then
+            local rc = p.surfaceBorder or p.windowBorder or { 0.45, 0.40, 0.30 }
+            topBar._bottomRule:SetColorTexture(rc[1], rc[2], rc[3], 0.40)
+        end
         Theme:ApplyBackdrop(inviteBar, "surface", p)
         Theme:ApplyBackdrop(leftCard, "surface", p)
         Theme:ApplyBackdrop(rightCard, "surface", p)
@@ -9796,6 +9794,9 @@ function SocialPanels:CreateChatPanel(parent)
         end
         if msgFrame and msgFrame.SetThemePalette then
             msgFrame:SetThemePalette(p)
+        end
+        if panel._inlineNotice and Theme and Theme.RefreshInlineNoticeOverlayTheme then
+            Theme:RefreshInlineNoticeOverlayTheme(panel._inlineNotice, p)
         end
         panel._lastThemeKey = p.key
     end
@@ -9846,7 +9847,7 @@ function SocialPanels:CreateChatPanel(parent)
         panel._scChatSplitSig = sig
 
         local topAnchor = showInvite and inviteBar or topBar
-        local topGap = showInvite and -6 or -8
+        local topGap = -4
 
         leftCard:ClearAllPoints()
         rightCard:ClearAllPoints()
@@ -10191,7 +10192,7 @@ function SocialPanels:CreateChatPanel(parent)
         local isGeneralAct = (activeKey == "ch:general")
         local genFilterSig = (isGeneralAct and ns.Chat and ns.Chat.GetGeneralFilterSignature)
             and ns.Chat:GetGeneralFilterSignature() or ""
-        local delivSig = streamerFlag .. urlsFlag .. tostring((ns.Chat and ns.Chat._guildActionRev) or 0) .. "|GF:" .. genFilterSig .. "|"
+        local delivSig = streamerFlag .. urlsFlag .. tostring((ns.Chat and ns.Chat._guildActionRev) or 0) .. "|CR:" .. tostring((ns.Chat and ns.Chat._contentRevision) or 0) .. "|GF:" .. genFilterSig .. "|"
         if active and lines and lineCount > 0 then
             local startScan = math.max(1, lineCount - 149)
             for i = startScan, lineCount do
@@ -10637,20 +10638,27 @@ function SocialPanels:CreateChatPanel(parent)
                     (pState.slash or "")
                 )
             else
+                local pres = (ns.Chat and ns.Chat.GetThreadPresenceStatus) and ns.Chat:GetThreadPresenceStatus(activeKey) or nil
+                local statusTxt = (pres and pres.label) and ((pres.hex or "|cff9da7b5") .. pres.label .. "|r") or nil
+                local chkSuffix = (pres and pres.checkedAt and pres.checkedAt > 0 and Compat and Compat.FormatRelativeTime)
+                    and ("\n" .. string.format(L["Last checked: %s"], Compat.FormatRelativeTime(pres.checkedAt, L)))
+                    or ""
+                local srcLine = (pres and pres.sourceLabel and pres.sourceLabel ~= "")
+                    and (string.format(L["Status: %s"], pres.label or L["Unknown"]) .. " (" .. pres.sourceLabel .. ")" .. chkSuffix)
+                    or (L["SocialCentral not detected on peer"] .. chkSuffix)
                 if active.kind == "BN_WHISPER" then
                     SetPeerStatus(
-                        "Interface\\ChatFrame\\UI-ChatIcon-BattleNet", 1, 1, 1,
-                        "|cff58a6ffB.net|r",
+                        (pres and pres.dotTex) or "Interface\\ChatFrame\\UI-ChatIcon-BattleNet", 1, 1, 1,
+                        statusTxt and (statusTxt .. " · |cff58a6ffB.net|r") or "|cff58a6ffB.net|r",
                         "Battle.net",
-                        L["SocialCentral not detected on peer"]
+                        srcLine
                     )
                 else
                     SetPeerStatus(
-                        "Interface\\Icons\\INV_Letter_15", 0.85, 0.85, 0.85,
-                        "|cff9da7b5/w|r",
-                        L["WoW Whisper (/w)"],
-                        L["SocialCentral not detected on peer"],
-                        { 0.08, 0.92, 0.08, 0.92 }
+                        (pres and pres.dotTex) or "Interface\\Icons\\INV_Letter_15", 1, 1, 1,
+                        statusTxt or "|cff9da7b5/w|r",
+                        L["WoW Whisper (/w)"] .. ((pres and pres.label) and (" · " .. pres.label) or ""),
+                        srcLine
                     )
                 end
             end
@@ -11265,7 +11273,32 @@ function SocialPanels:CreateChatPanel(parent)
         end
     end
 
+    panel:HookScript("OnShow", function()
+        if ns.Social then
+            if ns.Social.EnsureUiPollTicker then
+                ns.Social:EnsureUiPollTicker()
+            end
+            if ns.Social.RequestRosters and not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
+                ns.Social:RequestRosters(false)
+            end
+        end
+        if ns.Chat then
+            local aKey = ns.Chat.activeThreadKey
+            if aKey and ns.Chat.SyncChatThreadPresenceNow then
+                ns.Chat:SyncChatThreadPresenceNow(aKey)
+            elseif ns.Chat.SyncPresenceProbeTicker then
+                ns.Chat:SyncPresenceProbeTicker()
+            end
+        end
+    end)
+
     panel:HookScript("OnHide", function()
+        if ns.Social and ns.Social.EnsureUiPollTicker then
+            ns.Social:EnsureUiPollTicker()
+        end
+        if ns.Chat and ns.Chat.SyncPresenceProbeTicker then
+            ns.Chat:SyncPresenceProbeTicker()
+        end
         local k = ns.Chat and ns.Chat.activeThreadKey
         local act = k and ns.Chat.threads and ns.Chat.threads[k]
         if act then
@@ -11575,12 +11608,14 @@ local function OpenItemContextMenu(anchor, itemData, onSearchAllAlts)
             end
             if itemData.link and ChatEdit_InsertLink then
                 root:CreateButton(L["Insert link in chat"], function()
+                    if Theme then Theme._explicitChatLinkOnce = true end
                     ChatEdit_InsertLink(itemData.link)
                 end)
             elseif itemData.spellID and C_Spell and C_Spell.GetSpellLink and ChatEdit_InsertLink then
                 local spLink = C_Spell.GetSpellLink(itemData.spellID)
                 if spLink then
                     root:CreateButton(L["Insert link in chat"], function()
+                        if Theme then Theme._explicitChatLinkOnce = true end
                         ChatEdit_InsertLink(spLink)
                     end)
                 end
@@ -13298,13 +13333,13 @@ function SocialPanels:CreateAltsPanel(parent)
 
     local charHelpBtn = AddHelp(
         topBar,
-        charBtn,
+        topBar,
         L["Help: Select Character & Armory"],
         L["Switches between your recorded characters and WoW Forever worlds (PvP / PvE) to inspect overview stats, gear, items, recipes, and gold."],
         L["Select any character or click the map icon beside it to switch worlds, use the sub-tabs below for Alts, Overview, Items, Gear, and Account Matrix, or open Armory / Remove inside the character menu."],
-        "LEFT",
         "RIGHT",
-        4,
+        "RIGHT",
+        -2,
         0
     )
 
@@ -13315,7 +13350,7 @@ function SocialPanels:CreateAltsPanel(parent)
         active = (AltUI.NormalizeWorldScope(panel._worldScope) ~= "pool"),
         activeColor = { 0.35, 0.78, 1.0 },
     })
-    panel._worldBtn:SetPoint("LEFT", charHelpBtn or charBtn, "RIGHT", 6, 0)
+    panel._worldBtn:SetPoint("LEFT", charBtn, "RIGHT", 6, 0)
     panel._worldBtn:SetScript("OnClick", function(selfBtn)
         if MenuUtil and MenuUtil.CreateContextMenu then
             MenuUtil.CreateContextMenu(selfBtn, function(_, root)
@@ -13362,31 +13397,14 @@ function SocialPanels:CreateAltsPanel(parent)
     local rosterHeader = CreateFrame("Frame", nil, rosterPane)
     rosterHeader:SetPoint("TOPLEFT", rosterPane, "TOPLEFT", 2, -2)
     rosterHeader:SetPoint("TOPRIGHT", rosterPane, "TOPRIGHT", -2, -2)
-    rosterHeader:SetHeight(28)
-
-    local rosterHdrBg = rosterHeader:CreateTexture(nil, "BACKGROUND", nil, -6)
-    rosterHdrBg:SetAllPoints()
-    rosterHdrBg:SetTexture(WHITE8X8)
-    rosterHdrBg:SetVertexColor(0.14, 0.11, 0.08, 1.0)
+    rosterHeader:SetHeight(24)
 
     local rosterHdrLine = rosterHeader:CreateTexture(nil, "ARTWORK", nil, 1)
     rosterHdrLine:SetHeight(1)
-    rosterHdrLine:SetPoint("BOTTOMLEFT", rosterHeader, "BOTTOMLEFT", 0, 0)
-    rosterHdrLine:SetPoint("BOTTOMRIGHT", rosterHeader, "BOTTOMRIGHT", 0, 0)
+    rosterHdrLine:SetPoint("BOTTOMLEFT", rosterHeader, "BOTTOMLEFT", 4, 0)
+    rosterHdrLine:SetPoint("BOTTOMRIGHT", rosterHeader, "BOTTOMRIGHT", -4, 0)
     rosterHdrLine:SetTexture(WHITE8X8)
-    rosterHdrLine:SetVertexColor(0.65, 0.50, 0.22, 0.85)
-
-    local rosterHelpBtn = AddHelp(
-        rosterHeader,
-        rosterHeader,
-        L["Help: Alts Roster & Gold"],
-        L["Shows all recorded characters on this WoW Forever realm pool with class, level, gold, rested XP, bag space, pending mail, professions, and active lockouts."],
-        L["Click any character to inspect it, hover the bottom gold bar for a per-alt breakdown, or right-click a row to copy Armory URL or remove old alts."],
-        "RIGHT",
-        "RIGHT",
-        -4,
-        0
-    )
+    rosterHdrLine:SetVertexColor(0.45, 0.40, 0.30, 0.42)
 
     local rosterSortBtn = Theme:CreateButton(rosterHeader, 24, 20, "", "default")
     Theme:ConfigureIconButton(rosterSortBtn, 24, 20, "Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up", {
@@ -13398,7 +13416,7 @@ function SocialPanels:CreateAltsPanel(parent)
             return GetSortLabel(panel._sortBy)
         end,
     })
-    rosterSortBtn:SetPoint("RIGHT", rosterHelpBtn or rosterHeader, rosterHelpBtn and "LEFT" or "RIGHT", -4, 0)
+    rosterSortBtn:SetPoint("RIGHT", rosterHeader, "RIGHT", -4, 0)
 
     local rosterAccountBtn = Theme:CreateButton(rosterHeader, 62, 20, L["Account"], "default")
     Theme:AutoFitButton(rosterAccountBtn, 52, 10, 82)
@@ -13416,20 +13434,15 @@ function SocialPanels:CreateAltsPanel(parent)
     local goldBar = CreateFrame("Frame", nil, rosterPane)
     goldBar:SetPoint("BOTTOMLEFT", rosterPane, "BOTTOMLEFT", 2, 2)
     goldBar:SetPoint("BOTTOMRIGHT", rosterPane, "BOTTOMRIGHT", -2, 2)
-    goldBar:SetHeight(32)
+    goldBar:SetHeight(26)
     goldBar:EnableMouse(true)
-
-    local goldBarBg = goldBar:CreateTexture(nil, "BACKGROUND", nil, -6)
-    goldBarBg:SetAllPoints()
-    goldBarBg:SetTexture(WHITE8X8)
-    goldBarBg:SetVertexColor(0.15, 0.12, 0.06, 1.0)
 
     local goldBarLine = goldBar:CreateTexture(nil, "ARTWORK", nil, 1)
     goldBarLine:SetHeight(1)
-    goldBarLine:SetPoint("TOPLEFT", goldBar, "TOPLEFT", 0, 0)
-    goldBarLine:SetPoint("TOPRIGHT", goldBar, "TOPRIGHT", 0, 0)
+    goldBarLine:SetPoint("TOPLEFT", goldBar, "TOPLEFT", 4, 0)
+    goldBarLine:SetPoint("TOPRIGHT", goldBar, "TOPRIGHT", -4, 0)
     goldBarLine:SetTexture(WHITE8X8)
-    goldBarLine:SetVertexColor(0.75, 0.58, 0.22, 0.90)
+    goldBarLine:SetVertexColor(0.45, 0.40, 0.30, 0.42)
 
     local goldVaultLbl = goldBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     goldVaultLbl:SetPoint("LEFT", goldBar, "LEFT", 8, 0)
@@ -13625,22 +13638,17 @@ function SocialPanels:CreateAltsPanel(parent)
     local charHeader = CreateFrame("Frame", nil, inspectorPane)
     charHeader:SetPoint("TOPLEFT", inspectorPane, "TOPLEFT", 2, -2)
     charHeader:SetPoint("TOPRIGHT", inspectorPane, "TOPRIGHT", -2, -2)
-    charHeader:SetHeight(44)
-
-    local charHdrBg = charHeader:CreateTexture(nil, "BACKGROUND", nil, -6)
-    charHdrBg:SetAllPoints()
-    charHdrBg:SetTexture(WHITE8X8)
-    charHdrBg:SetVertexColor(0.14, 0.11, 0.08, 1.0)
+    charHeader:SetHeight(38)
 
     local charHdrLine = charHeader:CreateTexture(nil, "ARTWORK", nil, 1)
     charHdrLine:SetHeight(1)
-    charHdrLine:SetPoint("BOTTOMLEFT", charHeader, "BOTTOMLEFT", 0, 0)
-    charHdrLine:SetPoint("BOTTOMRIGHT", charHeader, "BOTTOMRIGHT", 0, 0)
+    charHdrLine:SetPoint("BOTTOMLEFT", charHeader, "BOTTOMLEFT", 4, 0)
+    charHdrLine:SetPoint("BOTTOMRIGHT", charHeader, "BOTTOMRIGHT", -4, 0)
     charHdrLine:SetTexture(WHITE8X8)
-    charHdrLine:SetVertexColor(0.65, 0.50, 0.22, 0.85)
+    charHdrLine:SetVertexColor(0.45, 0.40, 0.30, 0.42)
 
     local charIcon = charHeader:CreateTexture(nil, "ARTWORK", nil, 2)
-    charIcon:SetSize(28, 28)
+    charIcon:SetSize(26, 26)
     charIcon:SetPoint("LEFT", charHeader, "LEFT", 8, 0)
     charIcon:SetTexture("Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES")
 
@@ -13659,7 +13667,7 @@ function SocialPanels:CreateAltsPanel(parent)
             steps = {
                 {
                     title = L["Alts Roster & Gold Vault"],
-                    tag = "1/3 · " .. L["Alts"],
+                    tag = "1/4 · " .. L["Alts"],
                     text = L["Select any alt on the left or hover the bottom bar for total gold."],
                     target = function()
                         if rosterPane and rosterPane:IsShown() then
@@ -13670,15 +13678,23 @@ function SocialPanels:CreateAltsPanel(parent)
                 },
                 {
                     title = L["Help: Character Inspector & Actions"],
-                    tag = "2/3 · " .. L["Character"],
+                    tag = "2/4 · " .. L["Character"],
                     text = L["Shows level, zone, and Armory or management menu via Actions."],
                     target = function()
                         return (charHeader and charHeader:IsShown() and charHeader) or inspectorPane
                     end,
                 },
                 {
+                    title = L["Help: Alt Items & Account Search"],
+                    tag = "3/4 · " .. L["Items"],
+                    text = L["Type to search, click the bag icon to filter source/category/rarity (including Recipes), click the people icon to switch single-alt vs all-alts & world/faction scope, Shift+Click to link, Ctrl+Click to preview, or Right-Click for actions."],
+                    target = function()
+                        return (itemsFrame and itemsFrame:IsShown() and itemsToolbar) or (wideTabBar and wideTabBar:IsShown() and wideTabBar) or narrowTabBar
+                    end,
+                },
+                {
                     title = L["Overview, Items, Gear & Account Matrix"],
-                    tag = "3/3 · " .. L["Account"],
+                    tag = "4/4 · " .. L["Account"],
                     text = L["Browse Overview, Items across bags/bank, Gear, and Account Matrix."],
                     target = function()
                         return (inspectorPane and inspectorPane:IsShown() and inspectorPane) or (narrowTabBar and narrowTabBar:IsShown() and narrowTabBar) or panel
@@ -14287,7 +14303,7 @@ function SocialPanels:CreateAltsPanel(parent)
     local itemsToolbar = CreateFrame("Frame", nil, itemsFrame)
     itemsToolbar:SetPoint("TOPLEFT", itemsFrame, "TOPLEFT", 2, -2)
     itemsToolbar:SetPoint("TOPRIGHT", itemsFrame, "TOPRIGHT", -2, -2)
-    itemsToolbar:SetHeight(26)
+    itemsToolbar:SetHeight(24)
 
     local bagSearch = Theme:CreateEditBox(itemsToolbar, {
         width = 148,
@@ -14330,18 +14346,6 @@ function SocialPanels:CreateAltsPanel(parent)
         end,
     })
 
-    local itemsHelpBtn = AddHelp(
-        itemsToolbar,
-        viewModeBtn,
-        L["Help: Alt Items & Account Search"],
-        L["Browse equipped items, bags, bank snapshots, and learned recipes in a 2D icon grid or readable list, filtered by category, rarity, world, and faction."],
-        L["Type to search, click the bag icon to filter source/category/rarity (including Recipes), click the people icon to switch single-alt vs all-alts & world/faction scope, Shift+Click to link, Ctrl+Click to preview, or Right-Click for actions."],
-        "LEFT",
-        "RIGHT",
-        4,
-        0
-    )
-
     local infoLbl = itemsToolbar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     infoLbl:SetHeight(16)
     infoLbl:SetJustifyH("RIGHT")
@@ -14353,8 +14357,7 @@ function SocialPanels:CreateAltsPanel(parent)
 
     local itemsCard = CreateFrame("Frame", nil, itemsFrame, "BackdropTemplate")
     itemsCard:SetPoint("TOPLEFT", itemsToolbar, "BOTTOMLEFT", 0, -4)
-    itemsCard:SetPoint("BOTTOMRIGHT", itemsFrame, "BOTTOMRIGHT", -2, 2)
-    Theme:ApplyBackdrop(itemsCard, "surface")
+    itemsCard:SetPoint("BOTTOMRIGHT", itemsFrame, "BOTTOMRIGHT", 0, 0)
 
     local function TriggerSearchAllAlts(itemName, keepRecipesMode)
         if not itemName or itemName == "" then return end
@@ -14620,25 +14623,13 @@ function SocialPanels:CreateAltsPanel(parent)
     gearFrame:Hide()
 
     local gearTopBar = CreateFrame("Frame", nil, gearFrame)
-    gearTopBar:SetPoint("TOPLEFT", gearFrame, "TOPLEFT", 4, -2)
-    gearTopBar:SetPoint("TOPRIGHT", gearFrame, "TOPRIGHT", -4, -2)
-    gearTopBar:SetHeight(24)
-
-    local gearHelpBtn = AddHelp(
-        gearTopBar,
-        gearTopBar,
-        L["Help: Equipped Gear (2D)"],
-        L["Shows all 19 equipment slots in a lightweight 2D overview with average iLvl, durability, and missing enchant checks."],
-        L["Hover any slot for the full tooltip, Shift+Click to link in chat, Ctrl+Click to preview in Dressing Room, or Right-Click to search across all your alts."],
-        "RIGHT",
-        "RIGHT",
-        -2,
-        0
-    )
+    gearTopBar:SetPoint("TOPLEFT", gearFrame, "TOPLEFT", 2, -2)
+    gearTopBar:SetPoint("TOPRIGHT", gearFrame, "TOPRIGHT", -2, -2)
+    gearTopBar:SetHeight(22)
 
     local gearSummaryLbl = gearTopBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     gearSummaryLbl:SetPoint("LEFT", gearTopBar, "LEFT", 4, 0)
-    gearSummaryLbl:SetPoint("RIGHT", gearHelpBtn or gearTopBar, gearHelpBtn and "LEFT" or "RIGHT", -8, 0)
+    gearSummaryLbl:SetPoint("RIGHT", gearTopBar, "RIGHT", -4, 0)
     gearSummaryLbl:SetJustifyH("LEFT")
     gearSummaryLbl:SetWordWrap(false)
 
@@ -15185,6 +15176,9 @@ function SocialPanels:CreateAltsPanel(parent)
         rosterPane:SetShown((not isNarrow and not isAcct) or (isNarrow and activeSub == "alts"))
         inspectorPane:SetShown((not isNarrow) or (activeSub ~= "alts"))
         charHeader:SetShown(not isAcct)
+        if charHelpBtn then
+            charHelpBtn:SetShown(not (inspectorPane:IsShown() and charHeader:IsShown()))
+        end
         local anchorSig = (isNarrow and "N:" or "W:") .. (isAcct and "A" or "C")
         if panel._scSubTabAnchorSig ~= anchorSig then
             panel._scSubTabAnchorSig = anchorSig
@@ -15233,7 +15227,7 @@ function SocialPanels:CreateAltsPanel(parent)
         end
         itemsToolbar._scSingleRow = singleRow
 
-        local sig = tw .. ":" .. bwFilter .. ":" .. bwScope .. ":" .. bwView .. ":" .. (singleRow and "1" or "0") .. ":" .. (itemsHelpBtn and "1" or "0")
+        local sig = tw .. ":" .. bwFilter .. ":" .. bwScope .. ":" .. bwView .. ":" .. (singleRow and "1" or "0")
         if itemsToolbar._scToolbarSig == sig then
             return
         end
@@ -15243,41 +15237,18 @@ function SocialPanels:CreateAltsPanel(parent)
         bagSearch:SetPoint("TOPLEFT", itemsToolbar, "TOPLEFT", 0, 0)
         local buttons = { filterBtn, scopeBtn, viewModeBtn }
         if singleRow then
-            local searchW = math.floor(math.max(96, math.min(180, tw - btnsNeed - 72)) + 0.5)
+            local searchW = math.floor(math.max(96, math.min(200, tw - btnsNeed - 56)) + 0.5)
             if math.abs((bagSearch:GetWidth() or 0) - searchW) >= 1 then
                 bagSearch:SetWidth(searchW)
             end
-            if math.abs((itemsToolbar:GetHeight() or 0) - 26) >= 1 then
-                itemsToolbar:SetHeight(26)
+            if math.abs((itemsToolbar:GetHeight() or 0) - 24) >= 1 then
+                itemsToolbar:SetHeight(24)
             end
             LayoutButtonFlow(itemsToolbar, buttons, searchW + 6, -1, btnsNeed + 16, 24, 4)
-            if itemsHelpBtn then
-                itemsHelpBtn:ClearAllPoints()
-                itemsHelpBtn:SetPoint("RIGHT", itemsToolbar, "RIGHT", -2, 0)
-            end
-            if not itemsToolbar._legendBtn then
-                itemsToolbar._legendBtn = Theme:CreateLegendTag(itemsToolbar, function()
-                    return {
-                        { tex = "Interface\\Icons\\INV_Misc_Bag_08", title = L["Filter Items"], desc = L["All"] .. " / " .. L["Equipped"] .. " / " .. L["Bags"] .. " / " .. L["Bank"] .. " / " .. L["Recipes"] },
-                        { tex = "Interface\\FriendsFrame\\UI-Toast-FriendOnlineIcon", title = L["This Alt"] .. " / " .. L["All Alts"] },
-                        { tex = "Interface\\Buttons\\UI-GuildButton-PublicNote-Up", title = L["Grid"] .. " / " .. L["List"] },
-                        { title = "|cff70b5ff[A]|r · |cffff7878[H]|r", desc = L["Alliance / Horde Faction Tag"] },
-                    }
-                end)
-            end
-            local showItLeg = (tw >= 460)
-            itemsToolbar._legendBtn:SetShown(showItLeg)
-            if showItLeg then
-                itemsToolbar._legendBtn:ClearAllPoints()
-                itemsToolbar._legendBtn:SetPoint("LEFT", viewModeBtn, "RIGHT", 6, 0)
-            end
             infoLbl:ClearAllPoints()
-            infoLbl:SetPoint("LEFT", showItLeg and itemsToolbar._legendBtn or viewModeBtn, "RIGHT", 6, 0)
-            infoLbl:SetPoint("RIGHT", itemsHelpBtn or itemsToolbar, itemsHelpBtn and "LEFT" or "RIGHT", -6, 0)
+            infoLbl:SetPoint("LEFT", viewModeBtn, "RIGHT", 6, 0)
+            infoLbl:SetPoint("RIGHT", itemsToolbar, "RIGHT", -4, 0)
         else
-            if itemsToolbar._legendBtn then
-                itemsToolbar._legendBtn:Hide()
-            end
             local searchW = math.max(108, math.min(240, math.floor(tw * 0.54)))
             if math.abs((bagSearch:GetWidth() or 0) - searchW) >= 1 then
                 bagSearch:SetWidth(searchW)
@@ -15287,25 +15258,17 @@ function SocialPanels:CreateAltsPanel(parent)
             if math.abs((itemsToolbar:GetHeight() or 0) - targetH) >= 1 then
                 itemsToolbar:SetHeight(targetH)
             end
-            if itemsHelpBtn then
-                itemsHelpBtn:ClearAllPoints()
-                itemsHelpBtn:SetPoint("TOPRIGHT", itemsToolbar, "TOPRIGHT", -2, -2)
-            end
             infoLbl:ClearAllPoints()
             infoLbl:SetPoint("LEFT", bagSearch, "RIGHT", 6, 0)
-            infoLbl:SetPoint("RIGHT", itemsHelpBtn or itemsToolbar, itemsHelpBtn and "LEFT" or "RIGHT", -6, 0)
+            infoLbl:SetPoint("RIGHT", itemsToolbar, "RIGHT", -4, 0)
         end
     end
 
     local function ApplyAltsHeaderBarPalette(p)
-        local hdrBg = (p and (p.headerBg or p.surfaceBg)) or { 0.14, 0.11, 0.08, 1.0 }
-        local accentLine = (p and (p.accentBorder or p.border)) or { 0.65, 0.50, 0.22, 0.85 }
-        if rosterHdrBg then rosterHdrBg:SetVertexColor(hdrBg[1], hdrBg[2], hdrBg[3], 1.0) end
-        if charHdrBg then charHdrBg:SetVertexColor(hdrBg[1], hdrBg[2], hdrBg[3], 1.0) end
-        if goldBarBg then goldBarBg:SetVertexColor(hdrBg[1], hdrBg[2], hdrBg[3], 1.0) end
-        if rosterHdrLine then rosterHdrLine:SetVertexColor(accentLine[1], accentLine[2], accentLine[3], 0.85) end
-        if charHdrLine then charHdrLine:SetVertexColor(accentLine[1], accentLine[2], accentLine[3], 0.85) end
-        if goldBarLine then goldBarLine:SetVertexColor(accentLine[1], accentLine[2], accentLine[3], 0.90) end
+        local ruleCol = (p and (p.surfaceBorder or p.windowBorder)) or { 0.45, 0.40, 0.30 }
+        if rosterHdrLine then rosterHdrLine:SetVertexColor(ruleCol[1], ruleCol[2], ruleCol[3], 0.42) end
+        if charHdrLine then charHdrLine:SetVertexColor(ruleCol[1], ruleCol[2], ruleCol[3], 0.42) end
+        if goldBarLine then goldBarLine:SetVertexColor(ruleCol[1], ruleCol[2], ruleCol[3], 0.45) end
     end
 
     local function RelayoutAltsPanel(altCountHint)
@@ -15443,7 +15406,7 @@ function SocialPanels:CreateAltsPanel(parent)
 
         Theme:ApplyBackdrop(rosterPane, "surface", p)
         Theme:ApplyBackdrop(inspectorPane, "surface", p)
-        Theme:ApplyBackdrop(itemsCard, "surface", p)
+        Theme:ApplyBackdrop(itemsCard, "none", p)
 
         charTitleLbl:ClearAllPoints()
         charTitleLbl:SetPoint("TOPLEFT", charIcon, "TOPRIGHT", 8, -1)
@@ -15642,9 +15605,6 @@ function SocialPanels:CreateAltsPanel(parent)
         rosterAccountBtn:SetHeight(20)
         Theme:SetIconToggle(rosterSortBtn, panel._sortBy ~= "recent", { 0.35, 0.78, 1.0 })
         Theme:AutoFitButton(btnActions, 64, 12, 108)
-        if itemsToolbar._legendBtn and itemsToolbar._legendBtn.RefreshTheme then
-            itemsToolbar._legendBtn:RefreshTheme()
-        end
         if altRemoveModal and altRemoveModal:IsShown() then
             EnsureAltRemoveModal()
         end
@@ -15652,14 +15612,14 @@ function SocialPanels:CreateAltsPanel(parent)
         for _, ob in ipairs(overviewBars) do
             Theme:ApplyBackdrop(ob, "inset", p)
         end
-        for _, hb in ipairs({ charHelpBtn, rosterHelpBtn, headerHelpBtn, itemsHelpBtn, gearHelpBtn }) do
+        for _, hb in ipairs({ charHelpBtn, headerHelpBtn }) do
             if hb and hb.RefreshTheme then hb:RefreshTheme() end
         end
         accountMatrix.RefreshTheme()
         refreshOverviewThumb()
         Theme:ApplyBackdrop(rosterPane, "surface", p)
         Theme:ApplyBackdrop(inspectorPane, "surface", p)
-        Theme:ApplyBackdrop(itemsCard, "surface", p)
+        Theme:ApplyBackdrop(itemsCard, "none", p)
         for _, sc in ipairs({ rosterScroll, bagGridScroll, bagListScroll, gearScroll }) do
             if sc and sc.RefreshTheme then
                 sc:RefreshTheme()

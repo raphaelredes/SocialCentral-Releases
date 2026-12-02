@@ -1985,6 +1985,8 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
         L["Turn entire SocialCentral modules and Blizzard window integrations (O, I, J, C, M) on or off immediately without reload."],
         L["Unchecking a module disables its tabs, shortcuts, alerts, and background scanners completely."]
     )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.windows = winToggleHeader
 
     local winGrid = CreateFrame("Frame", nil, ov)
     winGrid:SetPoint("TOPLEFT", winToggleHeader, "BOTTOMLEFT", 0, -4)
@@ -2277,6 +2279,8 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
         L["Passively records started dungeon and raid groups, teammate names, roles, bosses defeated, and total run time from the first enemy pulled until the run ends."],
         L["View anytime in /sc -> Dungeon & Raid Log (or /sc runs). Uses zero combat-log scanning and keeps up to 120 compact runs so PC impact stays negligible."]
     )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.runs = runLogHeader
     Search.SetPendingMeta(nil, nil, nil, nil, "dungeon raid masmorra historico log group tempo run duration")
     local runLogCb = CreateCheckbox(
         ov,
@@ -2795,6 +2799,8 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         L["Configures the floating Quick Reply window, Official Chat docking, active-tab preservation, and combat focus behavior."],
         L["Enable Quick Reply below, choose whether it stays docked over Official Chat, and customize auto-open or idle-fade rules."]
     )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.quickreply = qrHdr
 
     local qrMasterCb = CreateCheckbox(
         nf, L["Open Quick Reply popup when clicking Minimap with pending messages"], qrHdr, -6,
@@ -3523,6 +3529,8 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
         L["Shows a live summary of notification categories you silenced and how many individual players or conversations are currently muted."],
         L["Click 'Re-enable Alerts' or 'Unmute All Players' anytime if you accidentally silenced something via the toast crossed-bell button."]
     )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.muted = mutedHeader
 
     local mutedStatusLbl = nf:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     mutedStatusLbl:SetPoint("TOPLEFT", mutedHeader, "BOTTOMLEFT", 0, -8)
@@ -3994,6 +4002,8 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
         L["Separately control sound chimes by channel type and decide whether WoW native Guild/Group channels are mirrored inside Conversations."],
         L["By default, SocialCentral focuses on Direct Whispers and Addon Private Rooms while keeping Guild and Party chat silent."]
     )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.chat = chatSettingsHeader
     local chatSoundCb = CreateCheckbox(
         nf, L["Master: Enable Chat Sound Alerts"], chatSettingsHeader, -6,
         function() return ns.db and ns.db.settings.chatSound ~= false end,
@@ -4417,6 +4427,8 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         L["Detects Enemy, Ally, and Same-Clan players appearing on your screen via nameplates, target, focus, or mouseover using guild-isolated Diplomacy lists."],
         L["Click a row on the floating Target Radar HUD to select that player via Blizzard-legal secure macro click (/targetexact)."]
     )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.radar = spotterHeader
     local spotterEnabledCb = CreateCheckbox(
         rd, L["Enable On-Screen Clan Spotter (Enemy / Ally / Same Clan)"], spotterHeader, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.spotterEnabled ~= false end,
@@ -4434,14 +4446,38 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         L["Close the HUD with [X] to snooze shown targets for your configured cooldown, or use '/sc radar' anytime to inspect nearby targets manually."]
     )
 
+    local spotterFadeDelayLbl = CreateFieldLabel(
+        rd,
+        L["Seconds before Target Radar turns transparent:"],
+        spotterAutoHudCb,
+        -8,
+        L["Help: Target Radar Transparency Delay"],
+        L["Sets how many seconds detected targets stay fully visible without interaction before fading to a subtle transparent view (5 seconds by default)."],
+        L["Adjust from 2 to 30 seconds. Hovering, opening Quick Actions, or clicking targets restores full visibility immediately."]
+    )
+    local spotterFadeDelayStep = CreateStepperRow(
+        rd, spotterFadeDelayLbl, -4, 2, 30, "s",
+        function()
+            local v = ns.db and ns.db.settings and tonumber(ns.db.settings.spotterFadeDelay)
+            return (v and v >= 2) and math.min(30, math.floor(v + 0.5)) or 5
+        end,
+        function(val)
+            if ns.db and ns.db.settings then
+                ns.db.settings.spotterFadeDelay = math.max(2, math.min(30, math.floor(tonumber(val) or 5)))
+                NotifySettingChanged()
+            end
+        end,
+        1
+    )
+
     local spotterDurLbl = CreateFieldLabel(
         rd,
         L["Target Radar toast display duration (seconds):"],
-        spotterAutoHudCb,
+        spotterFadeDelayStep,
         -8,
         L["Help: Target Radar Toast Duration"],
         L["Controls how many seconds a detected target stays visible on the floating Target Radar toast before disappearing automatically (10 seconds by default)."],
-        L["Adjust from 5 to 60 seconds. Selecting the target in-game or hovering over the Radar toast pauses the countdown automatically, and leaving the area via teleport or Hearthstone clears it immediately."]
+        L["Adjust from 5 to 60 seconds. After turning transparent, targets remain subtle briefly before fading away; hovering or opening Quick Actions pauses both timers, and leaving via teleport or Hearthstone clears them immediately."]
     )
     local spotterDurStep = CreateStepperRow(
         rd, spotterDurLbl, -4, 5, 60, "s",
@@ -4762,6 +4798,7 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
             if s then
                 s.spotterEnabled = true
                 s.spotterAutoShowHUD = true
+                s.spotterFadeDelay = 5
                 s.spotterToastDuration = 10
                 s.spotterReAlertCooldownMin = 5
                 s.spotterNameplateArrow = true
@@ -4843,7 +4880,7 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
     AddDeps(deps.defaultBtns, posBeaconBtn, resetRadarTabBtn)
     AddDeps(deps.primaryBtns, openRadarBtn)
     AddDeps(deps.gather, gatherSparkleCb, gatherRangeCb, gatherBeaconCb, gatherSoundCb, gatherQuickBtnCb, posBeaconBtn)
-    AddDeps(deps.radar, spotterAutoHudCb, spotterDurLbl, spotterDurStep, spotterCooldownLbl, spotterCooldownStep, spotterPlateArrowCb, spotterBadgesCb, spotterTargetHighlightCb, spotterEnemyCb, spotterAllyCb, spotterWatchlistCb, spotterFriendsCb, spotterBlockedCb, spotterSameCb, spotterIgnoreGroupCb, spotterSoundCb, spotterLockCb, openRadarBtn)
+    AddDeps(deps.radar, spotterAutoHudCb, spotterFadeDelayLbl, spotterFadeDelayStep, spotterDurLbl, spotterDurStep, spotterCooldownLbl, spotterCooldownStep, spotterPlateArrowCb, spotterBadgesCb, spotterTargetHighlightCb, spotterEnemyCb, spotterAllyCb, spotterWatchlistCb, spotterFriendsCb, spotterBlockedCb, spotterSameCb, spotterIgnoreGroupCb, spotterSoundCb, spotterLockCb, openRadarBtn)
 end
 
 local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
@@ -4856,6 +4893,8 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         L["Controls SocialCentral enhancements directly inside Blizzard's official Chat windows (short channels, clickable sender tags, EditBox history, fast mouse wheel scroll, Copy Official Chat, and the quick [SC] control button)."],
         L["Every feature below can be toggled here or directly via the standardized [SC] button beside Blizzard's Official Chat, Mailbox, and Group Finder (I)."]
     )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.official = offChatHeader
 
     local embOfficialChatCb = CreateCheckbox(
         gn, L["Enable Official Chat Enhancements (ChatFrame)"], offChatHeader, -6,
@@ -5061,6 +5100,8 @@ local function BuildChatShieldSettingsSection(gn, anchorTo, deps, NotifySettingC
         L["Protects your chat across all characters with an unlimited Account Ignore list, optional public Anti-Spam Shield, and 1-click copyable Discord/Web links."],
         L["Every filtered message is logged transparently in the Filtered Chat Log so nothing legitimate is ever lost silently."]
     )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.shield = shieldHeader
 
     local hideIgnCb = CreateCheckbox(
         gn, L["Hide official WoW chat messages from Account-Ignored players"], shieldHeader, -6,
@@ -5344,6 +5385,8 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
         L["Configures collapsible Social folders, preventive warnings on official popups, /who scanning mode, Nearby retention, Ready Check buff audits, and SC1 backup/restore."],
         L["Every option here can also be toggled directly via the [SC] button beside each official Blizzard window."]
     )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.social = extHdr
 
     local folderCb = CreateCheckbox(
         gn, L["Group Social list by collapsible colored folders (O)"], extHdr, -6,
@@ -6023,6 +6066,8 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         L["Asks once when you open a SocialCentral window or tab for the first time whether you want Chromie's interactive tour."],
         L["Uncheck (or click 'Not now (all areas)' on any prompt) to silence first-time popups everywhere; manual [?] help buttons remain available anytime."]
     )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.guides = tutorialPromptsCb
 
     local chatModeHeader = CreateFieldLabel(
         gn, L["Exclusive Chat Mode"], tutorialPromptsCb, -10,
@@ -6104,6 +6149,8 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         L["Opt-in guild communication, Group Finder automation-free helpers, and peer version checks."],
         L["Keep opt-in sync off for 100% local play, or turn on to share guild status/LFG/events with teammates."]
     )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.guild = guildToolsHeader
     local clanSyncCb = CreateCheckbox(
         gn, L["Enable Clan guild sync (opt-in)"], guildToolsHeader, -6,
         function() return ns.db and ns.db.settings.clanSync end,
