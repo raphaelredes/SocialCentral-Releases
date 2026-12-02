@@ -58,6 +58,7 @@ function Group:Scan()
     local inGroup = Compat.IsInGroup()
     if not inGroup then
         self.members = {}
+        self._compCache = nil
         self.readyCheckActive = false
         self.readyStates = {}
         self.readyStatesByGuid = {}
@@ -140,7 +141,21 @@ function Group:Scan()
                 local _, classFile = Safe.Call(UnitClass, unit)
                 classFile = Safe.String(classFile)
                 local level = Safe.Number(Safe.Call(UnitLevel, unit))
-                local role = NormalizeRole(Safe.String(Safe.Call(UnitGroupRolesAssigned, unit)))
+                local isMe = Compat.IsMe(rawName, guid)
+                local rawRole = NormalizeRole(Safe.String(Safe.Call(UnitGroupRolesAssigned, unit)))
+                local role = rawRole
+                if role == "NONE" then
+                    if isMe and ns.Clan and ns.Clan.GetMySpecAndRole then
+                        local specRole = ns.Clan:GetMySpecAndRole()
+                        if specRole == "TANK" or specRole == "HEALER" then
+                            role = specRole
+                        elseif specRole == "DPS" then
+                            role = "DAMAGER"
+                        end
+                    elseif classFile == "MAGE" or classFile == "ROGUE" or classFile == "HUNTER" or classFile == "WARLOCK" then
+                        role = "DAMAGER"
+                    end
+                end
                 local online = not UnitIsConnected or Safe.Value(UnitIsConnected(unit)) ~= false
                 local unitDead = (UnitIsDeadOrGhost and Safe.Value(Safe.Call(UnitIsDeadOrGhost, unit)) == true) or false
                 local rMeta = (inRaid and raidMetaByIndex[idx]) or raidMetaByLookup[parsed.lookupKey]
@@ -150,7 +165,6 @@ function Group:Scan()
                 local isML = (rMeta and rMeta.isML == true) or false
                 local isLeader = Compat.IsGroupLeader(unit)
                 local isAssistant = (not isLeader) and (Compat.IsGroupAssistant and Compat.IsGroupAssistant(unit)) or false
-                local isMe = Compat.IsMe(rawName, guid)
                 local capRec = (not isMe) and self.memberInstanceCaps and self.memberInstanceCaps[parsed.lookupKey]
                 local instUsed = isMe and (myInst and myInst.used or 0)
                     or ((capRec and (nowCaps - (capRec.updatedAt or 0)) <= 3600) and capRec.used or nil)

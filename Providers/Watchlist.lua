@@ -2755,6 +2755,9 @@ function Watchlist:Init()
 
     ns.RegisterEvent(self, "PARTY_INVITE_REQUEST", function(_, _, inviterName)
         CheckOfficialPopupAlert(inviterName, "INVITE")
+        if ns.Clan and ns.Clan.CheckInviteLockoutWarning then
+            ns.Clan:CheckInviteLockoutWarning(inviterName)
+        end
     end)
     ns.RegisterEvent(self, "PARTY_INVITE_CANCEL", HideOfficialPopupAlertBanner)
     ns.RegisterEvent(self, "DUEL_REQUESTED", function(_, _, challengerName)

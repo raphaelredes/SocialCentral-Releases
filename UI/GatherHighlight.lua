@@ -767,11 +767,15 @@ function GatherUI:EnsureToggleButton()
             selfBtn.ico:SetPoint("CENTER", selfBtn, "CENTER", 1, -1)
         end
     end)
-    btn:HookScript("OnMouseUp", function(selfBtn)
+    local function ResetBtnIconOffset(selfBtn)
         if selfBtn.ico then
             selfBtn.ico:SetPoint("CENTER", selfBtn, "CENTER", 0, 0)
         end
-    end)
+    end
+    btn:HookScript("OnMouseUp", ResetBtnIconOffset)
+    btn:HookScript("OnDragStart", ResetBtnIconOffset)
+    btn:HookScript("OnHide", ResetBtnIconOffset)
+    btn:HookScript("OnLeave", ResetBtnIconOffset)
 
     btn:SetScript("OnClick", function(selfBtn, mouseBtn)
         if selfBtn._scJustDraggedAt and GetTime and (GetTime() - selfBtn._scJustDraggedAt) < 0.25 then
@@ -1552,9 +1556,11 @@ function GatherUI:Init()
             and (sCfg.gatherHighlightEnabled == true or sCfg.gatherHighlightPromptAnswered == true) then
             GatherUI.promptFrame:Hide()
         end
-        if sCfg and sCfg.gatherHighlightEnabled == true and sCfg.gatherHighlightEnhanceRange ~= false then
+        local enhanceNow = (sCfg ~= nil and sCfg.gatherHighlightEnabled == true and sCfg.gatherHighlightEnhanceRange ~= false)
+        if enhanceNow and GatherUI._lastEnhanceRangeOn == false then
             GatherUI._interactTipSessionShown = nil
         end
+        GatherUI._lastEnhanceRangeOn = enhanceNow
         local activeNode = ns.GatherHighlight and ns.GatherHighlight.activeNode
         GatherUI:RefreshNodeVisuals(activeNode)
         GatherUI:SyncToggleButton()

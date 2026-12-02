@@ -7,6 +7,10 @@ local LootRollUI = {
     selectedRollID = nil,
     tabPageOffset = 0,
     votesCollapsed = false,
+    compactVotesExpanded = false,
+    _expandedPostVoteRollID = nil,
+    _stackedCompactExpanded = false,
+    _inCompactPostVote = false,
     epicWinQueue = {},
     epicWinElapsed = 0,
     epicWinDur = 3.85,
@@ -60,6 +64,7 @@ local ROLL_SEMANTIC_ACCENTS = {
 }
 
 local CARD_WIDTH = 380
+local COMPACT_CARD_WIDTH = 308
 local CARD_INNER_W = 360
 local MAX_DRAWER_ROWS = 8
 local MAX_TAB_SLOTS = 5
@@ -212,11 +217,182 @@ local function InsertSummaryIntoChat(summaryText)
     return false
 end
 
+local LOOT_ROLL_RESOLVED_IDLE_DELAY = 4.0
+local LOOT_ROLL_POSTVOTE_IDLE_DELAY = 6.0
+local LOOT_ROLL_FADE_DURATION = 1.2
+local LOOT_ROLL_INVISIBLE_HOLD = 3.0
+
+local function IsLootMenuOpenForFrame(f)
+    if not f then return false end
+    local m = f._openMenu
+    if m and m.IsShown then
+        local shown = Safe.Call(m.IsShown, m)
+        if shown == true then
+            return true
+        end
+        f._openMenu = nil
+    end
+    if f._menuOpened and _G.Menu and _G.Menu.GetManager then
+        local okMgr, mgr = pcall(_G.Menu.GetManager)
+        if okMgr and mgr and mgr.GetOpenMenu then
+            local okOpen, openMenu = pcall(mgr.GetOpenMenu, mgr)
+            if okOpen and openMenu then
+                return true
+            end
+        end
+        f._menuOpened = nil
+    end
+    return false
+end
+
+local function SetLootFrameClickThrough(f, passThrough)
+    if not f then return end
+    if passThrough then
+        if f._isClickThrough then return end
+        f._isClickThrough = true
+        local saved = {}
+        local function Walk(node)
+            if not node then return end
+            if node.IsMouseEnabled and node.EnableMouse and Safe.Call(node.IsMouseEnabled, node) == true then
+                saved[#saved + 1] = node
+                pcall(node.EnableMouse, node, false)
+            end
+            if node.GetChildren then
+                local nCh = select("#", node:GetChildren())
+                for i = 1, nCh do
+                    Walk(select(i, node:GetChildren()))
+                end
+            end
+        end
+        Walk(f)
+        f._clickThroughNodes = saved
+    else
+        if not f._isClickThrough then return end
+        f._isClickThrough = nil
+        local saved = f._clickThroughNodes
+        f._clickThroughNodes = nil
+        if type(saved) == "table" then
+            for _, node in ipairs(saved) do
+                if node and node.EnableMouse then
+                    pcall(node.EnableMouse, node, true)
+                end
+            end
+        end
+    end
+end
+
+local function WakeLootFrame(f, nowMono, extendProvider)
+    if not f then return end
+    local tNow = nowMono or (GetTime and GetTime()) or 0
+    f._idleBaseAt = tNow
+    f._fadeStartAt = nil
+    f._invisibleSince = nil
+    f._fadeActive = false
+    SetLootFrameClickThrough(f, false)
+    if f.SetAlpha and (f:GetAlpha() or 1) < 0.99 then
+        f:SetAlpha(1.0)
+    end
+    if extendProvider and ns.LootRoll and ns.LootRoll.ExtendResolvedHideDeadline then
+        ns.LootRoll:ExtendResolvedHideDeadline(10.0)
+    end
+end
+
+local function TouchLootFrameInteraction()
+    local f = LootRollUI and LootRollUI.frame
+    if not f then return end
+    local nowMono = (GetTime and GetTime()) or 0
+    f._lastInteractAt = nowMono
+    WakeLootFrame(f, nowMono, true)
+end
+
+local function HookLootInteractiveTree(root)
+    if not root or root._scLootTreeHooked then return end
+    root._scLootTreeHooked = true
+    if root.HookScript and root.HasScript and Safe.Call(root.HasScript, root, "OnMouseDown") == true then
+        local enabled = (root == LootRollUI.frame) or (root.IsMouseEnabled and Safe.Call(root.IsMouseEnabled, root) == true)
+        if enabled and not root._scLootInteractHooked then
+            root._scLootInteractHooked = true
+            root:HookScript("OnMouseDown", TouchLootFrameInteraction)
+        end
+    end
+    if root.GetChildren then
+        local nChildren = select("#", root:GetChildren())
+        for idx = 1, nChildren do
+            local ch = select(idx, root:GetChildren())
+            if ch and not ch._scLootTreeHooked then
+                HookLootInteractiveTree(ch)
+            end
+        end
+    end
+end
+
+local function IsLootFrameInteracting(f, nowMono)
+    if not f then return false end
+    if f._scDragging == true then return true end
+    if f.IsMouseOver and Safe.Call(f.IsMouseOver, f) == true then return true end
+    if f._lastInteractAt and (nowMono - f._lastInteractAt) <= 1.2 then return true end
+    if IsLootMenuOpenForFrame(f) then return true end
+    return false
+end
+
+local function UpdateLootFrameIdleFade(f, nowMono, hasAny, hasUnvoted, allResolved)
+    if not (f and f:IsShown()) then
+        return false
+    end
+    if (not hasAny) or hasUnvoted then
+        WakeLootFrame(f, nowMono, false)
+        return false
+    end
+    if IsLootFrameInteracting(f, nowMono) then
+        WakeLootFrame(f, nowMono, true)
+        return false
+    end
+    local idleDelay = allResolved and LOOT_ROLL_RESOLVED_IDLE_DELAY or LOOT_ROLL_POSTVOTE_IDLE_DELAY
+    if not f._idleBaseAt then
+        f._idleBaseAt = nowMono
+    end
+    local idleElapsed = math.max(0, nowMono - f._idleBaseAt)
+    if idleElapsed < idleDelay then
+        f._fadeActive = false
+        f._invisibleSince = nil
+        if (f:GetAlpha() or 1) < 0.99 then
+            f:SetAlpha(1.0)
+        end
+        return false
+    end
+    local fadeElapsed = idleElapsed - idleDelay
+    if fadeElapsed < LOOT_ROLL_FADE_DURATION then
+        f._fadeActive = true
+        f._invisibleSince = nil
+        SetLootFrameClickThrough(f, false)
+        local nextAlpha = math.max(0.0, 1.0 - (fadeElapsed / LOOT_ROLL_FADE_DURATION))
+        f:SetAlpha(nextAlpha)
+        return true
+    end
+    f._fadeActive = true
+    SetLootFrameClickThrough(f, true)
+    if (f:GetAlpha() or 0) > 0.001 then
+        f:SetAlpha(0.0)
+    end
+    if not f._invisibleSince then
+        f._invisibleSince = nowMono
+    end
+    if allResolved and (nowMono - f._invisibleSince) >= LOOT_ROLL_INVISIBLE_HOLD then
+        f._invisibleSince = nil
+        f._idleBaseAt = nil
+        f._fadeActive = false
+        SetLootFrameClickThrough(f, false)
+        return "DISMISSED"
+    end
+    return true
+end
+
 local function OpenPlayerQuickRollMenu(anchor, playerName, itemLink, isMe)
     if not (anchor and playerName and playerName ~= "" and MenuUtil and MenuUtil.CreateContextMenu) then
         return
     end
-    MenuUtil.CreateContextMenu(anchor, function(_, root)
+    TouchLootFrameInteraction()
+    local okM, menuObj = pcall(MenuUtil.CreateContextMenu, anchor, function(_, root)
         root:CreateTitle(playerName)
         if not isMe then
             root:CreateButton(L["Whisper"], function()
@@ -255,6 +431,12 @@ local function OpenPlayerQuickRollMenu(anchor, playerName, itemLink, isMe)
             end
         end)
     end)
+    if LootRollUI.frame then
+        LootRollUI.frame._menuOpened = true
+        if okM then
+            LootRollUI.frame._openMenu = menuObj
+        end
+    end
 end
 
 local function ApplyIconOnlyLootButton(btn, texPath, iconSize, labelText, semanticKey)
@@ -414,13 +596,59 @@ local function FormatNonGearComparisonNote(comp)
     if #bits > 0 then
         return table.concat(bits, "  ·  ")
     end
-    return "|cff8b949e" .. L["Item comparison applies automatically to armor, weapons, rings, and trinkets."] .. "|r"
+    return ""
 end
 
 local function ApplyDefaultLootRollPlacement(win)
     if not (win and UIParent) then return end
     win:ClearAllPoints()
     win:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -110, 148)
+end
+
+local function ApplyAdaptiveLootRollHeight(win, newHeight, newWidth)
+    if not win then return end
+    local h = math.max(68, math.floor((tonumber(newHeight) or win:GetHeight() or 200) + 0.5))
+    local ww = (newWidth ~= nil) and math.max(260, math.floor((tonumber(newWidth) or CARD_WIDTH) + 0.5)) or (win.GetWidth and win:GetWidth()) or CARD_WIDTH
+    local wasShown = (win.IsShown and win:IsShown()) == true
+    local isDragging = (win._scDragging == true)
+    local left = (wasShown and not isDragging and win.GetLeft) and win:GetLeft() or nil
+    local right = (wasShown and not isDragging and win.GetRight) and win:GetRight() or nil
+    local bottom = (wasShown and not isDragging and win.GetBottom) and win:GetBottom() or nil
+    local top = (wasShown and not isDragging and win.GetTop) and win:GetTop() or nil
+    local cx, cy
+    if wasShown and not isDragging and win.GetCenter then
+        cx, cy = win:GetCenter()
+    end
+    local uw, uh
+    if UIParent and UIParent.GetSize then
+        uw, uh = UIParent:GetSize()
+    end
+    if newWidth ~= nil then
+        win:SetWidth(ww)
+    end
+    win:SetHeight(h)
+    if wasShown and not isDragging and left and right and bottom and top and uw and uh and uw > 0 and uh > 0 then
+        local anchorRight = (cx ~= nil and cx >= (uw * 0.5))
+        local anchorTop = (cy ~= nil and cy >= (uh * 0.5))
+        win:ClearAllPoints()
+        if anchorRight and anchorTop then
+            local clampedRight = math.max(ww, math.min(uw, right))
+            local clampedTop = math.max(h, math.min(uh, top))
+            win:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", clampedRight - uw, clampedTop - uh)
+        elseif anchorRight then
+            local clampedRight = math.max(ww, math.min(uw, right))
+            local clampedBottom = math.max(0, math.min(math.max(0, uh - h), bottom))
+            win:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", clampedRight - uw, clampedBottom)
+        elseif anchorTop then
+            local clampedLeft = math.max(0, math.min(math.max(0, uw - ww), left))
+            local clampedTop = math.max(h, math.min(uh, top))
+            win:SetPoint("TOPLEFT", UIParent, "TOPLEFT", clampedLeft, clampedTop - uh)
+        else
+            local clampedLeft = math.max(0, math.min(math.max(0, uw - ww), left))
+            local clampedBottom = math.max(0, math.min(math.max(0, uh - h), bottom))
+            win:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", clampedLeft, clampedBottom)
+        end
+    end
 end
 
 local function ApplyDefaultResultsButtonPlacement(win)
@@ -600,7 +828,8 @@ local function OpenLootRollQuickConfigMenu(anchorBtn)
         LootRollUI:SyncOfficialRollBarVisibility()
         LootRollUI:SyncResultsButton()
     end
-    MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
+    TouchLootFrameInteraction()
+    local okM, menuObj = pcall(MenuUtil.CreateContextMenu, anchorBtn, function(_, root)
         root:CreateTitle(L["Group Loot Roll"])
         root:CreateCheckbox(L["Hide official WoW roll bar while active"], function()
             return not ns.db or not ns.db.settings or ns.db.settings.lootRollHideOfficial ~= false
@@ -689,6 +918,12 @@ local function OpenLootRollQuickConfigMenu(anchorBtn)
             end
         end)
     end)
+    if LootRollUI.frame then
+        LootRollUI.frame._menuOpened = true
+        if okM then
+            LootRollUI.frame._openMenu = menuObj
+        end
+    end
 end
 
 function LootRollUI:SyncCardLockVisual()
@@ -1037,7 +1272,11 @@ local function BuildIntegratedPicksSection(f, compBox)
     picksDrawer.summaryFs = dSummaryFs
 
     tallyBtn:SetScript("OnClick", function()
-        LootRollUI.votesCollapsed = not (LootRollUI.votesCollapsed == true)
+        if LootRollUI._inCompactPostVote then
+            LootRollUI.compactVotesExpanded = not (LootRollUI.compactVotesExpanded == true)
+        else
+            LootRollUI.votesCollapsed = not (LootRollUI.votesCollapsed == true)
+        end
         LootRollUI:Refresh()
     end)
     tallyBtn:SetScript("OnEnter", function(selfBtn)
@@ -1288,6 +1527,7 @@ function LootRollUI:EnsureFrame()
     hIco:SetSize(15, 15)
     hIco:SetPoint("LEFT", hdr, "LEFT", 8, 0)
     hIco:SetTexture(ICON_TEX)
+    f.headerIcon = hIco
 
     local closeBtn = Theme:CreateButton(hdr, 20, 20, "X", "default")
     closeBtn:SetPoint("RIGHT", hdr, "RIGHT", -6, 0)
@@ -1310,8 +1550,8 @@ function LootRollUI:EnsureFrame()
                 {
                     title = L["1. Roll Buttons & BoP Safety"],
                     tag = "1/4 · " .. L["Actions"],
-                    text = L["Roll Need, Greed, Disenchant, or Pass from the top action bar. Tooltips appear cleanly above the window so stats stay clear, and BoP items confirm inline."],
-                    target = function() return (f.actRow and f.actRow:IsShown() and f.actRow) or f end,
+                    text = L["Roll Need, Greed, Disenchant, or Pass from the top action bar. After choosing, the card shrinks into a slim bar that gently fades out and closes automatically once finished unless you hover or click inside. BoP items confirm inline."],
+                    target = function() return (f.actRow and f.actRow:IsShown() and f.actRow) or (f.itemCard and f.itemCard:IsShown() and f.itemCard) or f end,
                 },
                 {
                     title = L["2. Item, Usability & Stat Comparison"],
@@ -1384,6 +1624,31 @@ function LootRollUI:EnsureFrame()
     end)
     f.resultsBtn = resultsBtn
 
+    local expandBtn = Theme:CreateButton(hdr, 20, 20, "", "default")
+    Theme:ConfigureIconButton(expandBtn, 20, 20, ICON_ARROW_DOWN, {
+        size = 12,
+        texCoord = { 0.18, 0.82, 0.18, 0.82 },
+        color = { 0.86, 0.90, 0.96 },
+        title = L["Toggle Compact / Detailed View"],
+        desc = L["After you roll or pass, the card shrinks into a slim status bar automatically. Click here anytime to switch back to the full detailed comparison."],
+    })
+    expandBtn:SetPoint("RIGHT", resultsBtn, "LEFT", -3, 0)
+    expandBtn:SetScript("OnClick", function()
+        if LootRollUI._inStackedCompactToggle then
+            LootRollUI._stackedCompactExpanded = not (LootRollUI._stackedCompactExpanded == true)
+        elseif LootRollUI.selectedRollID then
+            if LootRollUI._expandedPostVoteRollID == LootRollUI.selectedRollID then
+                LootRollUI._expandedPostVoteRollID = nil
+                LootRollUI.compactVotesExpanded = false
+            else
+                LootRollUI._expandedPostVoteRollID = LootRollUI.selectedRollID
+            end
+        end
+        LootRollUI:Refresh()
+    end)
+    expandBtn:Hide()
+    f.expandBtn = expandBtn
+
     local titleFs = hdr:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     titleFs:SetPoint("LEFT", hIco, "RIGHT", 6, 0)
     titleFs:SetPoint("RIGHT", resultsBtn, "LEFT", -6, 0)
@@ -1397,6 +1662,9 @@ function LootRollUI:EnsureFrame()
         key = "loot_roll_helper",
         handles = { hdr, f },
         onReset = ApplyDefaultLootRollPlacement,
+        onStop = function(win)
+            ApplyAdaptiveLootRollHeight(win, win:GetHeight() or 200)
+        end,
     })
     hdr:HookScript("OnMouseUp", function(selfHdr, btn)
         if btn == "RightButton" then
@@ -1473,7 +1741,7 @@ function LootRollUI:EnsureFrame()
     local actRow = CreateFrame("Frame", nil, f)
     actRow:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 0, 0)
     actRow:SetPoint("TOPRIGHT", hdr, "BOTTOMRIGHT", 0, 0)
-    actRow:SetHeight(44)
+    actRow:SetHeight(38)
     actRow:EnableMouse(true)
     local actBg = actRow:CreateTexture(nil, "BACKGROUND", nil, -1)
     actBg:SetAllPoints()
@@ -1554,6 +1822,8 @@ function LootRollUI:EnsureFrame()
                             for _, r in ipairs(ns.LootRoll:GetActiveList()) do
                                 if not r.myChoice and not r.resolved then
                                     LootRollUI.selectedRollID = r.rollID
+                                    LootRollUI._expandedPostVoteRollID = nil
+                                    LootRollUI.compactVotesExpanded = false
                                     LootRollUI:Refresh()
                                     break
                                 end
@@ -1745,8 +2015,9 @@ function LootRollUI:EnsureFrame()
         local frac = math.max(0.02, math.min(1.0, (remMs or 0) / totalMs))
         local wantPx = math.max(2, math.floor((fullW * frac) + 0.5))
         local isUrgent = (not rec.myChoice) and ((remMs or 0) <= 10500)
-        if cacheObj._lastTimerPx ~= wantPx or cacheObj._lastTimerUrgent ~= isUrgent or cacheObj._lastTimerVoted ~= (rec.myChoice ~= nil) then
+        if cacheObj._lastTimerPx ~= wantPx or cacheObj._lastTimerFullW ~= fullW or cacheObj._lastTimerUrgent ~= isUrgent or cacheObj._lastTimerVoted ~= (rec.myChoice ~= nil) then
             cacheObj._lastTimerPx = wantPx
+            cacheObj._lastTimerFullW = fullW
             cacheObj._lastTimerUrgent = isUrgent
             cacheObj._lastTimerVoted = (rec.myChoice ~= nil)
             cacheObj._lastTimerState = nil
@@ -1793,20 +2064,49 @@ function LootRollUI:EnsureFrame()
 
     local function OnRollFrameUpdate(selfFrame, elapsed)
         local nowMono = GetTime and GetTime() or 0
-        if not selfFrame._nextRollCheckAt or nowMono >= selfFrame._nextRollCheckAt then
-            selfFrame._nextRollCheckAt = nowMono + 0.5
-            if ns.LootRoll and ns.LootRoll.activeRolls and ns.LootRoll.rollOrder then
-                for _, rId in ipairs(ns.LootRoll.rollOrder) do
-                    local ar = ns.LootRoll.activeRolls[rId]
-                    if ar and ar.hideAfterAt and nowMono >= ar.hideAfterAt then
-                        LootRollUI:Refresh()
-                        return
+        local hasAny = false
+        local hasUnvoted = false
+        local allResolved = true
+        local anyDeadlineExpired = false
+        if ns.LootRoll and ns.LootRoll.activeRolls and ns.LootRoll.rollOrder then
+            for _, rId in ipairs(ns.LootRoll.rollOrder) do
+                local ar = ns.LootRoll.activeRolls[rId]
+                if ar then
+                    hasAny = true
+                    if not ar.myChoice and not ar.resolved then
+                        hasUnvoted = true
+                    end
+                    if not ar.resolved then
+                        allResolved = false
+                    end
+                    if ar.hideAfterAt and nowMono >= ar.hideAfterAt then
+                        anyDeadlineExpired = true
                     end
                 end
             end
         end
+        if not hasAny then
+            allResolved = false
+        end
+
+        local fadeRes = UpdateLootFrameIdleFade(selfFrame, nowMono, hasAny, hasUnvoted, allResolved)
+        if fadeRes == "DISMISSED" then
+            if ns.LootRoll and ns.LootRoll.DismissResolvedActiveRolls then
+                ns.LootRoll:DismissResolvedActiveRolls()
+            end
+            LootRollUI:Refresh()
+            return
+        end
+
+        if not selfFrame._nextRollCheckAt or nowMono >= selfFrame._nextRollCheckAt then
+            selfFrame._nextRollCheckAt = nowMono + 0.5
+            if (not hasAny) or (anyDeadlineExpired and not IsLootFrameInteracting(selfFrame, nowMono)) then
+                LootRollUI:Refresh()
+                return
+            end
+        end
         local d = selfFrame.picksDrawer
-        local hasWinnerShimmer = (d and d._hasWinner and d:IsShown() and not LootRollUI.votesCollapsed) == true
+        local hasWinnerShimmer = (d and d._hasWinner and d:IsShown() and d._rowsVisible == true) == true
         local rec = LootRollUI.selectedRollID and ns.LootRoll and ns.LootRoll:GetRollByID(LootRollUI.selectedRollID)
         local isStacked = (selfFrame.stackBox and selfFrame.stackBox:IsShown()) == true
         local stepMin = (hasWinnerShimmer or isStacked or (rec and not rec.myChoice and not rec.resolved)) and 0.033 or 0.25
@@ -1861,26 +2161,45 @@ function LootRollUI:EnsureFrame()
         selfFrame._lastTimerState = nil
         selfFrame._lastTimerSec = nil
         selfFrame._lastTimerTxt = nil
+        WakeLootFrame(selfFrame, GetTime and GetTime() or 0, false)
         if Theme and Theme.HasSavedWindowPosition and Theme:HasSavedWindowPosition("loot_roll_helper") then
             Theme:RestoreWindowPosition(selfFrame, "loot_roll_helper", false, { allowLockedRestore = true })
         end
+        ApplyAdaptiveLootRollHeight(selfFrame, selfFrame:GetHeight() or 200)
         LootRollUI:SyncCardLockVisual()
         selfFrame:SetScript("OnUpdate", OnRollFrameUpdate)
     end)
     f:HookScript("OnHide", function(selfFrame)
         selfFrame:SetScript("OnUpdate", nil)
+        SetLootFrameClickThrough(selfFrame, false)
+        selfFrame:SetAlpha(1.0)
+        selfFrame._idleBaseAt = nil
+        selfFrame._fadeStartAt = nil
+        selfFrame._invisibleSince = nil
+        selfFrame._fadeActive = false
+        selfFrame._lastInteractAt = nil
+        selfFrame._openMenu = nil
+        selfFrame._prevResolvedCount = 0
+        selfFrame._prevWinnerSig = ""
+        selfFrame._prevActiveCount = 0
     end)
 
+    HookLootInteractiveTree(f)
     self.frame = f
     self:SyncCardLockVisual()
     return f
 end
 
-function LootRollUI:ApplyTheme()
+function LootRollUI:ApplyTheme(force)
     local f = self.frame
     local Theme = ns.Theme
     if not (f and Theme) then return end
     local p = Theme:GetPalette()
+    local pKey = (p and p.key) or "dark"
+    if (not force) and f._lastLootThemeKey == pKey then
+        return
+    end
+    f._lastLootThemeKey = pKey
     ApplySolidOpaqueBg(f, p)
     Theme:ApplyBackdrop(f, "window", p)
     local hBg = (p and p.headerBg) or { 0.11, 0.10, 0.09, 1.0 }
@@ -1914,6 +2233,7 @@ function LootRollUI:ApplyTheme()
         f.titleFs:SetTextColor(p.textGold[1], p.textGold[2], p.textGold[3])
     end
     if f.resultsBtn then Theme:StyleButton(f.resultsBtn, "default") end
+    if f.expandBtn then Theme:StyleButton(f.expandBtn, "default") end
     if f.closeBtn then Theme:StyleButton(f.closeBtn, "default") end
     if f.lockBtn then Theme:StyleButton(f.lockBtn, "default") end
     if f.stackModeBtn then Theme:StyleButton(f.stackModeBtn, "default") end
@@ -2032,6 +2352,9 @@ function LootRollUI:SyncSingleOfficialLootFrame(frame, shouldHide, isContainer)
                 suppressedOfficialFrames[frame] = true
             end
             pcall(frame.SetAlpha, frame, 0)
+            if not isProtected then
+                SetOfficialRollMouseState(frame, false)
+            end
             if inCombat then
                 self._pendingOfficialLootSync = true
             end
@@ -5080,6 +5403,8 @@ local function UpdateComparisonSection(f, comp)
         SetVerdictPillVisual(f, L["Alt Needs"], 0.12, 0.30, 0.52, 0.34, 0.72, 1.0, 0.52, 0.82, 1.0)
     elseif comp.verdict == "EMPTY" then
         SetVerdictPillVisual(f, L["EMPTY"], 0.10, 0.42, 0.20, 0.28, 0.94, 0.42, 0.42, 0.96, 0.54)
+    elseif comp.verdict == "LOADING" then
+        SetVerdictPillVisual(f, "...", 0.16, 0.18, 0.22, 0.58, 0.64, 0.72, 0.78, 0.82, 0.88)
     elseif comp.ilvlDiff and comp.ilvlDiff > 0 then
         SetVerdictPillVisual(f, string.format("+%d iLvl", comp.ilvlDiff), 0.10, 0.42, 0.20, 0.28, 0.94, 0.42, 0.42, 0.96, 0.54)
     elseif comp.ilvlDiff and comp.ilvlDiff < 0 then
@@ -5103,19 +5428,31 @@ local function UpdateComparisonSection(f, comp)
     end
 
     if not comp.isEquippable then
-        local typeHdr = comp.itemType and (comp.itemSubType and (comp.itemType .. " · " .. comp.itemSubType) or comp.itemType) or L["Not equippable / Non-gear drop"]
-        f.compHdr:SetText("|cff9da7b5" .. typeHdr .. "|r")
         for i = 1, 6 do
             if f.compStatCells[i] then f.compStatCells[i]:Hide() end
         end
         local noteTxt = FormatNonGearComparisonNote(comp)
+        if noteTxt == "" and not (f.compVerdictPill and f.compVerdictPill:IsShown()) then
+            f.compNoteFs:Hide()
+            f.compBox:Hide()
+            return 0
+        end
+        local typeHdr = comp.itemType and (comp.itemSubType and (comp.itemType .. " · " .. comp.itemSubType) or comp.itemType) or L["Not equippable / Non-gear drop"]
+        f.compHdr:SetText("|cff9da7b5" .. typeHdr .. "|r")
+        if noteTxt == "" then
+            f.compNoteFs:Hide()
+            f.compBox:Show()
+            f.compBox:SetHeight(26)
+            return 26
+        end
         f.compNoteFs:ClearAllPoints()
-        f.compNoteFs:SetPoint("TOPLEFT", f.compBox, "TOPLEFT", 10, -26)
-        f.compNoteFs:SetPoint("TOPRIGHT", f.compBox, "TOPRIGHT", -10, -26)
+        f.compNoteFs:SetPoint("TOPLEFT", f.compBox, "TOPLEFT", 10, -24)
+        f.compNoteFs:SetPoint("TOPRIGHT", f.compBox, "TOPRIGHT", -10, -24)
         f.compNoteFs:SetText(noteTxt)
         f.compNoteFs:Show()
         local noteH = math.max(14, math.ceil(f.compNoteFs:GetStringHeight() or 14))
-        local compH = 32 + noteH
+        local compH = 29 + noteH
+        f.compBox:Show()
         f.compBox:SetHeight(compH)
         return compH
     end
@@ -5185,18 +5522,40 @@ local function UpdateComparisonSection(f, comp)
 
     local statRows = math.ceil(shownStats / 2)
     if statRows == 0 and not warnTxt then
-        f.compNoteFs:ClearAllPoints()
-        f.compNoteFs:SetPoint("TOPLEFT", f.compBox, "TOPLEFT", 10, -25)
-        f.compNoteFs:SetPoint("TOPRIGHT", f.compBox, "TOPRIGHT", -10, -25)
-        f.compNoteFs:SetText("|cff8b949e" .. L["Identical stats to your currently equipped item."] .. "|r")
-        f.compNoteFs:Show()
-        f.compBox:SetHeight(44)
-        return 44
+        f.compNoteFs:Hide()
+        f.compBox:Show()
+        f.compBox:SetHeight(26)
+        return 26
     end
 
+    f.compBox:Show()
     local compH = math.abs(gridTopY) + (statRows * 16) + 6
     f.compBox:SetHeight(compH)
     return compH
+end
+
+local function SyncLootRollExpandButton(f, showBtn, isExpanded)
+    if not f then return end
+    if f.expandBtn then
+        f.expandBtn:SetShown(showBtn == true)
+        if showBtn then
+            if f.expandBtn._lootIco then
+                f.expandBtn._lootIco:SetTexture(isExpanded and ICON_ARROW_UP or ICON_ARROW_DOWN)
+            end
+            if ns.Theme and ns.Theme.SetButtonActive then
+                ns.Theme:SetButtonActive(f.expandBtn, isExpanded == true, "default")
+            end
+        end
+    end
+    if f.titleFs and f.resultsBtn then
+        f.titleFs:ClearAllPoints()
+        if f.headerIcon then
+            f.titleFs:SetPoint("LEFT", f.headerIcon, "RIGHT", 6, 0)
+        elseif f.header then
+            f.titleFs:SetPoint("LEFT", f.header, "LEFT", 29, 0)
+        end
+        f.titleFs:SetPoint("RIGHT", (showBtn and f.expandBtn) or f.resultsBtn, "LEFT", -6, 0)
+    end
 end
 
 local function RefreshStackedMode(f, active, unvotedCount)
@@ -5208,12 +5567,22 @@ local function RefreshStackedMode(f, active, unvotedCount)
     if f.statusWrap then f.statusWrap:Hide() end
     f.stackBox:Show()
 
+    local isStackedCompact = (unvotedCount == 0) and (not LootRollUI._stackedCompactExpanded)
+    local rowH = isStackedCompact and 36 or 50
+    local icoSz = isStackedCompact and 24 or 34
+    SyncLootRollExpandButton(f, unvotedCount == 0, LootRollUI._stackedCompactExpanded == true)
+
     local shownCards = math.min(MAX_STACKED_CARDS, #active)
     local overflowCards = math.max(0, #active - MAX_STACKED_CARDS)
     for sIdx = 1, MAX_STACKED_CARDS do
         local sr = f.stackBox._rows[sIdx]
         local r = (sIdx <= shownCards) and active[sIdx] or nil
         if sr and r then
+            sr:ClearAllPoints()
+            sr:SetHeight(rowH)
+            sr:SetPoint("TOPLEFT", f.stackBox, "TOPLEFT", 0, -((sIdx - 1) * rowH))
+            sr:SetPoint("TOPRIGHT", f.stackBox, "TOPRIGHT", 0, -((sIdx - 1) * rowH))
+            sr.icoBtn:SetSize(icoSz, icoSz)
             sr._rollId = r.rollID
             sr.icoBtn._itemLink = r.link
             sr.icoBtn._itemName = r.name
@@ -5252,6 +5621,13 @@ local function RefreshStackedMode(f, active, unvotedCount)
                 subStr = vTag .. ilvlTag .. bindTag
             end
             sr.subFs:SetText(subStr)
+            sr.subFs:SetShown(not isStackedCompact)
+            sr.titleFs:ClearAllPoints()
+            if isStackedCompact then
+                sr.titleFs:SetPoint("LEFT", sr.icoBtn, "RIGHT", 8, 1)
+            else
+                sr.titleFs:SetPoint("TOPLEFT", sr.icoBtn, "TOPRIGHT", 8, -1)
+            end
 
             if r.pendingConfirm and not r.resolved then
                 sr.btnNeed:Hide()
@@ -5310,7 +5686,7 @@ local function RefreshStackedMode(f, active, unvotedCount)
         end
     end
 
-    local stackH = (shownCards * 50)
+    local stackH = (shownCards * rowH)
     if overflowCards > 0 then
         f.stackBox.moreFs:SetText("|cff9da7b5" .. string.format(L["+%d more drops — click layout icon to browse all tabs"], overflowCards) .. "|r")
         f.stackBox.moreFs:Show()
@@ -5324,6 +5700,7 @@ local function RefreshStackedMode(f, active, unvotedCount)
     local drawerH = 0
     if drawer then
         drawer._hasWinner = false
+        drawer._rowsVisible = false
         for idx = 1, MAX_DRAWER_ROWS do
             local dr = drawer._rows[idx]
             if dr then dr:Hide() end
@@ -5343,7 +5720,7 @@ local function RefreshStackedMode(f, active, unvotedCount)
             drawer:Hide()
         end
     end
-    f:SetHeight(36 + stackH + drawerH)
+    ApplyAdaptiveLootRollHeight(f, 36 + stackH + drawerH, isStackedCompact and COMPACT_CARD_WIDTH or CARD_WIDTH)
 end
 
 function LootRollUI:Refresh()
@@ -5376,6 +5753,11 @@ function LootRollUI:Refresh()
     if #active == 0 then
         self.selectedRollID = nil
         self._userClosedActive = nil
+        self._expandedPostVoteRollID = nil
+        self._stackedCompactExpanded = false
+        self.compactVotesExpanded = false
+        self._inCompactPostVote = false
+        self._inStackedCompactToggle = false
         if self.frame and self.frame:IsShown() then
             self.frame:Hide()
         end
@@ -5390,7 +5772,8 @@ function LootRollUI:Refresh()
 
     local f = self:EnsureFrame()
     if not f then return end
-    self:ApplyTheme()
+    self:ApplyTheme(false)
+    local pKey = f._lastLootThemeKey or "dark"
 
     local selectedRec = nil
     local selectedIdx = 1
@@ -5410,11 +5793,29 @@ function LootRollUI:Refresh()
     end
 
     local unvotedCount = 0
+    local resolvedCount = 0
+    local winnerParts = {}
     for _, r in ipairs(active) do
         if not r.myChoice and not r.resolved then
             unvotedCount = unvotedCount + 1
         end
+        if r.resolved then
+            resolvedCount = resolvedCount + 1
+            winnerParts[#winnerParts + 1] = tostring(r.rollID or "") .. ":" .. tostring(r.winnerName or (r.allPassed and "ALLPASS") or "1")
+        end
     end
+    local winnerSig = table.concat(winnerParts, ";")
+    if (not f:IsShown())
+        or unvotedCount > 0
+        or resolvedCount > (f._prevResolvedCount or 0)
+        or winnerSig ~= (f._prevWinnerSig or "")
+        or #active > (f._prevActiveCount or 0)
+    then
+        WakeLootFrame(f, GetTime and GetTime() or 0, false)
+    end
+    f._prevResolvedCount = resolvedCount
+    f._prevWinnerSig = winnerSig
+    f._prevActiveCount = #active
     if unvotedCount > 0 and #active > 1 then
         f.titleFs:SetText(string.format("%s (%d)", L["Group Loot Roll"], unvotedCount))
     else
@@ -5424,6 +5825,7 @@ function LootRollUI:Refresh()
     local hasMulti = (#active >= 2)
     local displayMode = (ns.LootRoll and ns.LootRoll.GetDisplayMode and ns.LootRoll:GetDisplayMode()) or "tabbed"
     local useStacked = (displayMode == "stacked" and hasMulti)
+    self._inStackedCompactToggle = useStacked
     if f.stackModeBtn then
         f.stackModeBtn:SetShown(hasMulti)
         SyncLayoutIconVisual(f.stackModeBtn, displayMode == "stacked")
@@ -5440,13 +5842,13 @@ function LootRollUI:Refresh()
         end
     end
 
-    f:SetWidth(CARD_WIDTH)
     local topQr, topQg, topQb = QualityRGB(selectedRec.quality)
     if f.topAccentBar then
         f.topAccentBar:SetVertexColor(topQr, topQg, topQb, 0.95)
     end
 
     if useStacked and f.stackBox then
+        self._inCompactPostVote = false
         RefreshStackedMode(f, active, unvotedCount)
         if not f:IsShown() then
             f:Show()
@@ -5455,11 +5857,9 @@ function LootRollUI:Refresh()
         return
     end
 
-    -- Detailed Single / Tabbed Card Mode
+    -- Detailed Single / Tabbed Card Mode (or slim post-choice bar once rolled)
     if f.stackBox then f.stackBox:Hide() end
     f.itemCard:Show()
-    f.compBox:Show()
-    f.actRow:Show()
 
     local showTabs = hasMulti
     f.tabsRow:SetShown(showTabs)
@@ -5534,6 +5934,10 @@ function LootRollUI:Refresh()
                     tBtn._scLeftPad = 18
                     tBtn:SetScript("OnClick", function(selfBtn)
                         if selfBtn._rollId then
+                            if LootRollUI.selectedRollID ~= selfBtn._rollId then
+                                LootRollUI._expandedPostVoteRollID = nil
+                                LootRollUI.compactVotesExpanded = false
+                            end
                             LootRollUI.selectedRollID = selfBtn._rollId
                             LootRollUI:Refresh()
                         end
@@ -5545,11 +5949,15 @@ function LootRollUI:Refresh()
                         end
                     end)
                     tBtn:SetScript("OnLeave", HideItemHoverTooltip)
+                    HookLootInteractiveTree(tBtn)
                     f.rollTabBtns[slot] = tBtn
                 end
                 tBtn._rollId = r.rollID
                 local isSel = (r.rollID == self.selectedRollID)
-                ns.Theme:StyleButton(tBtn, "default")
+                if tBtn._lastTabThemeKey ~= pKey then
+                    tBtn._lastTabThemeKey = pKey
+                    ns.Theme:StyleButton(tBtn, "default")
+                end
                 local tqr, tqg, tqb = QualityRGB(r.quality)
                 if tBtn._selWash then
                     tBtn._selWash:SetVertexColor(tqr, tqg, tqb, isSel and 0.18 or 0.0)
@@ -5622,37 +6030,13 @@ function LootRollUI:Refresh()
     local qtyTxt = (selectedRec.count and selectedRec.count > 1) and (" x" .. tostring(selectedRec.count)) or ""
     f.itemTitle:SetText(QualityHex(selectedRec.quality) .. tostring(selectedRec.name or "?") .. "|r" .. qtyTxt)
 
-    local comp = selectedRec.comparison or {}
-    local slotTxt = (comp.equipLoc and _G[comp.equipLoc]) or comp.itemSubType or ""
-    local ilvlTxt = (comp.candidateILvl and comp.candidateILvl > 0) and (L["iLvl %d"]:format(comp.candidateILvl)) or ""
-    local metaParts = {}
-    if ilvlTxt ~= "" then metaParts[#metaParts + 1] = "|cffd0d7de" .. ilvlTxt .. "|r" end
-    if slotTxt ~= "" then metaParts[#metaParts + 1] = "|cff8b949e" .. slotTxt .. "|r" end
-    f.itemMeta:SetText(table.concat(metaParts, "  ·  "))
-
-    if f.bindPill then
-        if selectedRec.bindOnPickUp then
-            f.bindPill.text:SetText("BoP")
-            f.bindPill.text:SetTextColor(1.0, 0.74, 0.30)
-            f.bindPill._bg:SetVertexColor(0.55, 0.34, 0.08, 0.42)
-        else
-            f.bindPill.text:SetText("BoE")
-            f.bindPill.text:SetTextColor(0.54, 0.82, 1.0)
-            f.bindPill._bg:SetVertexColor(0.12, 0.30, 0.54, 0.42)
-        end
-        local bpW = math.max(30, math.ceil(f.bindPill.text:GetStringWidth() or 24) + 10)
-        f.bindPill:SetWidth(bpW)
-        f.bindPill:Show()
-    end
-
-    -- Structured 2-Column Comparison Section (dynamic height, zero empty black void!)
-    local compH = UpdateComparisonSection(f, comp)
-
-    -- Tally live choices, current leader, ties & waiting teammates
+    -- Tally live choices, current leader, ties & all participating teammates
     local picksList = {}
     local winnerChoiceRec = nil
     local countsByChoice = { NEED = 0, GREED = 0, DE = 0, PASS = 0 }
     local votedKeys = {}
+    local myFull = (Compat and Compat.MyFullName and Compat.MyFullName()) or Safe.String(UnitName and UnitName("player"))
+    local myLk = myFull and ((Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(myFull)) or myFull:lower()) or nil
     if ns.LootRoll and ns.LootRoll.ComputeCurrentLeader then
         ns.LootRoll:ComputeCurrentLeader(selectedRec)
     end
@@ -5663,6 +6047,9 @@ function LootRollUI:Refresh()
         if cRec.name then
             local pLk = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(cRec.name)) or tostring(cRec.name):lower()
             votedKeys[pLk] = true
+        end
+        if cRec.isMe == true and myLk then
+            votedKeys[myLk] = true
         end
         if cRec.won == true then
             winnerChoiceRec = cRec
@@ -5679,20 +6066,127 @@ function LootRollUI:Refresh()
     end
     local leadIsTied = (not winnerChoiceRec and not selectedRec.resolved and leadCount > 1)
 
-    local pendingVoters = {}
-    if (not selectedRec.resolved) and (not selectedRec.isSimulated) and ns.Group and type(ns.Group.members) == "table" then
-        for _, gm in ipairs(ns.Group.members) do
-            if type(gm) == "table" and gm.name and gm.online ~= false then
-                local gLk = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(gm.name)) or tostring(gm.name):lower()
-                if not votedKeys[gLk] then
-                    pendingVoters[#pendingVoters + 1] = gm.name
-                end
+    local hasPostVoteState = (not selectedRec.pendingConfirm)
+        and (selectedRec.myChoice ~= nil or winnerChoiceRec ~= nil or selectedRec.allPassed == true)
+    local isPostVoteExpanded = hasPostVoteState and (self._expandedPostVoteRollID == selectedRec.rollID)
+    local isCompactPostVote = hasPostVoteState and (not isPostVoteExpanded)
+    self._inCompactPostVote = isCompactPostVote
+    SyncLootRollExpandButton(f, hasPostVoteState, isPostVoteExpanded)
+
+    local voteSummaryLine = ""
+    if hasPostVoteState then
+        if winnerChoiceRec then
+            local wName = tostring(winnerChoiceRec.name or selectedRec.winnerName or "?")
+            local wRoll = winnerChoiceRec.roll or selectedRec.winnerRoll
+            local winIco = FormatChoiceIconTag("WON", 14)
+            local winRollStr = wRoll and (" [" .. tostring(wRoll) .. "]") or ""
+            voteSummaryLine = winIco .. " |cffffea70" .. string.format(L["Winner: %s"], wName) .. winRollStr .. "|r"
+        elseif selectedRec.allPassed then
+            local passIco = FormatChoiceIconTag("PASS", 14)
+            voteSummaryLine = passIco .. "  |cff9da7b5" .. L["All passed"] .. "|r"
+        else
+            local choiceLbl = ns.LootRoll:GetRollChoiceLabel(selectedRec.myChoice)
+            local choiceHex = ns.LootRoll:GetChoiceColor(selectedRec.myChoice)
+            local choiceIco = FormatChoiceIconTag(selectedRec.myChoice, 14)
+            local leadName, leadRoll = ns.LootRoll:ComputeCurrentLeader(selectedRec)
+            local tail = ""
+            if leadName and leadName ~= "" then
+                local lr = leadRoll and (" " .. tostring(leadRoll)) or ""
+                local tieSuffix = leadIsTied and (" |cffff9b3d(" .. L["Tied!"] .. ")|r") or ""
+                tail = "  |cff9da7b5· " .. L["Leading:"] .. "|r |cffffd24d" .. leadName .. lr .. "|r" .. tieSuffix
             end
+            voteSummaryLine = choiceIco .. " " .. choiceHex .. choiceLbl .. "|r" .. tail
         end
     end
 
+    local comp = selectedRec.comparison or {}
+    local compH = 0
+    if isCompactPostVote then
+        f.actRow:Hide()
+        f.compBox:Hide()
+        f.itemCard:ClearAllPoints()
+        if showTabs then
+            f.itemCard:SetPoint("TOPLEFT", f.tabsRow, "BOTTOMLEFT", 0, 0)
+            f.itemCard:SetPoint("TOPRIGHT", f.tabsRow, "BOTTOMRIGHT", 0, 0)
+        else
+            f.itemCard:SetPoint("TOPLEFT", f.header, "BOTTOMLEFT", 0, 0)
+            f.itemCard:SetPoint("TOPRIGHT", f.header, "BOTTOMRIGHT", 0, 0)
+        end
+        f.itemCard:SetHeight(44)
+        f.iconBtn:SetSize(28, 28)
+        f.timerNumFs:ClearAllPoints()
+        f.timerNumFs:SetPoint("TOPRIGHT", f.itemCard, "TOPRIGHT", -10, -5)
+        f.itemTitle:ClearAllPoints()
+        f.itemTitle:SetPoint("TOPLEFT", f.iconBtn, "TOPRIGHT", 8, 0)
+        f.itemTitle:SetPoint("RIGHT", f.timerNumFs, "LEFT", -6, 0)
+        f.itemMeta:ClearAllPoints()
+        f.itemMeta:SetPoint("BOTTOMLEFT", f.iconBtn, "BOTTOMRIGHT", 8, 0)
+        f.itemMeta:SetPoint("RIGHT", f.itemCard, "RIGHT", -10, 0)
+        f.itemMeta:SetText(voteSummaryLine)
+        if f.bindPill then
+            f.bindPill:Hide()
+        end
+    else
+        f.actRow:Show()
+        f.compBox:Show()
+        f.itemCard:ClearAllPoints()
+        f.itemCard:SetPoint("TOPLEFT", f.actRow, "BOTTOMLEFT", 0, 0)
+        f.itemCard:SetPoint("TOPRIGHT", f.actRow, "BOTTOMRIGHT", 0, 0)
+        f.itemCard:SetHeight(66)
+        f.iconBtn:SetSize(44, 44)
+        f.timerNumFs:ClearAllPoints()
+        f.timerNumFs:SetPoint("TOPRIGHT", f.itemCard, "TOPRIGHT", -10, -10)
+        f.itemTitle:ClearAllPoints()
+        f.itemTitle:SetPoint("TOPLEFT", f.iconBtn, "TOPRIGHT", 10, -2)
+        f.itemTitle:SetPoint("RIGHT", f.timerNumFs, "LEFT", -8, 0)
+        f.itemMeta:ClearAllPoints()
+        f.itemMeta:SetPoint("BOTTOMLEFT", f.iconBtn, "BOTTOMRIGHT", 10, 4)
+        local slotTxt = (comp.equipLoc and _G[comp.equipLoc]) or comp.itemSubType or ""
+        local ilvlTxt = (comp.candidateILvl and comp.candidateILvl > 0) and (L["iLvl %d"]:format(comp.candidateILvl)) or ""
+        local metaParts = {}
+        if ilvlTxt ~= "" then metaParts[#metaParts + 1] = "|cffd0d7de" .. ilvlTxt .. "|r" end
+        if slotTxt ~= "" then metaParts[#metaParts + 1] = "|cff8b949e" .. slotTxt .. "|r" end
+        f.itemMeta:SetText(table.concat(metaParts, "  ·  "))
+        if f.bindPill then
+            if selectedRec.bindOnPickUp then
+                f.bindPill.text:SetText("BoP")
+                f.bindPill.text:SetTextColor(1.0, 0.74, 0.30)
+                f.bindPill._bg:SetVertexColor(0.55, 0.34, 0.08, 0.42)
+            else
+                f.bindPill.text:SetText("BoE")
+                f.bindPill.text:SetTextColor(0.54, 0.82, 1.0)
+                f.bindPill._bg:SetVertexColor(0.12, 0.30, 0.54, 0.42)
+            end
+            local bpW = math.max(30, math.ceil(f.bindPill.text:GetStringWidth() or 24) + 10)
+            f.bindPill:SetWidth(bpW)
+            f.bindPill:Show()
+        end
+        compH = UpdateComparisonSection(f, comp)
+    end
+
+    local pendingEntries = (ns.LootRoll and ns.LootRoll.GetPendingParticipants)
+        and ns.LootRoll:GetPendingParticipants(selectedRec, votedKeys)
+        or {}
+    local pendingVoters = {}
+    for _, pe in ipairs(pendingEntries) do
+        if pe and pe.name then
+            pendingVoters[#pendingVoters + 1] = pe.name
+        end
+    end
+
+    local displayRows = {}
+    for _, pk in ipairs(picksList) do
+        displayRows[#displayRows + 1] = pk
+    end
+    for _, pe in ipairs(pendingEntries) do
+        displayRows[#displayRows + 1] = pe
+    end
+
     -- Action Row: Inline BoP Confirm > Status Pill > Semantic Roll Buttons
-    if selectedRec.pendingConfirm and not selectedRec.resolved then
+    if isCompactPostVote then
+        if f.bopConfirmRow then f.bopConfirmRow:Hide() end
+        if f.statusWrap then f.statusWrap:Hide() end
+    elseif selectedRec.pendingConfirm and not selectedRec.resolved then
         f.btnNeed:Hide()
         f.btnGreed:Hide()
         f.btnDE:Hide()
@@ -5707,36 +6201,21 @@ function LootRollUI:Refresh()
             ns.Theme:SetButtonText(f.bopConfirmBtn, string.format(L["Confirm BoP: %s"], pendLbl))
             f.bopConfirmRow:Show()
         end
-    elseif selectedRec.myChoice or winnerChoiceRec or selectedRec.allPassed then
+    elseif hasPostVoteState then
         if f.bopConfirmRow then f.bopConfirmRow:Hide() end
         f.btnNeed:Hide()
         f.btnGreed:Hide()
         f.btnDE:Hide()
         f.btnPass:Hide()
-        if winnerChoiceRec then
-            local wName = tostring(winnerChoiceRec.name or selectedRec.winnerName or "?")
-            local wRoll = winnerChoiceRec.roll or selectedRec.winnerRoll
-            local winIco = FormatChoiceIconTag("WON", 15)
-            local winRollStr = wRoll and (" [" .. tostring(wRoll) .. "]") or ""
-            f.statusBanner:SetText(winIco .. " |cffffea70" .. string.format(L["Winner: %s"], wName) .. winRollStr .. "|r")
-            if f.statusWrap and f.statusWrap._bg then f.statusWrap._bg:SetVertexColor(0.55, 0.42, 0.10, 0.30) end
-        elseif selectedRec.allPassed then
-            local passIco = FormatChoiceIconTag("PASS", 15)
-            f.statusBanner:SetText(passIco .. "  |cff9da7b5" .. L["All passed"] .. "|r")
-            if f.statusWrap and f.statusWrap._bg then f.statusWrap._bg:SetVertexColor(0.18, 0.20, 0.24, 0.32) end
-        else
-            local choiceLbl = ns.LootRoll:GetRollChoiceLabel(selectedRec.myChoice)
-            local choiceHex = ns.LootRoll:GetChoiceColor(selectedRec.myChoice)
-            local choiceIco = FormatChoiceIconTag(selectedRec.myChoice, 15)
-            local leadName, leadRoll = ns.LootRoll:ComputeCurrentLeader(selectedRec)
-            local tail = ""
-            if leadName and leadName ~= "" then
-                local lr = leadRoll and (" " .. tostring(leadRoll)) or ""
-                local tieSuffix = leadIsTied and (" |cffff9b3d(" .. L["Tied!"] .. ")|r") or ""
-                tail = "  |cff9da7b5· " .. L["Leading:"] .. "|r |cffffd24d" .. leadName .. lr .. "|r" .. tieSuffix
+        f.statusBanner:SetText(voteSummaryLine)
+        if f.statusWrap and f.statusWrap._bg then
+            if winnerChoiceRec then
+                f.statusWrap._bg:SetVertexColor(0.55, 0.42, 0.10, 0.30)
+            elseif selectedRec.allPassed then
+                f.statusWrap._bg:SetVertexColor(0.18, 0.20, 0.24, 0.32)
+            else
+                f.statusWrap._bg:SetVertexColor(0.10, 0.32, 0.18, 0.28)
             end
-            f.statusBanner:SetText(choiceIco .. " " .. choiceHex .. choiceLbl .. "|r" .. tail)
-            if f.statusWrap and f.statusWrap._bg then f.statusWrap._bg:SetVertexColor(0.10, 0.32, 0.18, 0.28) end
         end
         if f.statusWrap then f.statusWrap:Show() end
     else
@@ -5758,7 +6237,7 @@ function LootRollUI:Refresh()
         local totalW = (#rowBtns * bW) + ((#rowBtns - 1) * bGap)
         local startX = math.floor(((CARD_WIDTH - 4) - totalW) * 0.5)
         for i, b in ipairs(rowBtns) do
-            b:SetSize(bW, 34)
+            b:SetSize(bW, 30)
             b:ClearAllPoints()
             b:SetPoint("LEFT", f.actRow, "LEFT", startX + ((i - 1) * (bW + bGap)), 0)
         end
@@ -5768,17 +6247,23 @@ function LootRollUI:Refresh()
     local drawer = f.picksDrawer
     local drawerH = 0
     local tipRows = {}
-    local shownRows = math.min(MAX_DRAWER_ROWS, #picksList)
-    local overflowCount = math.max(0, #picksList - MAX_DRAWER_ROWS)
+    local shownRows = math.min(MAX_DRAWER_ROWS, #displayRows)
+    local overflowCount = math.max(0, #displayRows - MAX_DRAWER_ROWS)
     local showBatchBar = (unvotedCount >= 2 and drawer and drawer.batchBar ~= nil)
-    local hasTally = (#picksList > 0 or #pendingVoters > 0)
+    local hasTally = (#displayRows > 0)
 
     if drawer then
         drawer._hasWinner = false
+        drawer._rowsVisible = false
         drawer._pendingVoters = pendingVoters
         drawer:ClearAllPoints()
-        drawer:SetPoint("TOPLEFT", f.compBox, "BOTTOMLEFT", 0, 0)
-        drawer:SetPoint("TOPRIGHT", f.compBox, "BOTTOMRIGHT", 0, 0)
+        if isCompactPostVote or compH <= 0 then
+            drawer:SetPoint("TOPLEFT", f.itemCard, "BOTTOMLEFT", 0, 0)
+            drawer:SetPoint("TOPRIGHT", f.itemCard, "BOTTOMRIGHT", 0, 0)
+        else
+            drawer:SetPoint("TOPLEFT", f.compBox, "BOTTOMLEFT", 0, 0)
+            drawer:SetPoint("TOPRIGHT", f.compBox, "BOTTOMRIGHT", 0, 0)
+        end
 
         if not hasTally and not showBatchBar then
             for idx = 1, MAX_DRAWER_ROWS do
@@ -5810,31 +6295,44 @@ function LootRollUI:Refresh()
                         sumBits[#sumBits + 1] = "|cff58b8ff" .. string.format(L["Waiting: %d"], #pendingVoters) .. "|r"
                     end
                     drawer.summaryFs:SetText(table.concat(sumBits, "   "))
-                    drawer.collapseFs:SetText("|cff8b949e" .. (self.votesCollapsed and L["Show"] or L["Hide"]) .. "|r")
+                    local votesAreCollapsed = isCompactPostVote and (not self.compactVotesExpanded) or ((not isCompactPostVote) and self.votesCollapsed == true)
+                    drawer.collapseFs:SetText("|cff8b949e" .. (votesAreCollapsed and L["Show"] or L["Hide"]) .. "|r")
                     if drawer.collapseIco then
-                        drawer.collapseIco:SetTexture(self.votesCollapsed and ICON_ARROW_DOWN or ICON_ARROW_UP)
+                        drawer.collapseIco:SetTexture(votesAreCollapsed and ICON_ARROW_DOWN or ICON_ARROW_UP)
                     end
                 end
             end
 
-            local showRowsNow = hasTally and (not self.votesCollapsed)
+            local showRowsNow = hasTally and (not (isCompactPostVote and (not self.compactVotesExpanded) or ((not isCompactPostVote) and self.votesCollapsed == true)))
+            drawer._rowsVisible = showRowsNow
             local visibleRows = showRowsNow and shownRows or 0
             for idx = 1, MAX_DRAWER_ROWS do
                 local row = drawer._rows[idx]
-                local pr = (idx <= visibleRows) and picksList[idx] or nil
+                local pr = (idx <= visibleRows) and displayRows[idx] or nil
                 if row and pr then
-                    local isWon = (pr.won == true)
-                    local isLead = (not isWon and not selectedRec.resolved and pr.isLeading == true)
+                    local isPending = (pr._isPending == true)
+                    local isWon = (not isPending) and (pr.won == true)
+                    local isLead = (not isPending and not isWon and not selectedRec.resolved and pr.isLeading == true)
                     row._isWinner = isWon
                     row._playerName = tostring(pr.name or "?")
                     row._isMe = (pr.isMe == true)
                     if isWon then
                         drawer._hasWinner = true
                     end
-                    local voteKey = pr.choice or (isWon and "WON") or "PASS"
-                    local vTex = GetChoiceIconTexture(voteKey) or CHOICE_ICONS.PASS
-                    row.voteIco:SetTexture(vTex)
-                    row.voteIco:SetAlpha((voteKey == "PASS") and 0.72 or 1.0)
+
+                    if isPending then
+                        row.voteIco:SetTexture(ICON_DICE)
+                        if row.voteIco.SetDesaturated then row.voteIco:SetDesaturated(true) end
+                        row.voteIco:SetVertexColor(0.55, 0.72, 0.92, 0.55)
+                        row.voteIco:SetAlpha(1.0)
+                    else
+                        local voteKey = pr.choice or (isWon and "WON") or "PASS"
+                        local vTex = GetChoiceIconTexture(voteKey) or CHOICE_ICONS.PASS
+                        row.voteIco:SetTexture(vTex)
+                        if row.voteIco.SetDesaturated then row.voteIco:SetDesaturated(false) end
+                        row.voteIco:SetVertexColor(1.0, 1.0, 1.0, 1.0)
+                        row.voteIco:SetAlpha((voteKey == "PASS") and 0.72 or 1.0)
+                    end
 
                     if row.winAura then row.winAura:SetShown(isWon) end
                     if row.winEdgeTop then row.winEdgeTop:SetShown(isWon) end
@@ -5852,24 +6350,30 @@ function LootRollUI:Refresh()
                     row.nameFs:SetPoint("RIGHT", row.rollFs, "LEFT", -8, 0)
 
                     local cHex = isWon and "|cffffea70"
-                        or ((pr.choice == "PASS") and "|cff8b949e" or ((pr.classFile and Compat and Compat.ClassHex and Compat.ClassHex(pr.classFile)) or "|cffe6edf3"))
+                        or ((not isPending and pr.choice == "PASS") and "|cff8b949e" or ((pr.classFile and Compat and Compat.ClassHex and Compat.ClassHex(pr.classFile)) or "|cffe6edf3"))
                     local youTag = (pr.isMe == true) and (" |cff8cc2ff(" .. L["You"] .. ")|r") or ""
                     local tieTag = (isLead and leadIsTied) and (" |cffff9b3d[" .. L["TIE"] .. "]|r") or ""
                     row.nameFs:SetText(cHex .. tostring(pr.name) .. "|r" .. youTag .. tieTag)
 
-                    local pickHex = isWon and "|cffffea70" or ns.LootRoll:GetChoiceColor(pr.choice)
-                    local pickLbl = ns.LootRoll:GetRollChoiceLabel(isWon and "WON" or pr.choice)
                     local rightStr
-                    if pr.roll then
-                        if isWon then
-                            rightStr = pickHex .. L["Won"] .. " " .. tostring(pr.roll) .. "|r"
-                        elseif isLead then
-                            rightStr = LEAD_STAR_TAG .. " " .. ns.LootRoll:GetChoiceColor(pr.choice) .. ns.LootRoll:GetRollChoiceLabel(pr.choice) .. " · " .. tostring(pr.roll) .. "|r"
-                        else
-                            rightStr = ns.LootRoll:GetChoiceColor(pr.choice) .. ns.LootRoll:GetRollChoiceLabel(pr.choice) .. " · " .. tostring(pr.roll) .. "|r"
-                        end
+                    if isPending then
+                        rightStr = selectedRec.resolved
+                            and ("|cff6e7681" .. L["No roll"] .. "|r")
+                            or ("|cff6ea8fe" .. L["Waiting..."] .. "|r")
                     else
-                        rightStr = pickHex .. pickLbl .. "|r"
+                        local pickHex = isWon and "|cffffea70" or ns.LootRoll:GetChoiceColor(pr.choice)
+                        local pickLbl = ns.LootRoll:GetRollChoiceLabel(isWon and "WON" or pr.choice)
+                        if pr.roll then
+                            if isWon then
+                                rightStr = pickHex .. L["Won"] .. " " .. tostring(pr.roll) .. "|r"
+                            elseif isLead then
+                                rightStr = LEAD_STAR_TAG .. " " .. ns.LootRoll:GetChoiceColor(pr.choice) .. ns.LootRoll:GetRollChoiceLabel(pr.choice) .. " · " .. tostring(pr.roll) .. "|r"
+                            else
+                                rightStr = ns.LootRoll:GetChoiceColor(pr.choice) .. ns.LootRoll:GetRollChoiceLabel(pr.choice) .. " · " .. tostring(pr.roll) .. "|r"
+                            end
+                        else
+                            rightStr = pickHex .. pickLbl .. "|r"
+                        end
                     end
                     row.rollFs:SetText(rightStr)
                     row:Show()
@@ -5900,6 +6404,12 @@ function LootRollUI:Refresh()
             local showMore = (showRowsNow and overflowCount > 0)
             if drawer.batchBar then
                 drawer.batchBar:SetShown(showBatchBar)
+                if showBatchBar then
+                    local barW = isCompactPostVote and COMPACT_CARD_WIDTH or CARD_WIDTH
+                    local bwEach = math.max(118, math.floor((barW - 26) * 0.5))
+                    if drawer.batchBar.greedBtn then drawer.batchBar.greedBtn:SetWidth(bwEach) end
+                    if drawer.batchBar.passBtn then drawer.batchBar.passBtn:SetWidth(bwEach) end
+                end
             end
             if drawer.moreBtn then
                 if showMore then
@@ -5924,10 +6434,12 @@ function LootRollUI:Refresh()
     end
 
     if f.compBox and f.compBox._botDiv then
-        f.compBox._botDiv:SetShown(drawerH > 0)
+        f.compBox._botDiv:SetShown((not isCompactPostVote) and compH > 0 and drawerH > 0)
     end
-    local totalH = 34 + (showTabs and 27 or 0) + 44 + 66 + compH + drawerH + 4
-    f:SetHeight(totalH)
+    local totalH = isCompactPostVote
+        and (34 + (showTabs and 27 or 0) + 44 + drawerH + 4)
+        or (34 + (showTabs and 27 or 0) + 38 + 66 + compH + drawerH + 4)
+    ApplyAdaptiveLootRollHeight(f, totalH, isCompactPostVote and COMPACT_CARD_WIDTH or CARD_WIDTH)
 
     if not f:IsShown() then
         f:Show()
@@ -5990,7 +6502,7 @@ function LootRollUI:Init()
     end)
     if ns.Theme and ns.Theme.RegisterListener then
         ns.Theme:RegisterListener(function()
-            if self.frame and self.frame:IsShown() then self:ApplyTheme() end
+            if self.frame and self.frame:IsShown() then self:ApplyTheme(true) end
             if self.promptFrame and self.promptFrame:IsShown() then
                 local p = ns.Theme:GetPalette()
                 ns.Theme:ApplyBackdrop(self.promptFrame, "window", p)

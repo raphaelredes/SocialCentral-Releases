@@ -2786,7 +2786,8 @@ function Store:ExportSocialDataString()
     table.sort(wlKeys)
     for _, k in ipairs(wlKeys) do
         local w = wlTbl[k]
-        if type(w) == "table" and not tostring(k):find("#", 1, true) then
+        local ks = tostring(k)
+        if type(w) == "table" and not ks:find("#", 1, true) and ks:sub(1, 5) ~= "bnet:" and w.isSessionBNet ~= true then
             lines[#lines + 1] = table.concat({
                 "W",
                 EscapeExportField(k),
@@ -2863,7 +2864,9 @@ function Store:ImportSocialDataString(rawStr)
                     local grp = parts[4] or ""
                     local fav = (parts[5] == "1")
                     local note = parts[6] or ""
-                    if not (Compat.IsMe and Compat.IsMe(disp)) then
+                    local skipWatch = (rawKey:sub(1, 5):lower() == "bnet:")
+                        or (type(disp) == "string" and (disp:find("#", 1, true) ~= nil or disp:find("|K", 1, true) ~= nil))
+                    if (not skipWatch) and not (Compat.IsMe and Compat.IsMe(disp)) then
                         local parsed = Compat.ParseCharacterName(disp)
                         if parsed and parsed.lookupKey then
                             local existing = wlTbl[parsed.lookupKey]

@@ -5348,6 +5348,9 @@ function Theme:CreateHelpButton(parent, title, whatText, howText, size, opts)
     btn:HookScript("OnEnter", HelpBtn_OnEnter)
     btn:HookScript("OnLeave", HelpBtn_OnLeave)
     btn:SetScript("OnClick", HelpBtn_OnClick)
+    btn.RefreshTheme = function(selfBtn)
+        Theme:StyleButton(selfBtn, "default")
+    end
     allHelpButtons[btn] = true
     if not helpThemeListenerRegistered then
         helpThemeListenerRegistered = true
@@ -6749,14 +6752,14 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
 
     local emptyRule = viewport:CreateTexture(nil, "ARTWORK")
     emptyRule:SetSize(84, 1)
-    emptyRule:SetPoint("CENTER", viewport, "CENTER", 0, 22)
+    emptyRule:SetPoint("TOPLEFT", viewport, "TOPLEFT", 12, -10)
     emptyRule:Hide()
     list.emptyRule = emptyRule
 
     local emptyLabel = viewport:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    emptyLabel:SetPoint("LEFT", viewport, "LEFT", 16, 4)
-    emptyLabel:SetPoint("RIGHT", viewport, "RIGHT", -16, 4)
-    emptyLabel:SetJustifyH("CENTER")
+    emptyLabel:SetPoint("TOPLEFT", viewport, "TOPLEFT", 12, -12)
+    emptyLabel:SetPoint("TOPRIGHT", viewport, "TOPRIGHT", -12, -12)
+    emptyLabel:SetJustifyH("LEFT")
     emptyLabel:SetWordWrap(true)
     emptyLabel:Hide()
     list.emptyLabel = emptyLabel
@@ -6943,7 +6946,7 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
             local hasEmpty = (self.emptyText ~= nil and self.emptyText ~= "")
             emptyLabel:SetText(self.emptyText or "")
             emptyLabel:SetShown(hasEmpty)
-            emptyRule:SetShown(hasEmpty)
+            emptyRule:Hide()
         else
             emptyLabel:Hide()
             emptyRule:Hide()
@@ -7739,10 +7742,26 @@ function Theme:CreateCounterBadge(parent, opts)
         pcall(ag.SetLooping, ag, "BOUNCE")
         local okAnim, alphaAnim = pcall(ag.CreateAnimation, ag, "Alpha")
         if okAnim and alphaAnim then
-            if alphaAnim.SetFromAlpha then alphaAnim:SetFromAlpha(0.55) end
+            if alphaAnim.SetFromAlpha then alphaAnim:SetFromAlpha(0.28) end
             if alphaAnim.SetToAlpha then alphaAnim:SetToAlpha(1.0) end
-            if alphaAnim.SetDuration then alphaAnim:SetDuration(1.05) end
+            if alphaAnim.SetDuration then alphaAnim:SetDuration(0.85) end
             if alphaAnim.SetSmoothing then alphaAnim:SetSmoothing("IN_OUT") end
+        end
+        local okS, scaleAnim = pcall(ag.CreateAnimation, ag, "Scale")
+        if okS and scaleAnim then
+            if scaleAnim.SetScaleFrom then
+                pcall(scaleAnim.SetScaleFrom, scaleAnim, 0.94, 0.94)
+            elseif scaleAnim.SetFromScale then
+                pcall(scaleAnim.SetFromScale, scaleAnim, 0.94, 0.94)
+            end
+            if scaleAnim.SetScaleTo then
+                pcall(scaleAnim.SetScaleTo, scaleAnim, 1.22, 1.22)
+            elseif scaleAnim.SetToScale then
+                pcall(scaleAnim.SetToScale, scaleAnim, 1.22, 1.22)
+            end
+            if scaleAnim.SetOrigin then pcall(scaleAnim.SetOrigin, scaleAnim, "CENTER", 0, 0) end
+            if scaleAnim.SetDuration then scaleAnim:SetDuration(0.85) end
+            if scaleAnim.SetSmoothing then scaleAnim:SetSmoothing("IN_OUT") end
         end
         b._haloPulseAg = ag
         return ag
@@ -7766,7 +7785,8 @@ function Theme:CreateCounterBadge(parent, opts)
             halo:Hide()
             PositionFusionLobes(b._swirlAngle or 0.55)
         elseif b:IsVisible() and b._count > 0 and b._pulseEnabled then
-            halo:SetAlpha(math.max(0.16, math.min(0.92, baseHaloAlpha * 0.95)))
+            halo:SetAlpha(math.max(0.32, math.min(0.96, baseHaloAlpha * 1.45)))
+            halo:Show()
             local ag = EnsureHaloNativePulse()
             if ag and ag.IsPlaying and not ag:IsPlaying() then
                 pcall(ag.Play, ag)
@@ -7833,9 +7853,10 @@ function Theme:CreateCounterBadge(parent, opts)
                 b._fusion.flash:Hide()
             end
             if b._pulseEnabled then
+                halo:SetAlpha(math.max(0.32, math.min(0.96, baseHaloAlpha * 1.45)))
+                halo:Show()
                 local ag = EnsureHaloNativePulse()
                 if ag and ag.IsPlaying and not ag:IsPlaying() then
-                    halo:SetAlpha(math.max(0.16, math.min(0.92, baseHaloAlpha * 0.95)))
                     pcall(ag.Play, ag)
                 end
             else
@@ -7962,10 +7983,10 @@ function Theme:CreateCounterBadge(parent, opts)
         local lbl = (n > self._maxNum) and (tostring(self._maxNum) .. "+") or tostring(n)
         ApplyMetricLayout(lbl)
 
+        self:Show()
         if n > prev and prev >= 0 and self:IsVisible() and GetTime then
             self._popUntil = GetTime() + 0.24
         end
-        self:Show()
         RefreshAnimLoop()
     end
 
@@ -8026,17 +8047,15 @@ function Theme:CreateCounterBadge(parent, opts)
         ApplyMetricLayout(lbl)
         PositionFusionLobes(self._swirlAngle or 0.55)
 
+        self:Show()
         if triggerBurst then
             self:TriggerFusionBurst()
         elseif n > prev and prev >= 0 and self:IsVisible() and GetTime then
             self._popUntil = GetTime() + 0.24
         end
-        self:Show()
         RefreshAnimLoop()
     end
 
-    b:SetScript("OnShow", RefreshAnimLoop)
-    b:SetScript("OnHide", StopAnimLoop)
     ApplyToneColors("whisper")
     if not allowPulse then
         halo:Hide()
@@ -8558,10 +8577,10 @@ do
 
     local function ApplyDarkDividerFade(row, bAlpha, cAlpha)
         if row.noticeBg then
-            row.noticeBg:SetAlpha(0.55 * bAlpha)
+            row.noticeBg:SetAlpha(0.60 * bAlpha)
         end
         if row.accentBar then
-            row.accentBar:SetAlpha(0.85 * math.max(0.25, bAlpha))
+            row.accentBar:SetAlpha(0.88 * bAlpha)
         end
         if row.ruleTex then
             row.ruleTex:SetAlpha(0.28 * bAlpha)
@@ -8587,6 +8606,7 @@ do
         pill:SetBackdropColor(sBg[1], sBg[2], sBg[3], 0.95)
         pill:SetBackdropBorderColor(sBd[1] or 0.30, sBd[2] or 0.38, sBd[3] or 0.50, 0.85)
         pill.fs:SetTextColor(mutedCol[1] or 0.76, mutedCol[2] or 0.84, mutedCol[3] or 0.94, 1.0)
+        pill.fs:SetWidth(0)
         pill.fs:SetText(lineFrame._hoverTimeStr)
         local tw = math.max(38, math.ceil((pill.fs:GetStringWidth() or 32) + 10))
         pill:SetWidth(tw)
@@ -9189,10 +9209,10 @@ do
                         end
                         if it.isNotice then
                             local sBg = (pal and pal.surfaceBg) or { 0.08, 0.10, 0.14 }
-                            row.noticeBg:SetVertexColor(sBg[1], sBg[2], sBg[3], 0.65)
+                            row.noticeBg:SetVertexColor(sBg[1], sBg[2], sBg[3], 1.0)
                             row.noticeBg:Show()
                             local ac = it.accentRgb or { 0.82, 0.62, 0.24 }
-                            row.accentBar:SetVertexColor(ac[1], ac[2], ac[3], 0.90)
+                            row.accentBar:SetVertexColor(ac[1], ac[2], ac[3], 1.0)
                             row.accentBar:Show()
                             row.ruleTex:Hide()
                         else
@@ -9200,15 +9220,17 @@ do
                             row.accentBar:Hide()
                             if it.isGroup or it.isUnread then
                                 local ac = it.accentRgb or (it.isUnread and { 1.0, 0.78, 0.24 } or { 0.48, 0.68, 1.0 })
-                                row.accentBar:SetVertexColor(ac[1], ac[2], ac[3], 0.85)
+                                row.accentBar:SetVertexColor(ac[1], ac[2], ac[3], 1.0)
                                 row.accentBar:Show()
+                                row.ruleTex:Hide()
+                            elseif it.hideRule then
                                 row.ruleTex:Hide()
                             else
                                 local borderCol = (pal and (pal.surfaceBorder or pal.border)) or { 0.42, 0.50, 0.62 }
                                 row.ruleTex:ClearAllPoints()
                                 row.ruleTex:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 6, 1)
                                 row.ruleTex:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -6, 1)
-                                row.ruleTex:SetVertexColor(borderCol[1] or 0.42, borderCol[2] or 0.50, borderCol[3] or 0.62, 0.28)
+                                row.ruleTex:SetVertexColor(borderCol[1] or 0.42, borderCol[2] or 0.50, borderCol[3] or 0.62, 1.0)
                                 row.ruleTex:Show()
                             end
                         end
@@ -9317,6 +9339,7 @@ do
             item.isGroup = (divOpts.isGroup == true)
             item.isUnread = (divOpts.isUnread == true)
             item.isNotice = ((forceNotice == true) or (divOpts.isNotice == true))
+            item.hideRule = (divOpts.hideRule == true)
             item.accentRgb = divOpts.accentRgb
             item.r = divOpts.r
             item.g = divOpts.g
@@ -9343,9 +9366,10 @@ do
         function vp:AddMessage(text, r, g, b)
             local optsScratch = self._addMsgOptsScratch
             if not optsScratch then
-                optsScratch = { isNotice = false }
+                optsScratch = { isNotice = false, hideRule = true }
                 self._addMsgOptsScratch = optsScratch
             end
+            optsScratch.hideRule = true
             optsScratch.r, optsScratch.g, optsScratch.b = r, g, b
             return self:AddStreamDivider(text, optsScratch, false)
         end
@@ -10092,6 +10116,9 @@ function Theme:ShouldEnterAcceptSlashAutocomplete(editBox)
     if p._navigated == true then
         return true
     end
+    if p._isMentionMode == true then
+        return false
+    end
     return p._exactMatch ~= true
 end
 
@@ -10138,6 +10165,7 @@ function Theme:AcceptSlashAutocomplete(idx, triggerKind)
         self:HideSlashAutocomplete()
     end
     p._accepting = true
+    p._acceptingPlayerTarget = (item and item.isPlayerTarget == true) or false
     if eb.SetText then
         eb:SetText(insertText)
     end
@@ -10148,6 +10176,7 @@ function Theme:AcceptSlashAutocomplete(idx, triggerKind)
         eb:SetFocus()
     end
     p._accepting = false
+    p._acceptingPlayerTarget = false
 
     local handledByCallback = false
     if type(onAccept) == "function" then
@@ -10188,6 +10217,13 @@ function Theme:UpdateSlashAutocomplete(editBox, threadKey, opts)
         or (editBox.GetText and type(editBox:GetText()) == "string" and editBox:GetText())
         or ""
     local items, modeTitle, exactMatch = ns.Chat:GetSlashSuggestions(rawTxt, threadKey, 24)
+    local isMentionMode = false
+    if (type(items) ~= "table" or #items == 0) and ns.Chat.GetAtMentionSuggestions then
+        items, modeTitle, exactMatch = ns.Chat:GetAtMentionSuggestions(rawTxt, threadKey, 10)
+        if type(items) == "table" and #items > 0 then
+            isMentionMode = true
+        end
+    end
     if type(items) ~= "table" or #items == 0 then
         self:HideSlashAutocomplete()
         return false
@@ -10205,6 +10241,7 @@ function Theme:UpdateSlashAutocomplete(editBox, threadKey, opts)
     p._items = items
     p._modeTitle = modeTitle
     p._exactMatch = (exactMatch == true)
+    p._isMentionMode = isMentionMode
 
     if (not wasShown) or prevQuery ~= rawTxt then
         p._selectedIdx = 1

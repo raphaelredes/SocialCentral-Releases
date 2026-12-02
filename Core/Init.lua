@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.34"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.34" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.35"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.35" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -339,12 +339,13 @@ local DEFAULTS = {
         lfgAntiSpam = true,         -- filter WTS/GDKP/boost spam from public LFG channels
         lfgHideAvoidEnemy = false,  -- hide LFG posts from Avoid-flagged or Enemy Guild leaders
         lfgBulletinMode = true,     -- group LFG browse results under collapsible canonical Dungeon/Raid headers
-        lfgSideDrawerOpen = true,   -- remember whether the docked Filters & Tools side panel auto-opens beside Group Finder (I)
-        lfgAutoOpenOnList = true,   -- automatically switch to SocialCentral Group Finder + Filter Center right after creating/updating an Official LFG listing
+        lfgSideDrawerOpen = false,  -- keep Browse clean & minimalist; Filter Center opens on demand via Filters »
+        lfgAutoOpenOnList = true,   -- automatically switch to SocialCentral Group Finder right after creating/updating an Official LFG listing
         lfgSplitGroupsAndPlayers = true, -- organize browse rows into collapsible Groups (LFM) and Players Looking (LFG) sections
         lfgHideSavedLockouts = false, -- hide dungeons/raids where the active character is already saved
         lfgHideFullGroups = true,   -- hide groups that are already 5/5 or have 0 open slots for your filtered role
         lfgWatchersEnabled = true,  -- print clickable Official Chat alerts when watched dungeons/keywords appear
+        lfgApplicantToasts = true,  -- show 1-click Invite toasts when players whisper in response to your active LFG listing
         lfgWatchedActivities = {},  -- [canonicalKey] = displayLabel for active Dungeon/Raid Watchers
         lfgWhisperTemplate = "",    -- optional custom LFG apply whisper template ({level}, {class}, {role}, {spec}, {ilvl}, {activity}, {activity_en})
         lfgInviteAutoWhisper = true, -- automatically whisper solo LFG players when clicking Invite (+)
@@ -797,7 +798,7 @@ local function HandleSlash(raw)
             ns:Print("  |cffffd200/sc mentions [config|test]|r — %s", L["Mentions & Keywords Radar"])
             ns:Print("  |cffffd200/sc spam|r — %s", L["Filtered Chat Log"])
         end
-        ns:Print("  |cffffd200/sc roll [winner|results|prompt|clear]|r — %s", L["Test Group Loot Roll"])
+        ns:Print("  |cffffd200/sc roll preview [winner|prompt|clear]|r — %s", L["Test Group Loot Roll"])
         ns:Print("  |cffffd200/sc rolls|r — %s", L["Open Loot Roll Results"])
         ns:Print("  |cffffd200/sc copychat [N]|r — %s", L["Copy Official Chat"])
         ns:Print("  |cffffd200/sc avoid [name]|r — %s", L["Avoid List"])
@@ -1547,7 +1548,7 @@ function ns:NavigateToModule(modName, opts)
         return false
     end
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
-    if inCombat and (modName == "settings" or modName == "lfg") then
+    if inCombat and modName == "settings" then
         local alreadySame = (pendingNavigation and pendingNavigation.mod == modName)
         pendingNavigation = { mod = modName, opts = opts }
         if not alreadySame then
@@ -1578,6 +1579,7 @@ function ns:NavigateToModule(modName, opts)
     if (opts.clanRightView == "browse" or opts.clanRightView == "lfg") and modName == "lfg" and ns.LFGFrameTab then
         ns.LFGFrameTab.viewMode = "browse"
         if opts.lfgSelectKey and opts.lfgSelectKey ~= "" then
+            ns.LFGFrameTab._filtersLoadedFromDb = true
             ns.LFGFrameTab.pendingSelectKey = opts.lfgSelectKey
             ns.LFGFrameTab.sourceFilter = "ALL"
             ns.LFGFrameTab.categoryFilter = "ALL"
@@ -1587,7 +1589,7 @@ function ns:NavigateToModule(modName, opts)
                 wipe(ns.LFGFrameTab.browseActivityFilter)
             end
             if ns.LFG and ns.LFG.ResetAdvancedFilters then
-                ns.LFG:ResetAdvancedFilters()
+                ns.LFG:ResetAdvancedFilters(true)
             end
         end
     elseif opts.clanRightView and ns.Clan and ns.Clan.SetPreferredRightView then
@@ -1615,12 +1617,13 @@ function ns:NavigateToModule(modName, opts)
         ns.Clan:ClearNotificationCount()
     end
 
-    if (not inCombat) and ns.LFGFrameTab and ns.LFGFrameTab.OpenOfficialModule then
+    local hubMod = (modName == "diplomacy") and "clan" or modName
+    if (modName == "lfg" or not inCombat) and ns.LFGFrameTab and ns.LFGFrameTab.OpenOfficialModule then
         ns.LFGFrameTab:OpenOfficialModule(modName, true)
     elseif ns.UI and ns.UI.ShowHub and inCombat then
-        ns.UI:ShowHub(modName)
+        ns.UI:ShowHub(hubMod)
     elseif ns.UI and ns.UI.OpenTab then
-        ns.UI:OpenTab(modName)
+        ns.UI:OpenTab(hubMod)
     end
     return true
 end
@@ -1852,7 +1855,7 @@ if EventRegistry and EventRegistry.RegisterCallback then
                     })
                 elseif isOppFaction and bnetName and ns.Compat and ns.Compat.BNetWhisper then
                     ns.Compat.BNetWhisper(bnetName, who)
-                elseif ns.Compat and ns.Compat.Whisper then
+                elseif (not isOppFaction) and ns.Compat and ns.Compat.Whisper then
                     ns.Compat.Whisper(who)
                 end
             end

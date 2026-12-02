@@ -15,7 +15,7 @@ local LFGFrameTab = {
     subPanel = nil,
     active = false,
     hooked = false,
-    viewMode = "browse",         -- "browse" | "categories" | "activities"
+    viewMode = "categories",     -- "categories" | "activities" | "browse"
     activeCategory = "DUNGEONS", -- "DUNGEONS" | "RAIDS" | "QUESTS" | "PVP" | "CUSTOM"
     roles = { TANK = false, HEALER = false, DPS = false, GUIDE = false },
     rolesInitialized = false,
@@ -26,8 +26,6 @@ local LFGFrameTab = {
     _suppressNativeTakeoverUntil = 0,
     selectedActivities = {},     -- activityId -> true
     commentText = "",
-    composerRole = "ANY",
-    composerMode = "LFG",
     categoryFilter = "ALL",      -- "ALL" | "DUNGEONS" | "RAIDS" | "QUESTS" | "PVP" | "CUSTOM"
     sourceFilter = "ALL",        -- "ALL" | "TRUSTED" | "CLAN" | "ALLY" | "FRIENDS" | "SC_USERS" | "PUBLIC_CHAT"
     roleFilter = "ALL",          -- "ALL" | "MINE" | "TANK" | "HEALER" | "DPS"
@@ -36,7 +34,6 @@ local LFGFrameTab = {
     _hasSearchedThisSession = false, -- stays false until player picks a filter or clicks search/refresh in current session
     _filtersLoadedFromDb = false,
     dungeonsOnly = false,
-    composerOpen = false,
     pendingSelectKey = nil,
     selectedKey = nil,
     selectedItem = nil,
@@ -74,37 +71,62 @@ local LISTING_CATEGORIES = {
     {
         id = "DUNGEONS",
         labelKey = "Dungeons",
+        subtitleKey = "5-player instances, classics & leveling",
         atlas = "groupfinder-button-dungeons",
-        fallbackTex = "Interface\\LFGFrame\\UI-LFG-BACKGROUND-DUNGEONS",
-        tint = { 0.48, 0.44, 0.38 },
+        fallbackTex = "Interface\\FrameGeneral\\UI-Background-Marble",
+        iconTex = "Interface\\Icons\\Ability_DualWield",
+        tint = { 0.24, 0.36, 0.56 },
+        accent = { 0.32, 0.68, 1.00 },
+        gradLeft = { 0.08, 0.16, 0.30, 0.90 },
+        gradRight = { 0.12, 0.25, 0.46, 0.35 },
     },
     {
         id = "RAIDS",
         labelKey = "Raids",
+        subtitleKey = "10 to 40 player raids & world bosses",
         atlas = "groupfinder-button-raids",
         fallbackTex = "Interface\\EncounterJournal\\UI-EJ-Boss-Ragnaros",
-        tint = { 0.62, 0.28, 0.22 },
+        iconTex = "Interface\\TARGETINGFRAME\\UI-TargetingFrame-Skull",
+        tint = { 0.78, 0.36, 0.26 },
+        accent = { 1.00, 0.42, 0.28 },
+        gradLeft = { 0.26, 0.07, 0.05, 0.90 },
+        gradRight = { 0.42, 0.12, 0.06, 0.24 },
     },
     {
         id = "QUESTS",
         labelKey = "Quests & Zones",
+        subtitleKey = "Elite quests, zone runs & world goals",
         atlas = "groupfinder-button-questing",
-        fallbackTex = "Interface\\LFGFrame\\UI-LFG-BACKGROUND-QUESTING",
-        tint = { 0.36, 0.45, 0.58 },
+        fallbackTex = "Interface\\FrameGeneral\\UI-Background-Marble",
+        iconTex = "Interface\\Icons\\INV_Misc_Map_01",
+        tint = { 0.46, 0.38, 0.22 },
+        accent = { 0.96, 0.78, 0.30 },
+        gradLeft = { 0.20, 0.15, 0.06, 0.90 },
+        gradRight = { 0.36, 0.27, 0.10, 0.34 },
     },
     {
         id = "PVP",
         labelKey = "Battlegrounds & PvP",
+        subtitleKey = "Battlegrounds, arenas & world PvP",
         atlas = "groupfinder-button-battlegrounds",
-        fallbackTex = "Interface\\LFGFrame\\UI-LFG-BACKGROUND-PVP",
-        tint = { 0.56, 0.42, 0.30 },
+        fallbackTex = "Interface\\FrameGeneral\\UI-Background-Marble",
+        iconTex = "Interface\\Icons\\Ability_Warrior_BattleShout",
+        tint = { 0.44, 0.20, 0.38 },
+        accent = { 0.90, 0.45, 0.85 },
+        gradLeft = { 0.20, 0.08, 0.18, 0.90 },
+        gradRight = { 0.34, 0.14, 0.28, 0.34 },
     },
     {
         id = "CUSTOM",
         labelKey = "Clan, Alliance & Custom",
+        subtitleKey = "Guild calls, allied runs & social groups",
         atlas = "groupfinder-button-custom",
-        fallbackTex = "Interface\\LFGFrame\\UI-LFG-BACKGROUND-CUSTOM",
-        tint = { 0.24, 0.46, 0.40 },
+        fallbackTex = "Interface\\FrameGeneral\\UI-Background-Marble",
+        iconTex = "Interface\\Icons\\INV_Shirt_GuildTabard_01",
+        tint = { 0.18, 0.44, 0.34 },
+        accent = { 0.26, 0.84, 0.56 },
+        gradLeft = { 0.06, 0.18, 0.14, 0.90 },
+        gradRight = { 0.10, 0.32, 0.24, 0.34 },
     },
 }
 
@@ -118,20 +140,27 @@ local CURATED_ACTIVITIES = {
         { id = "dng_sfk", labelKey = "Shadowfang Keep", minLvl = 22, maxLvl = 30 },
         { id = "dng_bfd", labelKey = "Blackfathom Deeps", minLvl = 24, maxLvl = 32 },
         { id = "dng_stocks", labelKey = "The Stockade", minLvl = 24, maxLvl = 32 },
+        { id = "dng_digsite", labelKey = "Digsite: Wetlands", minLvl = 24, maxLvl = 33 },
         { id = "dng_gnomer", labelKey = "Gnomeregan", minLvl = 29, maxLvl = 38 },
         { id = "dng_rfk", labelKey = "Razorfen Kraul", minLvl = 29, maxLvl = 38 },
         { id = "dng_sm", labelKey = "Scarlet Monastery", minLvl = 34, maxLvl = 45 },
+        { id = "dng_drowned", labelKey = "The Drowned City", minLvl = 35, maxLvl = 40 },
         { id = "dng_rfd", labelKey = "Razorfen Downs", minLvl = 37, maxLvl = 46 },
+        { id = "dng_kroldok", labelKey = "Krol Dok", minLvl = 40, maxLvl = 45 },
         { id = "dng_uld", labelKey = "Uldaman", minLvl = 41, maxLvl = 51 },
         { id = "dng_zf", labelKey = "Zul'Farrak", minLvl = 44, maxLvl = 54 },
         { id = "dng_mara", labelKey = "Maraudon", minLvl = 46, maxLvl = 55 },
+        { id = "dng_alcaz", labelKey = "Alcaz", minLvl = 48, maxLvl = 53 },
         { id = "dng_st", labelKey = "Sunken Temple", minLvl = 50, maxLvl = 60 },
         { id = "dng_brd", labelKey = "Blackrock Depths", minLvl = 52, maxLvl = 60 },
         { id = "dng_lbrs", labelKey = "Lower Blackrock Spire", minLvl = 55, maxLvl = 60 },
         { id = "dng_dm_east", labelKey = "Dire Maul", minLvl = 56, maxLvl = 60 },
+        { id = "dng_barrow", labelKey = "Barrow Deeps", minLvl = 56, maxLvl = 60 },
         { id = "dng_ubrs", labelKey = "Upper Blackrock Spire", minLvl = 58, maxLvl = 60 },
         { id = "dng_strat", labelKey = "Stratholme", minLvl = 58, maxLvl = 60 },
         { id = "dng_scholo", labelKey = "Scholomance", minLvl = 58, maxLvl = 60 },
+        { id = "dng_blackmaw", labelKey = "Blackmaw", minLvl = 58, maxLvl = 60 },
+        { id = "dng_shapers", labelKey = "Shapers Terrace", minLvl = 58, maxLvl = 60 },
     },
     RAIDS = {
         { id = "raid_zg", labelKey = "Zul'Gurub", minLvl = 60, maxLvl = 60 },
@@ -183,9 +212,9 @@ local BROADCAST_OPTIONS = {
 }
 
 local OFFICIAL_MIRROR_OPTIONS = {
-    { id = "GUILD_ALLIES", labelKey = "Mirror: Guild & Allies" },
-    { id = "GUILD_ONLY", labelKey = "Mirror: My Guild Only" },
-    { id = "OFF", labelKey = "Official Only (No Mirror)" },
+    { id = "GUILD_ALLIES", labelKey = "Mirror: Allies", fullKey = "Mirror: Guild & Allies" },
+    { id = "GUILD_ONLY", labelKey = "Mirror: Guild", fullKey = "Mirror: My Guild Only" },
+    { id = "OFF", labelKey = "Mirror: Off", fullKey = "Official Only (No Mirror)" },
 }
 
 local SOURCE_FILTERS = {
@@ -249,7 +278,7 @@ local function GetOfficialMirrorLabel(modeId)
             return L[opt.labelKey]
         end
     end
-    return L["Mirror: Guild & Allies"]
+    return L["Mirror: Allies"]
 end
 
 local function RoleShortLabel(roleId)
@@ -288,24 +317,8 @@ local function GetItemIdentityKey(item)
 end
 
 local function GetActivityLockout(item, cachedLocks)
-    if not (item and type(cachedLocks) == "table" and #cachedLocks > 0) then
-        return nil
-    end
-    local hay = ((item.activity or "") .. " " .. (item.activityAllNames or "") .. " " .. (item.note or "")):lower()
-    if #hay < 3 then return nil end
-    for _, lk in ipairs(cachedLocks) do
-        if type(lk) == "table" and (lk.locked or lk.extended) then
-            local inst = lk.name and tostring(lk.name):lower()
-            if inst and #inst >= 4 then
-                if hay:find(inst, 1, true) then
-                    return lk
-                end
-                local shortInst = inst:gsub("^the ", ""):gsub("^o ", ""):gsub("^a ", "")
-                if #shortInst >= 5 and hay:find(shortInst, 1, true) then
-                    return lk
-                end
-            end
-        end
+    if ns.Clan and ns.Clan.MatchSavedLockout then
+        return ns.Clan:MatchSavedLockout(item, cachedLocks)
     end
     return nil
 end
@@ -326,32 +339,34 @@ local function MatchesCategoryFilter(item, catId)
         (item and item.note or "") .. " " ..
         (item and item.sourceType or "")
     ):lower()
+    local padded = " " .. hay:gsub("[%p%c]", " ") .. " "
     if catId == "RAIDS" then
-        local hasZulRaid = ((hay:find("%f[%w]zul%f[%W]") ~= nil) and not hay:find("farrak", 1, true))
+        local hasZulRaid = (padded:find(" zul ", 1, true) ~= nil and not hay:find("farrak", 1, true))
             or (hay:find("zul'gurub", 1, true) ~= nil)
             or (hay:find("zulgurub", 1, true) ~= nil)
-        return hay:find("raid") ~= nil or hay:find("raide") ~= nil or hay:find("banda") ~= nil
-            or hay:find("molten") ~= nil or hay:find("nucleo") ~= nil or hay:find("núcleo") ~= nil
-            or hay:find("onyx") ~= nil or hay:find("bwl") ~= nil or hay:find("covil") ~= nil
-            or hay:find("guarida") ~= nil or hay:find("naxx") ~= nil or hay:find("%f[%w]zg%f[%W]") ~= nil
-            or hasZulRaid or hay:find("aq20") ~= nil or hay:find("aq40") ~= nil
-            or hay:find("ahn'qiraj") ~= nil or hay:find("boss") ~= nil or hay:find("chefe") ~= nil
-            or hay:find("jefe") ~= nil
+        return hay:find("raid", 1, true) ~= nil or hay:find("raide", 1, true) ~= nil or hay:find("banda", 1, true) ~= nil
+            or hay:find("molten", 1, true) ~= nil or hay:find("nucleo", 1, true) ~= nil or hay:find("núcleo", 1, true) ~= nil
+            or hay:find("onyx", 1, true) ~= nil or padded:find(" bwl ", 1, true) ~= nil or hay:find("covil", 1, true) ~= nil
+            or hay:find("guarida", 1, true) ~= nil or hay:find("naxx", 1, true) ~= nil or padded:find(" zg ", 1, true) ~= nil
+            or hasZulRaid or hay:find("aq20", 1, true) ~= nil or hay:find("aq40", 1, true) ~= nil
+            or hay:find("ahn'qiraj", 1, true) ~= nil or hay:find("boss", 1, true) ~= nil or hay:find("chefe", 1, true) ~= nil
+            or hay:find("jefe", 1, true) ~= nil
     elseif catId == "QUESTS" then
-        local hasMissQuest = hay:find("%f[%w]miss%f[%W]") ~= nil
+        local hasMissQuest = (padded:find(" miss ", 1, true) ~= nil)
             or hay:find("missao", 1, true) ~= nil or hay:find("missão", 1, true) ~= nil
             or hay:find("missoes", 1, true) ~= nil or hay:find("missões", 1, true) ~= nil
             or hay:find("mision", 1, true) ~= nil or hay:find("misión", 1, true) ~= nil
-        return hay:find("quest") ~= nil or hasMissQuest
-            or hay:find("zona") ~= nil or hay:find("zone") ~= nil or hay:find("area") ~= nil
-            or hay:find("área") ~= nil or hay:find("level") ~= nil or hay:find("farm") ~= nil
-            or hay:find("grind") ~= nil or hay:find("elite") ~= nil
+        return hay:find("quest", 1, true) ~= nil or hasMissQuest
+            or hay:find("zona", 1, true) ~= nil or hay:find("zone", 1, true) ~= nil or hay:find("area", 1, true) ~= nil
+            or hay:find("área", 1, true) ~= nil or hay:find("level", 1, true) ~= nil or hay:find("farm", 1, true) ~= nil
+            or hay:find("grind", 1, true) ~= nil or hay:find("elite", 1, true) ~= nil
     elseif catId == "PVP" then
-        return hay:find("pvp") ~= nil or hay:find("jcj") ~= nil or hay:find("arena") ~= nil
-            or hay:find("%f[%w]bgs?%f[%W]") ~= nil or hay:find("%f[%w]wsg%f[%W]") ~= nil or hay:find("%f[%w]ab%f[%W]") ~= nil
-            or hay:find("%f[%w]av%f[%W]") ~= nil or hay:find("batalha") ~= nil or hay:find("batalla") ~= nil
-            or hay:find("battle") ~= nil or hay:find("warsong") ~= nil or hay:find("arathi") ~= nil
-            or hay:find("alterac") ~= nil or hay:find("patrulha") ~= nil or hay:find("scout") ~= nil
+        return hay:find("pvp", 1, true) ~= nil or hay:find("jcj", 1, true) ~= nil or hay:find("arena", 1, true) ~= nil
+            or padded:find(" bg ", 1, true) ~= nil or padded:find(" bgs ", 1, true) ~= nil
+            or padded:find(" wsg ", 1, true) ~= nil or padded:find(" ab ", 1, true) ~= nil
+            or padded:find(" av ", 1, true) ~= nil or hay:find("batalha", 1, true) ~= nil or hay:find("batalla", 1, true) ~= nil
+            or hay:find("battle", 1, true) ~= nil or hay:find("warsong", 1, true) ~= nil or hay:find("arathi", 1, true) ~= nil
+            or hay:find("alterac", 1, true) ~= nil or hay:find("patrulha", 1, true) ~= nil or hay:find("scout", 1, true) ~= nil
     elseif catId == "CUSTOM" then
         return not (item and item.isDungeon == true)
     end
@@ -448,7 +463,7 @@ local function GetBrowseActivityOptions(catId)
                     minL, maxL = ns.Clan:ResolveActivityLevelRange(nil, o.label, catId)
                 end
                 local hasRange = (minL ~= nil and minL > 0 and maxL ~= nil and maxL >= minL)
-                local suitable = (not hasRange) or (myLvl >= minL and myLvl <= maxL)
+                local suitable = (not hasRange) or (myLvl >= (minL - 2) and myLvl <= (maxL + 4))
                 merged[#merged + 1] = {
                     key = "off_" .. tostring(o.officialId),
                     officialId = o.officialId,
@@ -478,7 +493,7 @@ local function GetBrowseActivityOptions(catId)
                 minL, maxL = ns.Clan:ResolveActivityLevelRange(nil, lbl, catId)
             end
             local hasRange = (minL ~= nil and minL > 0 and maxL ~= nil and maxL >= minL and not (minL <= 1 and maxL >= 60))
-            local suitable = (not hasRange) or (myLvl >= minL and myLvl <= maxL)
+            local suitable = (not hasRange) or (myLvl >= (minL - 2) and myLvl <= (maxL + 4))
             merged[#merged + 1] = {
                 key = c.id,
                 officialId = nil,
@@ -532,6 +547,14 @@ end
 local ACTIVITY_ALIAS_RULES = {
     { keys = { "ragefire", "caverna ignea", "cavernas igneas", "simas igneas" }, aliases = { "rfc", "ci", "ragefire" } },
     { keys = { "thanes" }, aliases = { "thanes", "thane" } },
+    { keys = { "lordaeron" }, aliases = { "lordaeron", "ruins of lordaeron", "ruinas de lordaeron" } },
+    { keys = { "digsite", "escavacao" }, aliases = { "digsite", "wetlands" } },
+    { keys = { "drowned", "afogada", "sumergida" }, aliases = { "drowned", "afogada", "sumergida" } },
+    { keys = { "kroldok", "krol dok" }, aliases = { "kroldok", "krol" } },
+    { keys = { "alcaz" }, aliases = { "alcaz" } },
+    { keys = { "blackmaw", "bocanera" }, aliases = { "blackmaw", "bocanera" } },
+    { keys = { "shapers", "moldador", "moldeador" }, aliases = { "shapers", "moldador" } },
+    { keys = { "barrow" }, aliases = { "barrow" } },
     { keys = { "wailing", "ululante", "lamentos" }, aliases = { "wc", "cu", "wailing" } },
     { keys = { "deadmines", "minas mortas", "minas de la muerte" }, aliases = { "dm", "vc", "mm", "deadmines" } },
     { keys = { "shadowfang", "presa negra", "colmillo oscuro" }, aliases = { "sfk", "shadowfang" } },
@@ -539,7 +562,7 @@ local ACTIVITY_ALIAS_RULES = {
     { keys = { "stockade", "carcere", "mazmorras de ventormenta" }, aliases = { "stocks", "stock", "carcere" } },
     { keys = { "gnomeregan" }, aliases = { "gnomer", "gnom" } },
     { keys = { "razorfen kraul", "urzal dos tuscos", "horado rajacieno" }, aliases = { "rfk", "kraul" } },
-    { keys = { "monastery", "monasterio" }, aliases = { "sm", "arm", "cath", "lib", "gy", "monastery" } },
+    { keys = { "monastery", "monasterio" }, aliases = { "sm", "arm", "armaria", "armeria", "cath", "lib", "gy", "monastery" } },
     { keys = { "razorfen downs", "urzal dos mortos", "zahurda" }, aliases = { "rfd", "downs" } },
     { keys = { "uldaman" }, aliases = { "ulda", "uld" } },
     { keys = { "zul'farrak", "zulfarrak" }, aliases = { "zf" } },
@@ -548,7 +571,7 @@ local ACTIVITY_ALIAS_RULES = {
     { keys = { "blackrock depths", "profundidades de rocha negra", "abismo" }, aliases = { "brd" } },
     { keys = { "lower blackrock", "pico da rocha negra inferior" }, aliases = { "lbrs" } },
     { keys = { "upper blackrock", "pico da rocha negra superior" }, aliases = { "ubrs" } },
-    { keys = { "dire maul", "gladio cruel", "la masacre" }, aliases = { "dme", "dmw", "dmn", "dire" } },
+    { keys = { "dire maul", "gladio cruel", "la masacre" }, aliases = { "dme", "dmw", "dmn", "dmt", "dire" } },
     { keys = { "stratholme" }, aliases = { "strat" } },
     { keys = { "scholomance" }, aliases = { "scholo" } },
 }
@@ -601,15 +624,18 @@ local function MatchesBrowseActivityFilter(item)
         or ((item and item.activity or "") .. " " .. (item and item.activityAllNames or "") .. " " .. (item and item.note or ""))
     local hay = FoldLfgLookupText(rawHay)
     if hay ~= "" then
+        local paddedHay = " " .. hay:gsub("[%p%c]", " ") .. " "
         for _, entry in pairs(sel) do
             if entry then
-                if entry.labelLower and #entry.labelLower >= 4 and hay:find(FoldLfgLookupText(entry.labelLower), 1, true) then
+                local lblFolded = entry.labelLower and FoldLfgLookupText(entry.labelLower) or ""
+                if #lblFolded >= 4 and hay:find(lblFolded, 1, true) then
                     return true
                 end
-                if entry.shortLower and #entry.shortLower >= 4 and hay:find(FoldLfgLookupText(entry.shortLower), 1, true) then
+                local shortFolded = entry.shortLower and FoldLfgLookupText(entry.shortLower) or ""
+                if #shortFolded >= 4 and hay:find(shortFolded, 1, true) then
                     return true
                 end
-                local foldedEntry = FoldLfgLookupText((entry.labelLower or "") .. " " .. (entry.shortLower or ""))
+                local foldedEntry = (lblFolded ~= "" or shortFolded ~= "") and (lblFolded .. " " .. shortFolded) or ""
                 for r = 1, #ACTIVITY_ALIAS_RULES do
                     local rule = ACTIVITY_ALIAS_RULES[r]
                     local hasKey = false
@@ -621,7 +647,7 @@ local function MatchesBrowseActivityFilter(item)
                     end
                     if hasKey then
                         for a = 1, #rule.aliases do
-                            if hay:find("%f[%w]" .. rule.aliases[a] .. "%f[%W]") then
+                            if paddedHay:find(" " .. rule.aliases[a] .. " ", 1, true) then
                                 return true
                             end
                         end
@@ -689,11 +715,12 @@ local function ResolveCanonicalActivityBucket(item)
     if not matchedKey then
         local hay = FoldLfgLookupText((item.activity or "") .. " " .. (item.activityAllNames or "") .. " " .. (item.note or ""))
         if hay ~= "" then
+            local paddedHay = " " .. hay:gsub("[%p%c]", " ") .. " "
             for ri = 1, #ACTIVITY_ALIAS_RULES do
                 local rule = ACTIVITY_ALIAS_RULES[ri]
                 local hitAlias = false
                 for ai = 1, #rule.aliases do
-                    if hay:find("%f[%w]" .. rule.aliases[ai] .. "%f[%W]") then
+                    if paddedHay:find(" " .. rule.aliases[ai] .. " ", 1, true) then
                         hitAlias = true
                         break
                     end
@@ -1092,6 +1119,9 @@ function LFGFrameTab:SyncBrowseFilterToActiveListing(forceOverride, preferredIds
 end
 
 function LFGFrameTab:TriggerOfficialBrowseSearch(forceIgnoreCooldown)
+    if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+        return false
+    end
     if not (ns.Clan and ns.Clan.SearchOfficialLfg) then
         return false
     end
@@ -1123,6 +1153,20 @@ function LFGFrameTab:GetBrowseActivityDropdownLabel()
         return L["Ideal (%d)"]:format(#names)
     end
     return names[1] .. " (+" .. tostring(#names - 1) .. ")"
+end
+
+function LFGFrameTab:GetBrowseSourceFilterLabel(srcId)
+    local key = srcId or self.sourceFilter or "ALL"
+    for _, opt in ipairs(SOURCE_FILTERS) do
+        if opt.id == key then
+            return L[opt.labelKey]
+        end
+    end
+    return L["All"]
+end
+
+function LFGFrameTab:GetBrowseCategoryFilterLabel(catId, shortMode)
+    return GetCategoryLabel(catId or self.categoryFilter or "ALL", shortMode)
 end
 
 local function HasAtlas(name)
@@ -2556,8 +2600,9 @@ local function HarvestLfgListingArt(forceRefresh)
                 local textStr = ""
                 for _, labelField in pairs({ child.Label, child.Name, child.Text, child.Title }) do
                     if labelField and labelField.GetText then
-                        local okT, txt = pcall(labelField.GetText, labelField)
-                        if okT and type(txt) == "string" and txt ~= "" then
+                        local okT, rawTxt = pcall(labelField.GetText, labelField)
+                        local txt = okT and Safe.String(rawTxt) or nil
+                        if txt and txt ~= "" then
                             textStr = textStr .. " " .. txt:lower()
                         end
                     end
@@ -2571,8 +2616,9 @@ local function HarvestLfgListingArt(forceRefresh)
                             for _, reg in ipairs(regs) do
                                 if isNonForbiddenUiObj(reg) then
                                     if reg.GetObjectType and reg:GetObjectType() == "FontString" then
-                                        local okT, txt = pcall(reg.GetText, reg)
-                                        if okT and type(txt) == "string" and txt ~= "" then
+                                        local okT, rawTxt = pcall(reg.GetText, reg)
+                                        local txt = okT and Safe.String(rawTxt) or nil
+                                        if txt and txt ~= "" then
                                             textStr = textStr .. " " .. txt:lower()
                                         end
                                     else
@@ -2659,6 +2705,20 @@ local function HarvestLfgListingArt(forceRefresh)
     return cache
 end
 
+function LFGFrameTab:PushSoloRolesToOfficial()
+    if IsCombatLocked() then return end
+    if (Compat.IsInGroup and Compat.IsInGroup()) or not (C_LFGListRoles and C_LFGListRoles.SetRoles) then
+        return
+    end
+    if self.HasAnySelectedRole and self:HasAnySelectedRole() then
+        pcall(C_LFGListRoles.SetRoles, {
+            tank = self.roles.TANK == true,
+            healer = self.roles.HEALER == true,
+            dps = self.roles.DPS == true,
+        })
+    end
+end
+
 function LFGFrameTab:ApplyRecommendedRoles(preserveGuide)
     local rec = (ns.Clan and ns.Clan.GetRecommendedRolesForCharacter) and ns.Clan:GetRecommendedRolesForCharacter() or nil
     if rec and type(rec.recommended) == "table" then
@@ -2668,8 +2728,8 @@ function LFGFrameTab:ApplyRecommendedRoles(preserveGuide)
         if not preserveGuide then
             self.roles.GUIDE = false
         end
-        self.composerRole = rec.primaryRole or self:GetPrimaryListingRole()
         self._roleRecCache = rec
+        self:PushSoloRolesToOfficial()
         return rec
     end
     local roleId = "DPS"
@@ -2685,7 +2745,7 @@ function LFGFrameTab:ApplyRecommendedRoles(preserveGuide)
     if not preserveGuide then
         self.roles.GUIDE = false
     end
-    self.composerRole = roleId
+    self:PushSoloRolesToOfficial()
     return nil
 end
 
@@ -2714,6 +2774,20 @@ local function ReadOfficialSoloRoles()
     return nil
 end
 
+function LFGFrameTab:SyncRolesFromOfficial()
+    local offRoles = ReadOfficialSoloRoles()
+    if not offRoles then
+        return false
+    end
+    if self.roles.TANK == offRoles.TANK and self.roles.HEALER == offRoles.HEALER and self.roles.DPS == offRoles.DPS then
+        return false
+    end
+    self.roles.TANK = offRoles.TANK
+    self.roles.HEALER = offRoles.HEALER
+    self.roles.DPS = offRoles.DPS
+    return true
+end
+
 function LFGFrameTab:InitDefaultRoles()
     if self.rolesInitialized then return end
     self.rolesInitialized = true
@@ -2723,7 +2797,6 @@ function LFGFrameTab:InitDefaultRoles()
         self.roles.HEALER = offRoles.HEALER
         self.roles.DPS = offRoles.DPS
         self.roles.GUIDE = false
-        self.composerRole = self:GetPrimaryListingRole()
         return
     end
     self:ApplyRecommendedRoles(false)
@@ -2858,9 +2931,7 @@ function LFGFrameTab:GetFilteredCategoryActivities(catId, showAll)
         local matchedOfficial = seenNorm[nLoc] or seenNorm[nEng]
         if not matchedOfficial and nLoc ~= "" then
             for seenKey, _ in pairs(offNormMap) do
-                if (nLoc ~= "" and (seenKey == nLoc or seenKey:find(nLoc, 1, true) or nLoc:find(seenKey, 1, true)))
-                    or (nEng ~= "" and (seenKey == nEng or seenKey:find(nEng, 1, true) or nEng:find(seenKey, 1, true)))
-                then
+                if (nLoc ~= "" and seenKey == nLoc) or (nEng ~= "" and seenKey == nEng) then
                     matchedOfficial = true
                     break
                 end
@@ -3058,10 +3129,10 @@ function LFGFrameTab:StartEditListing(item)
             self:InitDefaultRoles()
         end
     end
-    if type(activeEntry) == "table" and activeEntry.newPlayerFriendly ~= nil then
-        self.roles.GUIDE = (activeEntry.newPlayerFriendly == true)
-    elseif target and target.newPlayerFriendly ~= nil then
-        self.roles.GUIDE = (target.newPlayerFriendly == true)
+    if type(activeEntry) == "table" and Safe.Value(activeEntry.newPlayerFriendly) ~= nil then
+        self.roles.GUIDE = (Safe.Value(activeEntry.newPlayerFriendly) == true)
+    elseif target and Safe.Value(target.newPlayerFriendly) ~= nil then
+        self.roles.GUIDE = (Safe.Value(target.newPlayerFriendly) == true)
     end
 
     local officialIdSet = {}
@@ -3185,9 +3256,63 @@ function LFGFrameTab:UpdateRoleControls()
             end
         end
     end
-    if c.roleSuggestLbl and rec then
-        c.roleSuggestLbl:SetText("|cff3fb950" .. L["Suggested for %s"]:format(rec.whoDesc or "") .. ":|r |cffffd24d" .. (rec.rolesLabel or L["DPS"]) .. "|r")
+    local partyInfo = (ns.LFG and ns.LFG.GetPartyMissingRolesSummary) and ns.LFG:GetPartyMissingRolesSummary() or nil
+    local inOpenParty = (partyInfo ~= nil and partyInfo.inParty == true)
+    if c.roleSuggestLbl then
+        if inOpenParty then
+            local pTxt = "|cff45d472" .. L["Party %d/5"]:format(partyInfo.total) .. ":|r |cffffd24d" .. L["Need: %s"]:format(partyInfo.shortLabel) .. "|r"
+            c.roleSuggestLbl:SetText(pTxt)
+            if c.roleSuggestBar then
+                c.roleSuggestBar._fullSuggestText = pTxt
+            end
+        elseif rec then
+            local fullTxt = "|cff3fb950" .. L["Suggested for %s"]:format(rec.whoDesc or "") .. ":|r |cffffd24d" .. (rec.rolesLabel or L["DPS"]) .. "|r"
+            local isNarrow = c.roleSuggestBar and (c.roleSuggestBar:GetWidth() or 280) < 310
+            local dispTxt = isNarrow and ("|cff3fb950" .. L["Suggested"] .. ":|r |cffffd24d" .. (rec.rolesLabel or L["DPS"]) .. "|r") or fullTxt
+            c.roleSuggestLbl:SetText(dispTxt)
+            if c.roleSuggestBar then
+                c.roleSuggestBar._fullSuggestText = fullTxt
+            end
+        end
     end
+    if c.autoRoleBtn then
+        c.autoRoleBtn._scPartyRecruitMode = inOpenParty
+        c.autoRoleBtn:SetText(inOpenParty and L["Recruit"] or L["Auto-Select"])
+        AutoFitNativeButton(c.autoRoleBtn, 74, 12, 128)
+        StyleNativeButton(c.autoRoleBtn, inOpenParty)
+    end
+end
+
+function LFGFrameTab:OpenBrowseView(skipActiveSync)
+    self:LoadSavedBrowseFilters(false)
+    if skipActiveSync then
+        self._skipNextActiveSync = true
+    else
+        self:SyncBrowseFilterToActiveListing(false)
+    end
+    self._hasSearchedThisSession = true
+    self.viewMode = "browse"
+    self:TriggerOfficialBrowseSearch(skipActiveSync == true)
+    self:RefreshData()
+end
+
+function LFGFrameTab:ResetAllBrowseFiltersAndSearch()
+    self.sourceFilter = "ALL"
+    self.categoryFilter = "ALL"
+    self.roleFilter = "ALL"
+    self.suitableLevelOnly = false
+    self.query = ""
+    self.browseActivityFilter = {}
+    if self.controls and self.controls.searchBox and self.controls.searchBox.SetText then
+        self.controls.searchBox:SetText("")
+    end
+    if ns.LFG and ns.LFG.ResetAdvancedFilters then
+        ns.LFG:ResetAdvancedFilters()
+    end
+    self:SaveBrowseFilters()
+    self._hasSearchedThisSession = true
+    self:TriggerOfficialBrowseSearch(true)
+    self:RefreshData()
 end
 
 local function FormatLeaderOnlyMessage(leaderName)
@@ -3293,12 +3418,13 @@ local function ApplySubPanelChromeLayout(c, useLfgHost, topOffset, hdrHeight)
     end
 end
 
-local function SyncActionButtonsVisibility(c, isBrowse, isCats, isActs, hasListing, canManage, isNonLeaderMember, selfSelected)
+local function SyncActionButtonsVisibility(c, isBrowse, isCats, isActs, hasListing, canManage, isNonLeaderMember, selfSelected, hasLastDraft)
     for _, btn in pairs({
         c.sendMsgBtn,
         c.inviteBtn,
         c.listGroupBtn,
         c.browseGroupsBtn,
+        c.repostLastBtn,
         c.backBtn,
         c.listSelfBtn,
         c.unlistBtn,
@@ -3326,6 +3452,8 @@ local function SyncActionButtonsVisibility(c, isBrowse, isCats, isActs, hasListi
         if hasListing and canManage then
             if c.listGroupBtn then c.listGroupBtn:Show() end
             if c.unlistBtn then c.unlistBtn:Show() end
+        elseif (not hasListing) and canManage and hasLastDraft and c.repostLastBtn then
+            c.repostLastBtn:Show()
         end
         return
     end
@@ -3369,6 +3497,10 @@ function LFGFrameTab:UpdateViewLayout()
         hdrHeight = 58
         topOffset = -80
         listTop = -81
+    elseif isNonLeaderMember then
+        hdrHeight = 16
+        topOffset = -22
+        listTop = -24
     else
         hdrHeight = 80
         topOffset = -102
@@ -3380,26 +3512,72 @@ function LFGFrameTab:UpdateViewLayout()
 
     if c.browseHeader then
         c.browseHeader:SetShown(isBrowse)
+        local bodyW = (c.body and c.body.GetWidth and c.body:GetWidth()) or 338
+        if bodyW < 280 then bodyW = useLfgHost and 338 or 640 end
+        local catDropW = 158
+        if useLfgHost then
+            local catTxt = GetCategoryLabel(self.categoryFilter, true)
+            local catFs = c.catDropdown and (c.catDropdown.Text or c.catDropdown._label or (c.catDropdown.GetFontString and c.catDropdown:GetFontString()))
+            local measuredCat = (catFs and catFs.GetUnboundedStringWidth) and math.ceil(catFs:GetUnboundedStringWidth()) or (#catTxt * 6)
+            catDropW = math.min(118, math.max(90, measuredCat + 34))
+        end
         if c.catDropdown then
+            c.catDropdown:SetWidth(catDropW)
             c.catDropdown:ClearAllPoints()
-            c.catDropdown:SetPoint("TOPLEFT", c.browseHeader, "TOPLEFT", useLfgHost and 60 or 8, -23)
+            c.catDropdown:SetPoint("TOPLEFT", c.browseHeader, "TOPLEFT", useLfgHost and 60 or 10, -23)
+        end
+        if c.searchBox and c.drawerToggleBtn then
+            c.searchBox:ClearAllPoints()
+            c.searchBox:SetPoint("TOPLEFT", c.browseHeader, "TOPLEFT", useLfgHost and 60 or 10, -51)
+            c.searchBox:SetPoint("RIGHT", c.drawerToggleBtn, "LEFT", -6, 0)
         end
     end
     if c.activityDropdown and isBrowse then
         c.activityDropdown:Show()
     end
-    if c.roleHeader then c.roleHeader:SetShown(not isBrowse) end
-    if c.categoryView then c.categoryView:SetShown(isCats) end
+    if c.roleHeader then
+        c.roleHeader:SetShown((not isBrowse) and canManage)
+        if c.roleButtons then
+            for _, rb in ipairs(c.roleButtons) do
+                if rb and rb.button and rb.def then
+                    rb.button:ClearAllPoints()
+                    rb.button:SetPoint("TOPLEFT", c.roleHeader, "TOPLEFT", useLfgHost and rb.def.x or rb.def.standaloneX, -20)
+                end
+            end
+        end
+        if c.roleDivider then
+            c.roleDivider:ClearAllPoints()
+            c.roleDivider:SetPoint("TOPLEFT", c.roleHeader, "TOPLEFT", useLfgHost and 220 or 180, -22)
+        end
+        if c.roleSuggestBar then
+            c.roleSuggestBar:ClearAllPoints()
+            c.roleSuggestBar:SetPoint("TOPLEFT", c.roleHeader, "TOPLEFT", useLfgHost and 52 or 10, -75)
+            c.roleSuggestBar:SetPoint("TOPRIGHT", c.roleHeader, "TOPRIGHT", -8, -75)
+        end
+    end
+    if c.categoryView then
+        c.categoryView:SetShown(isCats)
+        if isCats and c.body then
+            c.categoryView:ClearAllPoints()
+            c.categoryView:SetPoint("TOPLEFT", c.body, "TOPLEFT", 10, listTop)
+            c.categoryView:SetPoint("BOTTOMRIGHT", c.body, "BOTTOMRIGHT", -10, 35)
+        end
+    end
     if c.activityView then c.activityView:SetShown(isActs) end
     if isNonLeaderMember then
         UpdateLeaderRestrictionTexts(c)
     end
     local selfListing = self:GetSelfActiveListing()
     local hasListing = (selfListing ~= nil)
+    local hasOfficial = (C_LFGList and C_LFGList.HasActiveEntryInfo and Safe.Value(Safe.Call(C_LFGList.HasActiveEntryInfo)) == true)
+        or (selfListing ~= nil and selfListing.isOfficial == true)
     if c.officialListCtaBtn then
         c.officialListCtaBtn:SetShown(isCats and canManage)
         if c.officialListCtaBtn.SetEnabled then
             c.officialListCtaBtn:SetEnabled(canManage and not IsCombatLocked())
+        end
+        if c.officialListCtaBtn.SetHeroState then
+            c.officialListCtaBtn:SetHeroState(hasOfficial, hasListing, selfListing, useLfgHost)
         end
     end
     if c.officialListHelpBtn then
@@ -3409,17 +3587,31 @@ function LFGFrameTab:UpdateViewLayout()
         c.categoryGuideLbl:SetShown(isCats and canManage)
         if isCats and canManage then
             c.categoryGuideLbl:ClearAllPoints()
-            c.categoryGuideLbl:SetPoint("TOPLEFT", c.categoryView, "TOPLEFT", 12, -31)
-            c.categoryGuideLbl:SetPoint("TOPRIGHT", c.categoryView, "TOPRIGHT", -12, -31)
+            c.categoryGuideLbl:SetPoint("TOPLEFT", c.categoryView, "TOPLEFT", 8, -62)
+            c.categoryGuideLbl:SetPoint("TOPRIGHT", c.categoryView, "TOPRIGHT", -8, -62)
             if hasListing then
                 c.categoryGuideLbl:SetText("|cff3fb950" .. L["Your listing is active — edit, delete, or pick a category below."] .. "|r")
             else
-                c.categoryGuideLbl:SetText("|cffffd24d" .. L["Or create a PRIVATE listing (Guild, Allies & Friends only — hidden from public LFG):"] .. "|r")
+                c.categoryGuideLbl:SetText("|cffffd24d" .. L["Or create a PRIVATE listing (Guild, Allies & Friends)"] .. "|r")
             end
         end
     end
+    if c.categorySectionRule then
+        c.categorySectionRule:SetShown(isCats and canManage)
+    end
+    local availCatH = 340
+    if c.categoryView and c.categoryView.GetHeight then
+        local hVal = c.categoryView:GetHeight() or 0
+        if hVal > 120 then
+            availCatH = hVal
+        end
+    end
+    local lblH = (c.categoryGuideLbl and c.categoryGuideLbl.GetStringHeight and c.categoryGuideLbl:GetStringHeight()) or 14
+    local bannersTopOffset = (isCats and canManage) and math.floor(-72 - math.max(14, lblH)) or -8
+    local bannerH = (availCatH + bannersTopOffset >= 262) and 40 or 35
+    local bannerStep = bannerH + ((availCatH + bannersTopOffset >= 262) and 4 or 3)
+    local lastBanner = nil
     if c.categoryButtons then
-        local catStartY = (isCats and canManage) and -48 or -8
         for idx, catBtn in ipairs(c.categoryButtons) do
             if catBtn then
                 if catBtn.SetShown then
@@ -3427,9 +3619,13 @@ function LFGFrameTab:UpdateViewLayout()
                 end
                 if canManage then
                     catBtn:ClearAllPoints()
-                    catBtn:SetPoint("TOPLEFT", c.categoryView, "TOPLEFT", 10, catStartY - ((idx - 1) * 40))
-                    catBtn:SetPoint("TOPRIGHT", c.categoryView, "TOPRIGHT", -10, catStartY - ((idx - 1) * 40))
-                    catBtn:SetHeight(37)
+                    catBtn:SetPoint("TOPLEFT", c.categoryView, "TOPLEFT", 6, bannersTopOffset - ((idx - 1) * bannerStep))
+                    catBtn:SetPoint("TOPRIGHT", c.categoryView, "TOPRIGHT", -6, bannersTopOffset - ((idx - 1) * bannerStep))
+                    catBtn:SetHeight(bannerH)
+                    if catBtn.subtitleFs then
+                        catBtn.subtitleFs:SetShown(bannerH >= 37)
+                    end
+                    lastBanner = catBtn
                 end
             end
         end
@@ -3437,23 +3633,100 @@ function LFGFrameTab:UpdateViewLayout()
     if c.leaderNoticePanel then
         c.leaderNoticePanel:SetShown(isCats and isNonLeaderMember)
     end
+    if c.categoryPulseCard and c.categoryView then
+        local anchorBottomFrame = canManage and lastBanner or c.leaderNoticePanel
+        local usedY = canManage and (-bannersTopOffset + (5 * bannerStep) + 8) or 236
+        local remainH = availCatH - usedY
+        local showPulse = isCats and (anchorBottomFrame ~= nil) and (remainH >= 36)
+        c.categoryPulseCard:SetShown(showPulse)
+        if showPulse then
+            c.categoryPulseCard:ClearAllPoints()
+            c.categoryPulseCard:SetPoint("TOPLEFT", anchorBottomFrame, "BOTTOMLEFT", canManage and 0 or -6, -7)
+            c.categoryPulseCard:SetPoint("TOPRIGHT", anchorBottomFrame, "BOTTOMRIGHT", canManage and 0 or 6, -7)
+            c.categoryPulseCard:SetPoint("BOTTOMLEFT", c.categoryView, "BOTTOMLEFT", 6, 4)
+            c.categoryPulseCard:SetPoint("BOTTOMRIGHT", c.categoryView, "BOTTOMRIGHT", -6, 4)
+            if c.categoryPulseCard.pulseSub then
+                c.categoryPulseCard.pulseSub:SetShown(remainH >= 48)
+            end
+        end
+    end
+    if c.browseModeBar then
+        c.browseModeBar:SetShown(isBrowse)
+        if isBrowse and c.body then
+            c.browseModeBar:ClearAllPoints()
+            c.browseModeBar:SetPoint("TOPLEFT", c.body, "TOPLEFT", 12, listTop)
+            c.browseModeBar:SetPoint("TOPRIGHT", c.body, "TOPRIGHT", -12, listTop)
+            local barW = math.max(240, (c.browseModeBar:GetWidth() or 314) - 13)
+            if c.browseModeBar.fitBtn then
+                local partyInfo = (ns.LFG and ns.LFG.GetPartyMissingRolesSummary) and ns.LFG:GetPartyMissingRolesSummary() or nil
+                local smartMode = (ns.LFG and ns.LFG.GetSmartQuickMode) and ns.LFG:GetSmartQuickMode() or nil
+                if partyInfo and partyInfo.inParty then
+                    c.browseModeBar.fitBtn._scSmartPresetMode = "FILL_PARTY"
+                    c.browseModeBar.fitBtn:SetText(L["Need: %s"]:format(partyInfo.shortLabel))
+                    StyleNativeButton(c.browseModeBar.fitBtn, smartMode == "FILL_PARTY")
+                else
+                    c.browseModeBar.fitBtn._scSmartPresetMode = "MY_FIT"
+                    c.browseModeBar.fitBtn:SetText(L["Need My Role"])
+                    StyleNativeButton(c.browseModeBar.fitBtn, smartMode == "MY_FIT")
+                end
+            end
+            if c.browseModeBar.trustedBtn then
+                local bd = (ns.Clan and ns.Clan.GetTrustedLFGBreakdown) and ns.Clan:GetTrustedLFGBreakdown() or nil
+                local tCnt = (bd and bd.total) or 0
+                c.browseModeBar.trustedBtn:SetText(tCnt > 0 and (L["Guild & Friends"] .. " (" .. tostring(tCnt) .. ")") or L["Guild & Friends"])
+                StyleNativeButton(c.browseModeBar.trustedBtn, self.sourceFilter == "TRUSTED")
+            end
+            if c.browseModeBar.clearBtn then
+                local rCnt = tonumber(self._activeFilterReasonsCount) or 0
+                if rCnt > 0 then
+                    c.browseModeBar.clearBtn:SetText(L["Clear"] .. " (" .. tostring(rCnt) .. ")")
+                    StyleNativeButton(c.browseModeBar.clearBtn, true)
+                else
+                    local nTot = tonumber(self._lastBrowseRowCount) or 0
+                    c.browseModeBar.clearBtn:SetText(nTot > 0 and (L["All"] .. " (" .. tostring(nTot) .. ")") or L["All"])
+                    StyleNativeButton(c.browseModeBar.clearBtn, false)
+                end
+            end
+            local function PillDesiredW(btn, fallbackW)
+                if not btn then return fallbackW end
+                local fs = (btn.GetFontString and btn:GetFontString()) or btn.Text
+                local tw = (fs and fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or (fs and fs.GetStringWidth and fs:GetStringWidth()) or fallbackW
+                return math.max(48, math.ceil(tw + 12))
+            end
+            local fitW = PillDesiredW(c.browseModeBar.fitBtn, 78)
+            local trustW = PillDesiredW(c.browseModeBar.trustedBtn, 92)
+            local clearW = PillDesiredW(c.browseModeBar.clearBtn, 52)
+            local catW = PillDesiredW(c.browseModeCatBtn, 72)
+            local totDes = fitW + trustW + clearW + catW
+            if totDes > barW and totDes > 0 then
+                local scaleR = barW / totDes
+                fitW = math.max(50, math.floor(fitW * scaleR))
+                trustW = math.max(62, math.floor(trustW * scaleR))
+                catW = math.max(58, math.floor(catW * scaleR))
+                clearW = math.max(44, barW - fitW - trustW - catW)
+            elseif totDes < barW then
+                clearW = clearW + (barW - totDes)
+            end
+            if c.browseModeBar.fitBtn then c.browseModeBar.fitBtn:SetWidth(fitW) end
+            if c.browseModeBar.trustedBtn then c.browseModeBar.trustedBtn:SetWidth(trustW) end
+            if c.browseModeBar.clearBtn then c.browseModeBar.clearBtn:SetWidth(clearW) end
+            if c.browseModeCatBtn then c.browseModeCatBtn:SetWidth(catW) end
+        end
+    end
     if c.leaderBrowseBar then
         c.leaderBrowseBar:SetShown(isBrowse and isNonLeaderMember)
         if isBrowse and isNonLeaderMember and c.body then
             c.leaderBrowseBar:ClearAllPoints()
-            c.leaderBrowseBar:SetPoint("TOPLEFT", c.body, "TOPLEFT", 12, listTop)
-            c.leaderBrowseBar:SetPoint("TOPRIGHT", c.body, "TOPRIGHT", -12, listTop)
+            c.leaderBrowseBar:SetPoint("TOPLEFT", c.body, "TOPLEFT", 12, listTop - 25)
+            c.leaderBrowseBar:SetPoint("TOPRIGHT", c.body, "TOPRIGHT", -12, listTop - 25)
         end
     end
     if self.list and self.list.container then
         self.list.container:SetShown(isBrowse)
     end
-    if c.composerBar then
-        c.composerBar:SetShown(false)
-    end
 
     if isBrowse and self.list and self.list.container and c.body then
-        local browseOffset = isNonLeaderMember and (listTop - 25) or listTop
+        local browseOffset = isNonLeaderMember and (listTop - 50) or (listTop - 25)
         if self.list.container._scBrowseOffset ~= browseOffset then
             self.list.container._scBrowseOffset = browseOffset
             self.list.container:ClearAllPoints()
@@ -3478,19 +3751,12 @@ function LFGFrameTab:UpdateViewLayout()
         end
     end
 
-    if c.quickSourceButtons and self.UpdateQuickFilterVisuals then
-        self:UpdateQuickFilterVisuals()
-    end
-
     local selfSelected = isBrowse and (self.selectedItem ~= nil) and (self.selectedItem.isSelf == true)
-    SyncActionButtonsVisibility(c, isBrowse, isCats, isActs, hasListing, canManage, isNonLeaderMember, selfSelected)
+    local hasLastDraft = self.GetLastLfgDraft and (self:GetLastLfgDraft() ~= nil) or false
+    SyncActionButtonsVisibility(c, isBrowse, isCats, isActs, hasListing, canManage, isNonLeaderMember, selfSelected, hasLastDraft)
 
     self:UpdateRoleControls()
     self:UpdateBottomButtons(hasListing)
-end
-
-function LFGFrameTab:UpdateComposerLayout()
-    self:UpdateViewLayout()
 end
 
 local function ResolveLfgInviteTarget(item)
@@ -3541,13 +3807,13 @@ function LFGFrameTab:UpdateBottomButtons(hasSelfListingOverride)
     if c.sendMsgBtn then
         if selfSelected then
             c.sendMsgBtn:SetText(L["Edit Listing"])
-            AutoFitNativeButton(c.sendMsgBtn, narrowBottom and 78 or 96, narrowBottom and 12 or 16, narrowBottom and 104 or 152)
+            AutoFitNativeButton(c.sendMsgBtn, narrowBottom and 78 or 96, narrowBottom and 12 or 16, narrowBottom and 116 or 152)
             if c.sendMsgBtn.SetEnabled then
                 c.sendMsgBtn:SetEnabled(not combat)
             end
         else
             c.sendMsgBtn:SetText(L["Send Message"])
-            AutoFitNativeButton(c.sendMsgBtn, narrowBottom and 78 or 96, narrowBottom and 12 or 16, narrowBottom and 104 or 152)
+            AutoFitNativeButton(c.sendMsgBtn, narrowBottom and 78 or 96, narrowBottom and 12 or 16, narrowBottom and 116 or 152)
             local canAct = (sel ~= nil) and (sel.isSelf ~= true) and (sel.secretLeaderName == nil) and (sel.isUnknownLeader ~= true) and not combat
             if c.sendMsgBtn.SetEnabled then
                 c.sendMsgBtn:SetEnabled(canAct)
@@ -3558,21 +3824,33 @@ function LFGFrameTab:UpdateBottomButtons(hasSelfListingOverride)
     if c.inviteBtn then
         if selfSelected then
             c.inviteBtn:SetText(L["Delete Listing"])
-            AutoFitNativeButton(c.inviteBtn, narrowBottom and 76 or 90, narrowBottom and 12 or 14, narrowBottom and 98 or 140)
+            AutoFitNativeButton(c.inviteBtn, narrowBottom and 76 or 90, narrowBottom and 12 or 14, narrowBottom and 114 or 140)
             c.inviteBtn._scNonLeaderInvite = false
             c.inviteBtn._scLeaderName = nil
             if c.inviteBtn.SetEnabled then
                 c.inviteBtn:SetEnabled(not combat)
             end
         else
-            c.inviteBtn:SetText(L["Invite"])
-            AutoFitNativeButton(c.inviteBtn, narrowBottom and 66 or 78, narrowBottom and 12 or 14, narrowBottom and 84 or 112)
+            local isGroupLfm = (sel ~= nil) and (sel.isSelf ~= true) and (sel.mode ~= "LFG" or sel.sourceType == "EVENT")
             local canAct = (sel ~= nil) and (sel.isSelf ~= true) and (sel.secretLeaderName == nil) and (sel.isUnknownLeader ~= true) and not combat
-            local canInviteSel = canAct and canInviteGroup and ResolveLfgInviteTarget(sel)
-            c.inviteBtn._scNonLeaderInvite = not canInviteGroup
-            c.inviteBtn._scLeaderName = leaderName
-            if c.inviteBtn.SetEnabled then
-                c.inviteBtn:SetEnabled(canInviteSel)
+            if isGroupLfm then
+                local wasAsked = (ns.LFG and ns.LFG.IsAsked and ns.LFG:IsAsked(sel)) == true
+                c.inviteBtn:SetText(wasAsked and L["Asked"] or L["Ask to Join"])
+                AutoFitNativeButton(c.inviteBtn, narrowBottom and 76 or 90, narrowBottom and 12 or 14, narrowBottom and 112 or 124)
+                c.inviteBtn._scNonLeaderInvite = false
+                c.inviteBtn._scLeaderName = nil
+                if c.inviteBtn.SetEnabled then
+                    c.inviteBtn:SetEnabled(canAct)
+                end
+            else
+                c.inviteBtn:SetText(L["Invite"])
+                AutoFitNativeButton(c.inviteBtn, narrowBottom and 66 or 78, narrowBottom and 12 or 14, narrowBottom and 84 or 112)
+                local canInviteSel = canAct and canInviteGroup and ResolveLfgInviteTarget(sel)
+                c.inviteBtn._scNonLeaderInvite = not canInviteGroup
+                c.inviteBtn._scLeaderName = leaderName
+                if c.inviteBtn.SetEnabled then
+                    c.inviteBtn:SetEnabled(canInviteSel)
+                end
             end
         end
     end
@@ -3583,6 +3861,23 @@ function LFGFrameTab:UpdateBottomButtons(hasSelfListingOverride)
     end
     if c.browseGroupsBtn then
         AutoFitNativeButton(c.browseGroupsBtn, narrowBottom and 88 or 108, narrowBottom and 14 or 20, narrowBottom and 118 or 152)
+    end
+    if c.repostLastBtn then
+        local draft = self.GetLastLfgDraft and self:GetLastLfgDraft() or nil
+        if draft and type(draft.summary) == "string" and draft.summary ~= "" then
+            local shortAct = draft.summary
+            if #shortAct > 15 then
+                shortAct = ((Compat.TruncateUtf8 and Compat.TruncateUtf8(shortAct, 14)) or shortAct:sub(1, 14)) .. "..."
+            end
+            c.repostLastBtn:SetText(L["Repeat: %s"]:format(shortAct))
+        else
+            c.repostLastBtn:SetText(L["Repeat Last"])
+        end
+        AutoFitNativeButton(c.repostLastBtn, narrowBottom and 96 or 118, narrowBottom and 14 or 18, narrowBottom and 170 or 220)
+        StyleNativeButton(c.repostLastBtn, false)
+        if c.repostLastBtn.SetEnabled then
+            c.repostLastBtn:SetEnabled(canManage and not combat)
+        end
     end
     if c.listGroupBtn then
         local ctaLabel = hasListing and L["Edit Listing"] or (inGroup and L["List Group"] or L["List Self"])
@@ -3636,7 +3931,7 @@ function LFGFrameTab:UpdateBottomButtons(hasSelfListingOverride)
             postLabel = L["List Self"]
         end
         c.listSelfBtn:SetText(postLabel)
-        local listSelfCap = (narrowBottom and hasListing) and 104 or (narrowBottom and 116 or 158)
+        local listSelfCap = (narrowBottom and hasListing) and 118 or (narrowBottom and 126 or 158)
         AutoFitNativeButton(c.listSelfBtn, narrowBottom and 78 or 100, narrowBottom and 10 or 18, listSelfCap)
         c.listSelfBtn._scNonLeader = not canManage
         c.listSelfBtn._scLeaderName = leaderName
@@ -3647,7 +3942,7 @@ function LFGFrameTab:UpdateBottomButtons(hasSelfListingOverride)
     end
     if c.unlistBtn then
         c.unlistBtn:SetText(L["Delete Listing"])
-        local unlistCap = (narrowBottom and hasListing) and 86 or (narrowBottom and 98 or 132)
+        local unlistCap = (narrowBottom and hasListing) and 106 or (narrowBottom and 112 or 132)
         AutoFitNativeButton(c.unlistBtn, narrowBottom and 68 or 86, narrowBottom and 10 or 16, unlistCap)
         c.unlistBtn:ClearAllPoints()
         if self.viewMode == "categories" then
@@ -3783,6 +4078,108 @@ local function EnsureStandaloneLfgHost()
     return host
 end
 
+local function BuildLfgGuideSteps(viewMode, isNonLeaderMember)
+    if viewMode == "browse" then
+        return {
+            {
+                title = L["1-Click Smart Pills & Filters"],
+                text = L["Use Need My Role (or Need: missing party roles), Guild & Friends, and All/Clear right above the list, or filter by Category, Activity, and keyword."],
+                target = function()
+                    local c = LFGFrameTab.controls
+                    return (c and c.browseModeBar and c.browseModeBar:IsVisible() and c.browseModeBar)
+                        or (c and c.browseHeader and c.browseHeader:IsVisible() and c.browseHeader)
+                        or (c and c.body)
+                end,
+            },
+            {
+                title = L["2-Mode Filter Center"],
+                text = L["Click Filters » / Panel » beside Search to open Official Blizzard vs Guild & Addon filters, saved Presets, Favorites, and Whisper Templates."],
+                target = function()
+                    local c = LFGFrameTab.controls
+                    return (c and c.drawerToggleBtn and c.drawerToggleBtn:IsVisible() and c.drawerToggleBtn)
+                        or (c and c.browseHeader and c.browseHeader:IsVisible() and c.browseHeader)
+                        or (c and c.body)
+                end,
+            },
+            {
+                title = L["1-Click Ask to Join & Invite"],
+                text = L["Click Ask to Join (/w) or Invite directly on any group card, or click + Categories in the quick bar to publish your own listing."],
+                target = function()
+                    local l = LFGFrameTab.list
+                    return (l and l.container and l.container:IsVisible() and l.container)
+                        or (LFGFrameTab.controls and LFGFrameTab.controls.body)
+                end,
+            },
+        }
+    end
+    if isNonLeaderMember then
+        return {
+            {
+                title = L["Member Mode (Leader Only Listing)"],
+                text = L["When you are in another player's party, Blizzard only lets the party leader create or manage listings. You can browse active groups and whisper below."],
+                target = function()
+                    local c = LFGFrameTab.controls
+                    return (c and c.leaderNoticePanel and c.leaderNoticePanel:IsVisible() and c.leaderNoticePanel)
+                        or (c and c.body)
+                end,
+            },
+            {
+                title = L["Browse Guild, Allies & Public Groups"],
+                text = L["Click Browse Groups below to inspect active groups, check missing roles, or whisper leaders cleanly."],
+                target = function()
+                    local c = LFGFrameTab.controls
+                    return (c and c.browseGroupsBtn and c.browseGroupsBtn:IsVisible() and c.browseGroupsBtn)
+                        or (c and c.categoryPulseCard and c.categoryPulseCard:IsVisible() and c.categoryPulseCard)
+                        or (c and c.body)
+                end,
+            },
+        }
+    end
+    return {
+        {
+            title = L["Choose Roles & Auto-Select"],
+            text = L["Select Tank, Healer, DPS, or Guide at the top, or click Auto-Select to match your specialization (or Recruit in an open party)."],
+            target = function()
+                local c = LFGFrameTab.controls
+                return (c and c.roleSuggestBar and c.roleSuggestBar:IsVisible() and c.roleSuggestBar)
+                    or (c and c.roleHeader and c.roleHeader:IsVisible() and c.roleHeader)
+                    or (c and c.body)
+            end,
+        },
+        {
+            title = L["List in Official LFG (+ Guild & Allies)"],
+            text = L["Use the top crimson card to publish on Blizzard's Official Tab 1 — SocialCentral mirrors it to your Guild, Allies & Friends automatically."],
+            target = function()
+                local c = LFGFrameTab.controls
+                return (c and c.officialListCtaBtn and c.officialListCtaBtn:IsVisible() and c.officialListCtaBtn)
+                    or (c and c.body)
+            end,
+        },
+        {
+            title = L["Private Categories (Guild, Allies & Friends)"],
+            text = L["Left-click any category to create a private listing, or Right-click to browse groups for that category immediately."],
+            target = function()
+                local c = LFGFrameTab.controls
+                local b1 = c and c.categoryButtons and c.categoryButtons[1]
+                return (b1 and b1:IsVisible() and b1)
+                    or (c and c.categoryView and c.categoryView:IsVisible() and c.categoryView)
+                    or (c and c.body)
+            end,
+        },
+        {
+            title = L["1-Click Automation & Browse Groups"],
+            text = L["Use Browse Groups (with 1-click Need My Role / Guild & Friends smart pills) or Repeat Last to republish your previous private listing immediately."],
+            target = function()
+                local c = LFGFrameTab.controls
+                return (c and c.browseGroupsBtn and c.browseGroupsBtn:IsVisible() and c.browseGroupsBtn)
+                    or (c and c.repostLastBtn and c.repostLastBtn:IsVisible() and c.repostLastBtn)
+                    or (c and c.categoryPulseCard and c.categoryPulseCard:IsVisible() and c.categoryPulseCard)
+                    or (c and c.body)
+            end,
+        },
+    }
+end
+
 function LFGFrameTab:EnsureStandaloneLfgHost()
     return EnsureStandaloneLfgHost()
 end
@@ -3794,12 +4191,12 @@ function LFGFrameTab:ShowSubPanel(customHost)
     if (not customHost) and ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("I") then
         return
     end
-    if IsCombatLocked() then
+    local lfgHost = _G.LFGParentFrame
+    local useLfgHost = (not customHost) and lfgHost and lfgHost.IsShown and lfgHost:IsShown()
+    if useLfgHost and IsCombatLocked() then
         ns:Print(L["Looking for Group (I)"] .. ": " .. L["Unavailable during combat."])
         return
     end
-    local lfgHost = _G.LFGParentFrame
-    local useLfgHost = (not customHost) and lfgHost and lfgHost.IsShown and lfgHost:IsShown()
     local targetHost = useLfgHost and lfgHost or (customHost or EnsureStandaloneLfgHost())
     if not targetHost then return end
 
@@ -3811,13 +4208,18 @@ function LFGFrameTab:ShowSubPanel(customHost)
         ns.UI:CloseEmbeddedIfHost(lfgHost)
     end
     self:InitDefaultRoles()
+    if self._officialTab1Visited then
+        self._officialTab1Visited = nil
+        self:SyncRolesFromOfficial()
+    end
     if ns.Clan and ns.Clan.SyncOfficialActiveLfg then
         ns.Clan:SyncOfficialActiveLfg()
     end
     self:LoadSavedBrowseFilters(false)
-    if self:SyncBrowseFilterToActiveListing(false) then
+    if (not self._skipNextActiveSync) and self:SyncBrowseFilterToActiveListing(false) then
         self:SaveBrowseFilters()
     end
+    self._skipNextActiveSync = nil
     if not self.subPanel then
         self:BuildSubPanel(targetHost)
     end
@@ -3999,6 +4401,9 @@ function LFGFrameTab:ShowSubPanel(customHost)
             if LFGFrameTab.active ~= true or not (LFGFrameTab.subPanel and LFGFrameTab.subPanel:IsVisible()) then
                 return
             end
+            local isNonLeader = (Compat.IsInGroup and Compat.IsInGroup())
+                and (Compat.CanManageGroupListing and not Compat.CanManageGroupListing())
+            local tourSteps = BuildLfgGuideSteps(LFGFrameTab.viewMode, isNonLeader)
             Theme:PromptWindowTutorial({
                 tutorialKey = "winPrompt_lfg",
                 title = L["Group Finder (LFG)"],
@@ -4007,19 +4412,13 @@ function LFGFrameTab:ShowSubPanel(customHost)
                     title = L["Group Finder (LFG)"],
                     defaultTarget = useLfgHost and LFGFrameTab.subPanel or (LFGFrameTab.standaloneHost or LFGFrameTab.subPanel),
                     isAnchorVisible = function() return LFGFrameTab.active == true and LFGFrameTab.subPanel ~= nil and LFGFrameTab.subPanel:IsVisible() == true end,
-                    steps = {
-                        {
-                            title = L["Browse & Mirror LFG"],
-                            text = L["Filter Official + Guild/Ally groups by role or favorites and apply in 1 click."],
-                            target = function() return (LFGFrameTab.controls and LFGFrameTab.controls.body) or LFGFrameTab.standaloneHost or LFGFrameTab.subPanel end,
-                        },
-                    },
+                    steps = tourSteps,
                 },
                 isWindowVisible = function() return LFGFrameTab.active == true and LFGFrameTab.subPanel ~= nil and LFGFrameTab.subPanel:IsVisible() == true end,
             })
         end
-        if (not useLfgHost) and C_Timer and C_Timer.After then
-            C_Timer.After(0.05, TriggerLfgPrompt)
+        if C_Timer and C_Timer.After then
+            C_Timer.After(useLfgHost and 0 or 0.05, TriggerLfgPrompt)
         else
             TriggerLfgPrompt()
         end
@@ -4155,14 +4554,9 @@ function LFGFrameTab:SwitchToOfficialListingTab(preferredSyncMode)
             ns.db.settings.officialLfgSyncMode = preferredSyncMode
         end
     end
-    if not (Compat.IsInGroup and Compat.IsInGroup()) and C_LFGListRoles and C_LFGListRoles.SetRoles and self:HasAnySelectedRole() then
-        pcall(C_LFGListRoles.SetRoles, {
-            tank = self.roles.TANK == true,
-            healer = self.roles.HEALER == true,
-            dps = self.roles.DPS == true,
-        })
-    end
+    self:PushSoloRolesToOfficial()
     self._officialRedirectTipUntil = (GetTime and GetTime() or 0) + 14
+    self._officialTab1Visited = true
 
     local lfgHost = _G.LFGParentFrame
     if lfgHost and lfgHost.IsShown and lfgHost:IsShown() then
@@ -4237,6 +4631,9 @@ function LFGFrameTab:RefreshTheme()
         if self.standaloneHost.closeBtn then
             Theme:StyleButton(self.standaloneHost.closeBtn, "default")
         end
+        if self.standaloneHost.helpBtn and self.standaloneHost.helpBtn.RefreshTheme then
+            self.standaloneHost.helpBtn:RefreshTheme()
+        end
     end
     local panel = self.subPanel
     if not panel then
@@ -4246,6 +4643,9 @@ function LFGFrameTab:RefreshTheme()
                 self.nativeBridgeBar._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
             end
             Theme:ApplyBackdrop(self.nativeBridgeBar, "surface", p)
+            if self.nativeBridgeBar.helpBtn and self.nativeBridgeBar.helpBtn.RefreshTheme then
+                self.nativeBridgeBar.helpBtn:RefreshTheme()
+            end
         end
         return
     end
@@ -4268,6 +4668,30 @@ function LFGFrameTab:RefreshTheme()
     end
     if c.leaderBrowseBar and Theme.ApplyBackdrop then
         Theme:ApplyBackdrop(c.leaderBrowseBar, "surface", p)
+    end
+    if c.roleSuggestBar then
+        local bgCol = (p and p.inputBg) or { 0.06, 0.055, 0.05 }
+        local brCol = (p and p.surfaceBorder) or { 0.48, 0.38, 0.20 }
+        c.roleSuggestBar:SetBackdropColor(bgCol[1], bgCol[2], bgCol[3], 0.94)
+        c.roleSuggestBar:SetBackdropBorderColor(brCol[1], brCol[2], brCol[3], 0.78)
+    end
+    if c.actHeaderBar then
+        local bgCol = (p and p.inputBg) or { 0.07, 0.065, 0.06 }
+        local brCol = (p and p.surfaceBorder) or { 0.50, 0.40, 0.22 }
+        c.actHeaderBar:SetBackdropColor(bgCol[1], bgCol[2], bgCol[3], 0.94)
+        c.actHeaderBar:SetBackdropBorderColor(brCol[1], brCol[2], brCol[3], 0.65)
+    end
+    if c.browseModeBar then
+        local bgCol = (p and p.inputBg) or { 0.06, 0.055, 0.05 }
+        local brCol = (p and p.surfaceBorder) or { 0.48, 0.38, 0.22 }
+        c.browseModeBar:SetBackdropColor(bgCol[1], bgCol[2], bgCol[3], 0.94)
+        c.browseModeBar:SetBackdropBorderColor(brCol[1], brCol[2], brCol[3], 0.72)
+    end
+    if c.categoryPulseCard then
+        local bgCol = (p and p.surfaceBg) or { 0.065, 0.06, 0.055 }
+        local brCol = (p and p.surfaceBorder) or { 0.46, 0.38, 0.25 }
+        c.categoryPulseCard:SetBackdropColor(bgCol[1], bgCol[2], bgCol[3], 0.96)
+        c.categoryPulseCard:SetBackdropBorderColor(brCol[1], brCol[2], brCol[3], 0.88)
     end
     if c.listGroupBtn then
         StyleNativeButton(c.listGroupBtn, false)
@@ -4323,6 +4747,8 @@ local function FormatLfgTemplateText(templateText, activityName, allowDefaultWhe
         msg = msg:gsub("{activity}", function() return actStr end)
         msg = msg:gsub("{spec}", function() return baseRole end)
         msg = msg:gsub("{activity_en}", function() return actStr end)
+        msg = msg:gsub("{dungeon}", function() return actStr end)
+        msg = msg:gsub("{dungeon_en}", function() return actStr end)
         msg = msg:gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
         if msg ~= "" then
             return msg
@@ -4413,7 +4839,7 @@ function LFGFrameTab:OpenWhisperTemplateModal()
             m,
             L["Help: Apply & Invite Whisper Templates (/w)"],
             L["Customizes both messages used across Group Finder (I) and Main Window -> Group -> Find Groups: your Apply message when contacting leaders and the optional Invite whisper sent when inviting solo players."],
-            L["Available tokens: {level}, {class}, {role}, {spec} (primary specialization), {ilvl}, {activity} (game language), and {activity_en} (English activity name for international realms). Click a preset or leave Apply blank for the built-in greeting."],
+            L["Available tokens: {level}, {class}, {role}, {spec}, {ilvl}, {quests}, {need}, {activity}/{dungeon} (game language), and {activity_en}/{dungeon_en} (English activity name for international realms). Click a preset or leave Apply blank for the built-in greeting."],
             16,
             { target = m }
         )
@@ -4425,7 +4851,7 @@ function LFGFrameTab:OpenWhisperTemplateModal()
         hintFs:SetJustifyH("LEFT")
         hintFs:SetWordWrap(true)
         hintFs:SetTextColor(0.84, 0.88, 0.94)
-        hintFs:SetText(L["Variables: {level}, {class}, {role}, {spec}, {ilvl}, {activity}, {activity_en}"])
+        hintFs:SetText(L["Variables: {level}, {class}, {role}, {spec}, {ilvl}, {quests}, {need}, {activity}, {activity_en}, {dungeon}, {dungeon_en}"])
         m.hintFs = hintFs
 
         local applySecLbl = m:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -4508,9 +4934,7 @@ function LFGFrameTab:OpenWhisperTemplateModal()
         autoCb:SetSize(22, 22)
         autoCb:SetPoint("TOPLEFT", previewBox, "BOTTOMLEFT", -2, -6)
         autoCb:SetScript("OnClick", function(selfCheck)
-            if ns.db and ns.db.settings then
-                ns.db.settings.lfgAutoApplyDraft = (selfCheck:GetChecked() == true)
-            end
+            m._pendingAutoApply = (selfCheck:GetChecked() == true)
         end)
         m.autoCb = autoCb
 
@@ -4524,9 +4948,7 @@ function LFGFrameTab:OpenWhisperTemplateModal()
         invCb:SetSize(22, 22)
         invCb:SetPoint("TOPLEFT", autoCb, "BOTTOMLEFT", 0, -4)
         invCb:SetScript("OnClick", function(selfCheck)
-            if ns.db and ns.db.settings then
-                ns.db.settings.lfgInviteAutoWhisper = (selfCheck:GetChecked() == true)
-            end
+            m._pendingAutoInvite = (selfCheck:GetChecked() == true)
         end)
         m.invCb = invCb
 
@@ -4571,8 +4993,16 @@ function LFGFrameTab:OpenWhisperTemplateModal()
                 local clean = (m.inputBox:GetText() or ""):gsub("[|\r\n]", " "):match("^%s*(.-)%s*$") or ""
                 local cleanInv = (m.inviteBox:GetText() or ""):gsub("[|\r\n]", " "):match("^%s*(.-)%s*$") or ""
                 ns.db.settings.lfgWhisperTemplate = clean
-                ns.db.settings.lfgAutoApplyDraft = (m.autoCb:GetChecked() == true)
-                ns.db.settings.lfgInviteAutoWhisper = (m.invCb:GetChecked() == true)
+                if m._pendingAutoApply ~= nil then
+                    ns.db.settings.lfgAutoApplyDraft = (m._pendingAutoApply == true)
+                else
+                    ns.db.settings.lfgAutoApplyDraft = (m.autoCb:GetChecked() == true)
+                end
+                if m._pendingAutoInvite ~= nil then
+                    ns.db.settings.lfgInviteAutoWhisper = (m._pendingAutoInvite == true)
+                else
+                    ns.db.settings.lfgInviteAutoWhisper = (m.invCb:GetChecked() == true)
+                end
                 if cleanInv ~= "" then
                     ns.db.settings.lfgInviteWhisperTemplate = cleanInv
                 else
@@ -4580,6 +5010,7 @@ function LFGFrameTab:OpenWhisperTemplateModal()
                 end
             end
             m:Hide()
+            ns:Emit("SETTINGS_UPDATED")
             if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
             ns:Print("%s", L["Saved LFG Whisper Templates."])
         end)
@@ -4601,11 +5032,18 @@ function LFGFrameTab:OpenWhisperTemplateModal()
         end)
         m.resetBtn = resetBtn
 
-        local needW = (m.saveBtn:GetWidth() or 110) + (m.cancelBtn:GetWidth() or 96) + (resetBtn:GetWidth() or 116) + 52
-        m:SetWidth(math.max(512, math.ceil(needW)))
+        local needBtnW = (m.saveBtn:GetWidth() or 110) + (m.cancelBtn:GetWidth() or 96) + (resetBtn:GetWidth() or 116) + 52
+        local needPresetW = 96
+        for _, pb in ipairs(m.presetBtns or {}) do
+            needPresetW = needPresetW + (pb:GetWidth() or 90) + 6
+        end
+        m:SetWidth(math.max(512, math.ceil(math.max(needBtnW, needPresetW))))
 
         self._whisperTemplateModal = m
     end
+
+    m._pendingAutoApply = nil
+    m._pendingAutoInvite = nil
 
     if Theme.PrepareTopOverlayModal then
         Theme:PrepareTopOverlayModal(m, 860)
@@ -4906,10 +5344,19 @@ local function OpenLfgRowContextMenu(anchor, item)
         if item.secretLeaderName ~= nil or item.isUnknownLeader == true then
             root:CreateTitle(item.activity or L["Official LFG"])
             root:CreateButton(L["Native LFG"], function()
-                if LFGFrameTab.subPanel and LFGFrameTab.subPanel:IsShown() then
+                if _G.LFGParentFrame and _G.LFGParentFrame:IsShown() then
+                    if LFGFrameTab.subPanel and LFGFrameTab.subPanel:IsShown() then
+                        LFGFrameTab:HideSubPanel(false)
+                    end
+                    local browseTab = _G.LFGParentFrame.BrowsingTab or _G.LFGParentFrameTab2
+                    if browseTab and browseTab.Click then
+                        pcall(browseTab.Click, browseTab)
+                    elseif _G.LFGParentFrame.UpdateTabs then
+                        _G.LFGParentFrame.selectedTab = 2
+                        pcall(_G.LFGParentFrame.UpdateTabs, _G.LFGParentFrame)
+                    end
+                elseif LFGFrameTab.subPanel and LFGFrameTab.subPanel:IsShown() then
                     LFGFrameTab:HideSubPanel(true)
-                elseif _G.LFGParentFrame and _G.LFGParentFrame:IsShown() then
-                    if ns.UI and ns.UI.CloseEmbeddedIfHost then ns.UI:CloseEmbeddedIfHost(_G.LFGParentFrame) end
                 else
                     ns:Print("%s", L["Press I to open Blizzard's Group Finder and apply directly on the official Browse tab."])
                 end
@@ -4918,20 +5365,17 @@ local function OpenLfgRowContextMenu(anchor, item)
         end
         root:CreateTitle(targetName or L["Clan & Allied LFG"])
         if targetName then
-            local canInviteLfg, invTarget, invBnetId, isCrossFac, bnetName = ResolveLfgInviteTarget(item)
+            local canInviteLfg, invTarget, invBnetId = ResolveLfgInviteTarget(item)
             root:CreateButton(L["Whisper"], function()
                 OpenPlayerWhisper(item)
             end)
             root:CreateButton(L["Quick Apply (/w)"], function()
-                if ns.LFG and ns.LFG.MarkAsked then
-                    ns.LFG:MarkAsked(item)
+                if item.mode ~= "LFG" and ns.LFG and ns.LFG.ExecuteRowAction then
+                    ns.LFG:ExecuteRowAction(item, true)
+                    LFGFrameTab:RefreshData()
+                    return
                 end
-                local draft = BuildLfgApplyDraft(item)
-                if isCrossFac and bnetName and Compat.BNetWhisper then
-                    Compat.BNetWhisper(bnetName, targetName, draft)
-                elseif Compat.Whisper then
-                    Compat.Whisper(targetName, draft)
-                end
+                OpenPlayerWhisper(item)
             end)
             if canInviteLfg then
                 root:CreateButton(L["Invite to Group"], function()
@@ -5085,11 +5529,18 @@ local function IsItemFullForBrowse(item, roleFilter)
     return false
 end
 
-local function BuildBulletinBoardRows(filteredRows, collapsedBuckets, pendingItem)
+local function BuildBulletinBoardRows(filteredRows, collapsedBuckets, pendingItem, separateSoloSection)
     local bucketsByKey = {}
     local bucketList = {}
+    local soloPlayers = {}
     local collapsed = type(collapsedBuckets) == "table" and collapsedBuckets or {}
     for _, item in ipairs(filteredRows) do
+        if separateSoloSection and item.mode == "LFG" and item.sourceType ~= "EVENT" then
+            soloPlayers[#soloPlayers + 1] = item
+            if pendingItem and item == pendingItem then
+                collapsed["__sec_players"] = nil
+            end
+        else
         local bKey, bLabel, bMin, bMax, bCatOrd = ResolveCanonicalActivityBucket(item)
         if pendingItem and item == pendingItem and bKey then
             collapsed[bKey] = nil
@@ -5152,6 +5603,7 @@ local function BuildBulletinBoardRows(filteredRows, collapsedBuckets, pendingIte
             b.needH = b.needH + math.max(0, item.needH or 0)
             b.needD = b.needD + math.max(0, item.needD or 0)
         end
+        end
     end
 
     table.sort(bucketList, function(a, b)
@@ -5192,6 +5644,23 @@ local function BuildBulletinBoardRows(filteredRows, collapsedBuckets, pendingIte
         if not isCollapsed then
             for ii = 1, #b.items do
                 out[#out + 1] = b.items[ii]
+            end
+        end
+    end
+    if separateSoloSection and #soloPlayers > 0 then
+        local isCol = (collapsed["__sec_players"] == true)
+        out[#out + 1] = {
+            _isBulletinHeader = true,
+            isSectionHeader = true,
+            sectionKind = "PLAYERS",
+            bucketKey = "__sec_players",
+            bucketLabel = L["Players Looking"],
+            groupCount = #soloPlayers,
+            isCollapsed = isCol,
+        }
+        if not isCol then
+            for si = 1, #soloPlayers do
+                out[#out + 1] = soloPlayers[si]
             end
         end
     end
@@ -5342,9 +5811,22 @@ local function CreateLfgRow(parent)
     local cardBg = row:CreateTexture(nil, "BACKGROUND", nil, 0)
     cardBg:SetPoint("TOPLEFT", row, "TOPLEFT", 3, -2)
     cardBg:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -3, 1)
-    cardBg:SetColorTexture(0.08, 0.09, 0.12, 0.90)
+    cardBg:SetColorTexture(0.08, 0.085, 0.10, 0.92)
     cardBg:Hide()
     row.cardBg = cardBg
+
+    local cardGlow = row:CreateTexture(nil, "BACKGROUND", nil, 2)
+    cardGlow:SetPoint("TOPLEFT", row, "TOPLEFT", 4, -3)
+    cardGlow:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -4, 2)
+    cardGlow:Hide()
+    row.cardGlow = cardGlow
+
+    local topRim = row:CreateTexture(nil, "ARTWORK", nil, 1)
+    topRim:SetHeight(1)
+    topRim:SetPoint("TOPLEFT", row, "TOPLEFT", 5, -3)
+    topRim:SetPoint("TOPRIGHT", row, "TOPRIGHT", -5, -3)
+    topRim:SetColorTexture(0.85, 0.70, 0.36, 0.20)
+    row.topRim = topRim
 
     if HasAtlas("groupfinder-highlightbar") then
         local bgTex = row:CreateTexture(nil, "BACKGROUND", nil, 1)
@@ -5370,6 +5852,15 @@ local function CreateLfgRow(parent)
         row.SelfTex:SetColorTexture(0.18, 0.72, 0.36, 0.14)
     end
     row.SelfTex:Hide()
+
+    local headerMarble = row:CreateTexture(nil, "BACKGROUND", nil, 2)
+    headerMarble:SetPoint("TOPLEFT", row, "TOPLEFT", 3, -3)
+    headerMarble:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -3, 1)
+    headerMarble:SetTexture("Interface\\FrameGeneral\\UI-Background-Marble")
+    headerMarble:SetTexCoord(0.06, 0.94, 0.22, 0.58)
+    headerMarble:SetVertexColor(0.36, 0.28, 0.18, 0.55)
+    headerMarble:Hide()
+    row.headerMarble = headerMarble
 
     row.headerAccentTex = row:CreateTexture(nil, "BACKGROUND", nil, 3)
     row.headerAccentTex:SetPoint("TOPLEFT", row, "TOPLEFT", 3, -3)
@@ -5500,6 +5991,18 @@ local function CreateLfgRow(parent)
     actIcon:SetSize(22, 22)
     actIcon:SetPoint("CENTER")
     row.actionBtn.Icon = actIcon
+    row.actionBtn:SetScript("OnMouseDown", function(selfBtn)
+        if selfBtn.Icon then selfBtn.Icon:SetPoint("CENTER", selfBtn, "CENTER", -1, -1) end
+    end)
+    row.actionBtn:SetScript("OnMouseUp", function(selfBtn)
+        if selfBtn.Icon then selfBtn.Icon:SetPoint("CENTER", selfBtn, "CENTER", 0, 0) end
+    end)
+    row.actionBtn:HookScript("OnLeave", function(selfBtn)
+        if selfBtn.Icon then selfBtn.Icon:SetPoint("CENTER", selfBtn, "CENTER", 0, 0) end
+    end)
+    row.actionBtn:HookScript("OnHide", function(selfBtn)
+        if selfBtn.Icon then selfBtn.Icon:SetPoint("CENTER", selfBtn, "CENTER", 0, 0) end
+    end)
     local actCheck = row.actionBtn:CreateTexture(nil, "OVERLAY")
     actCheck:SetSize(14, 14)
     actCheck:SetPoint("BOTTOMRIGHT", row.actionBtn, "BOTTOMRIGHT", 2, -2)
@@ -5614,22 +6117,6 @@ local function CreateLfgRow(parent)
         LFGFrameTab.selectedKey = GetItemIdentityKey(it)
         LFGFrameTab.selectedItem = it
         SyncRowSelectionVisuals()
-        local scParent = selfRow:GetParent()
-        if scParent and scParent.GetChildren then
-            local function SyncSib(sibling)
-                if sibling and sibling._item and sibling.SelectedTex then
-                    sibling.SelectedTex:SetShown(GetItemIdentityKey(sibling._item) == LFGFrameTab.selectedKey)
-                end
-            end
-            if Compat and Compat.ForEachChild then
-                Compat.ForEachChild(scParent, SyncSib)
-            else
-                local function LoopSib(n, ...)
-                    for i = 1, n do SyncSib(select(i, ...)) end
-                end
-                LoopSib(select("#", scParent:GetChildren()), scParent:GetChildren())
-            end
-        end
         LFGFrameTab:UpdateBottomButtons()
         if btn == "RightButton" then
             OpenLfgRowContextMenu(selfRow, it)
@@ -5868,32 +6355,62 @@ local function UpdateLfgRow(row, item, idx, palette)
     end
     local isBlizzTheme = Theme and Theme.IsBlizzard and Theme:IsBlizzard()
     if item and item._isBulletinHeader then
+        local isPlayersHdr = (item.isSectionHeader == true and item.sectionKind == "PLAYERS")
         if row.cardBg then row.cardBg:Hide() end
+        if row.cardGlow then row.cardGlow:Hide() end
         if row.nativeBgTex then row.nativeBgTex:Hide() end
-        if row.headerAccentTex then
-            if isBlizzTheme then
-                row.headerAccentTex:SetColorTexture(0.20, 0.15, 0.08, 0.92)
+        if row.headerMarble then
+            if isPlayersHdr then
+                row.headerMarble:SetVertexColor(0.14, 0.28, 0.44, 0.62)
             else
-                row.headerAccentTex:SetColorTexture(0.12, 0.16, 0.22, 0.94)
+                row.headerMarble:SetVertexColor(0.42, 0.30, 0.14, 0.62)
+            end
+            row.headerMarble:Show()
+        end
+        if row.headerAccentTex then
+            local hdrGradSig = (isPlayersHdr and "P:" or (isBlizzTheme and "B:" or "D:")) .. tostring(palette and palette.key or "")
+            if row._scHdrGradSig ~= hdrGradSig then
+                row._scHdrGradSig = hdrGradSig
+                if Theme and Theme.ApplySafeGradient then
+                    if isPlayersHdr then
+                        Theme:ApplySafeGradient(row.headerAccentTex, "HORIZONTAL", 0.08, 0.18, 0.30, 0.92, 0.06, 0.11, 0.18, 0.55)
+                    elseif isBlizzTheme then
+                        Theme:ApplySafeGradient(row.headerAccentTex, "HORIZONTAL", 0.24, 0.16, 0.07, 0.92, 0.11, 0.08, 0.05, 0.55)
+                    else
+                        Theme:ApplySafeGradient(row.headerAccentTex, "HORIZONTAL", 0.14, 0.18, 0.26, 0.94, 0.08, 0.10, 0.14, 0.60)
+                    end
+                else
+                    if isBlizzTheme then
+                        row.headerAccentTex:SetColorTexture(0.20, 0.15, 0.08, 0.92)
+                    else
+                        row.headerAccentTex:SetColorTexture(0.12, 0.16, 0.22, 0.94)
+                    end
+                end
             end
             row.headerAccentTex:Show()
+        end
+        if row.topRim then
+            if isPlayersHdr then
+                row.topRim:SetColorTexture(0.42, 0.78, 0.98, 0.36)
+            else
+                row.topRim:SetColorTexture(1.0, 0.84, 0.38, 0.34)
+            end
         end
         if row.relStripe then
             if (item.avoidCount or 0) > 0 or (item.enemyCount or 0) > 0 then
                 row.relStripe:SetColorTexture(0.95, 0.25, 0.25, 0.95)
-                row.relStripe:Show()
             elseif (item.watchCount or 0) > 0 then
                 row.relStripe:SetColorTexture(1.0, 0.70, 0.24, 0.95)
-                row.relStripe:Show()
             elseif (item.clanCount or 0) > 0 then
                 row.relStripe:SetColorTexture(1.0, 0.82, 0.25, 0.92)
-                row.relStripe:Show()
             elseif (item.allyCount or 0) > 0 then
                 row.relStripe:SetColorTexture(0.28, 0.90, 0.50, 0.92)
-                row.relStripe:Show()
+            elseif isPlayersHdr then
+                row.relStripe:SetColorTexture(0.36, 0.74, 0.96, 0.92)
             else
-                row.relStripe:Hide()
+                row.relStripe:SetColorTexture(0.88, 0.68, 0.26, 0.90)
             end
+            row.relStripe:Show()
         end
         if row.SelfTex then
             row.SelfTex:Hide()
@@ -6010,8 +6527,14 @@ local function UpdateLfgRow(row, item, idx, palette)
         return
     end
 
+    if row.headerMarble then
+        row.headerMarble:Hide()
+    end
     if row.headerAccentTex then
         row.headerAccentTex:Hide()
+    end
+    if row.topRim then
+        row.topRim:SetColorTexture(0.82, 0.68, 0.36, 0.18)
     end
     if row.SelfTex then
         row.SelfTex:SetShown(item.isSelf == true)
@@ -6246,12 +6769,6 @@ local function UpdateLfgRow(row, item, idx, palette)
     end
 
     local sMeta = Store and (Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(item.lookupKey or item.displayName) or Store:GetSocialMeta(item.lookupKey or item.displayName))
-    local flagPrefix = ""
-    if sMeta and sMeta.flag == "AVOID" then
-        flagPrefix = "|cffff4d4d[!]|r "
-    elseif sMeta and sMeta.flag == "GOOD" then
-        flagPrefix = "|cff3fb950[+]|r "
-    end
 
     if item.secretLeaderName ~= nil then
         local cc = item.classFile and (_G.RAID_CLASS_COLORS and _G.RAID_CLASS_COLORS[item.classFile])
@@ -6271,7 +6788,7 @@ local function UpdateLfgRow(row, item, idx, palette)
         end
         local keyTag = (item.keyLvl and item.keyLvl > 0) and (" |cffd2a8ff+" .. item.keyLvl .. "|r") or ""
         local selfTag = item.isSelf and (" |cff3fb950(" .. L["You"] .. ")|r") or ""
-        row.nameFs:SetText(string.format("%s%s%s|r%s%s", flagPrefix, classHex, dispLeader, keyTag, selfTag))
+        row.nameFs:SetText(string.format("%s%s|r%s%s", classHex, dispLeader, keyTag, selfTag))
     end
 
     local lvlPart = (item.level and item.level > 0) and L["Lv %d"]:format(item.level) or ""
@@ -6296,24 +6813,27 @@ local function UpdateLfgRow(row, item, idx, palette)
     end
     local badgeSpecs, numBadges = BuildLfgRowBadgeSpecs(item, sMeta)
 
+    local maxInlineBadges = isNarrow and math.min(numBadges, 3) or math.min(numBadges, 6)
     local leftStart = isLeaderOrGroup and 30 or 11
-    local lvlW = (rowW >= 250 and lvlPart ~= "") and ((row.levelFs:GetStringWidth() or 36) + 7) or 0
+    local showLevelInline = (rowW >= 250 and lvlPart ~= "")
+    local lvlW = showLevelInline and ((row.levelFs:GetStringWidth() or 36) + 7) or 0
     local clsW = hasClassIcon and (isNarrow and 18 or 20) or 0
-    local badgesW = (numBadges > 0) and (numBadges * 16 + 6) or 0
-    local extraTagW = ((sMeta and sMeta.flag == "AVOID") or item.hasAvoidSignup or item.isEnemyGuild or item._lockoutInfo) and 48 or 0
+    local badgesW = (maxInlineBadges > 0) and (maxInlineBadges * 16 + 6) or 0
+    local hasInlineTag = (item.isEnemyGuild or item._lockoutInfo or item._scQuestMatch or item._scMatchKind or item._idealLevel or item.newPlayerFriendly)
+    local extraTagW = hasInlineTag and 54 or 0
     local line2RightReserve = 42 -- actionBtn 32 + 10 margin; roleIcons sit safely above on Line 1!
-    local maxNameW = math.max(96, math.min(240, rowW - leftStart - line2RightReserve - lvlW - clsW - badgesW - extraTagW - 6))
+    local maxNameW = math.max(64, math.min(240, rowW - leftStart - line2RightReserve - lvlW - clsW - badgesW - extraTagW - 6))
     row.nameFs:SetWidth(0)
     local nameStrW = (row.nameFs.GetUnboundedStringWidth and row.nameFs:GetUnboundedStringWidth())
         or row.nameFs:GetStringWidth()
-        or 96
-    row.nameFs:SetWidth(math.min(maxNameW, math.max(42, nameStrW)))
+        or 64
+    row.nameFs:SetWidth(math.min(maxNameW, math.max(38, nameStrW)))
 
-    local lastAnchor = (rowW >= 250 and lvlPart ~= "") and row.levelFs or row.nameFs
+    local lastAnchor = showLevelInline and row.levelFs or row.nameFs
     local rowAnchorSig = (isNarrow and "NARROW:" or "WIDE:")
-        .. (((not isNarrow) and lvlPart ~= "") and "L:" or "N:")
+        .. (showLevelInline and "L:" or "N:")
         .. (hasClassIcon and "C:" or "0:")
-        .. tostring(numBadges) .. ":" .. tostring(anchorRoleIcon) .. ":" .. tostring(firstClassAnchor)
+        .. tostring(maxInlineBadges) .. ":" .. tostring(anchorRoleIcon) .. ":" .. tostring(firstClassAnchor)
     local needAnchorReset = (row._scBadgeAnchorSig ~= rowAnchorSig)
     row._scBadgeAnchorSig = rowAnchorSig
 
@@ -6334,7 +6854,7 @@ local function UpdateLfgRow(row, item, idx, palette)
 
     for bi = 1, 6 do
         local bf = row.infoBadges[bi]
-        local sp = (bi <= numBadges) and badgeSpecs[bi] or nil
+        local sp = (bi <= maxInlineBadges) and badgeSpecs[bi] or nil
         if bf and sp then
             if needAnchorReset then
                 bf:ClearAllPoints()
@@ -6372,54 +6892,70 @@ local function UpdateLfgRow(row, item, idx, palette)
         row.activityFs:SetPoint("TOPLEFT", row, "TOPLEFT", 11, -7)
         row.activityFs:SetPoint("RIGHT", anchorRoleIcon, "LEFT", -8, 0)
         if row.metaFs then
-            row.metaFs:ClearAllPoints()
             row.metaFs:SetJustifyH("LEFT")
-            row.metaFs:SetPoint("TOPLEFT", row, "TOPLEFT", 11, -50)
-            row.metaFs:SetPoint("RIGHT", firstClassAnchor or row.actionBtn or anchorRoleIcon, "LEFT", -8, 0)
+            row._scMetaRightPad = nil
         end
     end
 
     local isAvoidRow = (sMeta and sMeta.flag == "AVOID") or item._isAvoidFlag or item.hasAvoidSignup
     local isGoodRow = (sMeta and sMeta.flag == "GOOD") or item._isGoodFlag or item.hasGoodPartnerSignup
     local isWatchRow = item.isWatchlist or item.hasFriendOrWatchlistSignup
+    local glowKey = "PUB"
+    local glowR, glowG, glowB, glowA = 0.24, 0.18, 0.10, 0.14
     if row.relStripe then
         if isAvoidRow then
+            glowKey = "AVOID"
             row.relStripe:SetColorTexture(0.98, 0.24, 0.24, 0.96)
-            row.relStripe:Show()
+            glowR, glowG, glowB, glowA = 0.56, 0.10, 0.10, 0.30
         elseif item.isEnemyGuild then
+            glowKey = "ENEMY"
             row.relStripe:SetColorTexture(0.92, 0.30, 0.22, 0.94)
-            row.relStripe:Show()
+            glowR, glowG, glowB, glowA = 0.50, 0.14, 0.10, 0.26
+        elseif item.isSelf then
+            glowKey = "SELF"
+            row.relStripe:SetColorTexture(0.24, 0.92, 0.50, 0.96)
+            glowR, glowG, glowB, glowA = 0.10, 0.42, 0.22, 0.28
         elseif isWatchRow then
+            glowKey = "WATCH"
             row.relStripe:SetColorTexture(1.0, 0.70, 0.24, 0.95)
-            row.relStripe:Show()
+            glowR, glowG, glowB, glowA = 0.44, 0.28, 0.08, 0.24
         elseif isGoodRow then
+            glowKey = "GOOD"
             row.relStripe:SetColorTexture(0.25, 0.90, 0.45, 0.92)
-            row.relStripe:Show()
+            glowR, glowG, glowB, glowA = 0.10, 0.38, 0.20, 0.22
         elseif item.isClan then
+            glowKey = "CLAN"
             row.relStripe:SetColorTexture(1.0, 0.82, 0.25, 0.92)
-            row.relStripe:Show()
+            glowR, glowG, glowB, glowA = 0.42, 0.32, 0.08, 0.24
         elseif item.isAllied then
+            glowKey = "ALLY"
             row.relStripe:SetColorTexture(0.28, 0.90, 0.50, 0.92)
-            row.relStripe:Show()
+            glowR, glowG, glowB, glowA = 0.10, 0.38, 0.22, 0.22
         elseif item.isFriend then
+            glowKey = "FRIEND"
             row.relStripe:SetColorTexture(0.38, 0.78, 1.0, 0.90)
-            row.relStripe:Show()
+            glowR, glowG, glowB, glowA = 0.12, 0.28, 0.46, 0.24
         else
-            row.relStripe:Hide()
+            row.relStripe:SetColorTexture(0.56, 0.46, 0.28, 0.72)
         end
+        row.relStripe:Show()
+    end
+    if row.cardGlow then
+        local gSig = glowKey .. ":" .. tostring(palette and palette.key or "")
+        if row._scGlowSig ~= gSig then
+            row._scGlowSig = gSig
+            if Theme and Theme.ApplySafeGradient then
+                Theme:ApplySafeGradient(row.cardGlow, "HORIZONTAL", glowR, glowG, glowB, glowA, glowR, glowG, glowB, 0.0)
+            else
+                row.cardGlow:SetColorTexture(glowR, glowG, glowB, glowA * 0.5)
+            end
+        end
+        row.cardGlow:Show()
     end
 
     local badges = ""
-    if sMeta and sMeta.flag == "AVOID" then
-        badges = badges .. "|cffff4d4d[" .. L["AVOID"] .. "]|r "
-    elseif item.hasAvoidSignup then
-        badges = badges .. "|cffff4d4d[!" .. L["AVOID"] .. "]|r "
-    end
     if item.isEnemyGuild then
         badges = badges .. "|cffff5555[" .. L["Enemy"] .. "]|r "
-    end
-    if item.hasGoodPartnerSignup then
-        badges = badges .. "|cff3fb950[+" .. L["PARTNER"] .. "]|r "
     end
     if item._lockoutInfo then
         local lk = item._lockoutInfo
@@ -6441,8 +6977,13 @@ local function UpdateLfgRow(row, item, idx, palette)
             end
         end
     end
-    if item.isCompanion then
-        badges = badges .. "|cff6ec1e4[" .. L["PARTNER"] .. "]|r"
+    if item._scQuestMatch then
+        badges = badges .. "|cff72c6ff[" .. L["Your Quest"] .. "]|r "
+    end
+    if item._scMatchKind == "ROLE_MATCH" then
+        badges = badges .. "|cff3fb950[" .. L["Role Match"] .. "]|r"
+    elseif item._scMatchKind == "FILLS_PARTY" then
+        badges = badges .. "|cff3fb950[" .. L["Fits Party"] .. "]|r"
     end
     row.badgeFs:SetText(badges)
 
@@ -6474,6 +7015,16 @@ local function UpdateLfgRow(row, item, idx, palette)
         if cleanMode ~= "" then
             metaSegs[#metaSegs + 1] = cleanMode
         end
+        if item.updatedAt and item.updatedAt > 0 and item.sourceType ~= "EVENT" then
+            local ageSec = math.max(0, time() - item.updatedAt)
+            if ageSec < 90 then
+                metaSegs[#metaSegs + 1] = "|cff45d472" .. L["now"] .. "|r"
+            elseif ageSec < 600 then
+                metaSegs[#metaSegs + 1] = "|cff9da7b5" .. tostring(math.floor(ageSec / 60)) .. "m|r"
+            elseif ageSec < 3600 then
+                metaSegs[#metaSegs + 1] = "|cffffb347" .. tostring(math.floor(ageSec / 60)) .. "m|r"
+            end
+        end
         if item.playstyleLabel and item.playstyleLabel ~= "" then
             metaSegs[#metaSegs + 1] = "|cff4de680" .. item.playstyleLabel .. "|r"
         end
@@ -6494,14 +7045,13 @@ local function UpdateLfgRow(row, item, idx, palette)
             end
         end
         local metaRightPad = 8 + (shownCls > 0 and (shownCls * 19 + 8) or 0)
-        row.metaFs:ClearAllPoints()
-        row.metaFs:SetPoint("TOPLEFT", row, "TOPLEFT", 11, -50)
-        row.metaFs:SetPoint("RIGHT", row.actionBtn, "LEFT", -metaRightPad, 0)
+        if row._scMetaRightPad ~= metaRightPad then
+            row._scMetaRightPad = metaRightPad
+            row.metaFs:ClearAllPoints()
+            row.metaFs:SetPoint("TOPLEFT", row, "TOPLEFT", 11, -50)
+            row.metaFs:SetPoint("RIGHT", row.actionBtn, "LEFT", -metaRightPad, 0)
+        end
     end
-    if row.badgeFs and row.actionBtn then
-        row.badgeFs:SetPoint("RIGHT", row.actionBtn, "LEFT", -8, 0)
-    end
-
     local selKey = LFGFrameTab.selectedKey
     local isSel = (selKey ~= nil) and (GetItemIdentityKey(item) == selKey)
     row.SelectedTex:SetShown(isSel)
@@ -6511,10 +7061,10 @@ LFGFrameTab.CreateSharedLfgRow = CreateLfgRow
 LFGFrameTab.UpdateSharedLfgRow = UpdateLfgRow
 
 local ROLE_CIRCLE_DEFS = {
-    { id = "TANK",   labelKey = "Tank",          x = 56,  glass = { 0.08, 0.24, 0.50 }, glow = { 0.16, 0.48, 0.98 }, badge = false },
-    { id = "HEALER", labelKey = "Healer",        x = 114, glass = { 0.07, 0.34, 0.26 }, glow = { 0.18, 0.88, 0.42 }, badge = false },
-    { id = "DPS",    labelKey = "DPS",           x = 172, glass = { 0.42, 0.10, 0.10 }, glow = { 0.92, 0.22, 0.18 }, badge = false },
-    { id = "GUIDE",  labelKey = "Dungeon Guide", x = 248, glass = { 0.09, 0.22, 0.18 }, glow = { 0.20, 0.82, 0.46 }, badge = true  },
+    { id = "TANK",   labelKey = "Tank",          x = 52,  standaloneX = 12,  glass = { 0.08, 0.24, 0.50 }, glow = { 0.16, 0.48, 0.98 }, badge = false },
+    { id = "HEALER", labelKey = "Healer",        x = 108, standaloneX = 68,  glass = { 0.07, 0.34, 0.26 }, glow = { 0.18, 0.88, 0.42 }, badge = false },
+    { id = "DPS",    labelKey = "DPS",           x = 164, standaloneX = 124, glass = { 0.42, 0.10, 0.10 }, glow = { 0.92, 0.22, 0.18 }, badge = false },
+    { id = "GUIDE",  labelKey = "Dungeon Guide", x = 232, standaloneX = 192, glass = { 0.09, 0.22, 0.18 }, glow = { 0.20, 0.82, 0.46 }, badge = true  },
 }
 
 local function CreateRoleCircleButton(parent, def, artInfo)
@@ -6648,7 +7198,9 @@ local function CreateRoleCircleButton(parent, def, artInfo)
 
     local function toggleRole()
         LFGFrameTab.roles[def.id] = not (LFGFrameTab.roles[def.id] == true)
-        LFGFrameTab.composerRole = LFGFrameTab:GetPrimaryListingRole()
+        if def.id ~= "GUIDE" then
+            LFGFrameTab:PushSoloRolesToOfficial()
+        end
         LFGFrameTab:UpdateViewLayout()
     end
 
@@ -6675,6 +7227,7 @@ local function CreateRoleCircleButton(parent, def, artInfo)
 
     return {
         roleId = def.id,
+        def = def,
         button = btn,
         check = check,
         swirl = swirl,
@@ -6694,21 +7247,31 @@ local BANNER_ATLAS_CANDIDATES = {
 
 local function CreateCategoryBannerButton(parent, catDef, index, artInfo)
     local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
-    btn:SetHeight(44)
-    btn:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, -8 - ((index - 1) * 49))
-    btn:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -10, -8 - ((index - 1) * 49))
+    btn:SetHeight(41)
+    btn:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, -92 - ((index - 1) * 45))
+    btn:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -6, -92 - ((index - 1) * 45))
 
-    -- Outer metallic button base BEHIND the illustrated artwork
+    local accentCol = catDef.accent or { 0.85, 0.68, 0.25 }
+    local gl = catDef.gradLeft or { 0.12, 0.11, 0.10, 0.90 }
+    local gr = catDef.gradRight or { 0.20, 0.18, 0.15, 0.36 }
+
+    -- Solid opaque dark obsidian base so banners are never washed out or transparent
     local frameBg = btn:CreateTexture(nil, "BACKGROUND", nil, -2)
-    frameBg:SetAllPoints(btn)
-    if HasAtlas("common-button-list-large") then
-        frameBg:SetAtlas("common-button-list-large", false)
-    else
-        frameBg:SetTexture(WHITE8X8)
-        frameBg:SetVertexColor(0.11, 0.10, 0.09, 1.0)
-    end
+    frameBg:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -2)
+    frameBg:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2, 2)
+    frameBg:SetTexture(WHITE8X8)
+    frameBg:SetVertexColor(0.06, 0.055, 0.055, 1.0)
 
-    -- Illustrated category art background (drawn cleanly ABOVE frameBg)
+    -- Textured Warcraft stone marble backdrop underneath category art
+    local marbleTex = btn:CreateTexture(nil, "BACKGROUND", nil, 0)
+    marbleTex:SetPoint("TOPLEFT", btn, "TOPLEFT", 3, -3)
+    marbleTex:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -3, 3)
+    marbleTex:SetTexture("Interface\\FrameGeneral\\UI-Background-Marble")
+    local mOffset = ((index - 1) * 0.13) % 0.45
+    marbleTex:SetTexCoord(0.05, 0.95, 0.10 + mOffset, 0.45 + mOffset)
+    marbleTex:SetVertexColor(catDef.tint[1] * 0.72, catDef.tint[2] * 0.72, catDef.tint[3] * 0.72, 0.68)
+
+    -- Illustrated category art background (drawn cleanly ABOVE marbleTex)
     local artTex = btn:CreateTexture(nil, "BACKGROUND", nil, 2)
     artTex:SetPoint("TOPLEFT", btn, "TOPLEFT", 3, -3)
     artTex:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -3, 3)
@@ -6718,9 +7281,9 @@ local function CreateCategoryBannerButton(parent, catDef, index, artInfo)
         if harvested then
             ApplyTexSpec(artTex, harvested, nil, nil)
             if catDef.id == "RAIDS" then
-                artTex:SetVertexColor(0.98, 0.62, 0.54, 1.0)
+                artTex:SetVertexColor(0.96, 0.58, 0.48, 0.92)
             else
-                artTex:SetVertexColor(0.98, 0.98, 0.98, 1.0)
+                artTex:SetVertexColor(0.92, 0.94, 0.98, 0.88)
             end
             return
         end
@@ -6731,42 +7294,65 @@ local function CreateCategoryBannerButton(parent, catDef, index, artInfo)
                     artTex:SetAtlas(aName, false)
                     artTex:SetTexCoord(0, 1, 0, 1)
                     if catDef.id == "RAIDS" and aName ~= "groupfinder-button-raids" then
-                        artTex:SetVertexColor(0.96, 0.56, 0.48, 1.0)
+                        artTex:SetVertexColor(0.94, 0.56, 0.48, 0.90)
                     else
-                        artTex:SetVertexColor(0.98, 0.98, 0.98, 1.0)
+                        artTex:SetVertexColor(0.96, 0.96, 0.98, 0.90)
                     end
                     return
                 end
             end
         end
-        if HasAtlas("groupfinder-background") then
+        if catDef.id == "RAIDS" and catDef.fallbackTex then
+            artTex:SetTexture(catDef.fallbackTex)
+            artTex:SetTexCoord(0.12, 0.96, 0.22, 0.70)
+            artTex:SetVertexColor(0.96, 0.56, 0.46, 0.88)
+        elseif HasAtlas("groupfinder-background") then
             artTex:SetAtlas("groupfinder-background", false)
             artTex:SetTexCoord(0.05, 0.95, 0.15 + ((index - 1) * 0.12) % 0.4, 0.45 + ((index - 1) * 0.12) % 0.4)
-            artTex:SetVertexColor(math.min(1, catDef.tint[1] * 1.35), math.min(1, catDef.tint[2] * 1.35), math.min(1, catDef.tint[3] * 1.35), 1.0)
+            artTex:SetVertexColor(math.min(1, catDef.tint[1] * 1.25), math.min(1, catDef.tint[2] * 1.25), math.min(1, catDef.tint[3] * 1.25), 0.78)
         else
-            artTex:SetTexture(catDef.fallbackTex or "Interface\\FrameGeneral\\UI-Background-Marble")
-            artTex:SetTexCoord(0.05, 0.95, 0.25, 0.72)
-            artTex:SetVertexColor(catDef.tint[1], catDef.tint[2], catDef.tint[3], 1.0)
+            artTex:SetTexture("Interface\\FrameGeneral\\UI-Background-Marble")
+            artTex:SetTexCoord(0.12, 0.92, 0.20 + mOffset, 0.55 + mOffset)
+            artTex:SetVertexColor(catDef.tint[1], catDef.tint[2], catDef.tint[3], 0.86)
         end
     end
     btn:ApplyBannerArt(artInfo)
 
-    -- Subtle left-to-right dark gradient scrim so title pops while artwork shines on the right
+    -- Rich thematic left-to-right gradient scrim so text stays crystal clear while right glows
     local scrim = btn:CreateTexture(nil, "ARTWORK", nil, 1)
     scrim:SetPoint("TOPLEFT", btn, "TOPLEFT", 3, -3)
     scrim:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -3, 3)
     if Theme and Theme.ApplySafeGradient then
-        Theme:ApplySafeGradient(scrim, "HORIZONTAL", 0.02, 0.02, 0.02, 0.80, 0.02, 0.02, 0.02, 0.04)
+        Theme:ApplySafeGradient(scrim, "HORIZONTAL", gl[1], gl[2], gl[3], gl[4], gr[1], gr[2], gr[3], gr[4])
     else
         scrim:SetTexture(WHITE8X8)
-        scrim:SetVertexColor(0.03, 0.03, 0.03, 0.36)
+        scrim:SetVertexColor(gl[1], gl[2], gl[3], 0.62)
     end
+
+    -- Soft atmospheric thematic watermark crest on the right edge
+    if catDef.iconTex then
+        local crestTex = btn:CreateTexture(nil, "ARTWORK", nil, 2)
+        crestTex:SetSize(42, 42)
+        crestTex:SetPoint("RIGHT", btn, "RIGHT", -18, 0)
+        crestTex:SetTexture(catDef.iconTex)
+        crestTex:SetTexCoord(0.10, 0.90, 0.10, 0.90)
+        crestTex:SetVertexColor(accentCol[1], accentCol[2], accentCol[3], (catDef.id == "RAIDS") and 0.14 or 0.22)
+        btn.crestTex = crestTex
+    end
+
+    -- Crisp semantic 3px vertical accent strip on the left
+    local accentBar = btn:CreateTexture(nil, "OVERLAY", nil, 2)
+    accentBar:SetWidth(3)
+    accentBar:SetPoint("TOPLEFT", btn, "TOPLEFT", 3, -4)
+    accentBar:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 3, 4)
+    accentBar:SetColorTexture(accentCol[1], accentCol[2], accentCol[3], 0.90)
+    btn.accentBar = accentBar
 
     local topRim = btn:CreateTexture(nil, "OVERLAY", nil, 1)
     topRim:SetHeight(1)
-    topRim:SetPoint("TOPLEFT", btn, "TOPLEFT", 4, -3)
-    topRim:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -4, -3)
-    topRim:SetColorTexture(1.0, 0.86, 0.45, 0.28)
+    topRim:SetPoint("TOPLEFT", btn, "TOPLEFT", 5, -3)
+    topRim:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -5, -3)
+    topRim:SetColorTexture(1.0, 0.88, 0.52, 0.26)
 
     -- Hollow metallic bezel border around the button (leaves artwork 100% visible)
     btn:SetBackdrop({
@@ -6774,19 +7360,35 @@ local function CreateCategoryBannerButton(parent, catDef, index, artInfo)
         edgeSize = 12,
         insets = { left = 2, right = 2, top = 2, bottom = 2 },
     })
-    btn:SetBackdropBorderColor(0.62, 0.54, 0.40, 0.94)
+    btn:SetBackdropBorderColor(0.58, 0.48, 0.34, 0.92)
 
     local hl = btn:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints(btn)
-    if HasAtlas("common-button-list-large-hover") then
-        hl:SetAtlas("common-button-list-large-hover", false)
-    else
-        hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
-    end
+    hl:SetPoint("TOPLEFT", btn, "TOPLEFT", 3, -3)
+    hl:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -3, 3)
+    hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
     hl:SetBlendMode("ADD")
+    hl:SetAlpha(0.55)
+
+    -- Framed 26x26 category icon medallion on the left
+    local iconRing = btn:CreateTexture(nil, "OVERLAY", nil, 1)
+    iconRing:SetSize(28, 28)
+    iconRing:SetPoint("LEFT", btn, "LEFT", 10, 0)
+    iconRing:SetColorTexture(accentCol[1], accentCol[2], accentCol[3], 0.62)
+
+    local iconBg = btn:CreateTexture(nil, "OVERLAY", nil, 2)
+    iconBg:SetSize(26, 26)
+    iconBg:SetPoint("CENTER", iconRing, "CENTER", 0, 0)
+    iconBg:SetColorTexture(0.05, 0.05, 0.06, 0.96)
+
+    local iconTex = btn:CreateTexture(nil, "OVERLAY", nil, 3)
+    iconTex:SetSize(24, 24)
+    iconTex:SetPoint("CENTER", iconRing, "CENTER", 0, 0)
+    iconTex:SetTexture(catDef.iconTex or "Interface\\Icons\\INV_Misc_GroupLooking")
+    iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    btn.iconTex = iconTex
 
     local arrowFs = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    arrowFs:SetPoint("RIGHT", btn, "RIGHT", -11, 0)
+    arrowFs:SetPoint("RIGHT", btn, "RIGHT", -10, 0)
     arrowFs:SetText("|cffffd24d>|r")
     arrowFs:SetShadowOffset(1, -1)
     arrowFs:SetShadowColor(0, 0, 0, 0.95)
@@ -6802,17 +7404,72 @@ local function CreateCategoryBannerButton(parent, catDef, index, artInfo)
     btn._catId = catDef.id
 
     local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    label:SetPoint("LEFT", btn, "LEFT", 16, 0)
-    label:SetPoint("RIGHT", countFs, "LEFT", -8, 0)
+    label:SetPoint("TOPLEFT", iconBg, "TOPRIGHT", 9, 0)
+    label:SetPoint("RIGHT", countFs, "LEFT", -6, 0)
     label:SetJustifyH("LEFT")
     label:SetWordWrap(false)
     label:SetText(L[catDef.labelKey])
-    label:SetTextColor(1.0, 0.82, 0.0)
+    label:SetTextColor(1.0, 0.85, 0.20)
     label:SetShadowOffset(1, -1)
     label:SetShadowColor(0, 0, 0, 0.95)
     btn.label = label
 
-    btn:SetScript("OnClick", function()
+    local subtitleFs = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    subtitleFs:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -1)
+    subtitleFs:SetPoint("RIGHT", countFs, "LEFT", -6, 0)
+    subtitleFs:SetJustifyH("LEFT")
+    subtitleFs:SetWordWrap(false)
+    subtitleFs:SetText(catDef.subtitleKey and L[catDef.subtitleKey] or "")
+    subtitleFs:SetTextColor(0.80, 0.78, 0.72)
+    subtitleFs:SetShadowOffset(1, -1)
+    subtitleFs:SetShadowColor(0, 0, 0, 0.90)
+    btn.subtitleFs = subtitleFs
+
+    btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    btn:HookScript("OnEnter", function(selfBtn)
+        selfBtn:SetBackdropBorderColor(accentCol[1], accentCol[2], accentCol[3], 0.98)
+        if selfBtn.accentBar then
+            selfBtn.accentBar:SetColorTexture(accentCol[1], accentCol[2], accentCol[3], 1.0)
+        end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L[catDef.labelKey], 1.0, 0.85, 0.20)
+        if catDef.subtitleKey then
+            GameTooltip:AddLine(L[catDef.subtitleKey], 0.88, 0.88, 0.88, true)
+        end
+        if catDef.id == "QUESTS" and ns.Clan and ns.Clan.GetActiveGroupQuests then
+            local gqs = ns.Clan:GetActiveGroupQuests()
+            if type(gqs) == "table" and #gqs > 0 then
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddLine(L["Group Quests (%d)"]:format(#gqs) .. ":", 0.45, 0.82, 1.0)
+                for qi = 1, math.min(#gqs, 5) do
+                    local qTitle = type(gqs[qi]) == "table" and gqs[qi].title or nil
+                    if qTitle and qTitle ~= "" then
+                        GameTooltip:AddLine("  • " .. qTitle, 0.88, 0.94, 1.0)
+                    end
+                end
+            end
+        end
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(L["Left-click: Create private listing · Right-click: Browse category"], 0.55, 0.85, 1.0, true)
+        GameTooltip:Show()
+    end)
+    btn:HookScript("OnLeave", function(selfBtn)
+        selfBtn:SetBackdropBorderColor(0.58, 0.48, 0.34, 0.92)
+        if selfBtn.accentBar then
+            selfBtn.accentBar:SetColorTexture(accentCol[1], accentCol[2], accentCol[3], 0.90)
+        end
+        GameTooltip:Hide()
+    end)
+
+    btn:SetScript("OnClick", function(_, mouseBtn)
+        if mouseBtn == "RightButton" then
+            LFGFrameTab.categoryFilter = catDef.id
+            LFGFrameTab.sourceFilter = "ALL"
+            wipe(LFGFrameTab.browseActivityFilter)
+            LFGFrameTab:SaveBrowseFilters()
+            LFGFrameTab:OpenBrowseView(true)
+            return
+        end
         local inGroup = Compat.IsInGroup and Compat.IsInGroup()
         LFGFrameTab.activeCategory = catDef.id
         LFGFrameTab.listingMode = inGroup and "LFM" or "LFG"
@@ -6850,9 +7507,17 @@ local function CreateActivityRow(parent)
 
     local selectedBg = row:CreateTexture(nil, "BACKGROUND", nil, 1)
     selectedBg:SetAllPoints()
-    selectedBg:SetColorTexture(0.16, 0.56, 0.30, 0.18)
+    selectedBg:SetColorTexture(0.14, 0.48, 0.26, 0.22)
     selectedBg:Hide()
     row.selectedBg = selectedBg
+
+    local selectedStripe = row:CreateTexture(nil, "OVERLAY", nil, 2)
+    selectedStripe:SetWidth(3)
+    selectedStripe:SetPoint("TOPLEFT", row, "TOPLEFT", 1, -2)
+    selectedStripe:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 1, 2)
+    selectedStripe:SetColorTexture(0.24, 0.90, 0.48, 0.96)
+    selectedStripe:Hide()
+    row.selectedStripe = selectedStripe
 
     local hl = row:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints()
@@ -6860,11 +7525,11 @@ local function CreateActivityRow(parent)
 
     local check = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
     check:SetSize(20, 20)
-    check:SetPoint("LEFT", row, "LEFT", 2, 0)
+    check:SetPoint("LEFT", row, "LEFT", 5, 0)
     row.check = check
 
-    local lvlLabel = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    lvlLabel:SetPoint("RIGHT", row, "RIGHT", -12, 0)
+    local lvlLabel = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    lvlLabel:SetPoint("RIGHT", row, "RIGHT", -10, 0)
     lvlLabel:SetJustifyH("RIGHT")
     lvlLabel:SetTextColor(1.0, 0.82, 0.0)
     row.lvlLabel = lvlLabel
@@ -6887,6 +7552,24 @@ local function CreateActivityRow(parent)
 
     row:SetScript("OnClick", toggleAct)
     check:SetScript("OnClick", toggleAct)
+    row:SetScript("OnEnter", function(selfRow)
+        local act = selfRow._act
+        if not act then return end
+        GameTooltip:SetOwner(selfRow, "ANCHOR_RIGHT")
+        GameTooltip:SetText(selfRow._tipTitle or (act.directLabel or (act.labelKey and L[act.labelKey]) or ""), 1.0, 0.85, 0.20)
+        if selfRow._tipLevels then
+            GameTooltip:AddLine(L["Level Range"] .. ": " .. selfRow._tipLevels, 0.85, 0.88, 0.92)
+        end
+        if (selfRow._tipLiveCount or 0) > 0 then
+            local gLbl = (selfRow._tipLiveCount == 1) and L["%d group"]:format(selfRow._tipLiveCount) or L["%d groups"]:format(selfRow._tipLiveCount)
+            GameTooltip:AddLine(L["Live Finder"] .. ": " .. gLbl, 0.30, 0.92, 0.50)
+        end
+        if selfRow._tipLocked then
+            GameTooltip:AddLine(L["Saved"] .. " (" .. L["Lockout active"] .. ")", 1.0, 0.60, 0.24)
+        end
+        GameTooltip:Show()
+    end)
+    row:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return row
 end
 
@@ -6900,6 +7583,9 @@ local function UpdateActivityRow(row, act, idx)
     if row.selectedBg then
         row.selectedBg:SetShown(isChecked)
     end
+    if row.selectedStripe then
+        row.selectedStripe:SetShown(isChecked)
+    end
     local actTitle
     if act.isQuestEntry then
         actTitle = act.directLabel or ""
@@ -6911,6 +7597,8 @@ local function UpdateActivityRow(row, act, idx)
         actTitle = (act.labelKey and L[act.labelKey]) or ""
         row.nameLabel:SetTextColor(1.0, 0.82, 0.0)
     end
+    row._tipTitle = actTitle
+    row._tipLocked = false
     local locks = LFGFrameTab._cachedActivityLockouts
     if locks and #locks > 0 then
         local lk = GetActivityLockout({
@@ -6918,6 +7606,7 @@ local function UpdateActivityRow(row, act, idx)
             activityIds = act.officialId and { act.officialId } or nil,
         }, locks)
         if lk then
+            row._tipLocked = true
             actTitle = actTitle .. " |cffff9b3d[" .. L["Saved"] .. "]|r"
         end
     end
@@ -6927,14 +7616,95 @@ local function UpdateActivityRow(row, act, idx)
     local maxL = tonumber(act.maxLvl) or 60
     local myLvl = (ns.Safe and ns.Safe.Number(UnitLevel and UnitLevel("player"))) or 60
     if myLvl <= 0 then myLvl = 60 end
+    local lvlHex
     if myLvl >= minL and myLvl <= maxL then
-        row.lvlLabel:SetTextColor(0.30, 0.92, 0.50)
+        lvlHex = "|cff4dea80"
     elseif minL > myLvl then
-        row.lvlLabel:SetTextColor(1.0, 0.60, 0.24)
+        lvlHex = "|cffff993d"
     else
-        row.lvlLabel:SetTextColor(0.58, 0.62, 0.68)
+        lvlHex = "|cff949eab"
     end
-    row.lvlLabel:SetText("(" .. tostring(minL) .. " - " .. tostring(maxL) .. ")")
+    local lvlSpan = tostring(minL) .. "-" .. tostring(maxL)
+    row._tipLevels = lvlSpan
+
+    local cntMap = LFGFrameTab._cachedActivityGroupCounts
+    local liveCnt = 0
+    if cntMap then
+        if act.officialId and cntMap.byId and cntMap.byId[act.officialId] then
+            liveCnt = cntMap.byId[act.officialId]
+        elseif cntMap.byName then
+            local keyLow = (row._tipTitle or ""):lower()
+            if keyLow ~= "" and cntMap.byName[keyLow] then
+                liveCnt = cntMap.byName[keyLow]
+            end
+        end
+    end
+    row._tipLiveCount = liveCnt
+    if liveCnt > 0 then
+        local gLbl = (liveCnt == 1) and L["%d group"]:format(liveCnt) or L["%d groups"]:format(liveCnt)
+        row.lvlLabel:SetText("|cff3fb950" .. gLbl .. "|r |cff6e7681·|r " .. lvlHex .. "(" .. lvlSpan .. ")|r")
+    else
+        row.lvlLabel:SetText(lvlHex .. "(" .. lvlSpan .. ")|r")
+    end
+end
+
+function LFGFrameTab:GetLastLfgDraft()
+    local d = type(SocialCentralCharDB) == "table" and SocialCentralCharDB.lfgLastDraft or nil
+    if type(d) == "table" and type(d.activities) == "table" and next(d.activities) ~= nil and type(d.category) == "string" then
+        return d
+    end
+    return nil
+end
+
+function LFGFrameTab:SaveLastLfgDraft(rawComment, summary)
+    if type(SocialCentralCharDB) ~= "table" then
+        SocialCentralCharDB = {}
+    end
+    local actsCopy = {}
+    for k, v in pairs(self.selectedActivities or {}) do
+        if v == true then
+            actsCopy[k] = true
+        end
+    end
+    if next(actsCopy) == nil then return end
+    SocialCentralCharDB.lfgLastDraft = {
+        category = self.activeCategory or "DUNGEONS",
+        activities = actsCopy,
+        note = type(rawComment) == "string" and rawComment or "",
+        playstyle = self.playstyle or "NONE",
+        broadcast = (self.broadcastMode ~= "OFFICIAL") and (self.broadcastMode or "ALL") or "ALL",
+        summary = type(summary) == "string" and summary or "",
+    }
+end
+
+function LFGFrameTab:RepostLastListing()
+    local d = self:GetLastLfgDraft()
+    if not d then return false end
+    if IsCombatLocked() then
+        ns:Print(L["Looking for Group (I)"] .. ": " .. L["Unavailable during combat."])
+        return false
+    end
+    self.activeCategory = d.category or "DUNGEONS"
+    wipe(self.selectedActivities)
+    for k, v in pairs(d.activities or {}) do
+        if v == true then
+            self.selectedActivities[k] = true
+        end
+    end
+    local inGroup = Compat.IsInGroup and Compat.IsInGroup()
+    self.listingMode = inGroup and "LFM" or "LFG"
+    self.playstyle = d.playstyle or "NONE"
+    self.broadcastMode = d.broadcast or "ALL"
+    self.commentText = d.note or ""
+    if self.controls and self.controls.commentBox and self.controls.commentBox.SetText then
+        self.controls.commentBox:SetText(self.commentText)
+    end
+    if not self:HasAnySelectedRole() then
+        self:ApplyRecommendedRoles(true)
+        self:UpdateRoleControls()
+    end
+    self:SubmitListing()
+    return true
 end
 
 function LFGFrameTab:SubmitListing()
@@ -6950,6 +7720,8 @@ function LFGFrameTab:SubmitListing()
         return
     end
     if self.broadcastMode == "OFFICIAL" then
+        local actHint = self:GetSelectedActivitiesSummary()
+        self._pendingOfficialRedirectActivity = (type(actHint) == "string" and actHint ~= "" and actHint ~= L["Select Activity"]) and actHint or nil
         self:SwitchToOfficialListingTab("GUILD_ALLIES")
         return
     end
@@ -6986,8 +7758,9 @@ function LFGFrameTab:SubmitListing()
     end
 
     local note = table.concat(noteParts, " "):gsub("[|\r\n]", " ")
-    if #note > 80 then
-        note = note:sub(1, 77) .. "..."
+    if #note > 76 then
+        local cut = (Compat.TruncateUtf8 and Compat.TruncateUtf8(note, 73)) or note:sub(1, 73)
+        note = cut .. "..."
     end
 
     local postOk, postRes = false, nil
@@ -7018,6 +7791,7 @@ function LFGFrameTab:SubmitListing()
     end
 
     if postOk then
+        self:SaveLastLfgDraft(rawComment, activity)
         ns:Print(L["Your private listing (%s) is now active in SocialCentral."]:format(activity))
     end
 
@@ -7063,6 +7837,21 @@ function LFGFrameTab:ComputeBrowseRows()
     local useTypeSections = (not sCfg) or sCfg.lfgSplitGroupsAndPlayers ~= false
     local useBulletin = (not sCfg) or sCfg.lfgBulletinMode ~= false
     local activeLockouts = (ns.Clan and ns.Clan.GetSavedLockouts) and ns.Clan:GetSavedLockouts(true) or {}
+    local activeQuestSet = nil
+    if ns.Clan and ns.Clan.GetActiveGroupQuests then
+        local gqList = ns.Clan:GetActiveGroupQuests()
+        if type(gqList) == "table" and #gqList > 0 then
+            activeQuestSet = {}
+            for qi = 1, #gqList do
+                local qTitle = type(gqList[qi]) == "table" and gqList[qi].title or nil
+                if type(qTitle) == "string" and #qTitle >= 4 then
+                    activeQuestSet[qTitle:lower()] = true
+                end
+            end
+        end
+    end
+    local partyMissing = (ns.LFG and ns.LFG.GetPartyMissingRolesSummary) and ns.LFG:GetPartyMissingRolesSummary() or nil
+    local myDesiredRoles = (ns.LFG and ns.LFG.GetMyDesiredRoles) and ns.LFG:GetMyDesiredRoles() or nil
 
     local rows = {}
     local foundSelected = nil
@@ -7120,6 +7909,16 @@ function LFGFrameTab:ComputeBrowseRows()
                     end
                 end
             end
+            if ns.LFG and ns.LFG.EvaluateSmartItemMatch then
+                local mKind, qMatch, sScore = ns.LFG:EvaluateSmartItemMatch(item, activeQuestSet, partyMissing, myDesiredRoles)
+                item._scMatchKind = mKind
+                item._scQuestMatch = qMatch
+                item._scSmartScore = sScore
+            else
+                item._scMatchKind = nil
+                item._scQuestMatch = false
+                item._scSmartScore = 0
+            end
             rows[#rows + 1] = item
             local idKey = GetItemIdentityKey(item)
             if pendingTarget and not foundPendingItem and (item.lookupKey == pendingTarget or idKey == pendingTarget) then
@@ -7137,19 +7936,12 @@ function LFGFrameTab:ComputeBrowseRows()
         ns.LFG:SortRows(rows)
     end
 
-    if useTypeSections and #rows > 0 then
-        rows = BuildGroupedTypeSectionRows(rows, self.collapsedBuckets, foundPendingItem)
-        if foundPendingItem then
-            foundPendingIdx = nil
-            for ri = 1, #rows do
-                if rows[ri] == foundPendingItem then
-                    foundPendingIdx = ri
-                    break
-                end
-            end
+    if (useBulletin or useTypeSections) and #rows > 0 then
+        if useBulletin then
+            rows = BuildBulletinBoardRows(rows, self.collapsedBuckets, foundPendingItem, useTypeSections)
+        else
+            rows = BuildGroupedTypeSectionRows(rows, self.collapsedBuckets, foundPendingItem)
         end
-    elseif useBulletin and #rows > 0 then
-        rows = BuildBulletinBoardRows(rows, self.collapsedBuckets, foundPendingItem)
         if foundPendingItem then
             foundPendingIdx = nil
             for ri = 1, #rows do
@@ -7172,11 +7964,77 @@ function LFGFrameTab:ComputeBrowseRows()
     local isSearchingOfficial = ns.Clan and (ns.Clan._officialSearchPendingUntil or 0) > GetTime()
     local myCharLvl = (ns.Safe and ns.Safe.Number(UnitLevel and UnitLevel("player"))) or 60
     local hiddenByFilters = (#rows == 0 and #rawRows > 0) and #rawRows or 0
+    local reasons = {}
+    if self.sourceFilter and self.sourceFilter ~= "ALL" then
+        local srcLbl = self.sourceFilter
+        for _, opt in ipairs(SOURCE_FILTERS) do
+            if opt.id == self.sourceFilter then
+                srcLbl = L[opt.labelKey]
+                break
+            end
+        end
+        reasons[#reasons + 1] = srcLbl
+    end
+    local advCount = (ns.LFG and ns.LFG.CountActiveAdvancedFilters) and ns.LFG:CountActiveAdvancedFilters() or 0
+    if advCount > 0 then
+        reasons[#reasons + 1] = (advCount == 1) and L["%d filter"]:format(advCount) or L["%d filters"]:format(advCount)
+    end
+    if self.suitableLevelOnly then
+        reasons[#reasons + 1] = L["My Level"]
+    end
+    if type(self.browseActivityFilter) == "table" and next(self.browseActivityFilter) ~= nil then
+        reasons[#reasons + 1] = L["Selected activities"]
+    elseif self.categoryFilter and self.categoryFilter ~= "ALL" then
+        reasons[#reasons + 1] = GetCategoryLabel(self.categoryFilter, false)
+    end
+    if type(self.query) == "string" and self.query ~= "" then
+        reasons[#reasons + 1] = "\"" .. self.query .. "\""
+    end
+    self._activeFilterReasonsCount = #reasons
+    self._activeFilterSummaryText = (#reasons > 0) and table.concat(reasons, " · ") or ""
+
+    local watchTarget = nil
+    if #rows == 0 then
+        local firstActEntry = nil
+        local actCnt = 0
+        for _, entry in pairs(self.browseActivityFilter or {}) do
+            if entry and entry.label and entry.label ~= "" then
+                actCnt = actCnt + 1
+                if not firstActEntry then firstActEntry = entry end
+            end
+        end
+        if actCnt == 1 and firstActEntry then
+            watchTarget = {
+                key = firstActEntry.key or ("lbl:" .. FoldLfgLookupText(firstActEntry.label)),
+                label = firstActEntry.label,
+            }
+        elseif type(self.query) == "string" and #self.query >= 3 then
+            watchTarget = {
+                key = "lbl:" .. FoldLfgLookupText(self.query),
+                label = self.query,
+            }
+        end
+    end
+    self._emptyWatchTarget = watchTarget
+
+    local totalAvailable = hiddenByFilters
+    local needGlobalCountFetch = (#rows == 0 and #reasons > 0)
+        and ((self.query ~= nil and self.query ~= "") or (self.sourceFilter ~= nil and self.sourceFilter ~= "ALL") or self.dungeonsOnly == true)
+    if needGlobalCountFetch and ns.Clan and ns.Clan.GetClanLFGList then
+        local allUnfiltered = ns.Clan:GetClanLFGList(nil, false, "ALL", "ALL") or {}
+        if #allUnfiltered > totalAvailable then
+            totalAvailable = #allUnfiltered
+        end
+    end
+    self._emptyHasActiveFilters = (#rows == 0 and #reasons > 0 and (totalAvailable > 0 or not isSearchingOfficial))
+
     local emptyMsg
-    if isSearchingOfficial and #rows == 0 then
+    if totalAvailable > 0 and #rows == 0 and #reasons > 0 then
+        emptyMsg = "|cffffd24d" .. L["%d active listings are hidden by your current filters (%s)."]:format(totalAvailable, table.concat(reasons, " · ")) .. "|r"
+    elseif isSearchingOfficial and #rows == 0 then
         emptyMsg = L["Searching official Blizzard, guild & public groups..."]
-    elseif hiddenByFilters > 0 then
-        emptyMsg = "|cffffd24d" .. L["%d active listings are hidden by your current filters. Open 'Filters »' to adjust or click Reset."]:format(hiddenByFilters) .. "|r"
+    elseif #rows == 0 and #reasons > 0 then
+        emptyMsg = "|cffffd24d" .. L["No groups found matching your active filters (%s)."]:format(table.concat(reasons, " · ")) .. "|r"
     elseif self.sourceFilter == "OFFICIAL" then
         emptyMsg = L["No official Blizzard Group Finder listings detected yet."]
     elseif self.sourceFilter == "FRIENDS" then
@@ -7206,47 +8064,6 @@ end
 function LFGFrameTab:UpdateQuickMicroBarVisuals()
     local c = self.controls
     if not c then return end
-    if c.roleChipBtns then
-        for _, rb in ipairs(c.roleChipBtns) do
-            local st = (ns.LFG and ns.LFG.GetRoleState) and ns.LFG:GetRoleState(rb._roleId) or 0
-            if Theme and Theme.ApplyBackdrop then
-                Theme:ApplyBackdrop(rb, "inset")
-            end
-            if rb.fillTex then
-                if st == 1 then
-                    rb.fillTex:SetColorTexture(0.10, 0.36, 0.20, 0.85)
-                    rb.fillTex:Show()
-                elseif st == 2 then
-                    rb.fillTex:SetColorTexture(0.36, 0.27, 0.08, 0.85)
-                    rb.fillTex:Show()
-                else
-                    rb.fillTex:Hide()
-                end
-            end
-            if rb.labelFs then
-                if st == 1 then
-                    rb.labelFs:SetText("|cff56f07e+|r |cffffffff" .. rb._roleLabel .. "|r")
-                elseif st == 2 then
-                    rb.labelFs:SetText("|cffffd24d=|r |cffffffff" .. rb._roleLabel .. "|r")
-                else
-                    rb.labelFs:SetText("|cffc2c8d2" .. rb._roleLabel .. "|r")
-                end
-            end
-            if rb.Icon then
-                rb.Icon:SetDesaturated(false)
-                rb.Icon:SetAlpha(st > 0 and 1.0 or 0.84)
-            end
-            if rb.SetBackdropBorderColor then
-                if st == 1 then
-                    rb:SetBackdropBorderColor(0.26, 0.92, 0.48, 0.98)
-                elseif st == 2 then
-                    rb:SetBackdropBorderColor(1.0, 0.80, 0.25, 0.98)
-                else
-                    rb:SetBackdropBorderColor(0.44, 0.38, 0.30, 0.65)
-                end
-            end
-        end
-    end
     if c.drawerToggleBtn then
         local isOpen = (ns.LFG and ns.LFG.IsSideDrawerShown and ns.LFG:IsSideDrawerShown()) == true
         local advCnt = (ns.LFG and ns.LFG.CountActiveAdvancedFilters) and ns.LFG:CountActiveAdvancedFilters() or 0
@@ -7273,9 +8090,9 @@ function LFGFrameTab:RefreshData()
 
     if mode == "categories" then
         self:UpdateViewLayout()
+        local allRows = (ns.Clan and ns.Clan.GetClanLFGList) and ns.Clan:GetClanLFGList(nil, false, "ALL", "ALL") or {}
+        local gQuests = (ns.Clan and ns.Clan.GetActiveGroupQuests) and ns.Clan:GetActiveGroupQuests() or {}
         if c and c.categoryButtons then
-            local allRows = (ns.Clan and ns.Clan.GetClanLFGList) and ns.Clan:GetClanLFGList(nil, false, "ALL", "ALL") or {}
-            local gQuests = (ns.Clan and ns.Clan.GetActiveGroupQuests) and ns.Clan:GetActiveGroupQuests() or {}
             for _, catBtn in ipairs(c.categoryButtons) do
                 if catBtn and catBtn.countFs and catBtn._catId then
                     local cnt = 0
@@ -7296,10 +8113,104 @@ function LFGFrameTab:RefreshData()
                 end
             end
         end
+        if c and c.categoryPulseCard and c.categoryPulseCard.pulseTitle and c.categoryPulseCard.pulseSub then
+            local selfItem = self:GetSelfActiveListing()
+            local totalGroups = #allRows
+            local questCnt = #gQuests
+            local headParts = {}
+            if totalGroups > 0 then
+                local gLbl = (totalGroups == 1) and L["%d group"]:format(totalGroups) or L["%d groups"]:format(totalGroups)
+                headParts[#headParts + 1] = "|cff3fb950" .. gLbl .. "|r"
+            end
+            if questCnt > 0 then
+                headParts[#headParts + 1] = "|cff72c6ff" .. L["Group Quests (%d)"]:format(questCnt) .. "|r"
+            end
+            if #headParts > 0 then
+                c.categoryPulseCard.pulseTitle:SetText("|cffffd24d" .. L["Live Finder"] .. ":|r " .. table.concat(headParts, "  ·  "))
+            else
+                c.categoryPulseCard.pulseTitle:SetText("|cffffd24d" .. L["Live Finder"] .. ":|r |cffb8bcc4" .. L["No active listings right now"] .. "|r")
+            end
+            local instSt = (ns.Group and ns.Group.GetHourlyInstanceStatus) and ns.Group:GetHourlyInstanceStatus() or nil
+            local usedCap = (instSt and instSt.used) or 0
+            local maxCap = (instSt and instSt.max) or 5
+            if usedCap >= (maxCap - 1) then
+                local isLockedCap = (usedCap >= maxCap)
+                local capHex = isLockedCap and "|cffff5555" or "|cffffb347"
+                local cdStr = ""
+                if (instSt.nextSlotSecs or 0) > 0 and ns.Clan and ns.Clan.FormatResetDuration then
+                    cdStr = " (" .. ns.Clan:FormatResetDuration(instSt.nextSlotSecs) .. ")"
+                end
+                c.categoryPulseCard.pulseSub:SetText(capHex .. L["Instance Limit (1h)"] .. ": " .. tostring(usedCap) .. "/" .. tostring(maxCap) .. cdStr .. "|r")
+                if c.categoryPulseCard.pulseAccent then
+                    if isLockedCap then
+                        c.categoryPulseCard.pulseAccent:SetColorTexture(0.96, 0.28, 0.28, 0.95)
+                    else
+                        c.categoryPulseCard.pulseAccent:SetColorTexture(1.0, 0.72, 0.24, 0.92)
+                    end
+                end
+            else
+                if c.categoryPulseCard.pulseAccent then
+                    c.categoryPulseCard.pulseAccent:SetColorTexture(0.32, 0.72, 0.96, 0.85)
+                end
+                local sug = (not selfItem and ns.Clan and ns.Clan.GetSuggestedContextActivity) and ns.Clan:GetSuggestedContextActivity() or nil
+                c.categoryPulseCard._suggestedContext = sug
+                if selfItem then
+                    local actDesc = selfItem.activity or L["Active Listing"]
+                    c.categoryPulseCard.pulseSub:SetText("|cff45d472" .. L["Your listing is active"] .. ":|r " .. tostring(actDesc))
+                elseif sug and sug.activityName then
+                    c.categoryPulseCard.pulseSub:SetText("|cff72c6ff" .. L["Suggested"] .. ":|r " .. tostring(sug.activityName) .. " |cff9aa6b8(" .. L["Right-click to prepare listing"] .. ")|r")
+                elseif totalGroups > 0 or questCnt > 0 then
+                    c.categoryPulseCard.pulseSub:SetText(L["Click to browse active groups, or pick a category above to form your own."])
+                else
+                    c.categoryPulseCard.pulseSub:SetText(L["Pick any category above to invite Guild & Allies, or open Browse Groups below."])
+                end
+            end
+        end
         self:SyncAllEmbeddedTabStates()
         return
     elseif mode == "activities" then
         self._cachedActivityLockouts = (ns.Clan and ns.Clan.GetSavedLockouts) and ns.Clan:GetSavedLockouts(true) or {}
+        local actCounts = { byId = {}, byName = {} }
+        local liveList = (ns.Clan and ns.Clan.GetClanLFGList) and ns.Clan:GetClanLFGList(nil, false, "ALL", "ALL") or {}
+        for li = 1, #liveList do
+            local lr = liveList[li]
+            if lr then
+                if type(lr.activityIds) == "table" then
+                    for ai = 1, #lr.activityIds do
+                        local aid = lr.activityIds[ai]
+                        if aid then
+                            actCounts.byId[aid] = (actCounts.byId[aid] or 0) + 1
+                        end
+                    end
+                elseif lr.activityId then
+                    actCounts.byId[lr.activityId] = (actCounts.byId[lr.activityId] or 0) + 1
+                end
+                if type(lr.activity) == "string" and lr.activity ~= "" then
+                    local low = lr.activity:lower()
+                    actCounts.byName[low] = (actCounts.byName[low] or 0) + 1
+                end
+            end
+        end
+        self._cachedActivityGroupCounts = actCounts
+
+        if c.actHeaderBar then
+            local catDef = nil
+            for _, cd in ipairs(LISTING_CATEGORIES) do
+                if cd.id == self.activeCategory then
+                    catDef = cd
+                    break
+                end
+            end
+            if catDef then
+                local ac = catDef.accent or { 0.85, 0.68, 0.25 }
+                if c.actHeaderBar.accentBar then
+                    c.actHeaderBar.accentBar:SetColorTexture(ac[1], ac[2], ac[3], 0.94)
+                end
+                if c.actHeaderBar.catIcon and catDef.iconTex then
+                    c.actHeaderBar.catIcon:SetTexture(catDef.iconTex)
+                end
+            end
+        end
         if c.modeDropdown and c.modeDropdown.RefreshDropdownLabel then
             c.modeDropdown:RefreshDropdownLabel()
         end
@@ -7337,32 +8248,20 @@ function LFGFrameTab:RefreshData()
         return
     end
 
-    if self:SyncBrowseFilterToActiveListing(false) then
+    if (not self._skipNextActiveSync) and self:SyncBrowseFilterToActiveListing(false) then
         self:SaveBrowseFilters()
         self:TriggerOfficialBrowseSearch(false)
     end
+    self._skipNextActiveSync = nil
     self.dungeonsOnly = (self.categoryFilter == "DUNGEONS")
     if c.catDropdown and c.catDropdown.RefreshDropdownLabel then
         c.catDropdown:RefreshDropdownLabel()
     end
-    if c.filterDropdown and c.filterDropdown.RefreshDropdownLabel then
-        c.filterDropdown:RefreshDropdownLabel()
-    end
     if c.activityDropdown and c.activityDropdown.RefreshDropdownLabel then
         c.activityDropdown:RefreshDropdownLabel()
     end
-    if c.suitLevelBtn then
-        StyleNativeButton(c.suitLevelBtn, self.suitableLevelOnly == true)
-    end
-    local sCfg = ns.db and ns.db.settings
-    if c.bulletinToggleBtn then
-        StyleNativeButton(c.bulletinToggleBtn, (sCfg ~= nil) and (sCfg.lfgSplitGroupsAndPlayers == false) and (sCfg.lfgBulletinMode ~= false))
-    end
     if c.browseQuickBtn and c.browseQuickBtn.RefreshTheme then
         c.browseQuickBtn:RefreshTheme()
-    end
-    if self.UpdateQuickFilterVisuals then
-        self:UpdateQuickFilterVisuals()
     end
     if self.UpdateQuickMicroBarVisuals then
         self:UpdateQuickMicroBarVisuals()
@@ -7380,16 +8279,20 @@ function LFGFrameTab:RefreshData()
     if not (self.list and self.list.SetData) then return end
 
     local rows, emptyMsg, foundPendingIdx = self:ComputeBrowseRows()
+    local activeRowCount = 0
+    for ri = 1, #rows do
+        if rows[ri] and not rows[ri].isSectionHeader then
+            activeRowCount = activeRowCount + 1
+        end
+    end
+    self._lastBrowseRowCount = activeRowCount
     self:UpdateViewLayout()
     if foundPendingIdx and self.list then
-        self.list.offset = math.max(0, foundPendingIdx - 1) * (self.list.rowHeight or 68)
+        self.list.offset = math.max(0, foundPendingIdx - 1) * (self.list.rowHeight or 74)
     end
     self.list:SetData(rows, emptyMsg, false)
     SyncRowSelectionVisuals()
     self:SyncAllEmbeddedTabStates()
-end
-
-function LFGFrameTab:UpdateQuickFilterVisuals()
 end
 
 local function PopulateWatchedActivitiesSubmenu(watchSub)
@@ -7485,14 +8388,11 @@ local function BuildLfgQuickOptionsMenu(root, includeMirrorOption)
     if root.CreateCheckbox then
         root:CreateCheckbox(L["Group by Dungeon (Bulletin Board)"], function()
             local s = ns.db and ns.db.settings
-            return (s ~= nil) and (s.lfgSplitGroupsAndPlayers == false) and (s.lfgBulletinMode ~= false)
+            return (not s) or s.lfgBulletinMode ~= false
         end, function()
             if ns.db and ns.db.settings then
                 LFGFrameTab._hasSearchedThisSession = true
-                local curBull = (ns.db.settings.lfgSplitGroupsAndPlayers == false) and (ns.db.settings.lfgBulletinMode ~= false)
-                local targetBull = not curBull
-                ns.db.settings.lfgBulletinMode = targetBull
-                ns.db.settings.lfgSplitGroupsAndPlayers = not targetBull
+                ns.db.settings.lfgBulletinMode = not (ns.db.settings.lfgBulletinMode ~= false)
                 LFGFrameTab:RefreshData()
                 if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
                 ns:Emit("LFG_BROWSE_STATE_CHANGED")
@@ -7788,38 +8688,6 @@ function LFGFrameTab:PopulateBrowseFilterMenu(root, onChanged)
         end
     end
     if root.CreateDivider then root:CreateDivider() end
-    if root.CreateTitle then root:CreateTitle(L["Filter by Role"]) end
-    local recRoles = (ns.Clan and ns.Clan.GetRecommendedRolesForCharacter) and ns.Clan:GetRecommendedRolesForCharacter() or nil
-    local roleChoices = {
-        { id = "ALL", label = L["All Roles"] },
-    }
-    if recRoles then
-        roleChoices[#roleChoices + 1] = {
-            id = "MINE",
-            label = "|cff3fb950" .. L["My Class/Race Roles"] .. "|r (" .. (recRoles.rolesLabel or L["DPS"]) .. ")",
-        }
-    end
-    for _, baseOpt in ipairs({
-        { id = "TANK", label = L["Tank"] },
-        { id = "HEALER", label = L["Healer"] },
-        { id = "DPS", label = L["DPS"] },
-    }) do
-        local lbl = baseOpt.label
-        if recRoles and recRoles.recommended and recRoles.recommended[baseOpt.id] then
-            lbl = lbl .. " |cff3fb950(" .. L["Recommended"] .. ")|r"
-        end
-        roleChoices[#roleChoices + 1] = { id = baseOpt.id, label = lbl }
-    end
-    for _, rOpt in ipairs(roleChoices) do
-        local rid = rOpt.id
-        AddDropdownMenuChoice(root, rOpt.label, function()
-            return LFGFrameTab.roleFilter == rid
-        end, function()
-            LFGFrameTab.roleFilter = rid
-            EmitAndRefresh(false)
-        end)
-    end
-    if root.CreateDivider then root:CreateDivider() end
     if root.CreateCheckbox then
         root:CreateCheckbox(L["Group by Dungeon (Bulletin Board)"], function()
             local s = ns.db and ns.db.settings
@@ -7941,7 +8809,7 @@ local function CreateBrowseHeaderControls(selfObj, body)
     local catDropdown = CreateNativeDropdown(
         browseHeader,
         "SocialCentralLFGCategoryDropdown",
-        92,
+        106,
         24,
         function()
             return GetCategoryLabel(LFGFrameTab.categoryFilter, true)
@@ -7951,17 +8819,25 @@ local function CreateBrowseHeaderControls(selfObj, body)
         end
     )
     catDropdown:SetPoint("TOPLEFT", browseHeader, "TOPLEFT", 60, -23)
+    catDropdown:HookScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Category Filter"], 1.0, 0.85, 0.20)
+        GameTooltip:AddLine(L["Filter listed groups by Dungeons, Raids, Quests, PvP, or Custom."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    catDropdown:HookScript("OnLeave", function() GameTooltip:Hide() end)
     selfObj.controls.catDropdown = catDropdown
 
     local helpBtn = Theme:CreateHelpButton(
         browseHeader,
         L["Help: Integrated Clan & Allies LFG"],
-        L["Large, clear Group Finder list displaying Groups ([LFM]) and Players Looking ([Looking]) in separate collapsible sections, paired with SocialCentral's 2-mode Filter Center side panel (Official Search vs Guild & Addon)."],
-        L["Pick Category and Activities at the top, type keywords, or use the Filter Center side panel via Filters » (Official Search for Blizzard filters, Guild & Addon for Guild/Addon/Favorites/Whispers) — it auto-closes when switching Blizzard tabs."],
+        L["Compact minimalist Group Finder displaying Official, Guild, Allied, Friend, and Public chat groups, with 1-click Smart Pills (Need My Role / Need: ... and Guild & Friends) and automatic role detection on applicant whispers."],
+        L["Use Need My Role (or Need: missing party roles), Guild & Friends, All/Clear, or + Categories in the quick bar above the list; open Filters » / Panel » for deep Official/Guild filters, or click Ask to Join (/w) / Invite on any card."],
         16,
-        { target = browseHeader }
+        { target = browseHeader, steps = BuildLfgGuideSteps("browse", false) }
     )
-    helpBtn:SetPoint("TOPRIGHT", browseHeader, "TOPRIGHT", -8, -27)
+    helpBtn:SetPoint("TOPRIGHT", browseHeader, "TOPRIGHT", -10, -27)
+    selfObj.controls.browseHelpBtn = helpBtn
 
     local browseQuickBtn = Theme.CreateOfficialQuickButton and Theme:CreateOfficialQuickButton(browseHeader, {
         name = "SocialCentralLFGBrowseQuickBtn",
@@ -8006,8 +8882,12 @@ local function CreateBrowseHeaderControls(selfObj, body)
         GameTooltip:SetText(L["Refresh"], 1, 1, 1)
         GameTooltip:Show()
     end)
-    refreshBtn:SetScript("OnLeave", function()
+    refreshBtn:SetScript("OnLeave", function(selfBtn)
+        selfBtn.Icon:SetPoint("CENTER", selfBtn, "CENTER", 0, 0)
         GameTooltip:Hide()
+    end)
+    refreshBtn:HookScript("OnHide", function(selfBtn)
+        selfBtn.Icon:SetPoint("CENTER", selfBtn, "CENTER", 0, 0)
     end)
     refreshBtn:SetScript("OnClick", function()
         LFGFrameTab._hasSearchedThisSession = true
@@ -8036,11 +8916,18 @@ local function CreateBrowseHeaderControls(selfObj, body)
     )
     activityDropdown:SetPoint("LEFT", catDropdown, "RIGHT", 3, 0)
     activityDropdown:SetPoint("RIGHT", refreshBtn, "LEFT", -3, 0)
+    activityDropdown:HookScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Activity Filter"], 1.0, 0.85, 0.20)
+        GameTooltip:AddLine(L["Pick one or more specific dungeons, raids, or activities to focus your search."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    activityDropdown:HookScript("OnLeave", function() GameTooltip:Hide() end)
     selfObj.controls.activityDropdown = activityDropdown
 
     local drawerToggleBtn = CreateNativeButton(browseHeader, nil, 96, 24, L["Filters »"])
     AutoFitNativeButton(drawerToggleBtn, 86, 16, 132)
-    drawerToggleBtn:SetPoint("TOPRIGHT", browseHeader, "TOPRIGHT", -12, -51)
+    drawerToggleBtn:SetPoint("TOPRIGHT", browseHeader, "TOPRIGHT", -10, -51)
     drawerToggleBtn:SetScript("OnClick", function()
         if ns.LFG and ns.LFG.ToggleSideDrawer then
             ns.LFG:ToggleSideDrawer(LFGFrameTab)
@@ -8087,6 +8974,99 @@ local function CreateBrowseHeaderControls(selfObj, body)
         end
     end)
     selfObj.controls.searchBox = searchBox
+
+    local browseModeBar = CreateFrame("Frame", nil, browseHeader, "BackdropTemplate")
+    browseModeBar:SetHeight(23)
+    browseModeBar:SetPoint("TOPLEFT", browseHeader, "TOPLEFT", 12, -80)
+    browseModeBar:SetPoint("TOPRIGHT", browseHeader, "TOPRIGHT", -12, -80)
+    browseModeBar:SetBackdrop({
+        bgFile = WHITE8X8,
+        edgeFile = WHITE8X8,
+        edgeSize = 1,
+        insets = { left = 0, right = 0, top = 0, bottom = 0 },
+    })
+    browseModeBar:SetBackdropColor(0.06, 0.055, 0.05, 0.94)
+    browseModeBar:SetBackdropBorderColor(0.48, 0.38, 0.22, 0.70)
+    selfObj.controls.browseModeBar = browseModeBar
+
+    local smartFitBtn = CreateNativeButton(browseModeBar, nil, 88, 19, L["Need My Role"])
+    smartFitBtn:SetPoint("LEFT", browseModeBar, "LEFT", 2, 0)
+    smartFitBtn:SetScript("OnClick", function(selfBtn)
+        if ns.LFG and ns.LFG.ApplySmartOneClickPreset then
+            ns.LFG:ApplySmartOneClickPreset(selfBtn._scSmartPresetMode or "MY_FIT")
+        end
+    end)
+    smartFitBtn:SetScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        if selfBtn._scSmartPresetMode == "FILL_PARTY" then
+            GameTooltip:SetText(L["Find Missing Party Roles"], 1.0, 0.85, 0.20)
+            GameTooltip:AddLine(L["1-click smart search: shows solo players offering the exact roles missing in your party."], 0.88, 0.90, 0.94, true)
+        else
+            GameTooltip:SetText(L["Need My Role"], 1.0, 0.85, 0.20)
+            GameTooltip:AddLine(L["1-click smart search: shows open groups at your level looking for your role."], 0.88, 0.90, 0.94, true)
+        end
+        GameTooltip:Show()
+    end)
+    smartFitBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    browseModeBar.fitBtn = smartFitBtn
+
+    local smartTrustedBtn = CreateNativeButton(browseModeBar, nil, 96, 19, L["Guild & Friends"])
+    smartTrustedBtn:SetPoint("LEFT", smartFitBtn, "RIGHT", 3, 0)
+    smartTrustedBtn:SetScript("OnClick", function()
+        if ns.LFG and ns.LFG.ApplySmartOneClickPreset then
+            ns.LFG:ApplySmartOneClickPreset("TRUSTED")
+        end
+    end)
+    smartTrustedBtn:SetScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Guild & Friends"], 1.0, 0.85, 0.20)
+        GameTooltip:AddLine(L["1-click toggle between Trusted Network (Guild, Allies & Friends) and All Groups."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    smartTrustedBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    browseModeBar.trustedBtn = smartTrustedBtn
+
+    local browseModeCatBtn = CreateNativeButton(browseModeBar, nil, 78, 19, L["+ Categories"])
+    browseModeCatBtn:SetPoint("RIGHT", browseModeBar, "RIGHT", -2, 0)
+    StyleNativeButton(browseModeCatBtn, false)
+    browseModeCatBtn:SetScript("OnClick", function()
+        if ns.LFG and ns.LFG.HideSideDrawer then
+            ns.LFG:HideSideDrawer()
+        end
+        LFGFrameTab.viewMode = "categories"
+        LFGFrameTab:RefreshData()
+    end)
+    browseModeCatBtn:SetScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Categories & Post"], 1.0, 0.85, 0.20)
+        GameTooltip:AddLine(L["Switch to Categories & Post to publish an Official or private Guild & Allies group listing."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    browseModeCatBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    selfObj.controls.browseModeCatBtn = browseModeCatBtn
+
+    local smartClearBtn = CreateNativeButton(browseModeBar, nil, 62, 19, L["All"])
+    smartClearBtn:SetPoint("LEFT", smartTrustedBtn, "RIGHT", 3, 0)
+    smartClearBtn:SetPoint("RIGHT", browseModeCatBtn, "LEFT", -3, 0)
+    smartClearBtn:SetScript("OnClick", function()
+        LFGFrameTab:ResetAllBrowseFiltersAndSearch()
+    end)
+    smartClearBtn:SetScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        local tip = LFGFrameTab._activeFilterSummaryText
+        if tip and tip ~= "" then
+            GameTooltip:SetText(L["Active Filters"], 1.0, 0.82, 0.20)
+            GameTooltip:AddLine(tip, 0.92, 0.92, 0.92, true)
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine(L["Click to reset all filters and show every active group."], 0.55, 0.85, 1.0, true)
+        else
+            GameTooltip:SetText(L["All Groups"], 1.0, 0.85, 0.20)
+            GameTooltip:AddLine(L["Shows all active Official, Guild, Allied & Public groups with zero restrictions."], 0.88, 0.90, 0.94, true)
+        end
+        GameTooltip:Show()
+    end)
+    smartClearBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    browseModeBar.clearBtn = smartClearBtn
 
     selfObj:UpdateQuickMicroBarVisuals()
 end
@@ -8331,9 +9311,10 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
     self.controls.roleHeader = roleHeader
 
     local divider = roleHeader:CreateTexture(nil, "ARTWORK", nil, 2)
-    divider:SetSize(2, 78)
-    divider:SetPoint("TOPLEFT", roleHeader, "TOPLEFT", 235, -20)
-    divider:SetColorTexture(0.24, 0.18, 0.12, 0.95)
+    divider:SetSize(2, 48)
+    divider:SetPoint("TOPLEFT", roleHeader, "TOPLEFT", 220, -22)
+    divider:SetColorTexture(0.58, 0.44, 0.22, 0.45)
+    self.controls.roleDivider = divider
 
     local roleButtons = {}
     for _, def in ipairs(ROLE_CIRCLE_DEFS) do
@@ -8344,68 +9325,390 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
     local roleHelpBtn = Theme:CreateHelpButton(
         roleHeader,
         L["Help: Quick LFG Post"],
-        L["Quickly broadcasts your LFG/LFM group listing to your Clan and Allied Clans without leaving the Group Finder window."],
-        L["Pick the roles you want to perform or fill, then click Auto-Select anytime to match your current spec and continue to activities."]
+        L["Pick your roles (or Auto-Select), use the top Official card (+ Guild & Allies mirror), pick a private category, monitor Live Finder counts, or republish your previous private listing in 1 click via Repeat Last."],
+        L["Left-click any category to pick dungeons/notes, Right-click a category to browse matching groups immediately, or click Repeat Last at bottom-right."],
+        16
     )
-    roleHelpBtn:SetPoint("TOPRIGHT", roleHeader, "TOPRIGHT", -8, -25)
+    roleHelpBtn:SetPoint("TOPRIGHT", roleHeader, "TOPRIGHT", -12, -37)
     self.controls.roleHelpBtn = roleHelpBtn
 
-    local autoRoleBtn = CreateNativeButton(roleHeader, nil, 86, 19, L["Auto-Select"])
-    AutoFitNativeButton(autoRoleBtn, 82, 12, 134)
-    autoRoleBtn:SetPoint("TOPRIGHT", roleHeader, "TOPRIGHT", -8, -80)
-    autoRoleBtn:SetScript("OnClick", function()
+    local roleSuggestBar = CreateFrame("Frame", nil, roleHeader, "BackdropTemplate")
+    roleSuggestBar:SetHeight(22)
+    roleSuggestBar:SetPoint("TOPLEFT", roleHeader, "TOPLEFT", 52, -75)
+    roleSuggestBar:SetPoint("TOPRIGHT", roleHeader, "TOPRIGHT", -8, -75)
+    roleSuggestBar:SetBackdrop({
+        bgFile = WHITE8X8,
+        edgeFile = WHITE8X8,
+        edgeSize = 1,
+        insets = { left = 0, right = 0, top = 0, bottom = 0 },
+    })
+    roleSuggestBar:SetBackdropColor(0.06, 0.055, 0.05, 0.94)
+    roleSuggestBar:SetBackdropBorderColor(0.48, 0.38, 0.20, 0.72)
+    roleSuggestBar:EnableMouse(true)
+    roleSuggestBar:SetScript("OnEnter", function(selfBar)
+        local txt = selfBar._fullSuggestText
+        if txt and txt ~= "" then
+            GameTooltip:SetOwner(selfBar, "ANCHOR_BOTTOM")
+            GameTooltip:SetText(txt, 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    roleSuggestBar:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+    self.controls.roleSuggestBar = roleSuggestBar
+
+    local roleSuggestTopRim = roleSuggestBar:CreateTexture(nil, "ARTWORK", nil, 1)
+    roleSuggestTopRim:SetHeight(1)
+    roleSuggestTopRim:SetPoint("TOPLEFT", roleSuggestBar, "TOPLEFT", 1, -1)
+    roleSuggestTopRim:SetPoint("TOPRIGHT", roleSuggestBar, "TOPRIGHT", -1, -1)
+    roleSuggestTopRim:SetColorTexture(1.0, 0.86, 0.45, 0.16)
+
+    local autoRoleBtn = CreateNativeButton(roleSuggestBar, nil, 84, 18, L["Auto-Select"])
+    AutoFitNativeButton(autoRoleBtn, 74, 12, 128)
+    autoRoleBtn:SetPoint("RIGHT", roleSuggestBar, "RIGHT", -2, 0)
+    autoRoleBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    autoRoleBtn:SetScript("OnClick", function(selfBtn, button)
+        if button ~= "RightButton" and selfBtn._scPartyRecruitMode and ns.LFG and ns.LFG.ApplySmartOneClickPreset then
+            LFGFrameTab.viewMode = "browse"
+            ns.LFG:ApplySmartOneClickPreset("FILL_PARTY")
+            return
+        end
         LFGFrameTab:ApplyRecommendedRoles(true)
         LFGFrameTab:UpdateViewLayout()
     end)
+    autoRoleBtn:SetScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        if selfBtn._scPartyRecruitMode then
+            GameTooltip:SetText(L["Recruit Missing Roles"], 1.0, 0.85, 0.20)
+            GameTooltip:AddLine(L["Opens Browse filtered to solo players matching the roles still missing in your group."], 0.88, 0.90, 0.94, true)
+            GameTooltip:AddLine(L["Right-click: auto-select your personal role."], 0.55, 0.85, 1.0, true)
+        else
+            GameTooltip:SetText(L["Auto-Select Role"], 1.0, 0.85, 0.20)
+            GameTooltip:AddLine(L["Automatically selects the recommended group role(s) for your class and specialization."], 0.88, 0.90, 0.94, true)
+        end
+        GameTooltip:Show()
+    end)
+    autoRoleBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
     self.controls.autoRoleBtn = autoRoleBtn
 
-    local roleSuggestLbl = roleHeader:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    roleSuggestLbl:SetPoint("TOPLEFT", roleHeader, "TOPLEFT", 54, -83)
-    roleSuggestLbl:SetPoint("TOPRIGHT", autoRoleBtn, "TOPLEFT", -6, -1)
+    local roleSuggestLbl = roleSuggestBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    roleSuggestLbl:SetPoint("LEFT", roleSuggestBar, "LEFT", 7, 0)
+    roleSuggestLbl:SetPoint("RIGHT", autoRoleBtn, "LEFT", -6, 0)
     roleSuggestLbl:SetHeight(14)
     roleSuggestLbl:SetJustifyH("LEFT")
     roleSuggestLbl:SetWordWrap(false)
     self.controls.roleSuggestLbl = roleSuggestLbl
 
-    -- 3) View A: Category Selection Banners (Masmorras, Raides, Missoes, Campos de Batalha, Guilda & Personalizado)
+    -- 3) View A: Official Hero Card + Private Category Banners + Live Finder Pulse
     local categoryView = CreateFrame("Frame", nil, body)
     categoryView:SetPoint("TOPLEFT", body, "TOPLEFT", 10, -104)
     categoryView:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -10, 35)
     categoryView:Hide()
     self.controls.categoryView = categoryView
 
-    local officialListCtaBtn = CreateNativeButton(categoryView, nil, 256, 24, L["List in Official LFG (+ Guild & Allies)"])
-    officialListCtaBtn:SetPoint("TOPLEFT", categoryView, "TOPLEFT", 10, -3)
-    officialListCtaBtn:SetPoint("TOPRIGHT", categoryView, "TOPRIGHT", -32, -3)
-    officialListCtaBtn:SetScript("OnClick", function()
-        LFGFrameTab:SwitchToOfficialListingTab("GUILD_ALLIES")
-    end)
-    StyleNativeButton(officialListCtaBtn, true)
-    self.controls.officialListCtaBtn = officialListCtaBtn
+    local officialListCtaBtn = CreateFrame("Button", nil, categoryView, "BackdropTemplate")
+    officialListCtaBtn:SetHeight(54)
+    officialListCtaBtn:SetPoint("TOPLEFT", categoryView, "TOPLEFT", 6, -4)
+    officialListCtaBtn:SetPoint("TOPRIGHT", categoryView, "TOPRIGHT", -6, -4)
+
+    local heroBg = officialListCtaBtn:CreateTexture(nil, "BACKGROUND", nil, -2)
+    heroBg:SetPoint("TOPLEFT", officialListCtaBtn, "TOPLEFT", 2, -2)
+    heroBg:SetPoint("BOTTOMRIGHT", officialListCtaBtn, "BOTTOMRIGHT", -2, 2)
+    heroBg:SetTexture(WHITE8X8)
+    heroBg:SetVertexColor(0.08, 0.04, 0.04, 1.0)
+    officialListCtaBtn.heroBg = heroBg
+
+    local heroMarble = officialListCtaBtn:CreateTexture(nil, "BACKGROUND", nil, 0)
+    heroMarble:SetPoint("TOPLEFT", officialListCtaBtn, "TOPLEFT", 3, -3)
+    heroMarble:SetPoint("BOTTOMRIGHT", officialListCtaBtn, "BOTTOMRIGHT", -3, 3)
+    heroMarble:SetTexture("Interface\\FrameGeneral\\UI-Background-Marble")
+    heroMarble:SetTexCoord(0.08, 0.92, 0.18, 0.56)
+    heroMarble:SetVertexColor(0.56, 0.22, 0.14, 0.55)
+
+    local heroGrad = officialListCtaBtn:CreateTexture(nil, "ARTWORK", nil, 1)
+    heroGrad:SetPoint("TOPLEFT", officialListCtaBtn, "TOPLEFT", 3, -3)
+    heroGrad:SetPoint("BOTTOMRIGHT", officialListCtaBtn, "BOTTOMRIGHT", -3, 3)
+    if Theme and Theme.ApplySafeGradient then
+        Theme:ApplySafeGradient(heroGrad, "HORIZONTAL", 0.36, 0.08, 0.04, 0.88, 0.16, 0.06, 0.04, 0.42)
+    else
+        heroGrad:SetTexture(WHITE8X8)
+        heroGrad:SetVertexColor(0.28, 0.08, 0.05, 0.65)
+    end
+    officialListCtaBtn.heroGrad = heroGrad
+
+    local heroAccent = officialListCtaBtn:CreateTexture(nil, "OVERLAY", nil, 2)
+    heroAccent:SetWidth(3)
+    heroAccent:SetPoint("TOPLEFT", officialListCtaBtn, "TOPLEFT", 3, -4)
+    heroAccent:SetPoint("BOTTOMLEFT", officialListCtaBtn, "BOTTOMLEFT", 3, 4)
+    heroAccent:SetColorTexture(0.98, 0.42, 0.18, 0.96)
+    officialListCtaBtn.heroAccent = heroAccent
+
+    local heroTopRim = officialListCtaBtn:CreateTexture(nil, "OVERLAY", nil, 1)
+    heroTopRim:SetHeight(1)
+    heroTopRim:SetPoint("TOPLEFT", officialListCtaBtn, "TOPLEFT", 5, -3)
+    heroTopRim:SetPoint("TOPRIGHT", officialListCtaBtn, "TOPRIGHT", -5, -3)
+    heroTopRim:SetColorTexture(1.0, 0.80, 0.42, 0.36)
+
+    officialListCtaBtn:SetBackdrop({
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        edgeSize = 12,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
+    })
+    officialListCtaBtn:SetBackdropBorderColor(0.84, 0.44, 0.20, 0.96)
+
+    local heroHl = officialListCtaBtn:CreateTexture(nil, "HIGHLIGHT")
+    heroHl:SetPoint("TOPLEFT", officialListCtaBtn, "TOPLEFT", 3, -3)
+    heroHl:SetPoint("BOTTOMRIGHT", officialListCtaBtn, "BOTTOMRIGHT", -3, 3)
+    heroHl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+    heroHl:SetBlendMode("ADD")
+    heroHl:SetAlpha(0.55)
+
+    local heroIconRing = officialListCtaBtn:CreateTexture(nil, "OVERLAY", nil, 1)
+    heroIconRing:SetSize(34, 34)
+    heroIconRing:SetPoint("LEFT", officialListCtaBtn, "LEFT", 10, 0)
+    heroIconRing:SetColorTexture(0.95, 0.62, 0.24, 0.68)
+
+    local heroIconBg = officialListCtaBtn:CreateTexture(nil, "OVERLAY", nil, 2)
+    heroIconBg:SetSize(32, 32)
+    heroIconBg:SetPoint("CENTER", heroIconRing, "CENTER", 0, 0)
+    heroIconBg:SetColorTexture(0.06, 0.05, 0.05, 0.96)
+
+    local heroIcon = officialListCtaBtn:CreateTexture(nil, "OVERLAY", nil, 3)
+    heroIcon:SetSize(30, 30)
+    heroIcon:SetPoint("CENTER", heroIconRing, "CENTER", 0, 0)
+    heroIcon:SetTexture("Interface\\Icons\\INV_Misc_GroupLooking")
+    heroIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
     local officialListHelpBtn = Theme:CreateHelpButton(
-        categoryView,
+        officialListCtaBtn,
         L["Help: Official LFG + SocialCentral Mirror"],
         L["Blizzard restricts public Group Finder creation to the native Official tab (Tab 1). Clicking here switches you there with your roles ready."],
         L["Once you click Blizzard's List button on Tab 1, SocialCentral automatically mirrors your Official listing to Guild, Allies & Friends."],
-        16,
+        15,
         { target = officialListCtaBtn }
     )
-    officialListHelpBtn:SetPoint("LEFT", officialListCtaBtn, "RIGHT", 4, 0)
+    officialListHelpBtn:SetPoint("TOPRIGHT", officialListCtaBtn, "TOPRIGHT", -7, -6)
+    officialListHelpBtn:SetFrameLevel(math.max(6, (officialListCtaBtn:GetFrameLevel() or 2) + 4))
     self.controls.officialListHelpBtn = officialListHelpBtn
 
-    local categoryGuideLbl = categoryView:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    categoryGuideLbl:SetPoint("TOPLEFT", categoryView, "TOPLEFT", 12, -31)
-    categoryGuideLbl:SetPoint("TOPRIGHT", categoryView, "TOPRIGHT", -12, -31)
-    categoryGuideLbl:SetJustifyH("CENTER")
-    categoryGuideLbl:SetWordWrap(false)
+    local heroChevron = officialListCtaBtn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    heroChevron:SetPoint("BOTTOMRIGHT", officialListCtaBtn, "BOTTOMRIGHT", -10, 7)
+    heroChevron:SetText("|cffffd24d>|r")
+    heroChevron:SetShadowOffset(1, -1)
+    heroChevron:SetShadowColor(0, 0, 0, 0.95)
+
+    local heroTitle = officialListCtaBtn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    heroTitle:SetPoint("TOPLEFT", heroIconRing, "TOPRIGHT", 9, 1)
+    heroTitle:SetPoint("RIGHT", officialListHelpBtn, "LEFT", -6, 0)
+    heroTitle:SetJustifyH("LEFT")
+    heroTitle:SetWordWrap(false)
+    heroTitle:SetText(L["List in Official LFG (+ Guild & Allies)"])
+    heroTitle:SetTextColor(1.0, 0.88, 0.34)
+    heroTitle:SetShadowOffset(1, -1)
+    heroTitle:SetShadowColor(0, 0, 0, 0.95)
+    officialListCtaBtn.heroTitle = heroTitle
+
+    local heroSub = officialListCtaBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    heroSub:SetPoint("TOPLEFT", heroTitle, "BOTTOMLEFT", 0, -2)
+    heroSub:SetPoint("RIGHT", heroChevron, "LEFT", -6, 0)
+    heroSub:SetJustifyH("LEFT")
+    heroSub:SetWordWrap(true)
+    heroSub:SetText(L["Public Blizzard Tab 1 listing — mirrored to Guild & Allies automatically."])
+    heroSub:SetTextColor(0.88, 0.85, 0.78)
+    heroSub:SetShadowOffset(1, -1)
+    heroSub:SetShadowColor(0, 0, 0, 0.92)
+    officialListCtaBtn.heroSub = heroSub
+
+    officialListCtaBtn:HookScript("OnEnter", function(selfBtn)
+        selfBtn:SetBackdropBorderColor(1.0, 0.68, 0.28, 1.0)
+    end)
+    officialListCtaBtn:HookScript("OnLeave", function(selfBtn)
+        local isLive = selfBtn._hasOfficial == true
+        if isLive then
+            selfBtn:SetBackdropBorderColor(0.28, 0.78, 0.44, 0.96)
+        else
+            selfBtn:SetBackdropBorderColor(0.84, 0.44, 0.20, 0.96)
+        end
+    end)
+    officialListCtaBtn:SetScript("OnClick", function()
+        if _G.LFGParentFrame and _G.LFGParentFrame.IsShown and _G.LFGParentFrame:IsShown() then
+            LFGFrameTab:SwitchToOfficialListingTab("GUILD_ALLIES")
+            return
+        end
+        LFGFrameTab.activeCategory = "DUNGEONS"
+        LFGFrameTab.viewMode = "activities"
+        LFGFrameTab:RefreshData()
+        ns:Print("%s", L["Choose an activity below to create a private listing — or press 'I' -> Tab 1 to list publicly in Blizzard Official LFG."])
+    end)
+    function officialListCtaBtn:SetHeroState(hasOfficial, hasAnyListing, activeItem, isDockedHost)
+        self._hasOfficial = (hasOfficial == true)
+        local actName = (type(activeItem) == "table" and type(activeItem.activity) == "string" and activeItem.activity ~= "") and activeItem.activity or nil
+        if hasOfficial then
+            self:SetBackdropBorderColor(0.28, 0.78, 0.44, 0.96)
+            if self.heroAccent then self.heroAccent:SetColorTexture(0.26, 0.86, 0.48, 0.96) end
+            if self.heroSub then
+                if actName then
+                    self.heroSub:SetText("|cff45d472" .. L["Live on Official LFG"] .. ":|r |cfff5ebd8" .. actName .. "|r")
+                else
+                    self.heroSub:SetText("|cff45d472" .. L["Your Official listing is live — click to review or update on Tab 1."] .. "|r")
+                end
+            end
+        elseif hasAnyListing then
+            self:SetBackdropBorderColor(0.84, 0.56, 0.22, 0.96)
+            if self.heroAccent then self.heroAccent:SetColorTexture(0.98, 0.64, 0.20, 0.96) end
+            if self.heroSub then
+                if actName then
+                    self.heroSub:SetText("|cffffd24d" .. L["Private active"] .. ":|r |cfff5ebd8" .. actName .. "|r")
+                else
+                    self.heroSub:SetText(L["Private listing active below — or switch to Blizzard Tab 1 to list publicly."])
+                end
+            end
+        else
+            self:SetBackdropBorderColor(0.84, 0.44, 0.20, 0.96)
+            if self.heroAccent then self.heroAccent:SetColorTexture(0.98, 0.42, 0.18, 0.96) end
+            if self.heroSub then
+                if isDockedHost == false then
+                    self.heroSub:SetText(L["Choose dungeons directly, or press I -> Tab 1 to list publicly."])
+                else
+                    self.heroSub:SetText(L["Public Blizzard Tab 1 listing — mirrored to Guild & Allies automatically."])
+                end
+            end
+        end
+    end
+    self.controls.officialListCtaBtn = officialListCtaBtn
+
+    local categoryGuideLbl = categoryView:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    categoryGuideLbl:SetPoint("TOPLEFT", categoryView, "TOPLEFT", 8, -64)
+    categoryGuideLbl:SetPoint("TOPRIGHT", categoryView, "TOPRIGHT", -8, -64)
+    categoryGuideLbl:SetJustifyH("LEFT")
+    categoryGuideLbl:SetWordWrap(true)
+    categoryGuideLbl:SetShadowOffset(1, -1)
+    categoryGuideLbl:SetShadowColor(0, 0, 0, 0.92)
     self.controls.categoryGuideLbl = categoryGuideLbl
+
+    local categorySectionRule = categoryView:CreateTexture(nil, "ARTWORK", nil, 1)
+    categorySectionRule:SetHeight(1)
+    categorySectionRule:SetPoint("TOPLEFT", categoryGuideLbl, "BOTTOMLEFT", 0, -4)
+    categorySectionRule:SetPoint("TOPRIGHT", categoryGuideLbl, "BOTTOMRIGHT", 0, -4)
+    categorySectionRule:SetColorTexture(0.76, 0.58, 0.28, 0.40)
+    self.controls.categorySectionRule = categorySectionRule
 
     local categoryButtons = {}
     for idx, catDef in ipairs(LISTING_CATEGORIES) do
         categoryButtons[#categoryButtons + 1] = CreateCategoryBannerButton(categoryView, catDef, idx, artInfo)
     end
     self.controls.categoryButtons = categoryButtons
+
+    local categoryPulseCard = CreateFrame("Button", nil, categoryView, "BackdropTemplate")
+    categoryPulseCard:SetBackdrop({
+        bgFile = WHITE8X8,
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        edgeSize = 12,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    })
+    categoryPulseCard:SetBackdropColor(0.065, 0.06, 0.055, 0.96)
+    categoryPulseCard:SetBackdropBorderColor(0.46, 0.38, 0.25, 0.88)
+
+    local pulseAccent = categoryPulseCard:CreateTexture(nil, "OVERLAY", nil, 2)
+    pulseAccent:SetWidth(3)
+    pulseAccent:SetPoint("TOPLEFT", categoryPulseCard, "TOPLEFT", 3, -4)
+    pulseAccent:SetPoint("BOTTOMLEFT", categoryPulseCard, "BOTTOMLEFT", 3, 4)
+    pulseAccent:SetColorTexture(0.32, 0.72, 0.96, 0.85)
+    categoryPulseCard.pulseAccent = pulseAccent
+
+    local pulseTopRim = categoryPulseCard:CreateTexture(nil, "OVERLAY", nil, 1)
+    pulseTopRim:SetHeight(1)
+    pulseTopRim:SetPoint("TOPLEFT", categoryPulseCard, "TOPLEFT", 5, -3)
+    pulseTopRim:SetPoint("TOPRIGHT", categoryPulseCard, "TOPRIGHT", -5, -3)
+    pulseTopRim:SetColorTexture(0.45, 0.76, 0.98, 0.20)
+
+    local pulseHl = categoryPulseCard:CreateTexture(nil, "HIGHLIGHT")
+    pulseHl:SetPoint("TOPLEFT", categoryPulseCard, "TOPLEFT", 3, -3)
+    pulseHl:SetPoint("BOTTOMRIGHT", categoryPulseCard, "BOTTOMRIGHT", -3, 3)
+    pulseHl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+    pulseHl:SetBlendMode("ADD")
+    pulseHl:SetAlpha(0.38)
+
+    local pulseIconRing = categoryPulseCard:CreateTexture(nil, "OVERLAY", nil, 1)
+    pulseIconRing:SetSize(26, 26)
+    pulseIconRing:SetPoint("LEFT", categoryPulseCard, "LEFT", 10, 0)
+    pulseIconRing:SetColorTexture(0.32, 0.72, 0.96, 0.50)
+
+    local pulseIconBg = categoryPulseCard:CreateTexture(nil, "OVERLAY", nil, 2)
+    pulseIconBg:SetSize(24, 24)
+    pulseIconBg:SetPoint("CENTER", pulseIconRing, "CENTER", 0, 0)
+    pulseIconBg:SetColorTexture(0.05, 0.05, 0.06, 0.96)
+
+    local pulseIcon = categoryPulseCard:CreateTexture(nil, "OVERLAY", nil, 3)
+    pulseIcon:SetSize(22, 22)
+    pulseIcon:SetPoint("CENTER", pulseIconRing, "CENTER", 0, 0)
+    pulseIcon:SetTexture("Interface\\Icons\\INV_Misc_Spyglass_03")
+    pulseIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+    local pulseActionFs = categoryPulseCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    pulseActionFs:SetPoint("RIGHT", categoryPulseCard, "RIGHT", -10, 0)
+    pulseActionFs:SetText("|cffffd24d" .. L["Browse"] .. " >|r")
+    pulseActionFs:SetShadowOffset(1, -1)
+    pulseActionFs:SetShadowColor(0, 0, 0, 0.92)
+
+    local pulseTitle = categoryPulseCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    pulseTitle:SetPoint("TOPLEFT", pulseIconRing, "TOPRIGHT", 8, 1)
+    pulseTitle:SetPoint("RIGHT", pulseActionFs, "LEFT", -6, 0)
+    pulseTitle:SetJustifyH("LEFT")
+    pulseTitle:SetWordWrap(false)
+    pulseTitle:SetShadowOffset(1, -1)
+    pulseTitle:SetShadowColor(0, 0, 0, 0.95)
+    categoryPulseCard.pulseTitle = pulseTitle
+
+    local pulseSub = categoryPulseCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    pulseSub:SetPoint("TOPLEFT", pulseTitle, "BOTTOMLEFT", 0, -2)
+    pulseSub:SetPoint("RIGHT", pulseActionFs, "LEFT", -6, 0)
+    pulseSub:SetJustifyH("LEFT")
+    pulseSub:SetWordWrap(true)
+    pulseSub:SetTextColor(0.76, 0.75, 0.72)
+    pulseSub:SetShadowOffset(1, -1)
+    pulseSub:SetShadowColor(0, 0, 0, 0.90)
+    categoryPulseCard.pulseSub = pulseSub
+
+    categoryPulseCard:HookScript("OnEnter", function(selfBtn)
+        selfBtn:SetBackdropBorderColor(0.45, 0.76, 0.98, 0.94)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Live Finder"], 1.0, 0.84, 0.22)
+        local sug = selfBtn._suggestedContext
+        if sug and sug.activityName then
+            local srcLbl = (sug.reason == "quest") and (sug.detail or L["Group Quest"]) or (sug.detail or L["Zone"])
+            GameTooltip:AddLine(L["Suggested"] .. ": " .. tostring(sug.activityName) .. " (" .. tostring(srcLbl) .. ")", 0.45, 0.85, 1.0, true)
+            GameTooltip:AddLine(L["Left-click: browse active groups · Right-click: prepare listing for %s."]:format(tostring(sug.activityName)), 0.88, 0.90, 0.94, true)
+        else
+            GameTooltip:AddLine(L["Click to browse active Official, Guild, Allied, and Public groups."], 0.88, 0.90, 0.94, true)
+        end
+        GameTooltip:Show()
+    end)
+    categoryPulseCard:HookScript("OnLeave", function(selfBtn)
+        selfBtn:SetBackdropBorderColor(0.46, 0.38, 0.25, 0.88)
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    categoryPulseCard:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    categoryPulseCard:SetScript("OnClick", function(selfBtn, button)
+        local sug = selfBtn._suggestedContext
+        if button == "RightButton" and sug and sug.category then
+            LFGFrameTab.activeCategory = sug.category
+            wipe(LFGFrameTab.selectedActivities)
+            for _, opt in ipairs(GetBrowseActivityOptions(sug.category) or {}) do
+                if opt and (opt.label == sug.activityName or opt.englishName == sug.englishName) then
+                    LFGFrameTab.selectedActivities[opt.key] = true
+                    break
+                end
+            end
+            LFGFrameTab.viewMode = "activities"
+            LFGFrameTab:RefreshData()
+            return
+        end
+        LFGFrameTab:OpenBrowseView()
+    end)
+    self.controls.categoryPulseCard = categoryPulseCard
     CreateLeaderNoticePanel(categoryView, self.controls)
     CreateLeaderBrowseBar(body, self.controls)
 
@@ -8436,6 +9739,13 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
         end
     )
     playstyleDropdown:SetPoint("TOPLEFT", activityView, "TOPLEFT", 6, -8)
+    playstyleDropdown:HookScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Playstyle"], 1.0, 0.85, 0.20)
+        GameTooltip:AddLine(L["Optionally tag your group as Relaxed, Fast Clear, Full Clear, or Learning."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    playstyleDropdown:HookScript("OnLeave", function() GameTooltip:Hide() end)
     self.controls.playstyleDropdown = playstyleDropdown
 
     local allLevelsCheck = CreateFrame("CheckButton", nil, activityView, "UICheckButtonTemplate")
@@ -8445,6 +9755,13 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
         LFGFrameTab.showAllLevels = (selfCheck:GetChecked() == true)
         LFGFrameTab:RefreshData()
     end)
+    allLevelsCheck:SetScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["All Level Ranges"], 1.0, 0.85, 0.20)
+        GameTooltip:AddLine(L["Show activities outside your current character's recommended level range."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    allLevelsCheck:SetScript("OnLeave", function() GameTooltip:Hide() end)
     self.controls.allLevelsCheck = allLevelsCheck
 
     local allLevelsLbl = activityView:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -8455,9 +9772,37 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
     allLevelsLbl:SetText(L["All Level Ranges"])
     allLevelsLbl:SetTextColor(1.0, 0.82, 0.0)
 
-    local masterCatCheck = CreateFrame("CheckButton", nil, activityView, "UICheckButtonTemplate")
+    local actHeaderBar = CreateFrame("Frame", nil, activityView, "BackdropTemplate")
+    actHeaderBar:SetHeight(26)
+    actHeaderBar:SetPoint("TOPLEFT", activityView, "TOPLEFT", 4, -36)
+    actHeaderBar:SetPoint("TOPRIGHT", activityView, "TOPRIGHT", -4, -36)
+    actHeaderBar:SetBackdrop({
+        bgFile = WHITE8X8,
+        edgeFile = WHITE8X8,
+        edgeSize = 1,
+        insets = { left = 0, right = 0, top = 0, bottom = 0 },
+    })
+    actHeaderBar:SetBackdropColor(0.07, 0.065, 0.06, 0.94)
+    actHeaderBar:SetBackdropBorderColor(0.50, 0.40, 0.22, 0.60)
+
+    local actAccentBar = actHeaderBar:CreateTexture(nil, "OVERLAY", nil, 2)
+    actAccentBar:SetWidth(3)
+    actAccentBar:SetPoint("TOPLEFT", actHeaderBar, "TOPLEFT", 1, -1)
+    actAccentBar:SetPoint("BOTTOMLEFT", actHeaderBar, "BOTTOMLEFT", 1, 1)
+    actAccentBar:SetColorTexture(0.32, 0.68, 1.00, 0.92)
+    actHeaderBar.accentBar = actAccentBar
+
+    local actCatIcon = actHeaderBar:CreateTexture(nil, "ARTWORK", nil, 2)
+    actCatIcon:SetSize(16, 16)
+    actCatIcon:SetPoint("LEFT", actHeaderBar, "LEFT", 7, 0)
+    actCatIcon:SetTexture("Interface\\Icons\\Ability_DualWield")
+    actCatIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    actHeaderBar.catIcon = actCatIcon
+    self.controls.actHeaderBar = actHeaderBar
+
+    local masterCatCheck = CreateFrame("CheckButton", nil, actHeaderBar, "UICheckButtonTemplate")
     masterCatCheck:SetSize(20, 20)
-    masterCatCheck:SetPoint("TOPLEFT", activityView, "TOPLEFT", 8, -40)
+    masterCatCheck:SetPoint("LEFT", actCatIcon, "RIGHT", 4, 0)
     masterCatCheck:SetScript("OnClick", function(selfCheck)
         local targetState = (selfCheck:GetChecked() == true) and true or nil
         local items = LFGFrameTab:GetFilteredCategoryActivities(LFGFrameTab.activeCategory, LFGFrameTab.showAllLevels)
@@ -8466,10 +9811,17 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
         end
         LFGFrameTab:RefreshData()
     end)
+    masterCatCheck:SetScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Select All / None"], 1.0, 0.85, 0.20)
+        GameTooltip:AddLine(L["Quickly check or uncheck all visible activities in this category."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    masterCatCheck:SetScript("OnLeave", function() GameTooltip:Hide() end)
     self.controls.masterCatCheck = masterCatCheck
 
     local modeDropdown = CreateNativeDropdown(
-        activityView,
+        actHeaderBar,
         "SocialCentralLFGModeDropdown",
         130,
         22,
@@ -8487,10 +9839,17 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
             end
         end
     )
-    modeDropdown:SetPoint("TOPRIGHT", activityView, "TOPRIGHT", -4, -39)
+    modeDropdown:SetPoint("RIGHT", actHeaderBar, "RIGHT", -3, 0)
+    modeDropdown:HookScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Listing Mode"], 1.0, 0.85, 0.20)
+        GameTooltip:AddLine(L["Choose Looking for Group (solo) or Recruiting for Group (LFM)."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    modeDropdown:HookScript("OnLeave", function() GameTooltip:Hide() end)
     self.controls.modeDropdown = modeDropdown
 
-    local masterCatLabel = activityView:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    local masterCatLabel = actHeaderBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     masterCatLabel:SetPoint("LEFT", masterCatCheck, "RIGHT", 4, 0)
     masterCatLabel:SetPoint("RIGHT", modeDropdown, "LEFT", -6, 0)
     masterCatLabel:SetJustifyH("LEFT")
@@ -8500,8 +9859,8 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
     self.controls.masterCatLabel = masterCatLabel
 
     local actList = Theme:CreateScrollList(activityView, 24, CreateActivityRow, UpdateActivityRow)
-    actList.container:SetPoint("TOPLEFT", activityView, "TOPLEFT", 14, -65)
-    actList.container:SetPoint("BOTTOMRIGHT", activityView, "BOTTOMRIGHT", -4, 98)
+    actList.container:SetPoint("TOPLEFT", activityView, "TOPLEFT", 6, -66)
+    actList.container:SetPoint("BOTTOMRIGHT", activityView, "BOTTOMRIGHT", -6, 98)
     Theme:ApplyBackdrop(actList.container, "none")
     local origActRender = actList.Render
     local function ShowButtonChild(ch)
@@ -8544,10 +9903,10 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
 
     local commentBox = CreateFrame("EditBox", nil, commentBackdrop)
     commentBox:SetPoint("TOPLEFT", commentBackdrop, "TOPLEFT", 8, -6)
-    commentBox:SetPoint("BOTTOMRIGHT", commentBackdrop, "BOTTOMRIGHT", -8, 6)
+    commentBox:SetPoint("BOTTOMRIGHT", commentBackdrop, "BOTTOMRIGHT", -8, 21)
     commentBox:SetMultiLine(true)
     commentBox:SetAutoFocus(false)
-    commentBox:SetMaxLetters(90)
+    commentBox:SetMaxLetters(76)
     commentBox:SetFontObject(ChatFontNormal)
     commentBox:SetTextColor(1.0, 1.0, 1.0)
     local commentPlaceholder = commentBackdrop:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -8555,16 +9914,57 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
     commentPlaceholder:SetPoint("TOPRIGHT", commentBox, "TOPRIGHT", -1, -1)
     commentPlaceholder:SetJustifyH("LEFT")
     commentPlaceholder:SetText(L["More details about the group (optional)"])
+
+    local autoNoteBtn = CreateNativeButton(commentBackdrop, nil, 56, 16, L["Auto"])
+    AutoFitNativeButton(autoNoteBtn, 46, 12, 76)
+    autoNoteBtn:SetPoint("BOTTOMLEFT", commentBackdrop, "BOTTOMLEFT", 6, 4)
+    autoNoteBtn:SetScript("OnClick", function()
+        if ns.LFG and ns.LFG.BuildSmartListingNote then
+            local smartTxt = ns.LFG:BuildSmartListingNote()
+            if smartTxt and smartTxt ~= "" then
+                commentBox:SetText(smartTxt)
+                commentBox:ClearFocus()
+            end
+        end
+    end)
+    autoNoteBtn:SetScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Auto-Fill Smart Note"], 1.0, 0.85, 0.20)
+        local preview = (ns.LFG and ns.LFG.BuildSmartListingNote) and ns.LFG:BuildSmartListingNote() or ""
+        if preview ~= "" then
+            GameTooltip:AddLine(preview, 0.45, 0.92, 0.55, true)
+        end
+        GameTooltip:AddLine(L["Automatically fills your live party missing roles or your level, spec & role."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    autoNoteBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    self.controls.autoNoteBtn = autoNoteBtn
+
     local commentCounter = commentBackdrop:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     commentCounter:SetPoint("BOTTOMRIGHT", commentBackdrop, "BOTTOMRIGHT", -7, 5)
-    commentCounter:SetText("0/90")
+    commentCounter:SetText("0/76")
     commentBox:SetScript("OnTextChanged", function(selfBox)
         local txt = selfBox:GetText() or ""
         LFGFrameTab.commentText = txt
         commentPlaceholder:SetShown(txt == "")
-        commentCounter:SetText(tostring(#txt) .. "/90")
+        local n = #txt
+        commentCounter:SetText(tostring(n) .. "/76")
+        if n >= 70 then
+            commentCounter:SetTextColor(1.0, 0.36, 0.32)
+        elseif n > 44 then
+            commentCounter:SetTextColor(1.0, 0.78, 0.24)
+        else
+            commentCounter:SetTextColor(0.62, 0.64, 0.68)
+        end
     end)
     commentBox:SetScript("OnEscapePressed", function(selfBox)
+        selfBox:ClearFocus()
+    end)
+    commentBox:SetScript("OnEnterPressed", function(selfBox)
+        if IsShiftKeyDown and IsShiftKeyDown() then
+            if selfBox.Insert then selfBox:Insert("\n") end
+            return
+        end
         selfBox:ClearFocus()
     end)
     self.controls.commentBox = commentBox
@@ -8592,6 +9992,13 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
         end
     )
     broadcastDropdown:SetPoint("BOTTOMRIGHT", activityView, "BOTTOMRIGHT", -6, 4)
+    broadcastDropdown:HookScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Broadcast Destination"], 1.0, 0.85, 0.20)
+        GameTooltip:AddLine(L["Choose where your listing goes: Private Guild & Allies, Guild Chat (/g), or Blizzard's Official Group Finder."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    broadcastDropdown:HookScript("OnLeave", function() GameTooltip:Hide() end)
     self.controls.broadcastDropdown = broadcastDropdown
 
     local broadcastLbl = activityView:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -8614,20 +10021,57 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
 
     if list.emptyLabel then
         local emptyCard = CreateFrame("Frame", nil, list.viewport, "BackdropTemplate")
-        emptyCard:SetPoint("TOP", list.viewport, "TOP", 0, -40)
+        emptyCard:SetPoint("TOPLEFT", list.viewport, "TOPLEFT", 10, -18)
         emptyCard:SetWidth(308)
         emptyCard:SetHeight(84)
         emptyCard:SetFrameLevel(math.max(2, (list.viewport:GetFrameLevel() or 2) + 2))
         emptyCard:Hide()
         list._emptyCard = emptyCard
 
+        local emptyAccent = emptyCard:CreateTexture(nil, "OVERLAY", nil, 2)
+        emptyAccent:SetWidth(3)
+        emptyAccent:SetPoint("TOPLEFT", emptyCard, "TOPLEFT", 4, -5)
+        emptyAccent:SetPoint("BOTTOMLEFT", emptyCard, "BOTTOMLEFT", 4, 5)
+        emptyAccent:SetColorTexture(0.85, 0.66, 0.24, 0.85)
+        emptyCard.accent = emptyAccent
+
         list.emptyLabel:SetParent(emptyCard)
         list.emptyLabel:ClearAllPoints()
-        list.emptyLabel:SetPoint("TOPLEFT", emptyCard, "TOPLEFT", 14, -12)
+        list.emptyLabel:SetPoint("TOPLEFT", emptyCard, "TOPLEFT", 15, -12)
         list.emptyLabel:SetPoint("TOPRIGHT", emptyCard, "TOPRIGHT", -14, -12)
         list.emptyLabel:SetFontObject(GameFontNormal)
-        list.emptyLabel:SetJustifyH("CENTER")
+        list.emptyLabel:SetJustifyH("LEFT")
         list.emptyLabel:SetWordWrap(true)
+
+        local emptyResetBtn = CreateNativeButton(emptyCard, nil, 186, 22, L["Reset Filters & Show All"])
+        AutoFitNativeButton(emptyResetBtn, 160, 18, 250)
+        emptyResetBtn:SetPoint("TOPLEFT", list.emptyLabel, "BOTTOMLEFT", 0, -10)
+        StyleNativeButton(emptyResetBtn, true)
+        emptyResetBtn:SetScript("OnClick", function()
+            LFGFrameTab:ResetAllBrowseFiltersAndSearch()
+        end)
+        emptyResetBtn:Hide()
+        emptyCard.resetBtn = emptyResetBtn
+
+        local emptyWatchBtn = CreateNativeButton(emptyCard, nil, 200, 22, L["Watch This Dungeon in Official Chat"])
+        AutoFitNativeButton(emptyWatchBtn, 160, 18, 260)
+        emptyWatchBtn:SetPoint("TOPLEFT", emptyResetBtn, "BOTTOMLEFT", 0, -6)
+        StyleNativeButton(emptyWatchBtn, false)
+        emptyWatchBtn:SetScript("OnClick", function()
+            local wt = LFGFrameTab._emptyWatchTarget
+            if wt and wt.key and LFGFrameTab.ToggleActivityWatched then
+                LFGFrameTab:ToggleActivityWatched(wt.key, wt.label)
+            end
+        end)
+        emptyWatchBtn:SetScript("OnEnter", function(selfBtn)
+            GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+            GameTooltip:SetText(L["LFG Watcher Alert"], 1.0, 0.85, 0.20)
+            GameTooltip:AddLine(L["Notifies you automatically the instant a matching group appears in Official LFG, Guild, or public chat."], 0.88, 0.90, 0.94, true)
+            GameTooltip:Show()
+        end)
+        emptyWatchBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        emptyWatchBtn:Hide()
+        emptyCard.watchBtn = emptyWatchBtn
     end
 
     local origListRefreshTheme = list.RefreshTheme
@@ -8639,12 +10083,14 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
         Theme:ApplyBackdrop(self.container, "none")
         if self._emptyCard then
             Theme:ApplyBackdrop(self._emptyCard, "surface", p)
-            if self._emptyCard.SetBackdropColor then
-                self._emptyCard:SetBackdropColor(0.06, 0.06, 0.08, 0.90)
+            if self._emptyCard.accent then
+                local ac = (p and p.accent) or { 0.85, 0.66, 0.24 }
+                self._emptyCard.accent:SetColorTexture(ac[1], ac[2], ac[3], 0.85)
             end
         end
         if self.emptyLabel then
-            self.emptyLabel:SetTextColor(0.94, 0.90, 0.80)
+            local tp = (p and p.textPrimary) or { 0.94, 0.90, 0.80 }
+            self.emptyLabel:SetTextColor(tp[1], tp[2], tp[3])
         end
     end
 
@@ -8664,17 +10110,48 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
             self._emptyCard:SetShown(showEmpty)
             if showEmpty then
                 Theme:ApplyBackdrop(self._emptyCard, "surface", p)
-                if self._emptyCard.SetBackdropColor then
-                    self._emptyCard:SetBackdropColor(0.06, 0.06, 0.08, 0.90)
-                end
-                local vw = math.max(220, math.min(316, math.floor((self.viewport and self.viewport:GetWidth() or 308) - 16)))
+                local rawVw = math.floor((self.viewport and self.viewport:GetWidth() or 308) - 20)
+                local vw = math.max(220, math.min(540, rawVw))
                 self._emptyCard:SetWidth(vw)
                 local txtH = math.max(24, math.ceil(self.emptyLabel:GetStringHeight() or 28))
-                self._emptyCard:SetHeight(txtH + 24)
+                local showReset = (LFGFrameTab._emptyHasActiveFilters == true)
+                if self._emptyCard.resetBtn then
+                    self._emptyCard.resetBtn:SetShown(showReset)
+                end
+                local wt = LFGFrameTab._emptyWatchTarget
+                local showWatch = (wt ~= nil and type(wt.label) == "string" and wt.label ~= "")
+                if self._emptyCard.watchBtn then
+                    self._emptyCard.watchBtn:SetShown(showWatch)
+                    if showWatch then
+                        local isW = LFGFrameTab.IsActivityWatched and LFGFrameTab:IsActivityWatched(wt.key, wt.label)
+                        local wSig = tostring(wt.key) .. ":" .. tostring(wt.label) .. ":" .. tostring(isW == true) .. ":" .. tostring(showReset) .. ":" .. tostring(vw) .. ":" .. tostring(p and p.key or "")
+                        if self._emptyCard._lastWatchSig ~= wSig then
+                            self._emptyCard._lastWatchSig = wSig
+                            local shortName = wt.label
+                            if #shortName > 22 then
+                                shortName = ((Compat.TruncateUtf8 and Compat.TruncateUtf8(shortName, 21)) or shortName:sub(1, 21)) .. "..."
+                            end
+                            self._emptyCard.watchBtn:SetText(isW and ("|cff3fb950" .. L["Watching: %s"]:format(shortName) .. "|r") or L["Watch: %s"]:format(shortName))
+                            AutoFitNativeButton(self._emptyCard.watchBtn, 160, 18, math.max(180, vw - 30))
+                            StyleNativeButton(self._emptyCard.watchBtn, isW == true)
+                            self._emptyCard.watchBtn:ClearAllPoints()
+                            if showReset and self._emptyCard.resetBtn then
+                                self._emptyCard.watchBtn:SetPoint("TOPLEFT", self._emptyCard.resetBtn, "BOTTOMLEFT", 0, -6)
+                            else
+                                self._emptyCard.watchBtn:SetPoint("TOPLEFT", self.emptyLabel, "BOTTOMLEFT", 0, -10)
+                            end
+                        end
+                    end
+                end
+                local extraH = 24
+                if showReset then extraH = extraH + 32 end
+                if showWatch then extraH = extraH + (showReset and 28 or 32) end
+                self._emptyCard:SetHeight(txtH + extraH)
             end
         end
         if self.emptyLabel then
-            self.emptyLabel:SetTextColor(0.94, 0.90, 0.80)
+            local tp = (p and p.textPrimary) or { 0.94, 0.90, 0.80 }
+            self.emptyLabel:SetTextColor(tp[1], tp[2], tp[3])
         end
         local needsScroll = (self.thumb and self.thumb.IsShown and self.thumb:IsShown()) == true
         self._needsScroll = needsScroll
@@ -8712,16 +10189,19 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
             if ns.Clan and ns.Clan.ClearMyLFG then
                 ns.Clan:ClearMyLFG(true)
             end
-            if C_LFGList and C_LFGList.HasActiveEntryInfo and Safe.Value(Safe.Call(C_LFGList.HasActiveEntryInfo)) == true then
-                ns:Print("%s", L["Click Blizzard's Remove button on the Official Listing tab to end your public listing."])
-                LFGFrameTab:SwitchToOfficialListingTab(nil)
-                return
-            end
             ns:Print("%s", L["Your listing has been removed."])
             LFGFrameTab:HandleOwnListingRemoved()
+            if C_Timer and C_Timer.After and C_LFGList and C_LFGList.HasActiveEntryInfo then
+                C_Timer.After(0.75, function()
+                    if Safe.Value(Safe.Call(C_LFGList.HasActiveEntryInfo)) == true and not IsCombatLocked() then
+                        ns:Print("%s", L["Click Blizzard's Remove button on the Official Listing tab to end your public listing."])
+                        LFGFrameTab:SwitchToOfficialListingTab(nil)
+                    end
+                end)
+            end
             return
         end
-        if sel and ns.LFG and ns.LFG.ExecuteRowAction and sel.mode == "LFG" and sel.sourceType ~= "EVENT" then
+        if sel and ns.LFG and ns.LFG.ExecuteRowAction and sel.isSelf ~= true then
             ns.LFG:ExecuteRowAction(sel, true)
             LFGFrameTab:RefreshData()
             return
@@ -8757,15 +10237,36 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
     AutoFitNativeButton(browseGroupsBtn, 108, 20, 152)
     browseGroupsBtn:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 10, 5)
     browseGroupsBtn:SetScript("OnClick", function()
-        LFGFrameTab:LoadSavedBrowseFilters(false)
-        LFGFrameTab:SyncBrowseFilterToActiveListing(false)
-        LFGFrameTab._hasSearchedThisSession = true
-        LFGFrameTab.viewMode = "browse"
-        LFGFrameTab:TriggerOfficialBrowseSearch(false)
-        LFGFrameTab:RefreshData()
+        LFGFrameTab:OpenBrowseView()
     end)
     browseGroupsBtn:Hide()
     self.controls.browseGroupsBtn = browseGroupsBtn
+
+    local repostLastBtn = CreateNativeButton(body, nil, 134, 21, L["Repeat Last"])
+    AutoFitNativeButton(repostLastBtn, 118, 18, 220)
+    repostLastBtn:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -10, 5)
+    repostLastBtn:SetScript("OnClick", function()
+        LFGFrameTab:RepostLastListing()
+    end)
+    repostLastBtn:SetScript("OnEnter", function(selfBtn)
+        local d = LFGFrameTab:GetLastLfgDraft()
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Repeat Last Listing"], 1.0, 0.85, 0.20)
+        if d then
+            if d.summary and d.summary ~= "" then
+                GameTooltip:AddLine(d.summary, 0.45, 0.92, 0.55, true)
+            end
+            if d.note and d.note ~= "" then
+                GameTooltip:AddLine("\"" .. d.note .. "\"", 0.88, 0.90, 0.94, true)
+            end
+        end
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(L["1-click republishes your previous private Guild, Allies & Friends listing immediately."], 0.55, 0.85, 1.0, true)
+        GameTooltip:Show()
+    end)
+    repostLastBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    repostLastBtn:Hide()
+    self.controls.repostLastBtn = repostLastBtn
 
     local backBtn = CreateNativeButton(body, nil, 106, 21, L["Back"])
     AutoFitNativeButton(backBtn, 92, 18, 124)
@@ -8794,13 +10295,16 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
         if ns.Clan and ns.Clan.ClearMyLFG then
             ns.Clan:ClearMyLFG(true)
         end
-        if C_LFGList and C_LFGList.HasActiveEntryInfo and Safe.Value(Safe.Call(C_LFGList.HasActiveEntryInfo)) == true then
-            ns:Print("%s", L["Click Blizzard's Remove button on the Official Listing tab to end your public listing."])
-            LFGFrameTab:SwitchToOfficialListingTab(nil)
-            return
-        end
         ns:Print("%s", L["Your listing has been removed."])
         LFGFrameTab:HandleOwnListingRemoved()
+        if C_Timer and C_Timer.After and C_LFGList and C_LFGList.HasActiveEntryInfo then
+            C_Timer.After(0.75, function()
+                if Safe.Value(Safe.Call(C_LFGList.HasActiveEntryInfo)) == true and not IsCombatLocked() then
+                    ns:Print("%s", L["Click Blizzard's Remove button on the Official Listing tab to end your public listing."])
+                    LFGFrameTab:SwitchToOfficialListingTab(nil)
+                end
+            end)
+        end
     end)
     unlistBtn:Hide()
     self.controls.unlistBtn = unlistBtn
@@ -8808,8 +10312,8 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
     local listHelpBtn = Theme:CreateHelpButton(
         body,
         L["Help: Quick LFG Post"],
-        L["Quickly broadcasts your LFG/LFM group listing to your Clan and Allied Clans without leaving the Group Finder window."],
-        L["Check one or more activities above and click List Self (or use Official LFG on Tab 1) to publish your group or solo search."]
+        L["Creates or edits a customizable private listing with Playstyle, level visibility, smart Auto note generation, and Broadcast destination controls."],
+        L["Check one or more activities (or check all in header), click Auto to fill your live group/spec note, pick Broadcast destination (Guild & Allies, Guild Chat /g, or Official LFG), and click List Self."]
     )
     listHelpBtn:SetPoint("RIGHT", listSelfBtn, "LEFT", -6, 0)
     listHelpBtn:Hide()
@@ -8846,11 +10350,29 @@ function LFGFrameTab:EnsureNativeBridgeBar()
     bar._solidOpaqueBg = solidBg
     Theme:ApplyBackdrop(bar, "window", Theme:GetPalette())
 
+    local barAccent = bar:CreateTexture(nil, "OVERLAY", nil, 2)
+    barAccent:SetWidth(3)
+    barAccent:SetPoint("TOPLEFT", bar, "TOPLEFT", 3, -4)
+    barAccent:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 3, 4)
+    barAccent:SetColorTexture(0.95, 0.62, 0.22, 0.92)
+    bar._accentBar = barAccent
+
+    local barTopRim = bar:CreateTexture(nil, "OVERLAY", nil, 1)
+    barTopRim:SetHeight(1)
+    barTopRim:SetPoint("TOPLEFT", bar, "TOPLEFT", 5, -3)
+    barTopRim:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -5, -3)
+    barTopRim:SetColorTexture(1.0, 0.84, 0.40, 0.30)
+
+    local barLogo = bar:CreateTexture(nil, "ARTWORK", nil, 2)
+    barLogo:SetSize(14, 14)
+    barLogo:SetPoint("TOPLEFT", bar, "TOPLEFT", 10, -5)
+    barLogo:SetTexture(ICON_TEX)
+
     local helpBtn = Theme:CreateHelpButton(
         bar,
         L["Help: Official LFG + SocialCentral Mirror"],
-        L["Auto-Mirror captures listings created on Tab 1 and broadcasts them to your Guild, Allies, and Friends inside SocialCentral."],
-        L["Toggle Auto-Mirror here, click Scan to refresh Official LFG listings, or click Share to announce your active listing in Guild chat."],
+        L["Auto-Mirror captures listings created on Tab 1 and broadcasts them to Guild, Allies, and Friends, while showing live applicants and one-click Guild Chat / Delist controls."],
+        L["Toggle Auto-Mirror on Tab 1, Share to pre-fill Guild Chat (/g), View Groups to inspect Guild, Allied & Public groups, or Delist directly from Tab 2 when your party fills."],
         16,
         { target = bar }
     )
@@ -8874,7 +10396,7 @@ function LFGFrameTab:EnsureNativeBridgeBar()
     end
 
     local statusLbl = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    statusLbl:SetPoint("TOPLEFT", bar, "TOPLEFT", 10, -6)
+    statusLbl:SetPoint("LEFT", barLogo, "RIGHT", 6, 0)
     statusLbl:SetPoint("RIGHT", quickBtn or helpBtn, "LEFT", -6, 0)
     statusLbl:SetJustifyH("LEFT")
     statusLbl:SetWordWrap(false)
@@ -8900,7 +10422,7 @@ function LFGFrameTab:EnsureNativeBridgeBar()
             local showGuildOpts = (not ns.Compat or not ns.Compat.ShouldShowGuildFeatures) or ns.Compat.ShouldShowGuildFeatures()
             for _, opt in ipairs(OFFICIAL_MIRROR_OPTIONS) do
                 if opt.id ~= "GUILD_ONLY" or showGuildOpts then
-                    AddDropdownMenuChoice(root, L[opt.labelKey], function()
+                    AddDropdownMenuChoice(root, L[opt.fullKey or opt.labelKey], function()
                         local cur = (ns.Clan and ns.Clan.GetOfficialLfgSyncMode) and ns.Clan:GetOfficialLfgSyncMode() or "GUILD_ALLIES"
                         return cur == opt.id
                     end, function()
@@ -8954,7 +10476,7 @@ function LFGFrameTab:EnsureNativeBridgeBar()
     shareGchatBtn:Hide()
     bar.shareGchatBtn = shareGchatBtn
 
-    local privateListBtn = CreateNativeButton(bar, nil, 76, 20, L["Private [SC]"])
+    local privateListBtn = CreateNativeButton(bar, nil, 72, 20, L["Private"])
     privateListBtn:SetPoint("LEFT", mirrorDropdown, "RIGHT", 4, 0)
     privateListBtn:SetPoint("RIGHT", viewBtn, "LEFT", -4, 0)
     privateListBtn:SetScript("OnClick", function()
@@ -9008,14 +10530,60 @@ function LFGFrameTab:EnsureNativeBridgeBar()
     end)
     bar.postGroupBtn = postGroupBtn
 
+    local delistOfficialBtn = CreateNativeButton(bar, nil, 76, 20, L["Delist"])
+    AutoFitNativeButton(delistOfficialBtn, 68, 12, 110)
+    delistOfficialBtn:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -8, 5)
+    delistOfficialBtn:SetScript("OnClick", function()
+        if IsCombatLocked() then
+            ns:Print("%s", L["Unavailable during combat."])
+            return
+        end
+        if ns.Clan and ns.Clan.ClearMyLFG then
+            ns.Clan:ClearMyLFG(true)
+        end
+        LFGFrameTab:HandleOwnListingRemoved()
+    end)
+    delistOfficialBtn:SetScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(L["Delist Listing"], 1.0, 0.45, 0.40)
+        GameTooltip:AddLine(L["Immediately removes your active Official Group Finder listing and SocialCentral mirrors."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    delistOfficialBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    delistOfficialBtn:Hide()
+    bar.delistOfficialBtn = delistOfficialBtn
+
     bar:SetScript("OnEnter", function(selfBar)
         local bd = (ns.Clan and ns.Clan.GetTrustedLFGBreakdown and ns.Clan:GetTrustedLFGBreakdown()) or { total = 0, clan = 0, ally = 0, friends = 0, sc = 0 }
+        local offCnt = (ns.Clan and ns.Clan.GetOfficialLfgCount) and ns.Clan:GetOfficialLfgCount() or 0
         GameTooltip:SetOwner(selfBar, "ANCHOR_BOTTOM")
         GameTooltip:AddLine(L["Clans & Allies LFG"], 0.35, 0.72, 1.0)
+        GameTooltip:AddDoubleLine(L["Official Blizzard"], tostring(offCnt), 0.78, 0.84, 0.92, 0.45, 0.85, 1.0)
         GameTooltip:AddDoubleLine(L["Guild"], tostring(bd.clan or 0), 0.78, 0.84, 0.92, 1.0, 0.82, 0.25)
         GameTooltip:AddDoubleLine(L["Allied Clans"], tostring(bd.ally or 0), 0.78, 0.84, 0.92, 0.25, 0.88, 0.48)
         GameTooltip:AddDoubleLine(L["Friends / Watchlist"], tostring(bd.friends or 0), 0.78, 0.84, 0.92, 0.35, 0.78, 1.0)
         GameTooltip:AddDoubleLine(L["SocialCentral [SC]"], tostring(bd.sc or 0), 0.78, 0.84, 0.92, 0.25, 0.88, 0.48)
+        local apps = (ns.Clan and ns.Clan.GetOfficialApplicantsSummary) and ns.Clan:GetOfficialApplicantsSummary() or nil
+        if type(apps) == "table" and #apps > 0 then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine(L["Applicants (%d)"]:format(#apps), 0.35, 0.92, 0.55)
+            for ai = 1, math.min(#apps, 6) do
+                local a = apps[ai]
+                local hex = (Compat.ClassHex and a.classFile and Compat.ClassHex(a.classFile)) or "|cffe8ecf2"
+                local rTags = {}
+                if a.tank then rTags[#rTags + 1] = "T" end
+                if a.healer then rTags[#rTags + 1] = "H" end
+                if a.dps then rTags[#rTags + 1] = "D" end
+                local roleTxt = (#rTags > 0) and (" [" .. table.concat(rTags, "/") .. "]") or ""
+                local lvlTxt = (a.level and a.level > 0) and (" " .. L["Lv %d"]:format(a.level)) or ""
+                local badge = a.isAvoid and " |cffff4d4d[" .. L["AVOID"] .. "]|r"
+                    or (a.isFriend and " |cff55ccff[" .. L["Friend"] .. "]|r")
+                    or (a.isClan and " |cffffd24d[" .. L["Guild"] .. "]|r")
+                    or (a.isAllied and " |cff3fb950[" .. L["Ally"] .. "]|r")
+                    or (a.isGood and " |cff3fb950[+]|r") or ""
+                GameTooltip:AddLine("  " .. hex .. tostring(a.displayName or "?") .. "|r|cff9aa6b8" .. lvlTxt .. roleTxt .. "|r" .. badge, 0.92, 0.94, 0.98)
+            end
+        end
         if ns.Group and ns.Group.AppendInstanceHistoryTooltip then
             ns.Group:AppendInstanceHistoryTooltip(GameTooltip)
         end
@@ -9057,16 +10625,28 @@ function LFGFrameTab:UpdateNativeBridgeBar()
     bar:Show()
 
     local bd = (ns.Clan and ns.Clan.GetTrustedLFGBreakdown and ns.Clan:GetTrustedLFGBreakdown()) or { total = 0 }
+    local offCnt = (ns.Clan and ns.Clan.GetOfficialLfgCount) and ns.Clan:GetOfficialLfgCount() or 0
     local instStat = (ns.Group and ns.Group.GetHourlyInstanceStatus and ns.Group:GetHourlyInstanceStatus()) or { used = 0, max = 5 }
     local tot = bd.total or 0
+    local dispCnt = math.max(tot, offCnt)
     local usedH = instStat.used or 0
     local maxH = instStat.max or 5
     local canManage = (not Compat.CanManageGroupListing) or Compat.CanManageGroupListing()
     local combat = IsCombatLocked()
     local isOfficialListingTab = (_G.LFGListingFrame and _G.LFGListingFrame.IsShown and _G.LFGListingFrame:IsShown()) == true
     local hasOfficialActive = C_LFGList and C_LFGList.HasActiveEntryInfo and (Safe.Value(Safe.Call(C_LFGList.HasActiveEntryInfo)) == true)
+    local applicantCount = 0
+    if hasOfficialActive and C_LFGList and C_LFGList.GetApplicants then
+        local appTbl = Safe.Call(C_LFGList.GetApplicants)
+        if type(appTbl) == "table" then
+            applicantCount = #appTbl
+        end
+    end
     local inGuild = IsInGuild and IsInGuild()
     local redirectTipActive = (GetTime and GetTime() or 0) < (self._officialRedirectTipUntil or 0)
+    if not redirectTipActive then
+        self._pendingOfficialRedirectActivity = nil
+    end
 
     if isOfficialListingTab then
         local wantBarH = redirectTipActive and 64 or 54
@@ -9078,24 +10658,51 @@ function LFGFrameTab:UpdateNativeBridgeBar()
             bar._rowRule:SetPoint("TOPLEFT", bar, "TOPLEFT", 8, redirectTipActive and -33 or -23)
             bar._rowRule:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -8, redirectTipActive and -33 or -23)
         end
-        if bar.statusLbl.SetWordWrap then
-            bar.statusLbl:SetWordWrap(redirectTipActive == true)
+        if bar.statusLbl then
+            bar.statusLbl:ClearAllPoints()
+            local rightAnchor = bar.quickBtn or bar.helpBtn
+            if redirectTipActive then
+                bar.statusLbl:SetPoint("TOPLEFT", bar, "TOPLEFT", 30, -5)
+                if rightAnchor then
+                    bar.statusLbl:SetPoint("TOPRIGHT", rightAnchor, "TOPLEFT", -6, 0)
+                else
+                    bar.statusLbl:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -6, -5)
+                end
+            else
+                bar.statusLbl:SetPoint("TOPLEFT", bar, "TOPLEFT", 30, -6)
+                if rightAnchor then
+                    bar.statusLbl:SetPoint("RIGHT", rightAnchor, "LEFT", -6, 0)
+                else
+                    bar.statusLbl:SetPoint("RIGHT", bar, "TOPRIGHT", -6, -6)
+                end
+            end
+            if bar.statusLbl.SetWordWrap then bar.statusLbl:SetWordWrap(redirectTipActive == true) end
         end
         if redirectTipActive then
-            bar.statusLbl:SetText("|cffffd24d" .. L["Select roles & dungeons above, then click Blizzard's List button!"] .. "|r")
+            local redAct = self._pendingOfficialRedirectActivity
+            if redAct and redAct ~= "" then
+                bar.statusLbl:SetText("|cffffd24d" .. L["Tab 1 ready — pick %s & click List!"]:format(redAct) .. "|r")
+            else
+                bar.statusLbl:SetText("|cffffd24d" .. L["Select roles & dungeons above, then click Blizzard's List button!"] .. "|r")
+            end
         else
-            local lfgPart = L["Official + SC: %d groups"]:format(tot)
-            local instPart = L["Inst (1h): %d/%d"]:format(usedH, maxH)
-            local lfgColor = (tot > 0) and "|cff4be878" or "|cffdce2ec"
+            local grpPart = (offCnt > 0)
+                and (L["Off: %d · SC: %d"]:format(offCnt, tot))
+                or (L["SC: %d groups"]:format(tot))
+            local instPart = L["Inst: %d/%d"]:format(usedH, maxH)
+            local lfgColor = (dispCnt > 0) and "|cff4be878" or "|cffdce2ec"
             local instColor = (usedH >= maxH) and "|cffff5555" or ((usedH == maxH - 1) and "|cffffb833" or "|cff9eb2c8")
-            bar.statusLbl:SetText(lfgColor .. lfgPart .. "|r  |cff6e7681·|r  " .. instColor .. instPart .. "|r")
+            local appBadge = (hasOfficialActive and applicantCount > 0)
+                and ("|cff4be878" .. L["%d Appl"]:format(applicantCount) .. "|r |cff6e7681·|r ")
+                or ""
+            bar.statusLbl:SetText(appBadge .. lfgColor .. grpPart .. "|r |cff6e7681·|r " .. instColor .. instPart .. "|r")
         end
-        bar.viewBtn:SetText(L["View Groups (%d)"]:format(tot))
-        StyleNativeButton(bar.viewBtn, tot > 0)
+        bar.viewBtn:SetText(L["View Groups (%d)"]:format(dispCnt))
+        StyleNativeButton(bar.viewBtn, dispCnt > 0)
         local barW = (bar.GetWidth and bar:GetWidth()) or 326
         AutoFitNativeButton(bar.viewBtn, 74, 10, barW < 360 and 112 or 124)
         local vbW = (bar.viewBtn.GetWidth and bar.viewBtn:GetWidth()) or 94
-        local ddW = math.max(92, math.min(112, barW - 16 - vbW - 88))
+        local ddW = math.max(92, math.min(110, barW - 16 - vbW - 82))
         bar.viewBtn:ClearAllPoints()
         bar.viewBtn:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -6, 5)
 
@@ -9109,8 +10716,14 @@ function LFGFrameTab:UpdateNativeBridgeBar()
         if bar.postGroupBtn then
             bar.postGroupBtn:Hide()
         end
+        if bar.delistOfficialBtn then
+            bar.delistOfficialBtn:Hide()
+        end
         if hasOfficialActive and inGuild then
             if bar.shareGchatBtn then
+                bar.shareGchatBtn:ClearAllPoints()
+                bar.shareGchatBtn:SetPoint("LEFT", bar.mirrorDropdown, "RIGHT", 4, 0)
+                bar.shareGchatBtn:SetPoint("RIGHT", bar.viewBtn, "LEFT", -4, 0)
                 bar.shareGchatBtn:Show()
                 if bar.shareGchatBtn.SetEnabled then
                     bar.shareGchatBtn:SetEnabled(not combat)
@@ -9129,35 +10742,93 @@ function LFGFrameTab:UpdateNativeBridgeBar()
             end
         end
     else
-        local lfgPart = L["Clan, Allies & Friends LFG: %d"]:format(tot)
-        local instPart = L["Instances (1h): %d/%d"]:format(usedH, maxH)
-        local lfgColor = (tot > 0) and "|cff4be878" or "|cffdce2ec"
+        if math.abs((bar:GetHeight() or 54) - 54) >= 1 then
+            bar:SetHeight(54)
+        end
+        if bar._rowRule then
+            bar._rowRule:ClearAllPoints()
+            bar._rowRule:SetPoint("TOPLEFT", bar, "TOPLEFT", 8, -23)
+            bar._rowRule:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -8, -23)
+        end
+        if bar.statusLbl then
+            bar.statusLbl:ClearAllPoints()
+            bar.statusLbl:SetPoint("TOPLEFT", bar, "TOPLEFT", 30, -6)
+            bar.statusLbl:SetPoint("RIGHT", bar.quickBtn or bar.helpBtn, "LEFT", -6, 0)
+            if bar.statusLbl.SetWordWrap then bar.statusLbl:SetWordWrap(false) end
+        end
+        local lfgPart = (offCnt > 0)
+            and L["Off: %d · SC: %d"]:format(offCnt, tot)
+            or L["SC: %d"]:format(tot)
+        local instPart = L["Inst: %d/%d"]:format(usedH, maxH)
+        local lfgColor = (dispCnt > 0) and "|cff4be878" or "|cffdce2ec"
         local instColor = (usedH >= maxH) and "|cffff5555" or ((usedH == maxH - 1) and "|cffffb833" or "|cff9eb2c8")
-        bar.statusLbl:SetText(lfgColor .. lfgPart .. "|r  |cff6e7681·|r  " .. instColor .. instPart .. "|r")
+        if hasOfficialActive then
+            local appTxt = (applicantCount > 0) and (" · " .. L["%d Appl"]:format(applicantCount)) or ""
+            bar.statusLbl:SetText("|cff4be878" .. L["Listing Active"] .. appTxt .. "|r |cff6e7681·|r " .. lfgColor .. lfgPart .. "|r")
+        else
+            bar.statusLbl:SetText(lfgColor .. lfgPart .. "|r |cff6e7681·|r " .. instColor .. instPart .. "|r")
+        end
 
         if bar.mirrorDropdown then bar.mirrorDropdown:Hide() end
-        if bar.shareGchatBtn then bar.shareGchatBtn:Hide() end
         if bar.privateListBtn then bar.privateListBtn:Hide() end
 
         local barW = (bar.GetWidth and bar:GetWidth()) or 326
-        local halfCap = math.max(96, math.floor((barW - 22) * 0.5))
-        bar.viewBtn:SetText(L["View Groups (%d)"]:format(tot))
-        StyleNativeButton(bar.viewBtn, tot > 0)
-        AutoFitNativeButton(bar.viewBtn, 96, 12, halfCap)
-        bar.viewBtn:ClearAllPoints()
-        bar.viewBtn:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 8, 5)
-
-        if bar.postGroupBtn then
-            bar.postGroupBtn:Show()
-            bar.postGroupBtn:SetText(L["List Official"])
-            bar.postGroupBtn:ClearAllPoints()
-            bar.postGroupBtn:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -8, 5)
-            bar.postGroupBtn._scNonLeader = not canManage
-            bar.postGroupBtn._scLeaderName = (not canManage and Compat.GetGroupLeaderName) and Compat.GetGroupLeaderName() or nil
-            if bar.postGroupBtn.SetEnabled then
-                bar.postGroupBtn:SetEnabled(canManage and not combat)
+        if hasOfficialActive and canManage then
+            if bar.postGroupBtn then bar.postGroupBtn:Hide() end
+            if bar.delistOfficialBtn then
+                bar.delistOfficialBtn:Show()
+                bar.delistOfficialBtn:ClearAllPoints()
+                bar.delistOfficialBtn:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -8, 5)
+                AutoFitNativeButton(bar.delistOfficialBtn, 68, 12, 108)
+                if bar.delistOfficialBtn.SetEnabled then
+                    bar.delistOfficialBtn:SetEnabled(not combat)
+                end
             end
-            AutoFitNativeButton(bar.postGroupBtn, 96, 12, halfCap)
+            local dlW = (bar.delistOfficialBtn and bar.delistOfficialBtn:GetWidth()) or 76
+            if inGuild and bar.shareGchatBtn then
+                bar.viewBtn:SetText(L["View Groups (%d)"]:format(dispCnt))
+                StyleNativeButton(bar.viewBtn, dispCnt > 0)
+                AutoFitNativeButton(bar.viewBtn, 92, 10, math.max(96, barW - dlW - 96))
+                bar.viewBtn:ClearAllPoints()
+                bar.viewBtn:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 8, 5)
+
+                bar.shareGchatBtn:ClearAllPoints()
+                bar.shareGchatBtn:SetPoint("LEFT", bar.viewBtn, "RIGHT", 4, 0)
+                bar.shareGchatBtn:SetPoint("RIGHT", bar.delistOfficialBtn, "LEFT", -4, 0)
+                bar.shareGchatBtn:Show()
+                if bar.shareGchatBtn.SetEnabled then
+                    bar.shareGchatBtn:SetEnabled(not combat)
+                end
+            else
+                if bar.shareGchatBtn then bar.shareGchatBtn:Hide() end
+                bar.viewBtn:SetText(L["View Groups (%d)"]:format(dispCnt))
+                StyleNativeButton(bar.viewBtn, dispCnt > 0)
+                AutoFitNativeButton(bar.viewBtn, 96, 12, math.max(110, barW - dlW - 22))
+                bar.viewBtn:ClearAllPoints()
+                bar.viewBtn:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 8, 5)
+            end
+        else
+            if bar.delistOfficialBtn then bar.delistOfficialBtn:Hide() end
+            if bar.shareGchatBtn then bar.shareGchatBtn:Hide() end
+            local halfCap = math.max(96, math.floor((barW - 22) * 0.5))
+            bar.viewBtn:SetText(L["View Groups (%d)"]:format(dispCnt))
+            StyleNativeButton(bar.viewBtn, dispCnt > 0)
+            AutoFitNativeButton(bar.viewBtn, 96, 12, halfCap)
+            bar.viewBtn:ClearAllPoints()
+            bar.viewBtn:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 8, 5)
+
+            if bar.postGroupBtn then
+                bar.postGroupBtn:Show()
+                bar.postGroupBtn:SetText(L["List Official"])
+                bar.postGroupBtn:ClearAllPoints()
+                bar.postGroupBtn:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -8, 5)
+                bar.postGroupBtn._scNonLeader = not canManage
+                bar.postGroupBtn._scLeaderName = (not canManage and Compat.GetGroupLeaderName) and Compat.GetGroupLeaderName() or nil
+                if bar.postGroupBtn.SetEnabled then
+                    bar.postGroupBtn:SetEnabled(canManage and not combat)
+                end
+                AutoFitNativeButton(bar.postGroupBtn, 96, 12, halfCap)
+            end
         end
     end
 end
@@ -10710,7 +12381,7 @@ function LFGFrameTab:OpenOfficialModule(moduleId, forceKeepOpen)
     end
     if IsCombatLocked() then
         if mod == "lfg" then
-            ns:Print("%s", L["Unavailable during combat."])
+            LFGFrameTab:ShowSubPanel(EnsureStandaloneLfgHost())
             return
         end
         if ns.UI and ns.UI.ShowHub then

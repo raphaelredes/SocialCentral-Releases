@@ -1943,6 +1943,7 @@ function Social:QueueScan(delay)
     if scanQueued then return end
     scanQueued = true
     local anyUiOpen = (_G.SocialCentralFrame and _G.SocialCentralFrame.IsShown and _G.SocialCentralFrame:IsShown())
+        or (_G.SocialUIFrame and _G.SocialUIFrame.IsShown and _G.SocialUIFrame:IsShown())
         or (_G.FriendsFrame and _G.FriendsFrame.IsShown and _G.FriendsFrame:IsShown())
         or (_G.CommunitiesFrame and _G.CommunitiesFrame.IsShown and _G.CommunitiesFrame:IsShown())
         or (_G.SocialCentralGuildEmbeddedFrame and _G.SocialCentralGuildEmbeddedFrame.IsShown and _G.SocialCentralGuildEmbeddedFrame:IsShown())

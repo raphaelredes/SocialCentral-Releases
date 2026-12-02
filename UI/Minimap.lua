@@ -179,10 +179,16 @@ local function ClearSavedChatButtonPositionForCurrentRes()
     local s = ns.db and ns.db.settings
     if type(s) == "table" then
         s.chatButtonCustomPos = nil
-        if type(s.chatButtonPositionsByRes) == "table" and ns.Theme and ns.Theme.ResolveResolutionBucket then
-            local _, matchedKey, isNeighbor = ns.Theme:ResolveResolutionBucket(s.chatButtonPositionsByRes, false)
-            if matchedKey and not isNeighbor then
-                s.chatButtonPositionsByRes[matchedKey] = nil
+        if type(s.chatButtonPositionsByRes) == "table" and ns.Theme then
+            local curKey = ns.Theme.GetScreenProfileKey and ns.Theme:GetScreenProfileKey()
+            if curKey then
+                s.chatButtonPositionsByRes[curKey] = nil
+            end
+            if ns.Theme.ResolveResolutionBucket then
+                local _, matchedKey = ns.Theme:ResolveResolutionBucket(s.chatButtonPositionsByRes, false)
+                if matchedKey then
+                    s.chatButtonPositionsByRes[matchedKey] = nil
+                end
             end
         end
     end
@@ -1605,10 +1611,13 @@ function BadgeCluster:StartDriver()
     if not self.driver then
         self.driver = CreateFrame("Frame", nil, UIParent)
     end
-    if not self.driver:GetScript("OnUpdate") then
-        self.driver:SetScript("OnUpdate", function(drv, dt)
+    if not self._driveFn then
+        self._driveFn = function(drv, dt)
             BadgeCluster:Drive(drv, dt)
-        end)
+        end
+    end
+    if not self.driver:GetScript("OnUpdate") then
+        self.driver:SetScript("OnUpdate", self._driveFn)
     end
 end
 
@@ -1677,7 +1686,11 @@ local function UpdateBadge(forceFusionAnim)
     local style = BadgeCluster:GetStyle()
     local spotterEnabled = not (ns.db and ns.db.settings and ns.db.settings.spotterEnabled == false)
     local hasSpotterHit = (totalCount == 0) and spotterEnabled and ns.Spotter and (select(1, ns.Spotter:GetCounts()) > 0) or false
-    local showChatBtn = chatButton and IsOfficialChatShortcutEnabled() and _G.ChatFrame1 and _G.ChatFrame1.IsShown and _G.ChatFrame1:IsShown() and true or false
+    local cfRef = _G.ChatFrame1
+    local isAddonExclusive = (Compat and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) == true
+    local showChatBtn = chatButton and IsOfficialChatShortcutEnabled()
+        and ((cfRef and cfRef.IsShown and cfRef:IsShown()) or isAddonExclusive)
+        and true or false
     local combinedSig = fullSig .. "|" .. tostring(showNumBadge) .. "|" .. style .. "|" .. tostring(hasSpotterHit) .. "|" .. tostring(showChatBtn) .. "|" .. tostring(BadgeCluster.hovered == true)
     if not forceFusionAnim and BadgeCluster._lastCombinedSig == combinedSig and (not showChatBtn or (chatButton and chatButton:IsShown())) then
         return
@@ -1779,6 +1792,34 @@ local function UpdateBadge(forceFusionAnim)
         ringR, ringG, ringB = 0.96, 0.28, 0.28
     end
 
+    local unreadGlowActive = (totalCount > 0 and showNumBadge) or (hasSpotterHit == true)
+    local function SyncShortcutUnreadGlow(targetBtn)
+        if not (targetBtn and targetBtn.unreadGlow) then
+            return
+        end
+        local ug = targetBtn.unreadGlow
+        local ag = targetBtn.unreadGlowAg
+        if unreadGlowActive and targetBtn:IsShown() then
+            if targetBtn._lastUnreadGlowSig ~= (ringR .. ":" .. ringG .. ":" .. ringB) then
+                targetBtn._lastUnreadGlowSig = (ringR .. ":" .. ringG .. ":" .. ringB)
+                ug:SetVertexColor(ringR, ringG, ringB, 1)
+            end
+            if not ug:IsShown() then
+                ug:Show()
+            end
+            if ag and ag.IsPlaying and not ag:IsPlaying() then
+                pcall(ag.Play, ag)
+            end
+        else
+            if ag and ag.IsPlaying and ag:IsPlaying() then
+                pcall(ag.Stop, ag)
+            end
+            if ug:IsShown() then
+                ug:Hide()
+            end
+        end
+    end
+
     local ringSig = string.format("%.2f:%.2f:%.2f", ringR, ringG, ringB)
     if button and button.overlayRing then
         if button._lastRingSig ~= ringSig then
@@ -1786,6 +1827,7 @@ local function UpdateBadge(forceFusionAnim)
             button.overlayRing:SetVertexColor(ringR, ringG, ringB)
         end
     end
+    SyncShortcutUnreadGlow(button)
 
     if chatButton then
         if showChatBtn then
@@ -1835,6 +1877,11 @@ local function UpdateBadge(forceFusionAnim)
             chatButton._lastRingSig = ringSig
             chatButton.overlayRing:SetVertexColor(ringR, ringG, ringB)
         end
+        SyncShortcutUnreadGlow(chatButton)
+    end
+
+    if totalCount > prevTotal and showNumBadge then
+        MinimapBtn:PulseArrival(ringR, ringG, ringB)
     end
 
     if ldbObject then
@@ -2114,8 +2161,16 @@ local function InitShortcutVisuals(targetBtn, badgeRelPoint, badgeX, badgeY)
         if okAg and ag then
             local okS, sc = pcall(ag.CreateAnimation, ag, "Scale")
             if okS and sc then
-                if sc.SetScaleFrom then pcall(sc.SetScaleFrom, sc, 0.90, 0.90) end
-                if sc.SetScaleTo then pcall(sc.SetScaleTo, sc, 1.48, 1.48) end
+                if sc.SetScaleFrom then
+                    pcall(sc.SetScaleFrom, sc, 0.90, 0.90)
+                elseif sc.SetFromScale then
+                    pcall(sc.SetFromScale, sc, 0.90, 0.90)
+                end
+                if sc.SetScaleTo then
+                    pcall(sc.SetScaleTo, sc, 1.48, 1.48)
+                elseif sc.SetToScale then
+                    pcall(sc.SetToScale, sc, 1.48, 1.48)
+                end
                 if sc.SetOrigin then pcall(sc.SetOrigin, sc, "CENTER", 0, 0) end
                 if sc.SetDuration then sc:SetDuration(0.42) end
                 if sc.SetSmoothing then sc:SetSmoothing("OUT") end
@@ -2140,6 +2195,45 @@ local function InitShortcutVisuals(targetBtn, badgeRelPoint, badgeX, badgeY)
                 pulseGlow:Hide()
             end)
             targetBtn.pulseAg = ag
+        end
+    end
+
+    local unreadGlow = pulseFrame:CreateTexture(nil, "OVERLAY", nil, 3)
+    unreadGlow:SetSize(44, 44)
+    unreadGlow:SetPoint("CENTER", targetBtn, "CENTER", 0, 0)
+    unreadGlow:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\toast-glow")
+    unreadGlow:SetBlendMode("ADD")
+    unreadGlow:SetAlpha(0.75)
+    unreadGlow:Hide()
+    targetBtn.unreadGlow = unreadGlow
+    if unreadGlow.CreateAnimationGroup then
+        local okUg, ugAg = pcall(unreadGlow.CreateAnimationGroup, unreadGlow)
+        if okUg and ugAg then
+            pcall(ugAg.SetLooping, ugAg, "BOUNCE")
+            local okUa, uAlpha = pcall(ugAg.CreateAnimation, ugAg, "Alpha")
+            if okUa and uAlpha then
+                if uAlpha.SetFromAlpha then uAlpha:SetFromAlpha(0.24) end
+                if uAlpha.SetToAlpha then uAlpha:SetToAlpha(0.88) end
+                if uAlpha.SetDuration then uAlpha:SetDuration(0.92) end
+                if uAlpha.SetSmoothing then uAlpha:SetSmoothing("IN_OUT") end
+            end
+            local okUs, uScale = pcall(ugAg.CreateAnimation, ugAg, "Scale")
+            if okUs and uScale then
+                if uScale.SetScaleFrom then
+                    pcall(uScale.SetScaleFrom, uScale, 0.94, 0.94)
+                elseif uScale.SetFromScale then
+                    pcall(uScale.SetFromScale, uScale, 0.94, 0.94)
+                end
+                if uScale.SetScaleTo then
+                    pcall(uScale.SetScaleTo, uScale, 1.18, 1.18)
+                elseif uScale.SetToScale then
+                    pcall(uScale.SetToScale, uScale, 1.18, 1.18)
+                end
+                if uScale.SetOrigin then pcall(uScale.SetOrigin, uScale, "CENTER", 0, 0) end
+                if uScale.SetDuration then uScale:SetDuration(0.92) end
+                if uScale.SetSmoothing then uScale:SetSmoothing("IN_OUT") end
+            end
+            targetBtn.unreadGlowAg = ugAg
         end
     end
 
@@ -2473,7 +2567,6 @@ end
 function MinimapBtn:Update()
     EnsureButton()
     EnsureChatButton()
-    UpdateBadge()
     local hide = ns.db and ns.db.settings and ns.db.settings.minimap and ns.db.settings.minimap.hide
     if hide then
         button:Hide()
@@ -2483,18 +2576,24 @@ function MinimapBtn:Update()
     end
     if chatButton then
         local cf = _G.ChatFrame1
-        local showChatBtn = IsOfficialChatShortcutEnabled() and cf and cf.IsShown and cf:IsShown()
+        local isAddonExcl = (Compat and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) == true
+        local showChatBtn = IsOfficialChatShortcutEnabled() and ((cf and cf.IsShown and cf:IsShown()) or isAddonExcl)
         if showChatBtn then
             UpdateChatButtonPosition()
             chatButton:Show()
         else
             chatButton:Hide()
         end
+    end
+    UpdateBadge()
+    if chatButton then
+        local cf = _G.ChatFrame1
         if not chatHooksInstalled and cf and cf.HookScript then
             chatHooksInstalled = true
             local function SyncChatAnchor()
                 if not chatButton then return end
-                local showNow = IsOfficialChatShortcutEnabled() and _G.ChatFrame1 and _G.ChatFrame1:IsShown()
+                local isAddonNow = (Compat and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) == true
+                local showNow = IsOfficialChatShortcutEnabled() and ((_G.ChatFrame1 and _G.ChatFrame1:IsShown()) or isAddonNow)
                 if showNow then
                     UpdateChatButtonPosition()
                     chatButton:Show()
@@ -5868,7 +5967,7 @@ function MsgPreview:ShowAnchorMover()
         if Theme and Theme.MakeMovable then
             Theme:MakeMovable(m, {
                 skipAutoRestore = true,
-                handles = { ctrlBar },
+                handles = { ctrlBar, m },
                 onStop = function(selfMover)
                     local cx, cy = selfMover:GetCenter()
                     if cx and cy then
@@ -6762,25 +6861,35 @@ function QuickReply:SyncInputStyleToOfficial(force)
     if (not force) and self._officialInputStyleSynced and self._officialInputStyleHasRest == hasRest then
         return
     end
+    local SafeRef = ns.Safe
     local hdr1 = eb1 and (eb1.header or _G.ChatFrame1EditBoxHeader) or nil
     local hFont, hSize, hFlags = nil, nil, nil
     if hdr1 and hdr1.GetFont then
         local okF, fp, fs, ff = pcall(hdr1.GetFont, hdr1)
-        if okF and type(fp) == "string" and fp ~= "" and type(fs) == "number" and fs > 0 then
-            hFont, hSize, hFlags = fp, fs, ff or ""
+        local sFp = SafeRef and SafeRef.String(fp) or (type(fp) == "string" and fp or nil)
+        local sFs = SafeRef and SafeRef.Number(fs) or (type(fs) == "number" and fs or nil)
+        local sFf = SafeRef and SafeRef.String(ff) or (type(ff) == "string" and ff or "")
+        if okF and sFp and sFp ~= "" and sFs and sFs > 0 then
+            hFont, hSize, hFlags = sFp, sFs, sFf or ""
         end
     end
     local eFont, eSize, eFlags = nil, nil, nil
     if eb1 and eb1.GetFont then
         local okE, fp, fs, ff = pcall(eb1.GetFont, eb1)
-        if okE and type(fp) == "string" and fp ~= "" and type(fs) == "number" and fs > 0 then
-            eFont, eSize, eFlags = fp, fs, ff or ""
+        local sFp = SafeRef and SafeRef.String(fp) or (type(fp) == "string" and fp or nil)
+        local sFs = SafeRef and SafeRef.Number(fs) or (type(fs) == "number" and fs or nil)
+        local sFf = SafeRef and SafeRef.String(ff) or (type(ff) == "string" and ff or "")
+        if okE and sFp and sFp ~= "" and sFs and sFs > 0 then
+            eFont, eSize, eFlags = sFp, sFs, sFf or ""
         end
     end
     if (not hFont) and _G.ChatFontNormal and _G.ChatFontNormal.GetFont then
         local okC, fp, fs, ff = pcall(_G.ChatFontNormal.GetFont, _G.ChatFontNormal)
-        if okC and type(fp) == "string" and fp ~= "" and type(fs) == "number" and fs > 0 then
-            hFont, hSize, hFlags = fp, fs, ff or ""
+        local sFp = SafeRef and SafeRef.String(fp) or (type(fp) == "string" and fp or nil)
+        local sFs = SafeRef and SafeRef.Number(fs) or (type(fs) == "number" and fs or nil)
+        local sFf = SafeRef and SafeRef.String(ff) or (type(ff) == "string" and ff or "")
+        if okC and sFp and sFp ~= "" and sFs and sFs > 0 then
+            hFont, hSize, hFlags = sFp, sFs, sFf or ""
         end
     end
     if not eFont then
@@ -6789,10 +6898,13 @@ function QuickReply:SyncInputStyleToOfficial(force)
     local hx, hy = 10, 0
     if hdr1 and hdr1.GetPoint then
         local okP, pt, _, _, ox, oy = pcall(hdr1.GetPoint, hdr1, 1)
-        if okP and type(ox) == "number" and (pt == "LEFT" or pt == "TOPLEFT" or pt == "BOTTOMLEFT") then
-            hx = math.max(9, math.min(16, math.floor(ox + 0.5)))
-            if type(oy) == "number" then
-                hy = math.max(-3, math.min(3, math.floor(oy + 0.5)))
+        local sPt = SafeRef and SafeRef.String(pt) or pt
+        local sOx = SafeRef and SafeRef.Number(ox) or (type(ox) == "number" and ox or nil)
+        local sOy = SafeRef and SafeRef.Number(oy) or (type(oy) == "number" and oy or nil)
+        if okP and sOx and (sPt == "LEFT" or sPt == "TOPLEFT" or sPt == "BOTTOMLEFT") then
+            hx = math.max(9, math.min(16, math.floor(sOx + 0.5)))
+            if sOy then
+                hy = math.max(-3, math.min(3, math.floor(sOy + 0.5)))
             end
         end
     end
@@ -6800,14 +6912,20 @@ function QuickReply:SyncInputStyleToOfficial(force)
     local sr, sg, sb, sa = 0, 0, 0, 1
     if hdr1 and hdr1.GetShadowOffset then
         local okSo, ox, oy = pcall(hdr1.GetShadowOffset, hdr1)
-        if okSo and type(ox) == "number" and type(oy) == "number" then
-            sx, sy = ox, oy
+        local sOx = SafeRef and SafeRef.Number(ox) or (type(ox) == "number" and ox or nil)
+        local sOy = SafeRef and SafeRef.Number(oy) or (type(oy) == "number" and oy or nil)
+        if okSo and sOx and sOy then
+            sx, sy = sOx, sOy
         end
     end
     if hdr1 and hdr1.GetShadowColor then
         local okSc, cr, cg, cb, ca = pcall(hdr1.GetShadowColor, hdr1)
-        if okSc and type(cr) == "number" then
-            sr, sg, sb, sa = cr, cg or 0, cb or 0, ca or 1
+        local sCr = SafeRef and SafeRef.Number(cr) or (type(cr) == "number" and cr or nil)
+        if okSc and sCr then
+            sr = sCr
+            sg = (SafeRef and SafeRef.Number(cg)) or (type(cg) == "number" and cg) or 0
+            sb = (SafeRef and SafeRef.Number(cb)) or (type(cb) == "number" and cb) or 0
+            sa = (SafeRef and SafeRef.Number(ca)) or (type(ca) == "number" and ca) or 1
         end
     end
     self._officialInputStyleSynced = true
@@ -7112,6 +7230,13 @@ function QuickReply:RestoreOfficialEditBoxFull(eb)
     RestoreDockedOfficialEditSkin(eb, false)
     eb._scDockedToQr = false
     eb._scPreDockedToQr = false
+    if eb.SetIgnoreParentAlpha then
+        pcall(eb.SetIgnoreParentAlpha, eb, false)
+    end
+    local hdrObj = eb.header or (eb.GetName and eb:GetName() and _G[eb:GetName() .. "Header"]) or nil
+    if hdrObj and hdrObj.SetIgnoreParentAlpha then
+        pcall(hdrObj.SetIgnoreParentAlpha, hdrObj, false)
+    end
     if not (InCombatLockdown and InCombatLockdown()) then
         if eb._scOrigPoints and #eb._scOrigPoints > 0 and eb.ClearAllPoints then
             pcall(eb.ClearAllPoints, eb)
@@ -7171,7 +7296,7 @@ function QuickReply:PreDockOfficialEditBoxAnchor(targetEb)
     end
     local hdrObj = eb.header or (eb.GetName and eb:GetName() and _G[eb:GetName() .. "Header"]) or nil
     if hdrObj and hdrObj.SetIgnoreParentAlpha then
-        pcall(hdrObj.SetIgnoreParentAlpha, hdrObj, true)
+        pcall(hdrObj.SetIgnoreParentAlpha, hdrObj, false)
     end
     pcall(eb.ClearAllPoints, eb)
     pcall(eb.SetPoint, eb, "BOTTOMLEFT", QuickReply.frame, "BOTTOMLEFT", 6, 6)
@@ -7218,7 +7343,7 @@ function QuickReply:DockOfficialEditBox(targetEb, isFocused)
     end
     local hdrObj = eb.header or (eb.GetName and eb:GetName() and _G[eb:GetName() .. "Header"]) or nil
     if hdrObj and hdrObj.SetIgnoreParentAlpha then
-        pcall(hdrObj.SetIgnoreParentAlpha, hdrObj, true)
+        pcall(hdrObj.SetIgnoreParentAlpha, hdrObj, false)
     end
     local inCombat = (InCombatLockdown and InCombatLockdown()) or false
     local isProt = (eb.IsProtected and eb:IsProtected()) == true
@@ -7502,13 +7627,18 @@ function QuickReply:RefreshBlizzardEditBoxSlashPopup(selfEb, txt)
         return
     end
     local cleanTxt = (type(txt) == "string") and txt or ((ns.Safe and ns.Safe.String and ns.Safe.String(selfEb:GetText())) or "")
-    if cleanTxt:match("^%s*/") and not cleanTxt:match("^%s*//") then
+    local wantAuto = (ns.Chat and ns.Chat.ShouldShowInputAutocomplete and ns.Chat:ShouldShowInputAutocomplete(cleanTxt))
+        or (cleanTxt:match("^%s*/") and not cleanTxt:match("^%s*//"))
+    if wantAuto then
         local tKey = (QuickReply.frame and QuickReply.frame:IsShown() and QuickReply.activeKey) or "ch:general"
         ns.Theme:UpdateSlashAutocomplete(selfEb, tKey, {
             anchorFrame = selfEb._scDockedSkin or selfEb,
             isBlizzEditBox = true,
             onAccept = function(ebAccepted, acceptedItem)
                 if not acceptedItem then return false end
+                if type(acceptedItem.cmd) == "string" and acceptedItem.cmd:sub(1, 1) == "@" then
+                    return false
+                end
                 if acceptedItem.isPlayerTarget and acceptedItem.targetName and type(acceptedItem.insert) == "string"
                     and acceptedItem.insert:sub(1, 3) == "/w "
                     and QuickReply:IsSlashAutoOpenEnabled()
@@ -8094,10 +8224,7 @@ function QuickReply:ShouldFadeInCombat()
     if f._scDragging then
         return false
     end
-    if f.inputBox and f.inputBox.HasFocus and f.inputBox:HasFocus() then
-        return false
-    end
-    if self:IsDockedOfficialFocused() then
+    if self.IsInputFocused and self:IsInputFocused() then
         return false
     end
     local s = ns.db and ns.db.settings
@@ -8116,7 +8243,7 @@ function QuickReply:SetCombatMousePassThrough(passThrough)
         return
     end
     local wantPass = passThrough == true
-    if wantPass and ((f.inputBox and f.inputBox.HasFocus and f.inputBox:HasFocus()) or self:IsDockedOfficialFocused()) then
+    if wantPass and self.IsInputFocused and self:IsInputFocused() then
         wantPass = false
     end
     if self._mousePassThrough == wantPass then
@@ -8128,9 +8255,9 @@ function QuickReply:SetCombatMousePassThrough(passThrough)
     if not singleTargets then
         singleTargets = {
             f, f.header, f.infoBar, f.chipsBar, f.msgBg, f.msgFrame, f.quickPingsBar, f.inputWrap, f.inputBox,
-            f.btnClose, f.btnHelp, f.btnLock, f.btnDock, f.btnExpand, f.btnHistory, f.btnCombatLog, f.btnNewChat, f.btnHeaderUnread,
-            f.avatarBtn, f.btnMute, f.btnMentionCfg, f.btnWatch, f.btnInvite, f.btnCheckWho, f.btnCard, f.btnGenChannel, f.btnGenFilter, f.btnMsgSearch, f.btnThreadOpts,
-            f.btnAutoClose, f.btnWhispers, f.chipsPrevBtn, f.chipsNextBtn, f.stickyHeader, f.btnScrollBottom, f.btnAllQuickReplies, f.btnSend,
+            f.btnClose, f.btnHelp, f.btnLock, f.btnWindowMenu, f.btnNewChat, f.btnHeaderUnread,
+            f.avatarBtn, f.btnMentionCfg, f.btnCheckWho, f.btnGenChannel, f.btnGenFilter, f.btnMsgSearch, f.btnThreadOpts,
+            f.btnWhispers, f.chipsPrevBtn, f.chipsNextBtn, f.stickyHeader, f.btnScrollBottom, f.btnAllQuickReplies, f.btnInlineQuickReplies, f.btnSend,
             f.msgSearchBar, f.msgSearchBox, f.msgSearchCloseBtn, f.msgScrollThumb,
         }
         f._scPassThroughTargets = singleTargets
@@ -8247,7 +8374,7 @@ function QuickReply:ApplyCombatFadeStep(elapsed, instant)
     if fadeActive then
         targetAlpha = 0.0
     elseif not ShouldQuickReplyBeFullyOpaque(self, f) then
-        targetAlpha = 0.36
+        targetAlpha = 0.42
     end
     self._combatFadeTargetAlpha = targetAlpha
     local cur = tonumber(self._combatFadeAlpha)
@@ -8660,6 +8787,7 @@ function QuickReply:ApplySmartZOrder()
     local ebFocused = ebDocked and (eb.HasFocus and eb:HasFocus() == true) == true
     local strata = yielded and "LOW" or ((self:IsInputFocused() and self:IsAnyBlizzardGamePanelOpen()) and "FULLSCREEN_DIALOG" or "DIALOG")
     local baseLevel = yielded and 220 or 320
+    local combatCapEbLevel = nil
     if inCombatNow and ebProt and ebFocused then
         local liveEbStrata = eb.GetFrameStrata and eb:GetFrameStrata() or nil
         if liveEbStrata == "DIALOG" or liveEbStrata == "HIGH" or liveEbStrata == "MEDIUM" then
@@ -8668,6 +8796,7 @@ function QuickReply:ApplySmartZOrder()
         local liveEbLevel = eb.GetFrameLevel and eb:GetFrameLevel() or nil
         if liveEbLevel and liveEbLevel > 10 then
             baseLevel = math.min(baseLevel, liveEbLevel - 10)
+            combatCapEbLevel = liveEbLevel
         end
     end
     if f.GetFrameStrata and f:GetFrameStrata() ~= strata and f.SetFrameStrata then
@@ -8680,12 +8809,14 @@ function QuickReply:ApplySmartZOrder()
         f._focusHaloLayer:SetFrameLevel(math.max(1, baseLevel - 1))
     end
     if f._focusBorderEdges and f._focusBorderEdges.SetFrameLevel then
-        f._focusBorderEdges:SetFrameLevel(baseLevel + 12)
+        local borderLvl = combatCapEbLevel and math.max(1, math.min(baseLevel + 12, combatCapEbLevel - 2)) or (baseLevel + 12)
+        f._focusBorderEdges:SetFrameLevel(borderLvl)
     end
     if type(f._scResizeGrips) == "table" then
+        local gripLvl = combatCapEbLevel and math.max(1, math.min(baseLevel + 18, combatCapEbLevel - 1)) or (baseLevel + 18)
         for _, g in ipairs(f._scResizeGrips) do
             if g and g.SetFrameLevel then
-                g:SetFrameLevel(baseLevel + 18)
+                g:SetFrameLevel(gripLvl)
             end
         end
     end
@@ -8710,7 +8841,7 @@ function QuickReply:ApplySmartZOrder()
             if eb._scDockedSkin.SetFrameLevel then eb._scDockedSkin:SetFrameLevel(skinLevel) end
         end
     end
-    if not yielded and f:IsShown() and f.Raise then
+    if not yielded and not combatCapEbLevel and f:IsShown() and f.Raise then
         f:Raise()
     end
 end
@@ -9005,7 +9136,7 @@ function QuickReply:CheckExternalMouseButtons()
                 self.lastInputAt = nowT
                 self._lastOpaqueActivityAt = nowT
                 self.idleCountdown = nil
-            elseif btnName == "MiddleButton" or btnName == "Button4" or btnName == "Button5" then
+            elseif btnName == "Button4" or btnName == "Button5" or (btnName == "MiddleButton" and not overFrame) then
                 self:MarkOutsideInteraction()
             elseif not overFrame and not menuOpen then
                 self:MarkOutsideInteraction()
@@ -9132,6 +9263,28 @@ function QuickReply:ApplyLockState()
                 )
             end
         end
+        if self.UpdateWindowMenuButton then
+            self:UpdateWindowMenuButton()
+        end
+    end
+    return locked
+end
+
+function QuickReply:SetLockMode(mode)
+    if mode ~= "unlocked" and mode ~= "pos_locked" and mode ~= "full_locked" then
+        mode = "unlocked"
+    end
+    if ns.db and ns.db.settings then
+        ns.db.settings.quickReplyLockMode = mode
+        ns.db.settings.quickReplyLocked = (mode ~= "unlocked")
+    end
+    local locked = self:ApplyLockState()
+    if ns.Emit then
+        ns:Emit("CHAT_UPDATED")
+        ns:Emit("SETTINGS_UPDATED")
+    end
+    if ns.Settings and ns.Settings.Refresh then
+        ns.Settings:Refresh()
     end
     return locked
 end
@@ -9189,29 +9342,9 @@ function QuickReply:IsDockedOverChat()
 end
 
 function QuickReply:UpdateDockButton()
-    local f = self.frame
-    if not (f and f.btnDock and ns.Theme) then
-        return
+    if self.UpdateWindowMenuButton then
+        self:UpdateWindowMenuButton()
     end
-    local docked = self:IsDockedOverChat()
-    local themeKey = (ns.Theme.GetThemeName and ns.Theme:GetThemeName()) or "blizzard"
-    local dockSig = (docked and "1:" or "0:") .. themeKey
-    if f.btnDock._scDockBtnSig == dockSig then
-        return
-    end
-    f.btnDock._scDockBtnSig = dockSig
-    ns.Theme:SetButtonActive(f.btnDock, docked, "default")
-    local opts = f.btnDock._scDockCfgOpts
-    if not opts then
-        opts = { size = 16, tooltipFn = f._dockTooltipFn }
-        f.btnDock._scDockCfgOpts = opts
-    end
-    opts.color = docked and QuickReply._DOCK_COL_ON or QuickReply._DOCK_COL_OFF
-    ns.Theme:ConfigureIconButton(
-        f.btnDock, 20, 20,
-        "Interface\\Icons\\INV_Misc_Map_01",
-        opts
-    )
 end
 
 function QuickReply:SnapOverOfficialChat()
@@ -9621,25 +9754,8 @@ function QuickReply:EnsureCombatLogFrame()
     clResizeGrip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     clResizeGrip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     clResizeGrip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-    clResizeGrip:SetScript("OnMouseDown", function(_, btn)
-        if btn == "LeftButton" and pop.StartSizing and not pop._scDragging then
-            pop:SetResizable(true)
-            if pop.SetResizeBounds then
-                pop:SetResizeBounds(440, 200, 760, 620)
-            elseif pop.SetMinResize then
-                pop:SetMinResize(440, 200)
-                if pop.SetMaxResize then pop:SetMaxResize(760, 620) end
-            end
-            local left, top = pop:GetLeft(), pop:GetTop()
-            if left and top then
-                pop:ClearAllPoints()
-                pop:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
-            end
-            pop._clSizing = true
-            pop:StartSizing("BOTTOMRIGHT")
-        end
-    end)
-    clResizeGrip:SetScript("OnMouseUp", function()
+    local function FinishCombatLogResize()
+        clResizeGrip:SetScript("OnUpdate", nil)
         if pop._clSizing and pop.StopMovingOrSizing then
             pop._clSizing = false
             pop:StopMovingOrSizing()
@@ -9674,7 +9790,33 @@ function QuickReply:EnsureCombatLogFrame()
             end
             UpdateCombatLogScrollBar()
         end
+    end
+    local function CombatLogResizeWatch()
+        if not pop._clSizing or not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then
+            FinishCombatLogResize()
+        end
+    end
+    clResizeGrip:SetScript("OnMouseDown", function(_, btn)
+        if btn == "LeftButton" and pop.StartSizing and not pop._scDragging then
+            pop:SetResizable(true)
+            if pop.SetResizeBounds then
+                pop:SetResizeBounds(440, 200, 760, 620)
+            elseif pop.SetMinResize then
+                pop:SetMinResize(440, 200)
+                if pop.SetMaxResize then pop:SetMaxResize(760, 620) end
+            end
+            local left, top = pop:GetLeft(), pop:GetTop()
+            if left and top then
+                pop:ClearAllPoints()
+                pop:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+            end
+            pop._clSizing = true
+            pop:StartSizing("BOTTOMRIGHT")
+            clResizeGrip:SetScript("OnUpdate", CombatLogResizeWatch)
+        end
     end)
+    clResizeGrip:SetScript("OnMouseUp", FinishCombatLogResize)
+    clResizeGrip:HookScript("OnHide", FinishCombatLogResize)
 
     if Theme and Theme.MakeMovable then
         Theme:MakeMovable(pop, {
@@ -9692,13 +9834,13 @@ function QuickReply:EnsureCombatLogFrame()
             end
         end
         QuickReply:RefreshCombatLogFrame()
-        if QuickReply.frame and QuickReply.frame.btnCombatLog and ns.Theme then
-            ns.Theme:SetButtonActive(QuickReply.frame.btnCombatLog, true, "default")
+        if QuickReply.UpdateWindowMenuButton then
+            QuickReply:UpdateWindowMenuButton()
         end
     end)
     pop:HookScript("OnHide", function()
-        if QuickReply.frame and QuickReply.frame.btnCombatLog and ns.Theme then
-            ns.Theme:SetButtonActive(QuickReply.frame.btnCombatLog, false, "default")
+        if QuickReply.UpdateWindowMenuButton then
+            QuickReply:UpdateWindowMenuButton()
         end
         if ns.Chat and ns.Chat.ClearCombatLogBufferSilent then
             ns.Chat:ClearCombatLogBufferSilent()
@@ -9770,7 +9912,7 @@ function QuickReply:ToggleCombatLogFrame()
     local restored = ns.Theme and ns.Theme.RestoreWindowPosition and ns.Theme:RestoreWindowPosition(pop, "quickReplyCombatLog", false, { allowLockedRestore = true })
     if not restored and self.frame and self.frame:IsShown() then
         local qrW = self.frame:GetWidth() or 440
-        pop:SetWidth(math.max(360, math.min(520, qrW)))
+        pop:SetWidth(math.max(440, math.min(520, qrW)))
         pop:ClearAllPoints()
         local topY = self.frame:GetTop() or 300
         local uh = (_G.UIParent and _G.UIParent:GetHeight()) or 720
@@ -9814,39 +9956,31 @@ function QuickReply:ToggleCombatLogFrame()
     return true
 end
 
-function QuickReply:UpdateAutoCloseButton()
+function QuickReply:UpdateWindowMenuButton()
     local f = self.frame
-    if not (f and f.btnAutoClose and ns.Theme) then
+    if not (f and f.btnWindowMenu and ns.Theme) then
         return
     end
-    local enabled, delay = self:GetAutoCloseSettings()
-    local fadeEnabled, fadeDelay = self:GetFadeDelaySettings()
-    local persistOpen = self:IsPersistentOpenMode()
-    local w = f:GetWidth() or 444
-    local ultraCompact = (w < 365)
-    local compactHdr = (w < 540)
+    local mode = self:GetLockMode()
+    local locked = (mode ~= "unlocked")
+    local clActive = (self._combatLogFrame and self._combatLogFrame:IsShown()) == true
     local themeKey = (ns.Theme.GetThemeName and ns.Theme:GetThemeName()) or "blizzard"
-    local acSig = (enabled and "1" or "0") .. ":" .. tostring(delay) .. ":" .. (fadeEnabled and "1" or "0") .. ":" .. tostring(fadeDelay) .. ":" .. (persistOpen and "1" or "0") .. ":" .. (ultraCompact and "U" or (compactHdr and "C" or "F")) .. ":" .. themeKey
-    if f.btnAutoClose._scAcSig == acSig then
+    local sig = mode .. ":" .. (clActive and "1:" or "0:") .. themeKey
+    if f.btnWindowMenu._scWmSig == sig then
         return
     end
-    f.btnAutoClose._scAcSig = acSig
-    local label
-    if not enabled then
-        if fadeEnabled then
-            label = ultraCompact and (tostring(fadeDelay) .. "s") or (compactHdr and L["Fade: %ds"]:format(fadeDelay) or L["Transparent: %ds"]:format(fadeDelay))
-        else
-            label = ultraCompact and "100%" or (compactHdr and L["Opaque"] or L["Always Open (Opaque)"])
-        end
-    elseif persistOpen then
-        label = ultraCompact and "DG" or (compactHdr and L["Raid/DG"] or L["Dungeon: Stay Open"])
-    else
-        label = ultraCompact and (tostring(delay) .. "s") or (compactHdr and L["Auto: %ds"]:format(delay) or L["Auto-close: %d seconds"]:format(delay))
-    end
-    ns.Theme:SetButtonText(f.btnAutoClose, label)
-    local minW = ultraCompact and 34 or (compactHdr and 56 or 96)
-    local maxW = ultraCompact and 54 or (compactHdr and 108 or 192)
-    ns.Theme:AutoFitButton(f.btnAutoClose, minW, ultraCompact and 12 or 16, maxW)
+    f.btnWindowMenu._scWmSig = sig
+    local isHighlight = locked or clActive
+    ns.Theme:SetButtonActive(f.btnWindowMenu, isHighlight, "default")
+    local lblTxt = (mode == "full_locked" and "|cfff59e0b...|r")
+        or (mode == "pos_locked" and "|cff60a5fa...|r")
+        or (clActive and "|cffff9f40...|r")
+        or "..."
+    ns.Theme:SetButtonText(f.btnWindowMenu, lblTxt)
+end
+
+function QuickReply:UpdateAutoCloseButton()
+    return self:UpdateWindowMenuButton()
 end
 
 function QuickReply:SyncDockGeometry()
@@ -9908,13 +10042,13 @@ function QuickReply:SyncDockGeometry()
             f:ClearAllPoints()
             f:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", refX, refY)
             if f.header then
-                f.header:SetHeight(finalH < 250 and 23 or 25)
+                f.header:SetHeight(finalH < 250 and 20 or 22)
             end
             if f.infoBar then
-                f.infoBar:SetHeight(finalH < 250 and 29 or 32)
+                f.infoBar:SetHeight(finalH < 250 and 28 or 30)
             end
             if f.chipsBar then
-                f.chipsBar:SetHeight(finalH < 250 and 19 or 21)
+                f.chipsBar:SetHeight(finalH < 250 and 18 or 20)
             end
         end
         self:UpdateDockButton()
@@ -9930,13 +10064,13 @@ function QuickReply:SyncDockGeometry()
         f._scDockW, f._scDockH, f._scDockHasSaved = defW, defH, hasSavedPos
         f:SetSize(defW, defH)
         if f.header then
-            f.header:SetHeight(defH < 250 and 23 or 25)
+            f.header:SetHeight(defH < 250 and 20 or 22)
         end
         if f.infoBar then
-            f.infoBar:SetHeight(defH < 250 and 29 or 32)
+            f.infoBar:SetHeight(defH < 250 and 28 or 30)
         end
         if f.chipsBar then
-            f.chipsBar:SetHeight(defH < 250 and 19 or 21)
+            f.chipsBar:SetHeight(defH < 250 and 18 or 20)
         end
         local restored = ns.Theme and ns.Theme.RestoreWindowPosition and ns.Theme:RestoreWindowPosition(f, "quickReply", false, { allowLockedRestore = true })
         if not restored then
@@ -10301,32 +10435,6 @@ function QuickReply:CanInviteThread(thread)
         return false, nil
     end
     return true, target, thread.bnetAccountID or (bInfo and bInfo.bnetAccountID)
-end
-
-local function OpenQuickReplyMuteMenu(anchorBtn, threadKey, threadTitle)
-    if not (MenuUtil and MenuUtil.CreateContextMenu and ns.Chat and ns.Chat.PopulateThreadMuteMenu and threadKey) then
-        return
-    end
-    local tObj = ns.Chat.threads and ns.Chat.threads[threadKey]
-    local titleStr = threadTitle or (tObj and (tObj.title or tObj.targetName)) or threadKey
-    if ns.Compat and ns.Compat.IsStreamerMode and ns.Compat.IsStreamerMode()
-        and ((tObj and tObj.kind == "BN_WHISPER") or tostring(titleStr):find("#", 1, true))
-        and ns.Compat.MaskStreamerBNetName
-    then
-        titleStr = ns.Compat.MaskStreamerBNetName(titleStr)
-    end
-    QuickReply._ownMenuOpen = true
-    QuickReply._menuActionPicked = false
-    MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
-        root:CreateTitle(L["Silence Notifications"] .. ": " .. titleStr)
-        ns.Chat:PopulateThreadMuteMenu(root, threadKey, titleStr, function()
-            QuickReply._menuActionPicked = true
-            UpdateBadge(false)
-            if QuickReply.frame and QuickReply.frame:IsShown() then
-                QuickReply:Refresh()
-            end
-        end)
-    end)
 end
 
 function QuickReply:CloseTabNow(threadKey)
@@ -10721,13 +10829,10 @@ local function OpenQuickReplyPinsMenu(anchorBtn, threadKey, threadTitle)
     end)
 end
 
-local function OpenQuickReplyHistoryMenu(anchorBtn)
-    if not (MenuUtil and MenuUtil.CreateContextMenu and ns.Chat and ns.Chat.threads) then
+function QuickReply:PopulateHistoryMenu(root)
+    if not (root and ns.Chat and ns.Chat.threads) then
         return
     end
-    QuickReply._ownMenuOpen = true
-    QuickReply._menuActionPicked = false
-
     local streamerOn = Compat and Compat.IsStreamerMode and Compat.IsStreamerMode()
     local allRows = ns.Chat.GetThreadsList and ns.Chat:GetThreadsList("all") or {}
     local seenKeys = {}
@@ -10841,46 +10946,44 @@ local function OpenQuickReplyHistoryMenu(anchorBtn)
         end
     end
 
-    MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
-        root:CreateTitle(L["Message History (By Type)"])
-        local categories = {
-            { id = "all", label = L["All Recent"] },
-            { id = "whispers", label = L["Whispers"] },
-            { id = "bnet", label = "Battle.net" },
-            { id = "group", label = L["Group / Raid / Instance"] },
-            { id = "guild", label = L["Guild / Officer / Alliance"] },
-            { id = "rooms", label = L["Private Rooms"] },
-            { id = "channels", label = L["Public Channels"] },
-            { id = "mentions", label = L["Mentions & Notes"] },
-        }
-        local anyShown = false
-        for _, cat in ipairs(categories) do
-            local list = buckets[cat.id]
-            if list and #list > 0 then
-                anyShown = true
-                local sub = root:CreateButton(string.format("%s |cff9da7b5(%d)|r", cat.label, #list))
-                if sub then
-                    PopulateHistorySubmenu(sub, list)
-                end
+    root:CreateTitle(L["Message History (By Type)"])
+    local categories = {
+        { id = "all", label = L["All Recent"] },
+        { id = "whispers", label = L["Whispers"] },
+        { id = "bnet", label = "Battle.net" },
+        { id = "group", label = L["Group / Raid / Instance"] },
+        { id = "guild", label = L["Guild / Officer / Alliance"] },
+        { id = "rooms", label = L["Private Rooms"] },
+        { id = "channels", label = L["Public Channels"] },
+        { id = "mentions", label = L["Mentions & Notes"] },
+    }
+    local anyShown = false
+    for _, cat in ipairs(categories) do
+        local list = buckets[cat.id]
+        if list and #list > 0 then
+            anyShown = true
+            local sub = root:CreateButton(string.format("%s |cff9da7b5(%d)|r", cat.label, #list))
+            if sub then
+                PopulateHistorySubmenu(sub, list)
             end
         end
-        if not anyShown then
-            local emptyBtn = root:CreateButton("|cff8b949e" .. L["No saved message history yet."] .. "|r", function() end)
-            if emptyBtn and emptyBtn.SetEnabled then
-                emptyBtn:SetEnabled(false)
-            end
+    end
+    if not anyShown then
+        local emptyBtn = root:CreateButton("|cff8b949e" .. L["No saved message history yet."] .. "|r", function() end)
+        if emptyBtn and emptyBtn.SetEnabled then
+            emptyBtn:SetEnabled(false)
         end
-        root:CreateDivider()
-        root:CreateButton(L["Open Full History Search..."], function()
-            QuickReply._menuActionPicked = true
-            QuickReply:SaveCurrentDraft()
-            if QuickReply.frame then QuickReply.frame:Hide() end
-            if ns.NavigateToModule then
-                ns:NavigateToModule("chat")
-            elseif ns.UI and ns.UI.ShowHub then
-                ns.UI:ShowHub("chat")
-            end
-        end)
+    end
+    root:CreateDivider()
+    root:CreateButton(L["Open Full History Search..."], function()
+        QuickReply._menuActionPicked = true
+        QuickReply:SaveCurrentDraft()
+        if QuickReply.frame then QuickReply.frame:Hide() end
+        if ns.NavigateToModule then
+            ns:NavigateToModule("chat")
+        elseif ns.UI and ns.UI.ShowHub then
+            ns.UI:ShowHub("chat")
+        end
     end)
 end
 
@@ -11108,7 +11211,12 @@ function QuickReply:ResolveLiveSlashThread(rawSlash, blizzChatType, blizzTellTar
             return nil
         elseif up == "/R" or up == "/REPLY" then
             local recent = self:CollectRecentWhispers(1)
-            return recent[1] and recent[1].key or nil
+            local rKey = recent[1] and recent[1].key or nil
+            if rKey then
+                local rRest = (allowLocalWhisperAndSay and type(safeRaw) == "string") and safeRaw:match("^%s*/%S+%s+(.*)$") or nil
+                return rKey, rRest or ""
+            end
+            return nil
         elseif allowLocalWhisperAndSay and type(safeRaw) == "string" and ns.Chat.EnsureWhisperThread then
             local wTgt, wRest = self:ExtractExplicitSlashWhisperTarget(safeRaw, false, fromLiveTyping)
             if wTgt then
@@ -11593,7 +11701,7 @@ function QuickReply:UpdateWhispersButton()
     local arrowTag = "|T" .. arrowTex .. ":12:12:0:-1|t"
     local badgeStr = (unreadTotal > 0) and (" |cff4ade80(" .. tostring(unreadTotal) .. ")|r") or ""
     ns.Theme:SetButtonText(f.btnWhispers, L["Whispers"] .. badgeStr .. " " .. arrowTag)
-    ns.Theme:AutoFitButton(f.btnWhispers, 76, 16, 136)
+    ns.Theme:AutoFitButton(f.btnWhispers, 64, 10, 108)
     ns.Theme:StyleButton(f.btnWhispers, isActive and "primary" or "default")
 end
 
@@ -12051,28 +12159,16 @@ function QuickReply:ApplyTheme()
             f.inputWrap._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], 1.0)
         end
     end
-    if f.btnAutoClose then
-        ns.Theme:StyleButton(f.btnAutoClose, "default")
-    end
-    ns.Theme:StyleButton(f.btnInvite, "default")
-    ns.Theme:StyleButton(f.btnWatch, "default")
     if f.btnLock then
         ns.Theme:StyleButton(f.btnLock, "default")
-        self:ApplyLockState()
     end
-    if f.btnDock then
-        ns.Theme:StyleButton(f.btnDock, "default")
-        self:UpdateDockButton()
+    if f.btnWindowMenu then
+        ns.Theme:StyleButton(f.btnWindowMenu, "default")
+        f.btnWindowMenu._scWmSig = nil
+        self:UpdateWindowMenuButton()
     end
-    if f.btnExpand then
-        ns.Theme:StyleButton(f.btnExpand, "default")
-    end
-    if f.btnHistory then
-        ns.Theme:StyleButton(f.btnHistory, "default")
-    end
-    if f.btnCombatLog then
-        ns.Theme:StyleButton(f.btnCombatLog, "default")
-    end
+    self:ApplyLockState()
+    self:UpdateDockButton()
     self:ApplyCombatLogTheme()
     if f.btnHelp and ns.Theme then
         if f.btnHelp.RefreshTheme then
@@ -12080,9 +12176,6 @@ function QuickReply:ApplyTheme()
         else
             ns.Theme:StyleButton(f.btnHelp, "ghost")
         end
-    end
-    if f.btnMute then
-        ns.Theme:StyleButton(f.btnMute, "default")
     end
     if f.btnMentionCfg then
         ns.Theme:StyleButton(f.btnMentionCfg, "primary")
@@ -12095,6 +12188,9 @@ function QuickReply:ApplyTheme()
     ns.Theme:StyleButton(f.btnSend, "primary")
     if f.btnAllQuickReplies then
         ns.Theme:StyleButton(f.btnAllQuickReplies, "default")
+    end
+    if f.btnInlineQuickReplies then
+        ns.Theme:StyleButton(f.btnInlineQuickReplies, "default")
     end
     if f.btnNewChat then
         ns.Theme:StyleButton(f.btnNewChat, "default")
@@ -12114,9 +12210,6 @@ function QuickReply:ApplyTheme()
     if f.btnThreadOpts then
         ns.Theme:StyleButton(f.btnThreadOpts, "default")
     end
-    if f.btnCard then
-        ns.Theme:StyleButton(f.btnCard, "default")
-    end
     if f.btnCheckWho then
         ns.Theme:StyleButton(f.btnCheckWho, "primary")
     end
@@ -12131,14 +12224,6 @@ function QuickReply:ApplyTheme()
     end
     if f.msgEmptyLabel and p and p.textMuted then
         f.msgEmptyLabel:SetTextColor(p.textMuted[1], p.textMuted[2], p.textMuted[3], 0.85)
-    end
-    if f.hdrSep1 then
-        local sepCol = (p and p.border) or { 0.45, 0.42, 0.36 }
-        f.hdrSep1:SetVertexColor(sepCol[1] or 0.45, sepCol[2] or 0.42, sepCol[3] or 0.36, 0.45)
-    end
-    if f.hdrSep2 then
-        local sepCol = (p and p.border) or { 0.45, 0.42, 0.36 }
-        f.hdrSep2:SetVertexColor(sepCol[1] or 0.45, sepCol[2] or 0.42, sepCol[3] or 0.36, 0.45)
     end
     if f.btnWhispers then
         self:UpdateWhispersButton()
@@ -12214,19 +12299,19 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Quick Replies & Links",
         target = "input",
         badgesKey = "TOUR_INPUT_BADGES",
-        captionKey = "Type '/' for live command & player suggestions (Tab or Enter completes). Use quick phrase buttons or '...' for presets · Ctrl+F searches · Shift+Click links.",
+        captionKey = "Type '/' for commands or '@' to mention players (Tab or Enter completes). Use quick phrase buttons or '...' right in the box · Ctrl+F searches · Shift+Click links.",
     },
     {
         titleKey = "Lock & Position",
         target = "lock",
         badgesKey = "TOUR_FOCUS_BADGES",
-        captionKey = "Padlock cycles Unlocked, Position Locked (Resizable), and Fully Locked. Map icon snaps cleanly over Official Chat.",
+        captionKey = "Click '...' in the top bar for Lock Modes (Unlocked, Position Locked, Fully Locked) and Snap back over Official Chat.",
     },
     {
         titleKey = "Header Controls",
         target = "auto_close",
         badgesKey = "TOUR_HEADER_BADGES",
-        captionKey = "+: New Chat · Swords: Logs · Clock: History · Search, Settings & Timer on top bar · Click 'Lv.?' on Whispers to check level.",
+        captionKey = "+: New Chat · Top '...' has Logs, History, Visibility & Fade · Bar below has Search, Lv.? check & Thread Actions (Invite, Watchlist, Mute, Copy).",
     },
 }
 
@@ -12236,7 +12321,7 @@ local function FormatQuickReplyTourBadges(badgesKey)
     elseif badgesKey == "TOUR_TABS_BADGES" then
         return "|cffc8dcfa[" .. L["General"] .. " #1]|r   ·   |cffffd24d[Tab / Shift+Tab]|r   ·   |cff58a6ff[" .. L["Right-Click Tab"] .. "]|r"
     elseif badgesKey == "TOUR_INPUT_BADGES" then
-        return "|cff3fb950[/]|r " .. L["Commands"] .. "   ·   |cffffd24d[Tab]|r " .. L["Autocomplete"] .. "   ·   |cff58a6ff[Shift+Click]|r " .. L["Link Item"] .. "   ·   |cffffd24d[Ctrl+F]|r " .. L["Search"]
+        return "|cff3fb950[/ & @]|r " .. L["Autocomplete"] .. "   ·   |cffffd24d[...]|r " .. L["Quick Replies"] .. "   ·   |cff58a6ff[Shift+Click]|r " .. L["Link Item"] .. "   ·   |cffffd24d[Ctrl+F]|r " .. L["Search"]
     elseif badgesKey == "TOUR_FOCUS_BADGES" then
         local onTex = (FRIENDS_TEXTURE_ONLINE or "Interface\\FriendsFrame\\StatusIcon-Online")
         local offTex = (FRIENDS_TEXTURE_OFFLINE or "Interface\\FriendsFrame\\StatusIcon-Offline")
@@ -12277,11 +12362,11 @@ local function ResolveQuickReplyTourTarget(targetKind)
     elseif targetKind == "input" then
         local dockedSkin = QuickReply._activeDockedSkinEb and QuickReply._activeDockedSkinEb._scDockedSkin
         local inputTarget = (dockedSkin and dockedSkin:IsShown()) and dockedSkin or (qr.inputWrap and qr.inputWrap:IsShown() and qr.inputWrap) or qr.inputBox
-        return { qr.quickPingsBar, inputTarget }
+        return { qr.quickPingsBar, inputTarget, qr.btnInlineQuickReplies }
     elseif targetKind == "lock" then
-        return { qr.btnLock, qr.btnDock }
+        return { qr.btnLock, qr.btnWindowMenu }
     elseif targetKind == "auto_close" then
-        return { qr.btnAutoClose, qr.btnNewChat, qr.btnCombatLog, qr.btnHistory, qr.btnExpand, qr.btnHelp, qr.btnMsgSearch, qr.btnThreadOpts, qr.btnCheckWho }
+        return { qr.btnNewChat, qr.btnWindowMenu, qr.btnHelp, qr.btnMsgSearch, qr.btnThreadOpts, qr.btnCheckWho }
     end
     return qr
 end
@@ -12405,6 +12490,12 @@ local function PushQuickReplyHistory(text)
     if ns.Chat and ns.Chat.RecordSentInputHistory then
         ns.Chat:RecordSentInputHistory(text)
     end
+    local st = ns.db and ns.db.settings
+    local allowOffHist = (not st) or (st.officialChatEditHistory ~= false)
+    local eb1 = _G.ChatFrame1EditBox
+    if allowOffHist and eb1 and eb1.AddHistoryLine and (not text:find("|K", 1, true)) and (not text:find("|HBNplayer:", 1, true)) then
+        pcall(eb1.AddHistoryLine, eb1, text)
+    end
     QuickReply.historyIdx = nil
     QuickReply._historyDraft = nil
 end
@@ -12526,6 +12617,113 @@ function QuickReply:SendInstantReply(rawMsg)
     return false
 end
 
+function QuickReply:OpenQuickRepliesMenu(anchorBtn)
+    if not (MenuUtil and MenuUtil.CreateContextMenu and ns.Chat and anchorBtn) then
+        return
+    end
+    local f = self.frame
+    local curKey = self.activeKey
+    local ctxId = ns.Chat.ResolveQuickReplyContext and ns.Chat:ResolveQuickReplyContext(curKey) or "whisper"
+    local list = ns.Chat.GetQuickReplies and ns.Chat:GetQuickReplies(curKey) or {}
+    local curTxt = (ns.Compat and ns.Compat.CleanInput and f and f.inputBox) and ns.Compat.CleanInput(f.inputBox:GetText() or "") or ""
+    QuickReply._ownMenuOpen = true
+    QuickReply._menuActionPicked = false
+    MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
+        local ctxTitle = L["Quick Replies"]
+        if ns.Chat.GetQuickReplyContexts then
+            for _, c in ipairs(ns.Chat:GetQuickReplyContexts()) do
+                if c.id == ctxId then
+                    ctxTitle = L["Quick Replies"] .. " — " .. c.label
+                    break
+                end
+            end
+        end
+        root:CreateTitle(ctxTitle)
+        for _, tpl in ipairs(list) do
+            local exp = (ns.Chat.ExpandQuickReplyText and ns.Chat:ExpandQuickReplyText(tpl)) or tpl
+            root:CreateButton(exp, function()
+                QuickReply._menuActionPicked = true
+                QuickReply:SendInstantReply(exp)
+            end)
+        end
+        if ns.Chat.GetPortalDestinationsForPlayer then
+            local portals = ns.Chat:GetPortalDestinationsForPlayer()
+            if #portals > 0 then
+                root:CreateDivider()
+                local pSub = root:CreateButton(L["Portal Requests (City)"])
+                for _, pt in ipairs(portals) do
+                    pSub:CreateButton(pt.text, function()
+                        QuickReply._menuActionPicked = true
+                        QuickReply:SendInstantReply(pt.text)
+                    end)
+                end
+            end
+        end
+        if ns.Chat.GetJoinedOfficialChannels then
+            local pubList = ns.Chat:GetJoinedOfficialChannels()
+            local chSub = root:CreateButton(L["Switch Channel inside General (/s, /y, /1, /2, /3...)"])
+            chSub:CreateButton("/s · " .. L["Say"], function()
+                QuickReply._menuActionPicked = true
+                if ns.Chat.SetGeneralTargetChannel then ns.Chat:SetGeneralTargetChannel(nil) end
+                QuickReply:SaveCurrentDraft()
+                QuickReply:OpenThread("ch:general", false)
+            end)
+            chSub:CreateButton("/y · " .. L["Yell"], function()
+                QuickReply._menuActionPicked = true
+                if ns.Chat.SetGeneralTargetChannel then ns.Chat:SetGeneralTargetChannel("yell") end
+                QuickReply:SaveCurrentDraft()
+                QuickReply:OpenThread("ch:general", false)
+            end)
+            for _, ch in ipairs(pubList) do
+                chSub:CreateButton("/" .. tostring(ch.id) .. " · " .. ch.name, function()
+                    QuickReply._menuActionPicked = true
+                    if ns.Chat.SetGeneralTargetChannel then
+                        ns.Chat:SetGeneralTargetChannel(ch.id)
+                    end
+                    QuickReply:SaveCurrentDraft()
+                    QuickReply:OpenThread("ch:general", false)
+                end)
+            end
+        end
+        if ns.Chat.GetCategorizedQuickReplies then
+            root:CreateDivider()
+            for _, cat in ipairs(ns.Chat:GetCategorizedQuickReplies()) do
+                local cSub = root:CreateButton(cat.title)
+                for _, cTpl in ipairs(cat.items) do
+                    local exp = (ns.Chat.ExpandQuickReplyText and ns.Chat:ExpandQuickReplyText(cTpl)) or cTpl
+                    cSub:CreateButton(exp, function()
+                        QuickReply._menuActionPicked = true
+                        QuickReply:SendInstantReply(exp)
+                    end)
+                end
+            end
+        end
+        root:CreateDivider()
+        if curTxt and curTxt ~= "" and ns.Chat.AddQuickReply then
+            root:CreateButton("+ " .. L["Save current text as Quick Reply"], function()
+                QuickReply._menuActionPicked = true
+                ns.Chat:AddQuickReply(curTxt, curKey)
+                QuickReply:Refresh()
+            end)
+        end
+        local pingsOn = (not ns.db or not ns.db.settings) or (ns.db.settings.quickReplyShowPingsBar ~= false)
+        root:CreateButton(pingsOn and L["Hide Quick Replies Bar"] or L["Show Quick Replies Bar"], function()
+            QuickReply._menuActionPicked = true
+            if ns.db and ns.db.settings then
+                ns.db.settings.quickReplyShowPingsBar = not pingsOn
+            end
+            if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+            QuickReply:Refresh()
+        end)
+        root:CreateButton(L["Customize Replies & Shortcuts..."], function()
+            QuickReply._menuActionPicked = true
+            if QuickReply.OpenConfigModal then
+                QuickReply:OpenConfigModal()
+            end
+        end)
+    end)
+end
+
 local function BuildQuickReplyPingsBar(f, Theme)
     local bar = CreateFrame("Frame", nil, f)
     bar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 6, 32)
@@ -12546,107 +12744,7 @@ local function BuildQuickReplyPingsBar(f, Theme)
         if GameTooltip then GameTooltip:Hide() end
     end)
     btnAll:SetScript("OnClick", function(selfBtn)
-        if not (MenuUtil and MenuUtil.CreateContextMenu and ns.Chat) then return end
-        local curKey = QuickReply.activeKey
-        local ctxId = ns.Chat.ResolveQuickReplyContext and ns.Chat:ResolveQuickReplyContext(curKey) or "whisper"
-        local list = ns.Chat.GetQuickReplies and ns.Chat:GetQuickReplies(curKey) or {}
-        local curTxt = (ns.Compat and ns.Compat.CleanInput and f.inputBox) and ns.Compat.CleanInput(f.inputBox:GetText() or "") or ""
-        QuickReply._ownMenuOpen = true
-        QuickReply._menuActionPicked = false
-        MenuUtil.CreateContextMenu(selfBtn, function(_, root)
-            local ctxTitle = L["Quick Replies"]
-            if ns.Chat.GetQuickReplyContexts then
-                for _, c in ipairs(ns.Chat:GetQuickReplyContexts()) do
-                    if c.id == ctxId then
-                        ctxTitle = L["Quick Replies"] .. " — " .. c.label
-                        break
-                    end
-                end
-            end
-            root:CreateTitle(ctxTitle)
-            for _, tpl in ipairs(list) do
-                local exp = (ns.Chat.ExpandQuickReplyText and ns.Chat:ExpandQuickReplyText(tpl)) or tpl
-                root:CreateButton(exp, function()
-                    QuickReply._menuActionPicked = true
-                    QuickReply:SendInstantReply(exp)
-                end)
-            end
-            if ns.Chat.GetPortalDestinationsForPlayer then
-                local portals = ns.Chat:GetPortalDestinationsForPlayer()
-                if #portals > 0 then
-                    root:CreateDivider()
-                    local pSub = root:CreateButton(L["Portal Requests (City)"])
-                    for _, pt in ipairs(portals) do
-                        pSub:CreateButton(pt.text, function()
-                            QuickReply._menuActionPicked = true
-                            QuickReply:SendInstantReply(pt.text)
-                        end)
-                    end
-                end
-            end
-            if ns.Chat.GetJoinedOfficialChannels then
-                local pubList = ns.Chat:GetJoinedOfficialChannels()
-                local chSub = root:CreateButton(L["Switch Channel inside General (/s, /y, /1, /2, /3...)"])
-                chSub:CreateButton("/s · " .. L["Say"], function()
-                    QuickReply._menuActionPicked = true
-                    if ns.Chat.SetGeneralTargetChannel then ns.Chat:SetGeneralTargetChannel(nil) end
-                    QuickReply:SaveCurrentDraft()
-                    QuickReply:OpenThread("ch:general", false)
-                end)
-                chSub:CreateButton("/y · " .. L["Yell"], function()
-                    QuickReply._menuActionPicked = true
-                    if ns.Chat.SetGeneralTargetChannel then ns.Chat:SetGeneralTargetChannel("yell") end
-                    QuickReply:SaveCurrentDraft()
-                    QuickReply:OpenThread("ch:general", false)
-                end)
-                for _, ch in ipairs(pubList) do
-                    chSub:CreateButton("/" .. tostring(ch.id) .. " · " .. ch.name, function()
-                        QuickReply._menuActionPicked = true
-                        if ns.Chat.SetGeneralTargetChannel then
-                            ns.Chat:SetGeneralTargetChannel(ch.id)
-                        end
-                        QuickReply:SaveCurrentDraft()
-                        QuickReply:OpenThread("ch:general", false)
-                    end)
-                end
-            end
-            if ns.Chat.GetCategorizedQuickReplies then
-                root:CreateDivider()
-                for _, cat in ipairs(ns.Chat:GetCategorizedQuickReplies()) do
-                    local cSub = root:CreateButton(cat.title)
-                    for _, cTpl in ipairs(cat.items) do
-                        local exp = (ns.Chat.ExpandQuickReplyText and ns.Chat:ExpandQuickReplyText(cTpl)) or cTpl
-                        cSub:CreateButton(exp, function()
-                            QuickReply._menuActionPicked = true
-                            QuickReply:SendInstantReply(exp)
-                        end)
-                    end
-                end
-            end
-            root:CreateDivider()
-            if curTxt and curTxt ~= "" and ns.Chat.AddQuickReply then
-                root:CreateButton("+ " .. L["Save current text as Quick Reply"], function()
-                    QuickReply._menuActionPicked = true
-                    ns.Chat:AddQuickReply(curTxt, curKey)
-                    QuickReply:Refresh()
-                end)
-            end
-            local pingsOn = (not ns.db or not ns.db.settings) or (ns.db.settings.quickReplyShowPingsBar ~= false)
-            root:CreateButton(pingsOn and L["Hide Quick Replies Bar"] or L["Show Quick Replies Bar"], function()
-                QuickReply._menuActionPicked = true
-                if ns.db and ns.db.settings then
-                    ns.db.settings.quickReplyShowPingsBar = not pingsOn
-                end
-                if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
-                QuickReply:Refresh()
-            end)
-            root:CreateButton(L["Customize Replies & Shortcuts..."], function()
-                QuickReply._menuActionPicked = true
-                if QuickReply.OpenConfigModal then
-                    QuickReply:OpenConfigModal()
-                end
-            end)
-        end)
+        QuickReply:OpenQuickRepliesMenu(selfBtn)
     end)
     f.btnAllQuickReplies = btnAll
 
@@ -12737,9 +12835,18 @@ local function RefreshQuickReplyPingsBar(f, t)
             QuickReply:UpdateMsgBgAnchors(f)
         elseif f.msgBg then
             f.msgBg:ClearAllPoints()
-            f.msgBg:SetPoint("TOPLEFT", f.chipsBar, "BOTTOMLEFT", 0, -3)
+            f.msgBg:SetPoint("TOPLEFT", f.chipsBar, "BOTTOMLEFT", 0, -2)
             f.msgBg:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, allowPings and 54 or 33)
             f._scMsgBgAnchorsReady = true
+        end
+    end
+    if f.btnInlineQuickReplies then
+        local canInline = (not allowPings) and (t and t.kind ~= "NOTES" and t.kind ~= "MENTIONS") and not (QuickReply.IsOfficialOnlyThread and QuickReply:IsOfficialOnlyThread(t))
+        if f.btnInlineQuickReplies:IsShown() ~= (canInline == true) then
+            f.btnInlineQuickReplies:SetShown(canInline == true)
+            if f._updateCharCounterFn then
+                f._updateCharCounterFn()
+            end
         end
     end
     if not allowPings then return end
@@ -12802,8 +12909,8 @@ local function RefreshQuickReplyPingsBar(f, t)
     end
 end
 
-local function OpenQuickReplyMessageActionsMenu(msgFrame, idx)
-    local k = QuickReply.activeKey
+local function OpenQuickReplyMessageActionsMenu(msgFrame, idx, threadKeyArg)
+    local k = (type(threadKeyArg) == "string" and threadKeyArg ~= "") and threadKeyArg or QuickReply.activeKey
     local t = k and ns.Chat and ns.Chat.threads and ns.Chat.threads[k]
     local msgs = (ns.Chat and ns.Chat.GetThreadMessages and ns.Chat:GetThreadMessages(k)) or (t and t.messages)
     local entry = idx and msgs and msgs[idx]
@@ -12826,6 +12933,78 @@ local function OpenQuickReplyMessageActionsMenu(msgFrame, idx)
         local mTsVal = tonumber(entry.ts) or 0
         local menuTitle = (mTsVal > 0) and (senderLbl .. " · " .. date("%H:%M", mTsVal)) or senderLbl
         root:CreateTitle(menuTitle)
+        local senderRaw = entry.senderCharName or (entry.incoming and entry.sender) or nil
+        local canWhisperSender = entry.incoming == true
+            and type(senderRaw) == "string" and senderRaw ~= "" and senderRaw ~= "?"
+            and (not senderRaw:find("#", 1, true))
+            and (not (t and t.kind == "WHISPER" or (t and t.kind == "BN_WHISPER")))
+            and (not entry.isStatusNotice) and (not entry.isSystem)
+            and (not (ns.Compat and ns.Compat.IsMe and ns.Compat.IsMe(senderRaw)))
+        if canWhisperSender then
+            local sParsed = ns.Compat and ns.Compat.ParseCharacterName and ns.Compat.ParseCharacterName(senderRaw)
+            local sDisp = (sParsed and sParsed.displayName) or senderRaw
+            local sLk = (sParsed and sParsed.lookupKey) or sDisp:lower()
+            local bInfo = ns.Social and ns.Social.GetBNetLinkInfo and sLk and ns.Social:GetBNetLinkInfo(sLk) or nil
+            local bnetAccId = bInfo and bInfo.bnetAccountID or nil
+            local myFac = ns.Compat and ns.Compat.PlayerFaction and ns.Compat.PlayerFaction() or nil
+            local tgtFac = ns.Compat and ns.Compat.ResolveCharacterFaction and ns.Compat.ResolveCharacterFaction(sDisp, nil, bnetAccId) or nil
+            local isOppFac = (myFac and tgtFac and tgtFac ~= myFac) and true or false
+            local scConfirmed = ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(sDisp, bnetAccId)
+            if (not isOppFac) or scConfirmed or bnetAccId ~= nil then
+                root:CreateButton(string.format(L["Whisper %s"], sDisp), function()
+                    QuickReply._menuActionPicked = true
+                    if ns.Chat and ns.Chat.OpenDirectConversation then
+                        local openKey = ns.Chat:OpenDirectConversation({
+                            targetName = sDisp,
+                            bnetAccountID = bnetAccId,
+                            bnetName = bInfo and bInfo.bnetName or nil,
+                            autoProbe = true,
+                        })
+                        if type(openKey) == "table" then
+                            openKey = openKey.key
+                        end
+                        if openKey then
+                            QuickReply._manualTabSwitchKey = openKey
+                            QuickReply:SaveCurrentDraft()
+                            QuickReply:SelectThread(openKey, true)
+                        end
+                    elseif (not isOppFac) and ns.Chat and ns.Chat.EnsureWhisperThread then
+                        local wt = ns.Chat:EnsureWhisperThread(sDisp)
+                        if wt and wt.key then
+                            QuickReply._manualTabSwitchKey = wt.key
+                            QuickReply:SaveCurrentDraft()
+                            QuickReply:SelectThread(wt.key, true)
+                        end
+                    end
+                end)
+            end
+            if t and t.kind ~= "MENTIONS" then
+                root:CreateButton(string.format(L["Reply with @%s"], sDisp), function()
+                    QuickReply._menuActionPicked = true
+                    local tok = "@" .. sDisp .. " "
+                    if QuickReply:IsOfficialOnlyThread() then
+                        QuickReply:ActivateDockedOfficialInput(tok)
+                        return
+                    end
+                    local box = QuickReply.frame and QuickReply.frame.inputBox
+                    if not box then return end
+                    local cur = box:GetText() or ""
+                    local nextTxt = (cur == "" or cur:sub(-1) == " ") and (cur .. tok) or (cur .. " " .. tok)
+                    box:SetText(nextTxt)
+                    if box.SetCursorPosition then box:SetCursorPosition(#nextTxt) end
+                    QuickReply:FocusInputBox()
+                end)
+            end
+        end
+        if k == "ch:general" and tonumber(entry.channelId) and ns.Chat and ns.Chat.SetGeneralTargetChannel then
+            local msgChId = tonumber(entry.channelId)
+            root:CreateButton(string.format(L["Switch to /%s"], tostring(msgChId)), function()
+                QuickReply._menuActionPicked = true
+                ns.Chat:SetGeneralTargetChannel(msgChId)
+                QuickReply:SaveCurrentDraft()
+                QuickReply:OpenThread("ch:general", true)
+            end)
+        end
         if not (t and t.kind == "MENTIONS") then
             root:CreateButton(L["Quote Reply"], function()
                 QuickReply._menuActionPicked = true
@@ -12928,10 +13107,12 @@ local function OpenQuickReplySenderMenu(msgFrame, who)
             local myFac = ns.Compat and ns.Compat.PlayerFaction and ns.Compat.PlayerFaction() or nil
             local tgtFac = ns.Compat and ns.Compat.ResolveCharacterFaction and ns.Compat.ResolveCharacterFaction(cleanName, nil, bInfo and bInfo.bnetAccountID or nil) or nil
             local isOppFac = (myFac and tgtFac and tgtFac ~= myFac) and true or false
-            if ns.Chat and ns.Chat.OpenDirectConversation then
+            local bnetAccId = bInfo and bInfo.bnetAccountID or nil
+            local scConfirmed = ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(cleanName, bnetAccId)
+            if ((not isOppFac) or scConfirmed or bnetAccId ~= nil) and ns.Chat and ns.Chat.OpenDirectConversation then
                 local openKey = ns.Chat:OpenDirectConversation({
                     targetName = cleanName,
-                    bnetAccountID = bInfo and bInfo.bnetAccountID or nil,
+                    bnetAccountID = bnetAccId,
                     bnetName = bInfo and bInfo.bnetName or nil,
                     autoProbe = true,
                 })
@@ -12941,7 +13122,7 @@ local function OpenQuickReplySenderMenu(msgFrame, who)
                     QuickReply:SelectThread(openKey, true)
                     return
                 end
-            elseif ns.Chat and ns.Chat.EnsureWhisperThread then
+            elseif (not isOppFac) and ns.Chat and ns.Chat.EnsureWhisperThread then
                 local wt = ns.Chat:EnsureWhisperThread(cleanName)
                 if wt and wt.key then
                     QuickReply._manualTabSwitchKey = wt.key
@@ -12952,7 +13133,7 @@ local function OpenQuickReplySenderMenu(msgFrame, who)
             end
             if isOppFac and bInfo and bInfo.bnetName and ns.Compat and ns.Compat.BNetWhisper then
                 ns.Compat.BNetWhisper(bInfo.bnetName, cleanName)
-            elseif ns.Compat and ns.Compat.Whisper then
+            elseif (not isOppFac) and ns.Compat and ns.Compat.Whisper then
                 ns.Compat.Whisper(cleanName)
             end
         end)
@@ -13051,116 +13232,183 @@ local function ApplyQuickReplyAutoCloseOption(enabled, delaySec)
     end
 end
 
-local function OpenQuickReplyAutoCloseMenu(anchorBtn)
-    if not (MenuUtil and MenuUtil.CreateContextMenu) then
+function QuickReply:PopulateVisibilityMenu(root)
+    if not root then return end
+    root:CreateTitle(L["Transparency After Inactivity"])
+    local addRadio = root.CreateRadio or root.CreateCheckbox
+    for _, sec in ipairs(QUICK_REPLY_FADE_PRESETS) do
+        local lbl = (sec == 15) and L["%d seconds (Default)"]:format(sec) or L["%d seconds"]:format(sec)
+        if addRadio then
+            addRadio(root, lbl, function()
+                local fEn, fSec = QuickReply:GetFadeDelaySettings()
+                return fEn and fSec == sec
+            end, function()
+                ApplyQuickReplyFadeOption(true, sec)
+            end)
+        else
+            root:CreateButton(lbl, function()
+                ApplyQuickReplyFadeOption(true, sec)
+            end)
+        end
+    end
+    local opaqueLbl = L["Never become transparent (always opaque)"]
+    if addRadio then
+        addRadio(root, opaqueLbl, function()
+            local fEn = QuickReply:GetFadeDelaySettings()
+            return not fEn
+        end, function()
+            ApplyQuickReplyFadeOption(false)
+        end)
+    else
+        root:CreateButton(opaqueLbl, function()
+            ApplyQuickReplyFadeOption(false)
+        end)
+    end
+    root:CreateDivider()
+    root:CreateTitle(L["Window Visibility & Auto-Close"])
+    local keepOpenLbl = L["Always show Quick Reply (Default)"]
+    if addRadio then
+        addRadio(root, keepOpenLbl, function()
+            local curEn = QuickReply:GetAutoCloseSettings()
+            return not curEn
+        end, function()
+            ApplyQuickReplyAutoCloseOption(false)
+        end)
+    else
+        root:CreateButton(keepOpenLbl, function()
+            ApplyQuickReplyAutoCloseOption(false)
+        end)
+    end
+    local autoSub = root:CreateButton(L["Auto-close after inactivity..."])
+    if autoSub then
+        local subRadio = autoSub.CreateRadio or autoSub.CreateCheckbox
+        for _, sec in ipairs(QUICK_REPLY_AUTOCLOSE_PRESETS) do
+            local lbl = (sec == 10) and L["%d seconds (Default)"]:format(sec) or L["%d seconds"]:format(sec)
+            if subRadio then
+                subRadio(autoSub, lbl, function()
+                    local curEn, curSec = QuickReply:GetAutoCloseSettings()
+                    return curEn and curSec == sec
+                end, function()
+                    ApplyQuickReplyAutoCloseOption(true, sec)
+                end)
+            else
+                autoSub:CreateButton(lbl, function()
+                    ApplyQuickReplyAutoCloseOption(true, sec)
+                end)
+            end
+        end
+    end
+    root:CreateDivider()
+    root:CreateCheckbox(L["Hide Quick Reply during combat"], function()
+        return (ns.db and ns.db.settings and ns.db.settings.quickReplyFadeInCombat == true) or false
+    end, function()
+        if ns.db and ns.db.settings then
+            ns.db.settings.quickReplyFadeInCombat = not (ns.db.settings.quickReplyFadeInCombat == true)
+            QuickReply._menuActionPicked = true
+            QuickReply:ApplyCombatFadeStep(0, true)
+            if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+        end
+    end)
+    root:CreateCheckbox(L["Auto-open in Dungeons & Raids"], function()
+        return not ns.db or not ns.db.settings or ns.db.settings.quickReplyDungeonAutoMode ~= false
+    end, function()
+        if ns.db and ns.db.settings then
+            local nextVal = not (ns.db.settings.quickReplyDungeonAutoMode ~= false)
+            ns.db.settings.quickReplyDungeonAutoMode = nextVal
+            QuickReply._menuActionPicked = true
+            if nextVal then
+                QuickReply._closedManuallyInDungeon = false
+            end
+            QuickReply:SyncInstanceAutoMode(nextVal)
+            if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+        end
+    end)
+end
+
+function QuickReply:OpenWindowMenu(anchorBtn)
+    if not (MenuUtil and MenuUtil.CreateContextMenu and anchorBtn) then
         return
     end
     QuickReply._ownMenuOpen = true
     QuickReply._menuActionPicked = false
     MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
-        root:CreateTitle(L["Transparency After Inactivity"])
+        root:CreateTitle(L["SC Chat"])
+        root:CreateCheckbox(L["Logs (Combat & World)"], function()
+            return (QuickReply._combatLogFrame and QuickReply._combatLogFrame:IsShown()) == true
+        end, function()
+            QuickReply._menuActionPicked = true
+            QuickReply:ToggleCombatLogFrame()
+        end)
+        local histSub = root:CreateButton(L["Quick History"])
+        if histSub then
+            QuickReply:PopulateHistoryMenu(histSub)
+        end
+        root:CreateButton(L["Open full conversation"], function()
+            QuickReply._menuActionPicked = true
+            QuickReply:SaveCurrentDraft()
+            local k = QuickReply.activeKey
+            if QuickReply.frame then QuickReply.frame:Hide() end
+            if k and ns.NavigateToModule then
+                ns:NavigateToModule("chat", { threadKey = k })
+            elseif ns.UI and ns.UI.ShowHub then
+                ns.UI:ShowHub("chat")
+            end
+        end)
+
+        root:CreateDivider()
+        root:CreateTitle(L["Lock & Position"])
         local addRadio = root.CreateRadio or root.CreateCheckbox
-        for _, sec in ipairs(QUICK_REPLY_FADE_PRESETS) do
-            local lbl = (sec == 15) and L["%d seconds (Default)"]:format(sec) or L["%d seconds"]:format(sec)
+        local lockOpts = {
+            { mode = "unlocked", label = L["Quick Reply: Unlocked"] },
+            { mode = "pos_locked", label = L["Quick Reply: Position Locked (Resizable)"] },
+            { mode = "full_locked", label = L["Quick Reply: Fully Locked"] },
+        }
+        for _, opt in ipairs(lockOpts) do
             if addRadio then
-                addRadio(root, lbl, function()
-                    local fEn, fSec = QuickReply:GetFadeDelaySettings()
-                    return fEn and fSec == sec
+                addRadio(root, opt.label, function()
+                    return QuickReply:GetLockMode() == opt.mode
                 end, function()
-                    ApplyQuickReplyFadeOption(true, sec)
+                    QuickReply._menuActionPicked = true
+                    QuickReply:SetLockMode(opt.mode)
                 end)
             else
-                root:CreateButton(lbl, function()
-                    ApplyQuickReplyFadeOption(true, sec)
+                root:CreateButton(opt.label, function()
+                    QuickReply._menuActionPicked = true
+                    QuickReply:SetLockMode(opt.mode)
                 end)
             end
         end
-        local opaqueLbl = L["Never become transparent (always opaque)"]
-        if addRadio then
-            addRadio(root, opaqueLbl, function()
-                local fEn = QuickReply:GetFadeDelaySettings()
-                return not fEn
-            end, function()
-                ApplyQuickReplyFadeOption(false)
-            end)
-        else
-            root:CreateButton(opaqueLbl, function()
-                ApplyQuickReplyFadeOption(false)
-            end)
-        end
-        root:CreateDivider()
-        root:CreateTitle(L["Window Visibility & Auto-Close"])
-        local keepOpenLbl = L["Always show Quick Reply (Default)"]
-        if addRadio then
-            addRadio(root, keepOpenLbl, function()
-                local curEn = QuickReply:GetAutoCloseSettings()
-                return not curEn
-            end, function()
-                ApplyQuickReplyAutoCloseOption(false)
-            end)
-        else
-            root:CreateButton(keepOpenLbl, function()
-                ApplyQuickReplyAutoCloseOption(false)
-            end)
-        end
-        local autoSub = root:CreateButton(L["Auto-close after inactivity..."])
-        if autoSub then
-            local subRadio = autoSub.CreateRadio or autoSub.CreateCheckbox
-            for _, sec in ipairs(QUICK_REPLY_AUTOCLOSE_PRESETS) do
-                local lbl = (sec == 10) and L["%d seconds (Default)"]:format(sec) or L["%d seconds"]:format(sec)
-                if subRadio then
-                    subRadio(autoSub, lbl, function()
-                        local curEn, curSec = QuickReply:GetAutoCloseSettings()
-                        return curEn and curSec == sec
-                    end, function()
-                        ApplyQuickReplyAutoCloseOption(true, sec)
-                    end)
-                else
-                    autoSub:CreateButton(lbl, function()
-                        ApplyQuickReplyAutoCloseOption(true, sec)
-                    end)
-                end
-            end
-        end
-        root:CreateDivider()
-        root:CreateCheckbox(L["Hide Quick Reply during combat"], function()
-            return (ns.db and ns.db.settings and ns.db.settings.quickReplyFadeInCombat == true) or false
-        end, function()
-            if ns.db and ns.db.settings then
-                ns.db.settings.quickReplyFadeInCombat = not (ns.db.settings.quickReplyFadeInCombat == true)
-                QuickReply._menuActionPicked = true
-                QuickReply:ApplyCombatFadeStep(0, true)
-                if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
-            end
-        end)
-        root:CreateCheckbox(L["Auto-open in Dungeons & Raids"], function()
-            return not ns.db or not ns.db.settings or ns.db.settings.quickReplyDungeonAutoMode ~= false
-        end, function()
-            if ns.db and ns.db.settings then
-                local nextVal = not (ns.db.settings.quickReplyDungeonAutoMode ~= false)
-                ns.db.settings.quickReplyDungeonAutoMode = nextVal
-                QuickReply._menuActionPicked = true
-                if nextVal then
-                    QuickReply._closedManuallyInDungeon = false
-                end
-                QuickReply:SyncInstanceAutoMode(nextVal)
-                if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
-            end
-        end)
-        local s = ns.db and ns.db.settings
-        local dockOn = (not s) or (s.quickReplyDockToChat ~= false)
-        local hasSavedPos = ns.Theme and ns.Theme.HasSavedWindowPosition and ns.Theme:HasSavedWindowPosition("quickReply")
-        if dockOn and hasSavedPos and ns.Theme.ResetWindowPosition then
-            root:CreateDivider()
+        if not QuickReply:IsDockedOverChat() then
             root:CreateButton(L["Snap back to Official Chat"], function()
                 QuickReply._menuActionPicked = true
-                QuickReply._userDraggedThisOpen = false
-                ns.Theme:ResetWindowPosition("quickReply", true)
-                QuickReply:HideWhispersDropdown()
-                QuickReply:SyncDockGeometry()
-                QuickReply:UpdateWhispersButton()
+                QuickReply:SnapOverOfficialChat()
             end)
         end
+
+        root:CreateDivider()
+        local visSub = root:CreateButton(L["Visibility & Transparency"])
+        if visSub then
+            QuickReply:PopulateVisibilityMenu(visSub)
+        end
+
+        root:CreateDivider()
+        local pingsOn = (not ns.db or not ns.db.settings) or (ns.db.settings.quickReplyShowPingsBar ~= false)
+        root:CreateCheckbox(L["Show Quick Replies Bar"], function()
+            return (not ns.db or not ns.db.settings) or (ns.db.settings.quickReplyShowPingsBar ~= false)
+        end, function()
+            QuickReply._menuActionPicked = true
+            if ns.db and ns.db.settings then
+                ns.db.settings.quickReplyShowPingsBar = not pingsOn
+            end
+            if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+            QuickReply:Refresh()
+        end)
+        root:CreateButton(L["Customize Replies & Shortcuts..."], function()
+            QuickReply._menuActionPicked = true
+            if QuickReply.OpenConfigModal then
+                QuickReply:OpenConfigModal()
+            end
+        end)
     end)
 end
 
@@ -13207,8 +13455,8 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
                 end)
             end
         elseif link:find("addon:SCentral:msgact:", 1, true) then
-            local idx = tonumber(link:match("addon:SCentral:msgact:(%d+)"))
-            OpenQuickReplyMessageActionsMenu(selfMsg, idx)
+            local idxStr, linkTKey = link:match("addon:SCentral:msgact:(%d+):?([^|]*)")
+            OpenQuickReplyMessageActionsMenu(selfMsg, tonumber(idxStr), linkTKey)
         elseif link:find("addon:SCentral:w:", 1, true) then
             local who = link:match("addon:SCentral:w:([^|]+)")
             if who and who ~= "" then
@@ -13259,29 +13507,46 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
                             lookupKey = lkRes
                         end
                     end
-                    local bInfo = ns.Social and ns.Social.GetBNetLinkInfo and ns.Social:GetBNetLinkInfo(lookupKey) or nil
-                    local wt = nil
-                    if ns.Chat.OpenDirectConversation then
-                        wt = ns.Chat:OpenDirectConversation({
-                            targetName = who,
-                            bnetAccountID = bInfo and bInfo.bnetAccountID or nil,
-                            bnetName = bInfo and bInfo.bnetName or nil,
-                            autoProbe = true,
-                        })
-                    elseif ns.Chat.EnsureWhisperThread then
-                        wt = ns.Chat:EnsureWhisperThread(who)
-                    end
-                    if wt and wt.key then
-                        if wt.key ~= QuickReply.activeKey then
-                            QuickReply._manualTabSwitchKey = wt.key
-                            QuickReply:SaveCurrentDraft()
-                            QuickReply:SelectThread(wt.key, true)
-                        else
-                            QuickReply:FocusInputBox()
+                    local bInfo = ns.Social and ns.Social.GetBNetLinkInfo and lookupKey and ns.Social:GetBNetLinkInfo(lookupKey) or nil
+                    local bnetAccId = bInfo and bInfo.bnetAccountID or nil
+                    local myFac = ns.Compat and ns.Compat.PlayerFaction and ns.Compat.PlayerFaction() or nil
+                    local tgtFac = ns.Compat and ns.Compat.ResolveCharacterFaction and ns.Compat.ResolveCharacterFaction(who, nil, bnetAccId) or nil
+                    local isOppFac = (myFac and tgtFac and tgtFac ~= myFac) and true or false
+                    local scConfirmed = ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(who, bnetAccId)
+                    local openKey = nil
+                    if (not isOppFac) or scConfirmed or bnetAccId ~= nil then
+                        if ns.Chat.OpenDirectConversation then
+                            openKey = ns.Chat:OpenDirectConversation({
+                                targetName = who,
+                                bnetAccountID = bnetAccId,
+                                bnetName = bInfo and bInfo.bnetName or nil,
+                                autoProbe = true,
+                            })
+                        elseif ns.Chat.EnsureWhisperThread then
+                            local wt = ns.Chat:EnsureWhisperThread(who)
+                            openKey = wt and wt.key or nil
                         end
+                        if type(openKey) == "table" then
+                            openKey = openKey.key
+                        end
+                        if openKey then
+                            if openKey ~= QuickReply.activeKey then
+                                QuickReply._manualTabSwitchKey = openKey
+                                QuickReply:SaveCurrentDraft()
+                                QuickReply:SelectThread(openKey, true)
+                            else
+                                QuickReply:FocusInputBox()
+                            end
+                        end
+                    elseif bInfo and bInfo.bnetName and ns.Compat and ns.Compat.BNetWhisper then
+                        ns.Compat.BNetWhisper(bInfo.bnetName, who)
                     end
                 elseif ns.Compat and ns.Compat.Whisper then
-                    ns.Compat.Whisper(who)
+                    local myFac = ns.Compat.PlayerFaction and ns.Compat.PlayerFaction() or nil
+                    local tgtFac = ns.Compat.ResolveCharacterFaction and ns.Compat.ResolveCharacterFaction(who) or nil
+                    if not (myFac and tgtFac and tgtFac ~= myFac) then
+                        ns.Compat.Whisper(who)
+                    end
                 end
             end
         elseif Theme and Theme.HandleGameHyperlinkClick then
@@ -13377,11 +13642,14 @@ function QuickReply:SyncStickySectionHeader(f, palette)
         local pal = palette or ns.Theme:GetPalette()
         wantShow = ns.Theme:SyncStickySectionBar(frame.stickyHeader, frame.msgFrame, frame._msgTrackState, isGroupThread, pal)
         if wantShow then
-            if frame.stickyHeader.bgTex and frame.stickyHeader.bgTex.SetAlpha then
-                pcall(frame.stickyHeader.bgTex.SetAlpha, frame.stickyHeader.bgTex, 1.0)
-            end
-            if frame.stickyHeader.bottomLine and frame.stickyHeader.bottomLine.SetAlpha then
-                pcall(frame.stickyHeader.bottomLine.SetAlpha, frame.stickyHeader.bottomLine, 1.0)
+            if frame.stickyHeader._scStickyAlphaSet ~= true then
+                frame.stickyHeader._scStickyAlphaSet = true
+                if frame.stickyHeader.bgTex and frame.stickyHeader.bgTex.SetAlpha then
+                    pcall(frame.stickyHeader.bgTex.SetAlpha, frame.stickyHeader.bgTex, 1.0)
+                end
+                if frame.stickyHeader.bottomLine and frame.stickyHeader.bottomLine.SetAlpha then
+                    pcall(frame.stickyHeader.bottomLine.SetAlpha, frame.stickyHeader.bottomLine, 1.0)
+                end
             end
         end
     else
@@ -13447,7 +13715,11 @@ function QuickReply:CopyActiveThreadLog()
             if streamerOn and (act.kind == "BN_WHISPER" or act.bnetAccountID ~= nil or tostring(shortSender):find("#", 1, true)) and Compat.MaskStreamerBNetName then
                 shortSender = Compat.MaskStreamerBNetName(shortSender)
             end
-            buf[#buf + 1] = ts .. shortSender .. ": " .. rawTxt
+            if entry.noSenderColon or shortSender == "" then
+                buf[#buf + 1] = ts .. rawTxt
+            else
+                buf[#buf + 1] = ts .. shortSender .. ": " .. rawTxt
+            end
         end
     end
     if ns.UI and ns.UI.OpenCopyModal then
@@ -13625,6 +13897,58 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
     MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
         local titleStr = (self.frame and self.frame._headerMeta and self.frame._headerMeta.tooltipTitle) or t.title or k
         root:CreateTitle(titleStr)
+        local isPlayerThread = (t.kind == "WHISPER" or t.kind == "BN_WHISPER")
+        local canInv, invTarget, invBnetId = QuickReply:CanInviteThread(t)
+        if canInv and invTarget then
+            root:CreateButton(L["Invite to Group"], function()
+                QuickReply._menuActionPicked = true
+                if ns.Compat and ns.Compat.Invite then
+                    ns.Compat.Invite(invTarget, invBnetId)
+                end
+            end)
+        end
+        local watchKey = t.lookupKey or t.targetName
+        local watchTarget = t.targetName or t.title
+        if isPlayerThread and watchKey and watchKey ~= "" and ns.Watchlist then
+            local watched = ns.Watchlist.IsWatched and ns.Watchlist:IsWatched(watchKey)
+            root:CreateButton(watched and L["Remove from Watchlist"] or ("+ " .. L["Watchlist"]), function()
+                QuickReply._menuActionPicked = true
+                if watched then
+                    if ns.UI and ns.UI.OpenConfirmModal then
+                        ns.UI:OpenConfirmModal({
+                            title = L["Remove from Watchlist"],
+                            message = L["Are you sure you want to remove %s from your Watchlist?"]:format(watchTarget or watchKey or "?"),
+                            confirmText = L["Remove"],
+                            onConfirm = function()
+                                if ns.Watchlist then
+                                    ns.Watchlist:Remove(watchKey)
+                                    QuickReply:Refresh()
+                                end
+                            end,
+                        })
+                    else
+                        ns.Watchlist:Remove(watchKey)
+                        QuickReply:Refresh()
+                    end
+                elseif watchTarget and watchTarget ~= "" then
+                    ns.Watchlist:Add(watchTarget)
+                    QuickReply:Refresh()
+                end
+            end)
+        end
+        if isPlayerThread and ns.SocialPanels and ns.SocialPanels.OpenSocialMetaModal then
+            root:CreateButton(L["Social Card & Notes"], function()
+                QuickReply._menuActionPicked = true
+                local rawTarget = t.targetName or t.bnetName or t.title
+                local parsed = rawTarget and ns.Compat and ns.Compat.ParseCharacterName and ns.Compat.ParseCharacterName(rawTarget)
+                local lk = (parsed and parsed.lookupKey) or t.lookupKey or rawTarget
+                local disp = (parsed and parsed.displayName) or rawTarget
+                local ctx = (t.bnetAccountID and { lookupKey = lk, bnetAccountID = t.bnetAccountID, bnetName = t.bnetName, sources = { bnet = true } }) or nil
+                if disp or ctx then
+                    ns.SocialPanels:OpenSocialMetaModal(disp, lk, ctx)
+                end
+            end)
+        end
         local whoDisp = QuickReply:ResolveThreadWhoTarget(t)
         if whoDisp then
             root:CreateButton(L["Check Level & Zone (/who)"], function()
@@ -13632,6 +13956,21 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
                 QuickReply:TriggerWhoByName(whoDisp)
             end)
         end
+        if k ~= "notes:self" and k ~= "ch:general" and ns.Chat.PopulateThreadMuteMenu then
+            local muteTxt = (ns.Chat.FormatThreadMuteStatus and ns.Chat:FormatThreadMuteStatus(k)) or nil
+            local muteLbl = muteTxt and (L["Silence Notifications"] .. " |cfff59e0b(" .. L["Muted"] .. ")|r") or L["Silence Notifications"]
+            local muteSub = root:CreateButton(muteLbl)
+            if muteSub then
+                ns.Chat:PopulateThreadMuteMenu(muteSub, k, titleStr, function()
+                    QuickReply._menuActionPicked = true
+                    UpdateBadge(false)
+                    if QuickReply.frame and QuickReply.frame:IsShown() then
+                        QuickReply:Refresh()
+                    end
+                end)
+            end
+        end
+        root:CreateDivider()
         root:CreateButton((self.frame and self.frame.msgSearchBar and self.frame.msgSearchBar:IsShown()) and (L["Search"] .. " (X)") or L["Search messages..."], function()
             QuickReply._menuActionPicked = true
             QuickReply:ToggleMsgSearchBar()
@@ -13730,17 +14069,6 @@ end
 function QuickReply:BuildHeaderExtras(f, Theme)
     local hdr = f.header
     if not hdr then return end
-    local sep1 = hdr:CreateTexture(nil, "ARTWORK", nil, 2)
-    sep1:SetSize(1, 14)
-    sep1:SetTexture(MP_WHITE8X8)
-    sep1:SetVertexColor(0.48, 0.45, 0.38, 0.45)
-    f.hdrSep1 = sep1
-
-    local sep2 = hdr:CreateTexture(nil, "ARTWORK", nil, 2)
-    sep2:SetSize(1, 14)
-    sep2:SetTexture(MP_WHITE8X8)
-    sep2:SetVertexColor(0.48, 0.45, 0.38, 0.45)
-    f.hdrSep2 = sep2
 
     local btnNewChat = Theme:CreateButton(hdr, 20, 20, "", "default")
     Theme:ConfigureIconButton(btnNewChat, 20, 20, "Interface\\PaperDollInfoFrame\\Character-Plus", {
@@ -13793,36 +14121,20 @@ function QuickReply:LayoutHeaderBar(f, pendingList)
     local hdr = f and f.header
     if not hdr then return end
     local winW = math.floor((f:GetWidth() or 444) + 0.5)
-    -- Right-to-left groups: [Help][Close] | [AutoClose][Dock][Lock] | [NewChat][CombatLog][History][Expand]
-    if f.hdrSep2 and f.btnLock and f.btnDock and f.btnAutoClose and f.hdrSep1 and f.btnExpand and f.btnHistory and f.btnCombatLog and f.btnNewChat then
+    -- Compact 5-button cluster right-to-left: [NewChat] [WindowMenu ...] [Lock] [Help ?] [Close X]
+    if f.btnWindowMenu and f.btnNewChat and f.btnLock and f.btnHelp and f.btnClose then
         if not f._scHeaderGrouped then
             f._scHeaderGrouped = true
             f.btnClose:ClearAllPoints()
             f.btnClose:SetPoint("RIGHT", hdr, "RIGHT", -4, 0)
             f.btnHelp:ClearAllPoints()
             f.btnHelp:SetPoint("RIGHT", f.btnClose, "LEFT", -2, 0)
-
-            f.hdrSep2:ClearAllPoints()
-            f.hdrSep2:SetPoint("RIGHT", f.btnHelp, "LEFT", -4, 0)
-
             f.btnLock:ClearAllPoints()
-            f.btnLock:SetPoint("RIGHT", f.hdrSep2, "LEFT", -4, 0)
-            f.btnDock:ClearAllPoints()
-            f.btnDock:SetPoint("RIGHT", f.btnLock, "LEFT", -2, 0)
-            f.btnAutoClose:ClearAllPoints()
-            f.btnAutoClose:SetPoint("RIGHT", f.btnDock, "LEFT", -3, 0)
-
-            f.hdrSep1:ClearAllPoints()
-            f.hdrSep1:SetPoint("RIGHT", f.btnAutoClose, "LEFT", -4, 0)
-
-            f.btnExpand:ClearAllPoints()
-            f.btnExpand:SetPoint("RIGHT", f.hdrSep1, "LEFT", -4, 0)
-            f.btnHistory:ClearAllPoints()
-            f.btnHistory:SetPoint("RIGHT", f.btnExpand, "LEFT", -2, 0)
-            f.btnCombatLog:ClearAllPoints()
-            f.btnCombatLog:SetPoint("RIGHT", f.btnHistory, "LEFT", -2, 0)
+            f.btnLock:SetPoint("RIGHT", f.btnHelp, "LEFT", -2, 0)
+            f.btnWindowMenu:ClearAllPoints()
+            f.btnWindowMenu:SetPoint("RIGHT", f.btnLock, "LEFT", -3, 0)
             f.btnNewChat:ClearAllPoints()
-            f.btnNewChat:SetPoint("RIGHT", f.btnCombatLog, "LEFT", -2, 0)
+            f.btnNewChat:SetPoint("RIGHT", f.btnWindowMenu, "LEFT", -2, 0)
         end
     end
 
@@ -13835,10 +14147,10 @@ function QuickReply:LayoutHeaderBar(f, pendingList)
             end
         end
     end
-    local rightUsed = 18
+    local rightUsed = 16
     local hdrChildren = f._hdrChildrenScratch
     if not hdrChildren then
-        hdrChildren = { f.btnClose, f.btnHelp, f.btnLock, f.btnDock, f.btnAutoClose, f.btnExpand, f.btnHistory, f.btnCombatLog, f.btnNewChat }
+        hdrChildren = { f.btnClose, f.btnHelp, f.btnLock, f.btnWindowMenu, f.btnNewChat }
         f._hdrChildrenScratch = hdrChildren
     end
     for i = 1, #hdrChildren do
@@ -13943,35 +14255,17 @@ function QuickReply:BuildInfoBarExtras(f, Theme)
     end)
     f.btnThreadOpts = btnThreadOpts
 
-    local btnMsgSearch = Theme:CreateButton(infoBar, 52, 20, L["Search"], "default")
-    Theme:AutoFitButton(btnMsgSearch, 44, 12, 74)
+    local btnMsgSearch = Theme:CreateButton(infoBar, 20, 20, "", "default")
+    Theme:ConfigureIconButton(btnMsgSearch, 20, 20, "Interface\\Common\\UI-Searchbox-Icon", {
+        size = 13,
+        color = { 0.85, 0.90, 0.98 },
+        title = L["Search messages..."],
+        desc = L["Filter messages in this conversation"] .. " (Ctrl+F)",
+    })
     btnMsgSearch:SetScript("OnClick", function()
         QuickReply:ToggleMsgSearchBar()
     end)
-    btnMsgSearch:SetScript("OnEnter", function(selfBtn)
-        if not GameTooltip then return end
-        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
-        GameTooltip:SetText(L["Search messages..."], 1.0, 0.85, 0.25)
-        GameTooltip:AddLine(L["Filter messages in this conversation"] .. " (Ctrl+F)", 0.90, 0.93, 0.96, true)
-        GameTooltip:Show()
-    end)
-    btnMsgSearch:SetScript("OnLeave", function(selfBtn)
-        if GameTooltip and GameTooltip:IsOwned(selfBtn) then GameTooltip:Hide() end
-    end)
     f.btnMsgSearch = btnMsgSearch
-
-    local btnCard = Theme:CreateButton(infoBar, 20, 20, "", "default")
-    Theme:ConfigureIconButton(btnCard, 20, 20, "Interface\\Buttons\\UI-GuildButton-PublicNote-Up", {
-        size = 15,
-        color = { 1.0, 0.85, 0.35 },
-        title = L["Social Card & Notes"],
-        desc = L["Open Social Card, folders, alts, and friend notes for this player."],
-    })
-    btnCard:SetScript("OnClick", function()
-        avatarBtn:Click()
-    end)
-    btnCard:Hide()
-    f.btnCard = btnCard
 
     local btnCheckWho = Theme:CreateButton(infoBar, 38, 20, L["Lv.?"], "primary")
     Theme:AutoFitButton(btnCheckWho, 34, 10, 56)
@@ -14036,9 +14330,8 @@ function QuickReply:LayoutInfoBarActions(f, state)
     if not (f and f.infoBar) then return end
     local winW = math.floor((f:GetWidth() or 444) + 0.5)
     local isGen = (state.isGeneral == true)
-    local showSearchPill = (isGen and (winW >= 425)) or ((not isGen) and (winW >= 375))
-    local showCardBtn = (state.isPlayer == true) and (winW >= 395)
-    local showWhoBtn = (state.canCheckWho == true) and (winW >= 300)
+    local showSearchPill = (winW >= 290)
+    local showWhoBtn = (state.canCheckWho == true) and (winW >= 260)
 
     if f.btnThreadOpts then f.btnThreadOpts:SetShown(true) end
     if f.btnMsgSearch then
@@ -14048,7 +14341,6 @@ function QuickReply:LayoutInfoBarActions(f, state)
             ns.Theme:SetButtonActive(f.btnMsgSearch, searchActive, "default")
         end
     end
-    if f.btnCard then f.btnCard:SetShown(showCardBtn) end
     if f.btnCheckWho then f.btnCheckWho:SetShown(showWhoBtn) end
     if f.btnGenFilter then
         f.btnGenFilter:SetShown(isGen)
@@ -14085,14 +14377,10 @@ function QuickReply:LayoutInfoBarActions(f, state)
         wipe(order)
     end
     if f.btnThreadOpts and f.btnThreadOpts:IsShown() then order[#order + 1] = f.btnThreadOpts end
-    if f.btnMute and state.canMute and f.btnMute:IsShown() then order[#order + 1] = f.btnMute end
     if f.btnMentionCfg and state.isMentions and f.btnMentionCfg:IsShown() then order[#order + 1] = f.btnMentionCfg end
     if f.btnMsgSearch and f.btnMsgSearch:IsShown() then order[#order + 1] = f.btnMsgSearch end
     if f.btnGenFilter and f.btnGenFilter:IsShown() then order[#order + 1] = f.btnGenFilter end
     if f.btnGenChannel and f.btnGenChannel:IsShown() then order[#order + 1] = f.btnGenChannel end
-    if f.btnCard and f.btnCard:IsShown() then order[#order + 1] = f.btnCard end
-    if f.btnWatch and state.canWatch and f.btnWatch:IsShown() then order[#order + 1] = f.btnWatch end
-    if f.btnInvite and state.canInvite and f.btnInvite:IsShown() then order[#order + 1] = f.btnInvite end
     if f.btnCheckWho and f.btnCheckWho:IsShown() then order[#order + 1] = f.btnCheckWho end
 
     local sig = ""
@@ -14207,33 +14495,39 @@ function QuickReply:BuildMsgViewportExtras(f, Theme)
     f.msgScrollTrack = track
     f.msgScrollThumb = thumb
 
-    thumb:SetScript("OnMouseDown", function(_, mouseBtn)
-        if mouseBtn ~= "LeftButton" then return end
-        local _, curY = GetCursorPosition()
-        local scale = track:GetEffectiveScale() or 1
-        local startY = curY / scale
-        local startOff = (f.msgFrame.GetScrollOffset and f.msgFrame:GetScrollOffset()) or 0
-        local maxR = (f.msgFrame.GetMaxScrollRange and f.msgFrame:GetMaxScrollRange()) or 1
-        if maxR < 1 then maxR = 1 end
-        local trackH = math.max(18, track:GetHeight() or 100)
-        local travel = math.max(1, trackH - (thumb:GetHeight() or 22))
-        thumb._dragging = true
-        thumb:SetScript("OnUpdate", function()
+    if not thumb._dragOnUpdateFn then
+        thumb._dragOnUpdateFn = function()
             if not thumb._dragging or not IsMouseButtonDown("LeftButton") then
                 thumb._dragging = false
                 thumb:SetScript("OnUpdate", nil)
                 return
             end
             local _, cy = GetCursorPosition()
-            local dy = (cy / scale) - startY
-            local newOff = math.max(0, math.min(maxR, math.floor(startOff + (dy / travel) * maxR + 0.5)))
+            local dy = (cy / (thumb._dragScale or 1)) - (thumb._dragStartY or 0)
+            local maxR = thumb._dragMaxR or 1
+            local newOff = math.max(0, math.min(maxR, math.floor((thumb._dragStartOff or 0) + (dy / (thumb._dragTravel or 1)) * maxR + 0.5)))
             if f.msgFrame.SetScrollOffset then
                 f.msgFrame:SetScrollOffset(newOff)
             end
             QuickReply:SyncScrollBottomPill(f, false)
             QuickReply:UpdateMsgScrollbar(f)
             QuickReply:SyncStickySectionHeader(f)
-        end)
+        end
+    end
+    thumb:SetScript("OnMouseDown", function(_, mouseBtn)
+        if mouseBtn ~= "LeftButton" then return end
+        local _, curY = GetCursorPosition()
+        local scale = track:GetEffectiveScale() or 1
+        local maxR = (f.msgFrame.GetMaxScrollRange and f.msgFrame:GetMaxScrollRange()) or 1
+        if maxR < 1 then maxR = 1 end
+        local trackH = math.max(18, track:GetHeight() or 100)
+        thumb._dragScale = scale
+        thumb._dragStartY = curY / scale
+        thumb._dragStartOff = (f.msgFrame.GetScrollOffset and f.msgFrame:GetScrollOffset()) or 0
+        thumb._dragMaxR = maxR
+        thumb._dragTravel = math.max(1, trackH - (thumb:GetHeight() or 22))
+        thumb._dragging = true
+        thumb:SetScript("OnUpdate", thumb._dragOnUpdateFn)
     end)
 
     -- Empty state prompt (top-left aligned, matching search/chat reading axis and clear of bottom notices)
@@ -14345,9 +14639,9 @@ function QuickReply:EnsureFrame()
 
     -- Top action & drag bar (separated cleanly from player info so names never clip)
     local header = CreateFrame("Frame", nil, f, "BackdropTemplate")
-    header:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -6)
-    header:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
-    header:SetHeight(26)
+    header:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -5)
+    header:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -5)
+    header:SetHeight(22)
     header:EnableMouse(true)
     f.header = header
 
@@ -14443,65 +14737,42 @@ function QuickReply:EnsureFrame()
     end)
     f.btnLock = btnLock
 
-    local function QuickReplyDockTooltipFn()
-        if QuickReply:IsDockedOverChat() then
-            return L["Place over Official Chat"], L["Currently docked directly over Blizzard's Official Chat. Drag Quick Reply (while unlocked) to move it freely anywhere else."]
+    local btnWindowMenu = Theme:CreateButton(header, 24, 20, "...", "default")
+    btnWindowMenu:SetPoint("RIGHT", btnLock, "LEFT", -3, 0)
+    btnWindowMenu:SetScript("OnClick", function(selfBtn)
+        QuickReply:OpenWindowMenu(selfBtn)
+    end)
+    btnWindowMenu:SetScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        local mode = QuickReply:GetLockMode()
+        local lockDesc = (mode == "pos_locked" and L["Quick Reply: Position Locked (Resizable)"])
+            or (mode == "full_locked" and L["Quick Reply: Fully Locked"])
+            or L["Quick Reply: Unlocked"]
+        local enabled, delay = QuickReply:GetAutoCloseSettings()
+        local fadeEnabled, fadeDelay = QuickReply:GetFadeDelaySettings()
+        local visDesc
+        if not enabled then
+            visDesc = fadeEnabled and L["Fade: %ds"]:format(fadeDelay) or L["Always Open (Opaque)"]
+        elseif QuickReply:IsPersistentOpenMode() then
+            visDesc = L["Dungeon: Stay Open"]
+        else
+            visDesc = L["Auto-close: %d seconds"]:format(delay)
         end
-        return L["Place over Official Chat"], L["Click to snap Quick Reply directly back over Blizzard's Official Chat window (matching its exact size)."]
-    end
-    f._dockTooltipFn = QuickReplyDockTooltipFn
-
-    local btnDock = Theme:CreateButton(header, 20, 20, "", "default")
-    btnDock:SetPoint("RIGHT", btnLock, "LEFT", -2, 0)
-    btnDock:SetScript("OnClick", function()
-        QuickReply:SnapOverOfficialChat()
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["SC Chat"] .. " — " .. L["Settings"], 1.0, 0.85, 0.25, true)
+        GameTooltip:AddLine(L["Logs (Combat & World)"] .. " · " .. L["Quick History"] .. " · " .. L["Open full conversation"], 0.90, 0.93, 0.96, true)
+        GameTooltip:AddDoubleLine(L["Lock & Position"], lockDesc, 0.72, 0.78, 0.86, 0.92, 0.94, 0.98)
+        GameTooltip:AddDoubleLine(L["Visibility & Transparency"], visDesc, 0.72, 0.78, 0.86, 0.92, 0.94, 0.98)
+        GameTooltip:AddLine(L["Click to open window options, logs, history, and quick reply settings."], 0.45, 0.85, 1.0, true)
+        GameTooltip:Show()
     end)
-    f.btnDock = btnDock
-
-    local btnExpand = Theme:CreateButton(header, 20, 20, "", "default")
-    btnExpand:SetPoint("RIGHT", btnDock, "LEFT", -2, 0)
-    Theme:ConfigureIconButton(btnExpand, 20, 20, "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up", {
-        size = 16,
-        color = { 0.40, 0.74, 1.0 },
-        title = L["Open full conversation"],
-    })
-    btnExpand:SetScript("OnClick", function()
-        QuickReply:SaveCurrentDraft()
-        local k = QuickReply.activeKey
-        f:Hide()
-        if k and ns.NavigateToModule then
-            ns:NavigateToModule("chat", { threadKey = k })
-        elseif ns.UI and ns.UI.ShowHub then
-            ns.UI:ShowHub("chat")
+    btnWindowMenu:SetScript("OnLeave", function(selfBtn)
+        if GameTooltip and GameTooltip:IsOwned(selfBtn) then
+            GameTooltip:Hide()
         end
     end)
-    f.btnExpand = btnExpand
-
-    local btnHistory = Theme:CreateButton(header, 20, 20, "", "default")
-    btnHistory:SetPoint("RIGHT", btnExpand, "LEFT", -2, 0)
-    Theme:ConfigureIconButton(btnHistory, 20, 20, "Interface\\Icons\\INV_Misc_PocketWatch_01", {
-        size = 16,
-        color = { 0.96, 0.84, 0.45 },
-        title = L["Quick History"],
-        desc = L["Browse saved conversation history by message type (Whispers, Battle.net, Group, Guild, Rooms, Channels)."],
-    })
-    btnHistory:SetScript("OnClick", function(selfBtn)
-        OpenQuickReplyHistoryMenu(selfBtn)
-    end)
-    f.btnHistory = btnHistory
-
-    local btnCombatLog = Theme:CreateButton(header, 20, 20, "", "default")
-    btnCombatLog:SetPoint("RIGHT", btnHistory, "LEFT", -2, 0)
-    Theme:ConfigureIconButton(btnCombatLog, 20, 20, "Interface\\Icons\\Ability_DualWield", {
-        size = 16,
-        color = { 0.96, 0.56, 0.36 },
-        title = L["Logs (Combat & World)"],
-        desc = L["Open Combat Log and World Log (loot, crafting, XP, achievements, and system notices) in one dedicated panel so General stays focused on conversations. Combat log recording runs while this window is open."],
-    })
-    btnCombatLog:SetScript("OnClick", function()
-        QuickReply:ToggleCombatLogFrame()
-    end)
-    f.btnCombatLog = btnCombatLog
+    f.btnWindowMenu = btnWindowMenu
 
     header:HookScript("OnMouseUp", function(selfHdr, mouseBtn)
         if mouseBtn == "RightButton" then
@@ -14509,49 +14780,9 @@ function QuickReply:EnsureFrame()
         end
     end)
 
-    local btnAutoClose = Theme:CreateButton(header, 100, 20, "", "default")
-    btnAutoClose:SetPoint("RIGHT", btnCombatLog, "LEFT", -3, 0)
-    btnAutoClose:SetScript("OnClick", function(selfBtn)
-        OpenQuickReplyAutoCloseMenu(selfBtn)
-    end)
-    btnAutoClose:SetScript("OnEnter", function(selfBtn)
-        if not GameTooltip then return end
-        local enabled, delay = QuickReply:GetAutoCloseSettings()
-        local fadeEnabled, fadeDelay = QuickReply:GetFadeDelaySettings()
-        local hideInCombat = (ns.db and ns.db.settings and ns.db.settings.quickReplyFadeInCombat == true) or false
-        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
-        GameTooltip:ClearLines()
-        GameTooltip:AddLine(L["Visibility & Transparency"], 1.0, 0.85, 0.25, true)
-        if not enabled then
-            if fadeEnabled then
-                GameTooltip:AddLine(L["Stays visible at all times and becomes transparent after %d seconds of inactivity (returns to 100%% on hover, click, or typing)."]:format(fadeDelay), 0.90, 0.93, 0.96, true)
-            else
-                GameTooltip:AddLine(L["Stays visible and fully opaque at all times until you close it manually with X."], 0.90, 0.93, 0.96, true)
-            end
-        elseif QuickReply:IsPersistentOpenMode() then
-            GameTooltip:AddLine(L["Dungeon/Raid Mode: Stays open even if you press ESC or click outside, and only closes when you click X or turn off Dungeon Mode."], 0.90, 0.93, 0.96, true)
-        else
-            GameTooltip:AddLine(L["Closes this window automatically after %d seconds of inactivity or when you interact outside it (your typed draft is preserved)."]:format(delay), 0.90, 0.93, 0.96, true)
-        end
-        if hideInCombat then
-            GameTooltip:AddLine(L["Combat hiding: ON (disappears during combat until it ends or you press ENTER)."], 0.96, 0.78, 0.35, true)
-        else
-            GameTooltip:AddLine(L["Combat hiding: OFF (stays visible during combat)."], 0.62, 0.70, 0.80, true)
-        end
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(L["Click to set transparency seconds, auto-close, or combat hiding."], 0.45, 0.85, 1.0, true)
-        GameTooltip:Show()
-    end)
-    btnAutoClose:SetScript("OnLeave", function(selfBtn)
-        if GameTooltip and GameTooltip:IsOwned(selfBtn) then
-            GameTooltip:Hide()
-        end
-    end)
-    f.btnAutoClose = btnAutoClose
-
     local toolbarLabel = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     toolbarLabel:SetPoint("LEFT", gripTex2, "RIGHT", 6, 0)
-    toolbarLabel:SetPoint("RIGHT", btnAutoClose, "LEFT", -6, 0)
+    toolbarLabel:SetPoint("RIGHT", btnWindowMenu, "LEFT", -6, 0)
     toolbarLabel:SetJustifyH("LEFT")
     toolbarLabel:SetWordWrap(false)
     toolbarLabel:SetTextColor(0.68, 0.75, 0.86, 0.88)
@@ -14563,9 +14794,9 @@ function QuickReply:EnsureFrame()
 
     -- Dedicated full-width player / channel info bar (separate from top action buttons)
     local infoBar = CreateFrame("Frame", nil, f, "BackdropTemplate")
-    infoBar:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -3)
-    infoBar:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", 0, -3)
-    infoBar:SetHeight(34)
+    infoBar:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -2)
+    infoBar:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", 0, -2)
+    infoBar:SetHeight(30)
     infoBar:EnableMouse(true)
     f.infoBar = infoBar
 
@@ -14592,57 +14823,32 @@ function QuickReply:EnsureFrame()
     f.toneBar = toneBar
 
     local icoRim = infoBar:CreateTexture(nil, "ARTWORK", nil, 1)
-    icoRim:SetSize(26, 26)
+    icoRim:SetSize(24, 24)
     icoRim:SetPoint("LEFT", toneBar, "RIGHT", 5, 0)
     icoRim:SetTexture(MP_WHITE8X8)
     icoRim:SetVertexColor(0.35, 0.45, 0.55, 0.55)
     f.icoRim = icoRim
 
     local icoBg = infoBar:CreateTexture(nil, "ARTWORK", nil, 2)
-    icoBg:SetSize(24, 24)
+    icoBg:SetSize(22, 22)
     icoBg:SetPoint("CENTER", icoRim, "CENTER", 0, 0)
     icoBg:SetTexture(MP_WHITE8X8)
     icoBg:SetVertexColor(0.06, 0.06, 0.08, 0.96)
     f.icoBg = icoBg
 
     local classIco = infoBar:CreateTexture(nil, "ARTWORK", nil, 3)
-    classIco:SetSize(22, 22)
+    classIco:SetSize(20, 20)
     classIco:SetPoint("CENTER", icoRim, "CENTER", 0, 0)
     f.classIco = classIco
 
     local statusDot = infoBar:CreateTexture(nil, "OVERLAY", nil, 4)
-    statusDot:SetSize(10, 10)
+    statusDot:SetSize(9, 9)
     statusDot:SetPoint("BOTTOMRIGHT", classIco, "BOTTOMRIGHT", 2, -2)
     statusDot:Hide()
     f.statusDot = statusDot
 
-    local function QuickReplyMuteTooltipFn()
-        local statusTxt = (QuickReply.activeKey and ns.Chat and ns.Chat.FormatThreadMuteStatus)
-            and ns.Chat:FormatThreadMuteStatus(QuickReply.activeKey)
-            or nil
-        if statusTxt then
-            return L["Notifications Muted"], statusTxt .. "\n" .. L["Click to unmute or change duration."]
-        end
-        return L["Silence Notifications"], L["Silence this tab for 5, 10, 30 minutes, until leaving a dungeon/raid, or permanently."]
-    end
-
-    local btnMute = Theme:CreateButton(infoBar, 20, 20, "", "default")
-    btnMute:SetPoint("RIGHT", infoBar, "RIGHT", -6, 0)
-    Theme:ConfigureIconButton(btnMute, 20, 20, ICON_BELL_ON, {
-        size = 16,
-        color = { 0.85, 0.88, 0.94 },
-        tooltipFn = QuickReplyMuteTooltipFn,
-    })
-    btnMute:SetScript("OnClick", function(selfBtn)
-        if QuickReply.activeKey then
-            OpenQuickReplyMuteMenu(selfBtn, QuickReply.activeKey, f._headerMeta and f._headerMeta.tooltipTitle)
-        end
-    end)
-    f._muteTooltipFn = QuickReplyMuteTooltipFn
-    f.btnMute = btnMute
-
     local btnMentionCfg = Theme:CreateButton(infoBar, 20, 20, "", "primary")
-    btnMentionCfg:SetPoint("RIGHT", btnMute, "LEFT", -2, 0)
+    btnMentionCfg:SetPoint("RIGHT", infoBar, "RIGHT", -6, 0)
     Theme:ConfigureIconButton(btnMentionCfg, 20, 20, "Interface\\Icons\\INV_Letter_15", {
         size = 15,
         texCoord = { 0.08, 0.92, 0.08, 0.92 },
@@ -14656,60 +14862,6 @@ function QuickReply:EnsureFrame()
     end)
     btnMentionCfg:Hide()
     f.btnMentionCfg = btnMentionCfg
-
-    local btnWatch = Theme:CreateButton(infoBar, 20, 20, "", "default")
-    btnWatch:SetPoint("RIGHT", btnMute, "LEFT", -2, 0)
-    Theme:ConfigureIconButton(btnWatch, 20, 20, "Interface\\Icons\\INV_Misc_Spyglass_03", {
-        size = 16,
-        title = "+ " .. L["Watchlist"],
-        desc = L["Track login alerts, zone updates, and status via safe /who."],
-    })
-    btnWatch:SetScript("OnClick", function()
-        local t = QuickReply.activeKey and ns.Chat and ns.Chat.threads and ns.Chat.threads[QuickReply.activeKey]
-        if not (t and ns.Watchlist) then return end
-        local target = t.targetName or t.title
-        local key = t.lookupKey or target
-        if key and ns.Watchlist.IsWatched and ns.Watchlist:IsWatched(key) then
-            if ns.UI and ns.UI.OpenConfirmModal then
-                ns.UI:OpenConfirmModal({
-                    title = L["Remove from Watchlist"],
-                    message = L["Are you sure you want to remove %s from your Watchlist?"]:format(target or key or "?"),
-                    confirmText = L["Remove"],
-                    onConfirm = function()
-                        if ns.Watchlist then
-                            ns.Watchlist:Remove(key)
-                            QuickReply:Refresh()
-                        end
-                    end,
-                })
-            else
-                ns.Watchlist:Remove(key)
-                QuickReply:Refresh()
-            end
-            return
-        end
-        if target and target ~= "" then
-            ns.Watchlist:Add(target)
-            QuickReply:Refresh()
-        end
-    end)
-    f.btnWatch = btnWatch
-
-    local btnInvite = Theme:CreateButton(infoBar, 20, 20, "", "default")
-    btnInvite:SetPoint("RIGHT", btnWatch, "LEFT", -2, 0)
-    Theme:ConfigureIconButton(btnInvite, 20, 20, "Interface\\PaperDollInfoFrame\\Character-Plus", {
-        size = 16,
-        color = { 0.45, 0.95, 0.55 },
-        title = L["Invite to Group"],
-    })
-    btnInvite:SetScript("OnClick", function()
-        local t = QuickReply.activeKey and ns.Chat and ns.Chat.threads and ns.Chat.threads[QuickReply.activeKey]
-        local ok, target, bnetId = QuickReply:CanInviteThread(t)
-        if ok and target and ns.Compat and ns.Compat.Invite then
-            ns.Compat.Invite(target, bnetId)
-        end
-    end)
-    f.btnInvite = btnInvite
 
     QuickReply:BuildInfoBarExtras(f, Theme)
 
@@ -14791,9 +14943,9 @@ function QuickReply:EnsureFrame()
 
     -- Pending notification / draft chips bar (auto-fit & paginated, shown when >= 2 threads pending)
     local chipsBar = CreateFrame("Frame", nil, f)
-    chipsBar:SetPoint("TOPLEFT", infoBar, "BOTTOMLEFT", 0, -3)
-    chipsBar:SetPoint("TOPRIGHT", infoBar, "BOTTOMRIGHT", 0, -3)
-    chipsBar:SetHeight(22)
+    chipsBar:SetPoint("TOPLEFT", infoBar, "BOTTOMLEFT", 0, -2)
+    chipsBar:SetPoint("TOPRIGHT", infoBar, "BOTTOMRIGHT", 0, -2)
+    chipsBar:SetHeight(20)
     chipsBar:EnableMouseWheel(true)
     chipsBar:Hide()
     f.chipsBar = chipsBar
@@ -14802,8 +14954,8 @@ function QuickReply:EnsureFrame()
         QuickReply:EnsureChipButton(i)
     end
 
-    local btnWhispers = Theme:CreateButton(chipsBar, 94, 19, L["Whispers"], "default")
-    Theme:AutoFitButton(btnWhispers, 82, 14, 134)
+    local btnWhispers = Theme:CreateButton(chipsBar, 74, 19, L["Whispers"], "default")
+    Theme:AutoFitButton(btnWhispers, 64, 10, 108)
     btnWhispers:SetPoint("RIGHT", chipsBar, "RIGHT", 0, 0)
     btnWhispers:SetScript("OnClick", function(selfBtn)
         QuickReply:ToggleWhispersDropdown(selfBtn)
@@ -14872,13 +15024,22 @@ function QuickReply:EnsureFrame()
         else
             QuickReply.chipsPage = (QuickReply.chipsPage or 1) + 1
         end
+        local nowT = (GetTime and GetTime()) or 0
+        QuickReply.lastInputAt = nowT
+        QuickReply._lastOpaqueActivityAt = nowT
         QuickReply._chipsFollowActive = false
         QuickReply:Refresh()
+        if QuickReply.ApplyCombatFadeStep then
+            QuickReply:ApplyCombatFadeStep(0.016, false)
+        end
+        if QuickReply.WakeOnUpdate then
+            QuickReply:WakeOnUpdate()
+        end
     end)
 
     -- Messages viewport
     local msgBg = CreateFrame("Frame", nil, f, "BackdropTemplate")
-    msgBg:SetPoint("TOPLEFT", chipsBar, "BOTTOMLEFT", 0, -3)
+    msgBg:SetPoint("TOPLEFT", chipsBar, "BOTTOMLEFT", 0, -2)
     msgBg:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, 54)
     f.msgBg = msgBg
 
@@ -15128,6 +15289,25 @@ function QuickReply:EnsureFrame()
     inputBox:SetPoint("RIGHT", inputWrap, "RIGHT", -3, 0)
     f.inputBox = inputBox
 
+    local btnInlineQuickReplies = Theme:CreateButton(inputWrap, 20, 18, "...", "default")
+    btnInlineQuickReplies:SetPoint("RIGHT", inputWrap, "RIGHT", -3, 0)
+    btnInlineQuickReplies:SetFrameLevel((inputBox:GetFrameLevel() or 2) + 4)
+    btnInlineQuickReplies:SetScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Quick Replies"], 1.0, 0.85, 0.25)
+        GameTooltip:AddLine(L["Send a saved message in 1 click or save the current text as a new template."], 0.85, 0.88, 0.92, true)
+        GameTooltip:Show()
+    end)
+    btnInlineQuickReplies:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    btnInlineQuickReplies:SetScript("OnClick", function(selfBtn)
+        QuickReply:OpenQuickRepliesMenu(selfBtn)
+    end)
+    btnInlineQuickReplies:Hide()
+    f.btnInlineQuickReplies = btnInlineQuickReplies
+
     local charCounter = inputWrap:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     charCounter:SetPoint("RIGHT", inputWrap, "RIGHT", -6, 0)
     charCounter:SetJustifyH("RIGHT")
@@ -15145,6 +15325,19 @@ function QuickReply:EnsureFrame()
     local function UpdateQuickReplyCharCounter()
         local curKey = QuickReply.activeKey
         local curT = curKey and ns.Chat and ns.Chat.threads and ns.Chat.threads[curKey]
+        local inlineShown = (f.btnInlineQuickReplies and f.btnInlineQuickReplies:IsShown()) == true
+        local rightPad = inlineShown and 26 or 6
+        if inputBox.ClearAllPoints then
+            inputBox:ClearAllPoints()
+            inputBox:SetPoint("TOP", inputWrap, "TOP", 0, -1)
+            inputBox:SetPoint("BOTTOM", inputWrap, "BOTTOM", 0, 1)
+            inputBox:SetPoint("LEFT", inputPrefixFs, "RIGHT", 5, 0)
+            inputBox:SetPoint("RIGHT", inputWrap, "RIGHT", inlineShown and -26 or -3, 0)
+        end
+        charCounter:ClearAllPoints()
+        charCounter:SetPoint("RIGHT", inputWrap, "RIGHT", -rightPad, 0)
+        inputEnterHint:ClearAllPoints()
+        inputEnterHint:SetPoint("RIGHT", inputWrap, "RIGHT", -(rightPad + 3), 0)
         if (not curT) or curT.kind == "MENTIONS" or QuickReply:IsOfficialOnlyThread(curT) then
             charCounter:Hide()
             if f.inputEnterHint then f.inputEnterHint:Hide() end
@@ -15221,7 +15414,7 @@ function QuickReply:EnsureFrame()
         QuickReply:SyncQuickReplyHotkeys()
         if ns.Theme and ns.Theme.UpdateSlashAutocomplete then
             local curTxt = selfBox:GetText() or ""
-            if curTxt:match("^%s*/") and not curTxt:match("^%s*//") then
+            if ns.Chat and ns.Chat.ShouldShowInputAutocomplete and ns.Chat:ShouldShowInputAutocomplete(curTxt) then
                 ns.Theme:UpdateSlashAutocomplete(selfBox, QuickReply.activeKey, {
                     anchorFrame = f.inputWrap or selfBox,
                     onAccept = function(accBox, item)
@@ -15438,14 +15631,19 @@ function QuickReply:EnsureFrame()
             return
         end
         local hist = QuickReply.sentHistory
-        if (not hist or #hist == 0) and ns.Chat and ns.Chat.GetSentInputHistory then
+        if ns.Chat and ns.Chat.GetSentInputHistory then
             local saved = ns.Chat:GetSentInputHistory()
             if type(saved) == "table" and #saved > 0 then
                 QuickReply.sentHistory = QuickReply.sentHistory or {}
                 hist = QuickReply.sentHistory
-                local startI = math.max(1, #saved - 24)
-                for si = startI, #saved do
-                    hist[#hist + 1] = saved[si]
+                local savedTail = saved[#saved]
+                if #hist == 0 or (hist[#hist] ~= savedTail) or (QuickReply._syncedHistCount ~= #saved) then
+                    QuickReply._syncedHistCount = #saved
+                    wipe(hist)
+                    local startI = math.max(1, #saved - 24)
+                    for si = startI, #saved do
+                        hist[#hist + 1] = saved[si]
+                    end
                 end
             end
         end
@@ -15529,7 +15727,8 @@ function QuickReply:EnsureFrame()
                 QuickReply._historyDraft = nil
             end
             local txt = selfBox:GetText() or ""
-            if (not QuickReply._historyNav) and selfBox.HasFocus and selfBox:HasFocus() and QuickReply:IsSlashAutoOpenEnabled() then
+            local skipSlashAccept = ns.Theme and ns.Theme._slashAutocomplete and ns.Theme._slashAutocomplete._acceptingPlayerTarget == true
+            if (not QuickReply._historyNav) and (not skipSlashAccept) and selfBox.HasFocus and selfBox:HasFocus() and QuickReply:IsSlashAutoOpenEnabled() then
                 local slashTok, restTxt = txt:match("^%s*(/%S+)%s+(.*)$")
                 if slashTok then
                     local targetKey, overrideRest = QuickReply:ResolveLiveSlashThread(txt, nil, nil, true, nil, true)
@@ -15548,7 +15747,7 @@ function QuickReply:EnsureFrame()
             end
             if not QuickReply._historyNav then
                 if ns.Theme and ns.Theme.UpdateSlashAutocomplete then
-                    if selfBox.HasFocus and selfBox:HasFocus() and txt:match("^%s*/") and not txt:match("^%s*//") then
+                    if selfBox.HasFocus and selfBox:HasFocus() and ns.Chat and ns.Chat.ShouldShowInputAutocomplete and ns.Chat:ShouldShowInputAutocomplete(txt) then
                         ns.Theme:UpdateSlashAutocomplete(selfBox, QuickReply.activeKey, {
                             anchorFrame = f.inputWrap or selfBox,
                             onAccept = function(accBox, item)
@@ -15580,12 +15779,8 @@ function QuickReply:EnsureFrame()
         local infoLeftBtn = selfFrame._infoLeftmostBtn
         if not (infoLeftBtn and infoLeftBtn.IsShown and infoLeftBtn:IsShown()) then
             infoLeftBtn = nil
-            if selfFrame.btnInvite and selfFrame.btnInvite:IsShown() then
-                infoLeftBtn = selfFrame.btnInvite
-            elseif selfFrame.btnWatch and selfFrame.btnWatch:IsShown() then
-                infoLeftBtn = selfFrame.btnWatch
-            elseif selfFrame.btnCard and selfFrame.btnCard:IsShown() then
-                infoLeftBtn = selfFrame.btnCard
+            if selfFrame.btnCheckWho and selfFrame.btnCheckWho:IsShown() then
+                infoLeftBtn = selfFrame.btnCheckWho
             elseif selfFrame.btnGenChannel and selfFrame.btnGenChannel:IsShown() then
                 infoLeftBtn = selfFrame.btnGenChannel
             elseif selfFrame.btnGenFilter and selfFrame.btnGenFilter:IsShown() then
@@ -15594,23 +15789,27 @@ function QuickReply:EnsureFrame()
                 infoLeftBtn = selfFrame.btnMsgSearch
             elseif selfFrame.btnMentionCfg and selfFrame.btnMentionCfg:IsShown() then
                 infoLeftBtn = selfFrame.btnMentionCfg
-            elseif selfFrame.btnMute and selfFrame.btnMute:IsShown() then
-                infoLeftBtn = selfFrame.btnMute
             elseif selfFrame.btnThreadOpts and selfFrame.btnThreadOpts:IsShown() then
                 infoLeftBtn = selfFrame.btnThreadOpts
             end
         end
         local st = selfFrame.statusText and selfFrame.statusText:GetText() or ""
         local hasStatus = (st ~= "")
-        if selfFrame._scTitleAnchorBtn == infoLeftBtn and selfFrame._scTitleAnchorHasStatus == hasStatus then
+        local barW = math.floor(((selfFrame.infoBar and selfFrame.infoBar.GetWidth and selfFrame.infoBar:GetWidth()) or (selfFrame:GetWidth() or 380)) + 0.5)
+        if selfFrame._scTitleAnchorBtn == infoLeftBtn
+            and selfFrame._scTitleAnchorHasStatus == hasStatus
+            and selfFrame._scTitleAnchorStText == st
+            and selfFrame._scTitleAnchorBarW == barW
+        then
             return
         end
         selfFrame._scTitleAnchorBtn = infoLeftBtn
         selfFrame._scTitleAnchorHasStatus = hasStatus
+        selfFrame._scTitleAnchorStText = st
+        selfFrame._scTitleAnchorBarW = barW
         if selfFrame.statusText then
             selfFrame.statusText:SetWidth(260)
             local rawStW = math.ceil((selfFrame.statusText.GetStringWidth and selfFrame.statusText:GetStringWidth()) or 0) + 2
-            local barW = (selfFrame.infoBar and selfFrame.infoBar.GetWidth and selfFrame.infoBar:GetWidth()) or (selfFrame:GetWidth() or 380)
             local capStW = math.max(46, math.floor(barW * 0.34))
             selfFrame.statusText:SetWidth(math.max(1, math.min(rawStW, capStW)))
             selfFrame.statusText:ClearAllPoints()
@@ -15706,6 +15905,11 @@ function QuickReply:EnsureFrame()
         end
         local dockedTypingNow = blizzFocusedNow and QuickReply._dockedOfficialInputActive == true
         local autoCloseOn, delaySec = QuickReply:GetAutoCloseSettings()
+        local mgr = Menu and Menu.GetManager and Menu.GetManager() or nil
+        local mgrAnyOpen = (mgr and mgr.IsAnyMenuOpen and mgr:IsAnyMenuOpen() == true)
+        if QuickReply._ownMenuOpen and not mgrAnyOpen then
+            QuickReply._ownMenuOpen = false
+        end
         if QuickReply:IsPersistentOpenMode() then
             QuickReply.idleCountdown = nil
             if dockedTypingNow then
@@ -15782,13 +15986,9 @@ function QuickReply:EnsureFrame()
             end
             return
         end
-        local mgr = Menu and Menu.GetManager and Menu.GetManager() or nil
-        local menuOpen = (QuickReply._ownMenuOpen and mgr and mgr.IsAnyMenuOpen and mgr:IsAnyMenuOpen() == true)
+        local menuOpen = (QuickReply._ownMenuOpen and mgrAnyOpen)
             or QuickReply:IsWhispersDropdownShown()
             or ((QuickReply._closeConfirmModal and QuickReply._closeConfirmModal:IsShown()) == true)
-        if QuickReply._ownMenuOpen and not (mgr and mgr.IsAnyMenuOpen and mgr:IsAnyMenuOpen() == true) then
-            QuickReply._ownMenuOpen = false
-        end
         local tutorialOpen = (QuickReply.tutorialDialog and QuickReply.tutorialDialog:IsShown() == true)
             or (ns.Theme and ns.Theme.IsNpcGuideShown and ns.Theme:IsNpcGuideShown("quick_reply"))
         local lastActivity = math.max(QuickReply.lastInputAt or 0, QuickReply.openedAt or 0)
@@ -16069,34 +16269,37 @@ function QuickReply:EnsureFrame()
             sw:Hide()
             f._scSizeWatch = sw
         end
-        f._scSizeWatch:Show()
-        f._scSizeWatch:SetScript("OnUpdate", function()
-            if not f._scSizing then
-                f._scSizeWatch:SetScript("OnUpdate", nil)
-                f._scSizeWatch:Hide()
-                return
-            end
-            if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
-                StopQrResize(true)
-                return
-            end
-            local curW = math.floor((f:GetWidth() or 0) + 0.5)
-            local curH = math.floor((f:GetHeight() or 0) + 0.5)
-            if curW > 0 and (math.abs(curW - (f._lastLiveResizeW or 0)) >= 10 or math.abs(curH - (f._lastLiveResizeH or 0)) >= 12) then
-                f._lastLiveResizeW = curW
-                f._lastLiveResizeH = curH
-                if f.header then f.header:SetHeight(curH < 250 and 23 or 25) end
-                if f.infoBar then f.infoBar:SetHeight(curH < 250 and 29 or 32) end
-                if f.chipsBar then f.chipsBar:SetHeight(curH < 250 and 19 or 21) end
-                QuickReply:UpdateAutoCloseButton()
-                QuickReply:LayoutHeaderBar(f)
-                QuickReply:UpdateMsgScrollbar(f)
-                local t = QuickReply.activeKey and ns.Chat and ns.Chat.threads and ns.Chat.threads[QuickReply.activeKey]
-                if t then
-                    RefreshQuickReplyPingsBar(f, t)
+        if not f._scSizeWatchFn then
+            f._scSizeWatchFn = function()
+                if not f._scSizing then
+                    f._scSizeWatch:SetScript("OnUpdate", nil)
+                    f._scSizeWatch:Hide()
+                    return
+                end
+                if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+                    StopQrResize(true)
+                    return
+                end
+                local curW = math.floor((f:GetWidth() or 0) + 0.5)
+                local curH = math.floor((f:GetHeight() or 0) + 0.5)
+                if curW > 0 and (math.abs(curW - (f._lastLiveResizeW or 0)) >= 10 or math.abs(curH - (f._lastLiveResizeH or 0)) >= 12) then
+                    f._lastLiveResizeW = curW
+                    f._lastLiveResizeH = curH
+                    if f.header then f.header:SetHeight(curH < 250 and 23 or 25) end
+                    if f.infoBar then f.infoBar:SetHeight(curH < 250 and 29 or 32) end
+                    if f.chipsBar then f.chipsBar:SetHeight(curH < 250 and 18 or 20) end
+                    QuickReply:UpdateAutoCloseButton()
+                    QuickReply:LayoutHeaderBar(f)
+                    QuickReply:UpdateMsgScrollbar(f)
+                    local t = QuickReply.activeKey and ns.Chat and ns.Chat.threads and ns.Chat.threads[QuickReply.activeKey]
+                    if t then
+                        RefreshQuickReplyPingsBar(f, t)
+                    end
                 end
             end
-        end)
+        end
+        f._scSizeWatch:Show()
+        f._scSizeWatch:SetScript("OnUpdate", f._scSizeWatchFn)
     end
 
     f._scResizeGrips = {}
@@ -16158,9 +16361,10 @@ function QuickReply:EnsureFrame()
     AttachElevateOnMouseDown(f.chipsBar)
     AttachElevateOnMouseDown(f.msgBg)
     AttachElevateOnMouseDown(f.msgFrame)
-    AttachElevateOnMouseDown(f.pingsBar)
+    AttachElevateOnMouseDown(f.quickPingsBar)
     AttachElevateOnMouseDown(f.inputWrap)
     AttachElevateOnMouseDown(f.inputBox)
+    AttachElevateOnMouseDown(f.btnInlineQuickReplies)
     AttachElevateOnMouseDown(f.btnWhispers)
     AttachElevateOnMouseDown(f.btnSend)
     if type(f.chips) == "table" then
@@ -16805,6 +17009,16 @@ function QuickReply:Refresh()
         flagLabel = L["Good Partner (+)"]
         flagR, flagG, flagB = 0.25, 0.88, 0.45
     end
+    if isPlayerThread and (isAfk or isDnd) then
+        local stTag = isDnd and ("|cfff54747[" .. L["DND"] .. "]|r") or ("|cffffb347[" .. L["AFK"] .. "]|r")
+        local pMsg = (type(t.peerStatusMsg) == "string" and t.peerStatusMsg ~= "") and self:TruncateUtf8(t.peerStatusMsg, 24) or nil
+        subParts[#subParts + 1] = pMsg and (stTag .. " |cffc8d1de" .. pMsg .. "|r") or stTag
+    end
+    local canMuteCur = self.activeKey ~= nil and self.activeKey ~= "notes:self" and self.activeKey ~= "ch:general"
+    local isCurMuted = canMuteCur and ((ns.Chat.IsThreadMuted and ns.Chat:IsThreadMuted(self.activeKey)) == true)
+    if isCurMuted then
+        subParts[#subParts + 1] = "|cfff59e0b[" .. L["Muted"] .. "]|r"
+    end
     local rawNote = (meta and meta.nickname and meta.nickname ~= "" and meta.nickname)
         or (meta and meta.note and meta.note ~= "" and meta.note)
         or (wl and wl.note and wl.note ~= "" and wl.note)
@@ -16823,9 +17037,11 @@ function QuickReply:Refresh()
     if not isPlayerThread then
         statusLbl, stR, stG, stB = L["Online"], 0.30, 0.90, 0.50
     elseif isDnd then
-        statusLbl, stR, stG, stB = L["DND"], 0.96, 0.35, 0.35
+        local dndTxt = (type(t.peerStatusMsg) == "string" and t.peerStatusMsg ~= "") and (L["DND"] .. ": " .. t.peerStatusMsg) or L["DND"]
+        statusLbl, stR, stG, stB = dndTxt, 0.96, 0.35, 0.35
     elseif isAfk then
-        statusLbl, stR, stG, stB = L["AFK"], 0.98, 0.78, 0.25
+        local afkTxt = (type(t.peerStatusMsg) == "string" and t.peerStatusMsg ~= "") and (L["AFK"] .. ": " .. t.peerStatusMsg) or L["AFK"]
+        statusLbl, stR, stG, stB = afkTxt, 0.98, 0.78, 0.25
     elseif isOnline then
         statusLbl, stR, stG, stB = L["Online"], 0.30, 0.90, 0.50
     end
@@ -16869,73 +17085,12 @@ function QuickReply:Refresh()
     hm.canCheckWho = canCheckWho
     hm.noteText = rawNote and self:TruncateUtf8(rawNote, 60) or ""
 
-    -- Action buttons (Invite + Watchlist)
-    local curThemeKey = (ns.Theme and ns.Theme.GetThemeName and ns.Theme:GetThemeName()) or "blizzard"
-    local canInv = self:CanInviteThread(t)
-    f.btnInvite:SetShown(canInv == true)
-
-    local watchKey = t.lookupKey or t.targetName
-    local canWatch = isPlayerThread and watchKey ~= nil and watchKey ~= "" and ns.Watchlist ~= nil
-    f.btnWatch:SetShown(canWatch)
-    if canWatch then
-        local watched = ns.Watchlist.IsWatched and ns.Watchlist:IsWatched(watchKey)
-        local wSig = (watched and "1:" or "0:") .. curThemeKey
-        if f.btnWatch._scWatchSig ~= wSig then
-            f.btnWatch._scWatchSig = wSig
-            f.btnWatch:SetEnabled(true)
-            ns.Theme:SetButtonActive(f.btnWatch, watched == true, "default")
-            ns.Theme:ConfigureIconButton(
-                f.btnWatch,
-                20,
-                20,
-                watched and "Interface\\RAIDFRAME\\ReadyCheck-Ready" or "Interface\\Icons\\INV_Misc_Spyglass_03",
-                {
-                    size = 16,
-                    title = watched and L["Remove from Watchlist"] or ("+ " .. L["Watchlist"]),
-                    desc = watched and L["Click to remove from Watchlist."] or L["Track login alerts, zone updates, and status via safe /who."],
-                }
-            )
-        end
-    end
-
     self:ApplyLockState()
     self:UpdateDockButton()
-    if f.btnCombatLog and ns.Theme then
-        local clActive = (self._combatLogFrame and self._combatLogFrame:IsShown()) == true
-        local clSig = (clActive and "1:" or "0:") .. curThemeKey
-        if f.btnCombatLog._scClSig ~= clSig then
-            f.btnCombatLog._scClSig = clSig
-            ns.Theme:SetButtonActive(f.btnCombatLog, clActive, "default")
-        end
-    end
-
-    self:UpdateAutoCloseButton()
+    self:UpdateWindowMenuButton()
     local pending = ns.Chat.GetQuickReplyThreads and ns.Chat:GetQuickReplyThreads() or {}
     self:LayoutHeaderBar(f, pending)
     if f.infoBar then
-        local canMuteCur = self.activeKey ~= nil and self.activeKey ~= "notes:self" and self.activeKey ~= "ch:general"
-        if f.btnMute then
-            f.btnMute:SetShown(canMuteCur)
-            if canMuteCur then
-                local isCurMuted = (ns.Chat.IsThreadMuted and ns.Chat:IsThreadMuted(self.activeKey)) == true
-                local mSig = (isCurMuted and "1:" or "0:") .. curThemeKey
-                if f.btnMute._scMuteSig ~= mSig then
-                    f.btnMute._scMuteSig = mSig
-                    ns.Theme:SetButtonActive(f.btnMute, isCurMuted, "default")
-                    ns.Theme:ConfigureIconButton(
-                        f.btnMute,
-                        20,
-                        20,
-                        isCurMuted and ICON_BELL_OFF or ICON_BELL_ON,
-                        {
-                            size = 16,
-                            color = isCurMuted and { 0.96, 0.58, 0.28 } or { 0.85, 0.88, 0.94 },
-                            tooltipFn = f._muteTooltipFn,
-                        }
-                    )
-                end
-            end
-        end
         if f.btnMentionCfg then
             f.btnMentionCfg:SetShown(t.kind == "MENTIONS")
         end
@@ -16943,9 +17098,6 @@ function QuickReply:Refresh()
             isGeneral = (t.kind == "GENERAL" or self.activeKey == "ch:general"),
             isPlayer = isPlayerThread,
             isMentions = (t.kind == "MENTIONS"),
-            canMute = canMuteCur,
-            canWatch = canWatch,
-            canInvite = (canInv == true),
             canCheckWho = canCheckWho,
             toneRgb = tc,
         })
@@ -17045,7 +17197,6 @@ function QuickReply:Refresh()
                 f.inputBox:SetPoint("LEFT", f.inputWrap, "LEFT", 10, 0)
             end
             f.inputBox:SetPoint("RIGHT", f.inputWrap, "RIGHT", -3, 0)
-            f.inputBox:SetTextInsets(2, 52, 0, 0)
             if f.inputBox.placeholder then
                 f.inputBox.placeholder:ClearAllPoints()
                 f.inputBox.placeholder:SetPoint("LEFT", f.inputBox, "LEFT", 2, 0)
@@ -17133,7 +17284,7 @@ function QuickReply:Refresh()
     local filterChangedNow = isGeneralThread and (self._renderedGeneralFilterSig ~= genFilterSig)
     local incrementalStart = nil
     local noMsgChange = false
-    if sameThread and not self._forceMsgRebuild and self._renderedGeneralFilterSig == genFilterSig and (self._renderedSearchFold or "") == qFold and msgCount == 0 and prevMsgCount == 0 and curRenderedMsgs == 0 then
+    if sameThread and not self._forceMsgRebuild and self._renderedGeneralFilterSig == genFilterSig and (self._renderedSearchFold or "") == qFold and msgCount == 0 and prevMsgCount == 0 and (curRenderedMsgs == 0 or self._showingEmptyGeneralHint) then
         noMsgChange = true
     elseif sameThread
         and not self._forceMsgRebuild
@@ -17304,6 +17455,14 @@ function QuickReply:Refresh()
             local lastSenderTs = canIncrementalAppend and self._renderedLastSenderTs or nil
             local lastTurnStartTs = canIncrementalAppend and self._renderedLastTurnStartTs or nil
             local lastSenderTextX = canIncrementalAppend and self._renderedLastSenderTextX or nil
+            local latestOutgoingAddonIdx = 0
+            for li = msgCount, 1, -1 do
+                local lm = msgs[li]
+                if type(lm) == "table" and not lm.incoming and lm.viaAddon and t.kind ~= "ROOM" then
+                    latestOutgoingAddonIdx = li
+                    break
+                end
+            end
             for step = 1, iterCount do
                 local i = visIdx and visIdx[step] or (startIdx + step - 1)
                 local m = msgs[i]
@@ -17470,12 +17629,14 @@ function QuickReply:Refresh()
                     end
                     local tickPart = ""
                     if not m.incoming and m.viaAddon and t.kind ~= "ROOM" then
-                        if m.deliveryState == "delivered" then
-                            tickPart = " |cff3fb950[" .. L["ok"] .. "]|r"
-                        elseif m.deliveryState == "off" or m.deliveryState == "declined" then
+                        if m.deliveryState == "off" or m.deliveryState == "declined" then
                             tickPart = " |cfff54747[" .. L["off"] .. "]|r"
-                        else
-                            tickPart = " |cff9da7b5[" .. L["sent"] .. "]|r"
+                        elseif i == latestOutgoingAddonIdx then
+                            if m.deliveryState == "delivered" then
+                                tickPart = " |cff3fb950[" .. L["ok"] .. "]|r"
+                            else
+                                tickPart = " |cff9da7b5[" .. L["sent"] .. "]|r"
+                            end
                         end
                     end
                     local turnBarCol = nil
@@ -19076,6 +19237,10 @@ function QuickReply:Init()
         end)
     end
     ns.RegisterEvent(self, "PLAYER_REGEN_DISABLED", function()
+        if QuickReply.IsInputFocused and QuickReply:IsInputFocused() then
+            QuickReply:ApplyCombatFadeStep(0, true)
+            return
+        end
         QuickReply:HideWhispersDropdown()
         MarkOutsideInteraction()
         QuickReply:ApplyCombatFadeStep(0, false)
@@ -19095,7 +19260,12 @@ function QuickReply:Init()
     ns.RegisterEvent(self, "ZONE_CHANGED_NEW_AREA", ScheduleInstanceSync)
     ns.RegisterEvent(self, "GROUP_ROSTER_UPDATE", ScheduleInstanceSync)
     ns.RegisterEvent(self, "PLAYER_DIFFICULTY_CHANGED", ScheduleInstanceSync)
-    ns.RegisterEvent(self, "PLAYER_STARTED_MOVING", MarkOutsideInteraction)
+    ns.RegisterEvent(self, "PLAYER_STARTED_MOVING", function()
+        if QuickReply.IsInputFocused and QuickReply:IsInputFocused() then
+            return
+        end
+        MarkOutsideInteraction()
+    end)
     if not QuickReply._playerCastFrame then
         local castF = CreateFrame("Frame")
         if castF.RegisterUnitEvent then
@@ -19104,6 +19274,9 @@ function QuickReply:Init()
             castF:RegisterEvent("UNIT_SPELLCAST_SENT")
         end
         castF:SetScript("OnEvent", function(_, _, unit)
+            if QuickReply.IsInputFocused and QuickReply:IsInputFocused() then
+                return
+            end
             local cleanUnit = (ns.Safe and ns.Safe.String) and ns.Safe.String(unit) or nil
             if cleanUnit == "player" then
                 MarkOutsideInteraction()

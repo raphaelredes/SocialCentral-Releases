@@ -1762,6 +1762,13 @@ function Compat.BNetWhisper(bnetName, fallbackTarget, draftText)
     else
         cleanBNet = Compat.CleanInput(bnetName)
     end
+    local cleanFallback = Compat.CleanInput(fallbackTarget)
+    if cleanFallback and (cleanFallback:find("#", 1, true) or cleanFallback:match("^BNet #")) then
+        cleanFallback = nil
+    end
+    if not cleanBNet and not cleanFallback then
+        return false
+    end
     if (not (ns.QuickReply and ns.QuickReply._redirectingBlizzCombatChat == true))
         and ns.QuickReply and ns.QuickReply.PrepareTemporaryOfficialEditBox
     then
@@ -1795,8 +1802,8 @@ function Compat.BNetWhisper(bnetName, fallbackTarget, draftText)
             return true
         end
     end
-    if fallbackTarget then
-        return Compat.Whisper(fallbackTarget, draftText)
+    if cleanFallback then
+        return Compat.Whisper(cleanFallback, draftText)
     end
     return false
 end
@@ -3281,6 +3288,7 @@ Compat._LOC_ZONE_TO_EN = {
     ["montañas filospada"] = "Blade's Edge Mountains",
     ["eterna"] = "Netherstorm",
     ["etormenta"] = "Netherstorm",
+    ["etertormenta"] = "Netherstorm",
     ["tormenta abisal"] = "Netherstorm",
     ["vale da lua negra"] = "Shadowmoon Valley",
     ["valle sombraluna"] = "Shadowmoon Valley",

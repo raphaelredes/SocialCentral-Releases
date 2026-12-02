@@ -623,6 +623,112 @@ local function ResolveSafeUnitClassByGUID(guid, dispName, lk)
     return LookupGroupMemberClass(dispName, lk)
 end
 
+local function CaptureRollParticipants()
+    local list = {}
+    local seen = {}
+    local function AddUnit(u, forceMe)
+        if not (UnitExists and Safe.Bool(Safe.Call(UnitExists, u)) == true) then return end
+        if (not forceMe) and UnitIsConnected and Safe.Bool(Safe.Call(UnitIsConnected, u)) == false then
+            return
+        end
+        local guid = UnitGUID and Safe.String(Safe.Call(UnitGUID, u)) or nil
+        local resolved = Compat and Compat.ResolveUnitFullName and Compat.ResolveUnitFullName(u, guid, nil, true)
+        local rawName = (resolved and resolved.fullName) or Safe.String(Safe.Call(UnitName, u))
+        if not rawName or rawName == "" then return end
+        local disp = ResolveForeverDisplayName(rawName, guid)
+        local lk = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(disp)) or LowerUtf8Safe(disp)
+        if not lk or lk == "" or seen[lk] then return end
+        seen[lk] = true
+        local _, cls = Safe.Call(UnitClass, u)
+        local cleanCls = Safe.String(cls)
+        if not cleanCls or cleanCls == "" then
+            cleanCls = LookupGroupMemberClass(disp, lk)
+        end
+        local isMe = (forceMe == true) or (Compat and Compat.IsMe and Compat.IsMe(disp, guid)) == true
+        list[#list + 1] = {
+            key = lk,
+            name = disp,
+            classFile = cleanCls,
+            isMe = isMe,
+        }
+    end
+    AddUnit("player", true)
+    if IsInRaid and Safe.Bool(Safe.Call(IsInRaid)) == true then
+        local total = GetNumGroupMembers and Safe.Number(Safe.Call(GetNumGroupMembers)) or 0
+        for i = 1, math.min(total, 40) do
+            AddUnit("raid" .. i, false)
+        end
+    elseif IsInGroup and Safe.Bool(Safe.Call(IsInGroup)) == true then
+        for i = 1, 4 do
+            AddUnit("party" .. i, false)
+        end
+    end
+    return list
+end
+
+function LootRoll:GetPendingParticipants(rec, votedKeys)
+    local pending = {}
+    local seen = {}
+    if type(rec) ~= "table" then return pending end
+    local vKeys = type(votedKeys) == "table" and votedKeys or {}
+
+    local function PushCandidate(lk, name, classFile, isMe)
+        if not name or name == "" then return end
+        local normLk = (lk and lk ~= "" and lk)
+            or (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(name))
+            or LowerUtf8Safe(name)
+        if not normLk or normLk == "" or seen[normLk] or vKeys[normLk] then return end
+        if isMe and (rec.myChoice ~= nil or vKeys["__self__"]) then return end
+        seen[normLk] = true
+        local cleanCls = classFile
+        if not cleanCls or cleanCls == "" then
+            cleanCls = LookupGroupMemberClass(name, normLk)
+        end
+        pending[#pending + 1] = {
+            key = normLk,
+            name = name,
+            classFile = cleanCls,
+            isMe = (isMe == true) or (Compat and Compat.IsMe and Compat.IsMe(name)) == true,
+            _isPending = true,
+        }
+    end
+
+    if type(rec.participants) == "table" and #rec.participants > 0 then
+        for _, p in ipairs(rec.participants) do
+            if type(p) == "table" then
+                PushCandidate(p.key, p.name, p.classFile, p.isMe)
+            end
+        end
+    elseif (not rec.isSimulated) and Compat and Compat.IsInGroup and Compat.IsInGroup() then
+        local live = CaptureRollParticipants()
+        if #live > 0 then
+            rec.participants = live
+            for _, p in ipairs(live) do
+                PushCandidate(p.key, p.name, p.classFile, p.isMe)
+            end
+        elseif ns.Group and type(ns.Group.members) == "table" then
+            for _, gm in ipairs(ns.Group.members) do
+                if type(gm) == "table" and gm.name and gm.online ~= false then
+                    PushCandidate(gm.lookupKey, gm.name, gm.classFile, Compat.IsMe and Compat.IsMe(gm.name))
+                end
+            end
+        end
+    end
+
+    if #pending > 1 then
+        table.sort(pending, function(a, b)
+            local ma = (a.isMe == true)
+            local mb = (b.isMe == true)
+            if ma ~= mb then return ma end
+            local na = tostring(a.name or "")
+            local nb = tostring(b.name or "")
+            if na ~= nb then return na < nb end
+            return tostring(a.key or "") < tostring(b.key or "")
+        end)
+    end
+    return pending
+end
+
 local function FriendlyStatLabel(statKey)
     local globalLbl = _G[statKey]
     if type(globalLbl) == "string" and globalLbl ~= "" then
@@ -683,6 +789,32 @@ local function FindChoiceEntryKey(rec, dispName, lk, isSelf)
     local normLk = (parsed and parsed.fullName and Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(parsed.fullName)) or (type(dispName) == "string" and LowerUtf8Safe(dispName)) or nil
     if normLk and rec.choices[normLk] then return normLk end
     local bareFirst = (parsed and parsed.firstName and (not parsed.surname or parsed.surname == "")) and LowerUtf8Safe(parsed.firstName) or nil
+    local targetFirst = parsed and parsed.firstName and LowerUtf8Safe(parsed.firstName) or nil
+    local function CountFirstNameCollisions(fLow)
+        if not fLow or fLow == "" then return 0 end
+        local seenKeys = {}
+        local cnt = 0
+        local function AddName(nm)
+            if type(nm) ~= "string" or nm == "" then return end
+            local p = Compat and Compat.ParseForeverFullName and Compat.ParseForeverFullName(nm) or nil
+            local pFirst = (p and p.firstName and LowerUtf8Safe(p.firstName)) or nil
+            if pFirst == fLow then
+                local fullLk = (p and p.fullName and Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(p.fullName)) or LowerUtf8Safe(nm)
+                if fullLk and not seenKeys[fullLk] then
+                    seenKeys[fullLk] = true
+                    cnt = cnt + 1
+                end
+            end
+        end
+        for _, p in ipairs(rec.participants or {}) do
+            if type(p) == "table" then AddName(p.name) end
+        end
+        for _, ce in pairs(rec.choices or {}) do
+            if type(ce) == "table" then AddName(ce.name) end
+        end
+        return cnt
+    end
+    local firstNameSafe = (not targetFirst) or (CountFirstNameCollisions(targetFirst) <= 1)
     local isPlayer = isSelf or (Compat and Compat.IsMe and Compat.IsMe(dispName))
     for k, entry in pairs(rec.choices) do
         if type(entry) == "table" then
@@ -695,11 +827,11 @@ local function FindChoiceEntryKey(rec, dispName, lk, isSelf)
                 if normLk and eLk == normLk then
                     return k
                 end
-                -- Only match bare FirstName <-> FullName when one side genuinely lacks a surname
-                if bareFirst and eParsed and eParsed.firstName and LowerUtf8Safe(eParsed.firstName) == bareFirst then
+                -- Only match bare FirstName <-> FullName when one side genuinely lacks a surname and no group duplicate exists
+                if firstNameSafe and bareFirst and eParsed and eParsed.firstName and LowerUtf8Safe(eParsed.firstName) == bareFirst then
                     return k
                 end
-                if parsed and parsed.surname and parsed.surname ~= "" and eParsed and (not eParsed.surname or eParsed.surname == "") and eParsed.firstName and LowerUtf8Safe(eParsed.firstName) == LowerUtf8Safe(parsed.firstName or "") then
+                if firstNameSafe and parsed and parsed.surname and parsed.surname ~= "" and eParsed and (not eParsed.surname or eParsed.surname == "") and eParsed.firstName and LowerUtf8Safe(eParsed.firstName) == targetFirst then
                     return k
                 end
             end
@@ -949,7 +1081,7 @@ function LootRoll:BuildComparison(itemLink, itemID, itemNameHint, slotOverride)
             nonEqVerdict = "UNIQUE_OWNED"
         end
         local smallestBagSlots = nil
-        if (equipLoc == "INVTYPE_BAG" or classID == 1) and C_Container and C_Container.GetContainerNumSlots then
+        if (equipLoc == "INVTYPE_BAG" or classID == 1) and (subClassID == nil or subClassID == 0) and C_Container and C_Container.GetContainerNumSlots then
             for bagId = 1, 4 do
                 local nSlots = Safe.Number(Safe.Call(C_Container.GetContainerNumSlots, bagId)) or 0
                 if smallestBagSlots == nil or nSlots < smallestBagSlots then
@@ -1112,8 +1244,9 @@ function LootRoll:BuildComparison(itemLink, itemID, itemNameHint, slotOverride)
         return tostring(a.label) < tostring(b.label)
     end)
 
-    local ilvlDiff = (candIlvl > 0) and (candIlvl - equippedIlvl) or 0
     local isEmptySlot = (not equippedLink or equippedLink == "") and (vsComboLabel == nil)
+    local isLoading = (candIlvl == 0 and #diffs == 0 and not isEmptySlot)
+    local ilvlDiff = (candIlvl > 0) and (candIlvl - equippedIlvl) or (isLoading and nil or 0)
     local verdict
     if uniqueOwned then
         verdict = "UNIQUE_OWNED"
@@ -1123,6 +1256,8 @@ function LootRoll:BuildComparison(itemLink, itemID, itemNameHint, slotOverride)
         verdict = "WRONG_ARMOR"
     elseif isEmptySlot then
         verdict = "EMPTY"
+    elseif isLoading then
+        verdict = "LOADING"
     elseif ilvlDiff > 0 then
         verdict = "UPGRADE"
     elseif ilvlDiff < 0 then
@@ -1441,6 +1576,45 @@ function LootRoll:AnnounceWinnerInChat(rec)
     end
 end
 
+function LootRoll:EnsureResolvedHideDeadline(rec, minGraceSec)
+    if type(rec) ~= "table" or rec.resolved ~= true then return end
+    local nowMono = (GetTime and GetTime()) or 0
+    rec._resolvedCountdownSet = true
+    local target = nowMono + (tonumber(minGraceSec) or 11.0)
+    if not rec.hideAfterAt or rec.hideAfterAt < target then
+        rec.hideAfterAt = target
+    end
+end
+
+function LootRoll:ExtendResolvedHideDeadline(graceSec)
+    local nowMono = (GetTime and GetTime()) or 0
+    local target = nowMono + (tonumber(graceSec) or 10.0)
+    for _, rId in ipairs(self.rollOrder or {}) do
+        local ar = self.activeRolls and self.activeRolls[rId]
+        if ar and (ar.resolved == true or ar.hideAfterAt ~= nil) then
+            if not ar.hideAfterAt or ar.hideAfterAt < target then
+                ar.hideAfterAt = target
+            end
+        end
+    end
+end
+
+function LootRoll:DismissResolvedActiveRolls()
+    local removed = 0
+    for i = #(self.rollOrder or {}), 1, -1 do
+        local rId = self.rollOrder[i]
+        local rec = self.activeRolls and self.activeRolls[rId]
+        if (not rec) or rec.expired or rec.resolved == true then
+            if self.activeRolls then
+                self.activeRolls[rId] = nil
+            end
+            table.remove(self.rollOrder, i)
+            removed = removed + 1
+        end
+    end
+    return removed
+end
+
 function LootRoll:NotifyRollResolved(rec)
     if not rec then return false end
     if not (rec.winnerName or rec.allPassed) then return false end
@@ -1468,6 +1642,9 @@ function LootRoll:NotifyRollResolved(rec)
 
     if not rec.resolvedAt then
         rec.resolvedAt = time()
+    end
+    if rec.resolved == true and rec.rollID and self.activeRolls and self.activeRolls[rec.rollID] == rec then
+        self:EnsureResolvedHideDeadline(rec, 11.0)
     end
     self:CommitRecordToHistory(rec)
 
@@ -1536,6 +1713,9 @@ function LootRoll:GetActiveList()
             elseif remMs and remMs > 0 then
                 rec._zeroRemSeenAt = nil
             end
+            if rec.resolved == true and not rec.hideAfterAt then
+                self:EnsureResolvedHideDeadline(rec, 11.0)
+            end
             local withinWait = (not rec.maxWaitAt or nowMono < rec.maxWaitAt)
             local withinHide = (not rec.hideAfterAt or nowMono < rec.hideAfterAt)
             if not rec.expired and withinWait and withinHide then
@@ -1558,9 +1738,7 @@ function LootRoll:GetActiveList()
 end
 
 function LootRoll:GetActiveCount()
-    if not self:IsEnabled() then
-        return 0
-    end
+    local enabled = self:IsEnabled()
     local count = 0
     local nowMono = GetTime and GetTime() or 0
     for i = #self.rollOrder, 1, -1 do
@@ -1582,10 +1760,15 @@ function LootRoll:GetActiveCount()
             elseif remMs and remMs > 0 then
                 rec._zeroRemSeenAt = nil
             end
+            if rec.resolved == true and not rec.hideAfterAt then
+                self:EnsureResolvedHideDeadline(rec, 11.0)
+            end
             local withinWait = (not rec.maxWaitAt or nowMono < rec.maxWaitAt)
             local withinHide = (not rec.hideAfterAt or nowMono < rec.hideAfterAt)
             if not rec.expired and withinWait and withinHide then
-                count = count + 1
+                if enabled or rec.isSimulated then
+                    count = count + 1
+                end
             else
                 self.activeRolls[rId] = nil
                 table.remove(self.rollOrder, i)
@@ -2736,8 +2919,12 @@ function LootRoll:OnStartLootRoll(rollID, rollTime)
         instType = runMeta and runMeta.instType or nil,
         groupCount = runMeta and runMeta.groupCount or nil,
         rosterSig = runMeta and runMeta.rosterSig or nil,
+        participants = CaptureRollParticipants(),
         choices = {},
     }
+    if not rec.participants or #rec.participants == 0 then
+        rec.participants = CaptureRollParticipants()
+    end
     local deReqNum = Safe.Number(deSkillRequired)
     rec.texture = Safe.Value(tex)
     rec.name = cleanName
@@ -2906,7 +3093,9 @@ function LootRoll:ApplyChoiceUpdate(rec, opts)
             rec.pendingConfirm = nil
             if rec._cancelledWithoutChoice then
                 rec._cancelledWithoutChoice = nil
-                rec.hideAfterAt = nil
+                if not rec.resolved then
+                    rec.hideAfterAt = nil
+                end
             end
         end
         if prev.roll then
@@ -4360,6 +4549,23 @@ function LootRoll:RunPreviewSimulation(modeRaw)
     local r1 = BuildSimRecord(-9001, 19384, "Master Dragonslayer's Ring", true)
     local r2 = BuildSimRecord(-9002, 19375, "Mish'undare, Circlet of the Mind Flayer", false)
     local r3 = BuildSimRecord(-9003, 13493, "Recipe: Greater Arcane Elixir", false)
+    local mySimLk = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(myFullName)) or "__sim_me"
+    r1.participants = {
+        { key = mySimLk, name = myFullName, classFile = Safe.String(myCls), isMe = true },
+        { key = "kaelen", name = "Kaelen", classFile = "WARRIOR", isMe = false },
+        { key = "lyra", name = "Lyra", classFile = "PRIEST", isMe = false },
+        { key = "thorn", name = "Thorn", classFile = "HUNTER", isMe = false },
+    }
+    r2.participants = {
+        { key = mySimLk, name = myFullName, classFile = Safe.String(myCls), isMe = true },
+        { key = "lyra", name = "Lyra", classFile = "PRIEST", isMe = false },
+        { key = "thorn", name = "Thorn", classFile = "HUNTER", isMe = false },
+    }
+    r3.participants = {
+        { key = mySimLk, name = myFullName, classFile = Safe.String(myCls), isMe = true },
+        { key = "lyra", name = "Lyra", classFile = "PRIEST", isMe = false },
+        { key = "thorn", name = "Thorn", classFile = "HUNTER", isMe = false },
+    }
     for _, rec in ipairs({ r1, r2, r3 }) do
         self.activeRolls[rec.rollID] = rec
         self.recentRolls[rec.rollID] = rec

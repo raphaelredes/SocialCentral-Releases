@@ -531,17 +531,20 @@ end
 
 local function CycleRadarPage(pageDelta)
     if InCombatLockdown and InCombatLockdown() then return end
+    local hasFilter = (SpotterHUD.filterMode or "ALL") ~= "ALL"
     local all = ns.Spotter and ns.Spotter:GetActiveTargets(SpotterHUD.filterMode or "ALL") or {}
     local total = #all
-    if total <= MAX_NAV_NUMS then
+    local maxAllowedSlots = hasFilter and 3 or MAX_NAV_NUMS
+    local pageStride = hasFilter and 3 or PAGE_SIZE
+    if total <= maxAllowedSlots then
         CycleRadarTarget(pageDelta)
         return
     end
-    local totalPages = math.ceil(total / PAGE_SIZE)
+    local totalPages = math.ceil(total / pageStride)
     local cur = SpotterHUD.cycleIndex or 1
-    local curPage = math.floor((cur - 1) / PAGE_SIZE) + 1
+    local curPage = math.floor((cur - 1) / pageStride) + 1
     local nextPage = ((curPage - 1 + (pageDelta or 1)) % totalPages) + 1
-    local nextIdx = (nextPage - 1) * PAGE_SIZE + 1
+    local nextIdx = (nextPage - 1) * pageStride + 1
     if nextIdx > total then nextIdx = total end
     ApplySpotterFocusEntry(all[nextIdx], nextIdx)
 end

@@ -3480,7 +3480,8 @@ local function CreateGroupLfgSubView(panel, listCard)
         if triggerOfficial and tab.TriggerOfficialBrowseSearch then
             tab:TriggerOfficialBrowseSearch(true)
         end
-        if tab.RefreshData then tab:RefreshData() end
+        if tab.active and tab.RefreshData then tab:RefreshData() end
+        bv._skipNextQueuedSyncAt = GetTime and GetTime() or 0
         bv:Refresh(resetScroll == true)
         ns:Emit("LFG_BROWSE_STATE_CHANGED")
     end
@@ -3533,7 +3534,7 @@ local function CreateGroupLfgSubView(panel, listCard)
                 {
                     title = L["Tri-State Roles & Presets"],
                     tag = "2/3 · " .. L["Filters"],
-                    text = L["Click Tank/Heal/DPS buttons to cycle Any -> + Needs -> = Has, toggle All/Groups/Looking, or open Filters for Exclude Classes, Languages, Playstyle, Players Looking (Roles/Class/Level/Sort), and saved Presets."],
+                    text = L["Click Tank/Heal/DPS buttons to cycle Any -> + Needs -> = Has, use the 1-click Need My Role / Missing Party Roles pill, or open More Filters for Exclude Classes, Languages, Playstyle, and saved Presets."],
                     target = function() return bv.roleRow or bv end,
                 },
                 {
@@ -3606,13 +3607,15 @@ local function CreateGroupLfgSubView(panel, listCard)
         if C_Timer and C_Timer.After then
             C_Timer.After(0.12, function()
                 if bv._searchToken == tok and panel._view == "browse" and panel:IsShown() then
-                    if ns.LFGFrameTab.RefreshData then ns.LFGFrameTab:RefreshData() end
+                    if ns.LFGFrameTab.active and ns.LFGFrameTab.RefreshData then ns.LFGFrameTab:RefreshData() end
+                    bv._skipNextQueuedSyncAt = GetTime and GetTime() or 0
                     bv:Refresh(true)
                     ns:Emit("LFG_BROWSE_STATE_CHANGED")
                 end
             end)
         else
-            if ns.LFGFrameTab.RefreshData then ns.LFGFrameTab:RefreshData() end
+            if ns.LFGFrameTab.active and ns.LFGFrameTab.RefreshData then ns.LFGFrameTab:RefreshData() end
+            bv._skipNextQueuedSyncAt = GetTime and GetTime() or 0
             bv:Refresh(true)
             ns:Emit("LFG_BROWSE_STATE_CHANGED")
         end
@@ -3673,6 +3676,27 @@ local function CreateGroupLfgSubView(panel, listCard)
         roleBtns[#roleBtns + 1] = rb
         prevRoleBtn = rb
     end
+
+    local smartFitBtn = Theme:CreateButton(roleRow, 94, 22, L["Need My Role"], "default")
+    smartFitBtn:SetPoint("LEFT", prevRoleBtn, "RIGHT", 6, 0)
+    smartFitBtn:SetScript("OnClick", function(selfBtn)
+        if ns.LFG and ns.LFG.ApplySmartOneClickPreset then
+            ns.LFG:ApplySmartOneClickPreset(selfBtn._scSmartPresetMode or "MY_FIT")
+            bv:Refresh(true)
+        end
+    end)
+    smartFitBtn:HookScript("OnEnter", function(selfBtn)
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        if selfBtn._scSmartPresetMode == "FILL_PARTY" then
+            GameTooltip:SetText(L["Find Missing Party Roles"], 1.0, 0.85, 0.20)
+            GameTooltip:AddLine(L["1-click smart search: shows solo players offering the exact roles missing in your party."], 0.88, 0.90, 0.94, true)
+        else
+            GameTooltip:SetText(L["Need My Role"], 1.0, 0.85, 0.20)
+            GameTooltip:AddLine(L["1-click smart search: shows open groups at your level looking for your role."], 0.88, 0.90, 0.94, true)
+        end
+        GameTooltip:Show()
+    end)
+    smartFitBtn:HookScript("OnLeave", function() GameTooltip:Hide() end)
 
     local listGroupBtn = Theme:CreateButton(roleRow, 84, 22, L["List Group"], "primary")
     Theme:AutoFitButton(listGroupBtn, 74, 12, 118)
@@ -3756,7 +3780,9 @@ local function CreateGroupLfgSubView(panel, listCard)
     Theme:AutoFitButton(clearChipsBtn, 54, 12, 92)
     clearChipsBtn:Hide()
     clearChipsBtn:SetScript("OnClick", function()
-        if ns.LFG and ns.LFG.ResetAdvancedFilters then
+        if ns.LFGFrameTab and ns.LFGFrameTab.ResetAllBrowseFiltersAndSearch then
+            ns.LFGFrameTab:ResetAllBrowseFiltersAndSearch()
+        elseif ns.LFG and ns.LFG.ResetAdvancedFilters then
             ns.LFG:ResetAdvancedFilters()
         end
     end)
@@ -3773,13 +3799,31 @@ local function CreateGroupLfgSubView(panel, listCard)
     end)
     lfgScroll.container:SetPoint("TOPLEFT", 6, -60)
     lfgScroll.container:SetPoint("BOTTOMRIGHT", -6, 6)
+    if lfgScroll.emptyLabel then
+        lfgScroll.emptyLabel:ClearAllPoints()
+        lfgScroll.emptyLabel:SetPoint("TOPLEFT", lfgScroll.viewport, "TOPLEFT", 14, -18)
+        lfgScroll.emptyLabel:SetPoint("TOPRIGHT", lfgScroll.viewport, "TOPRIGHT", -14, -18)
+        lfgScroll.emptyLabel:SetJustifyH("LEFT")
+        local emptyClearBtn = Theme:CreateButton(lfgScroll.viewport, 168, 22, L["Reset Filters & Show All"], "primary")
+        Theme:AutoFitButton(emptyClearBtn, 150, 18, 230)
+        emptyClearBtn:SetPoint("TOPLEFT", lfgScroll.emptyLabel, "BOTTOMLEFT", 0, -10)
+        emptyClearBtn:SetScript("OnClick", function()
+            if ns.LFGFrameTab and ns.LFGFrameTab.ResetAllBrowseFiltersAndSearch then
+                ns.LFGFrameTab:ResetAllBrowseFiltersAndSearch()
+            elseif ns.LFG and ns.LFG.ResetAdvancedFilters then
+                ns.LFG:ResetAdvancedFilters()
+            end
+        end)
+        emptyClearBtn:Hide()
+        bv._emptyResetBtn = emptyClearBtn
+    end
     bv.lfgScroll = lfgScroll
 
     bv:HookScript("OnHide", function()
         if ns.LFG and ns.LFG.IsSideDrawerShown and ns.LFG:IsSideDrawerShown() then
             local subShown = ns.LFGFrameTab and ns.LFGFrameTab.subPanel and ns.LFGFrameTab.subPanel:IsShown()
             if not subShown and ns.LFG.HideSideDrawer then
-                ns.LFG:HideSideDrawer()
+                ns.LFG:HideSideDrawer(true)
             end
         end
     end)
@@ -3827,7 +3871,7 @@ local function CreateGroupLfgSubView(panel, listCard)
         end
         local advCount = (ns.LFG and ns.LFG.CountActiveAdvancedFilters) and ns.LFG:CountActiveAdvancedFilters() or 0
         local isDrawerOpen = (ns.LFG and ns.LFG.IsSideDrawerShown and ns.LFG:IsSideDrawerShown()) == true
-        local hasQuickFlt = (tab.sourceFilter or "ALL") ~= "ALL" or (tab.roleFilter or "ALL") ~= "ALL" or (tab.suitableLevelOnly == true)
+        local hasQuickFlt = (tab.sourceFilter or "ALL") ~= "ALL" or (tab.suitableLevelOnly == true)
         Theme:SetButtonText(filterBtn, L["Filters"])
         Theme:StyleButton(filterBtn, hasQuickFlt and "primary" or "default")
         local drawerLabel = (advCount > 0)
@@ -3866,46 +3910,83 @@ local function CreateGroupLfgSubView(panel, listCard)
 
         local bw = math.floor((bv:GetWidth() or (panel:GetWidth() or 680)) + 0.5)
         if bw <= 40 then bw = 680 end
+        local narrowEmbed = (bw < 460)
         local tightRow1 = (bw < 660)
-        Theme:AutoFitButton(catBtn, tightRow1 and 64 or 72, tightRow1 and 10 or 14, tightRow1 and 104 or 140)
-        Theme:AutoFitButton(actBtn, tightRow1 and 74 or 84, tightRow1 and 10 or 14, tightRow1 and 112 or 154)
-        Theme:AutoFitButton(filterBtn, tightRow1 and 54 or 62, tightRow1 and 10 or 14, tightRow1 and 86 or 106)
-        Theme:AutoFitButton(drawerBtn, tightRow1 and 72 or 84, tightRow1 and 10 or 12, tightRow1 and 108 or 140)
+        if narrowEmbed then
+            catBtn:SetWidth(64)
+            actBtn:SetWidth(68)
+            filterBtn:SetWidth(52)
+            drawerBtn:SetWidth(64)
+        else
+            Theme:AutoFitButton(catBtn, tightRow1 and 64 or 72, tightRow1 and 10 or 14, tightRow1 and 104 or 140)
+            Theme:AutoFitButton(actBtn, tightRow1 and 74 or 84, tightRow1 and 10 or 14, tightRow1 and 112 or 154)
+            Theme:AutoFitButton(filterBtn, tightRow1 and 54 or 62, tightRow1 and 10 or 14, tightRow1 and 86 or 106)
+            Theme:AutoFitButton(drawerBtn, tightRow1 and 72 or 84, tightRow1 and 10 or 12, tightRow1 and 108 or 140)
 
-        local r1Fixed = (catBtn:GetWidth() or 72) + (actBtn:GetWidth() or 84) + (filterBtn:GetWidth() or 62) + (drawerBtn:GetWidth() or 84) + 24 + 16 + 38
-        if (bw - r1Fixed) < 88 then
-            catBtn:SetWidth(math.max(58, math.floor((catBtn:GetWidth() or 72) * 0.80)))
-            actBtn:SetWidth(math.max(66, math.floor((actBtn:GetWidth() or 84) * 0.78)))
-            drawerBtn:SetWidth(math.max(66, math.floor((drawerBtn:GetWidth() or 84) * 0.80)))
+            local r1Fixed = (catBtn:GetWidth() or 72) + (actBtn:GetWidth() or 84) + (filterBtn:GetWidth() or 62) + (drawerBtn:GetWidth() or 84) + 24 + 16 + 38
+            if (bw - r1Fixed) < 88 then
+                catBtn:SetWidth(math.max(58, math.floor((catBtn:GetWidth() or 72) * 0.80)))
+                actBtn:SetWidth(math.max(66, math.floor((actBtn:GetWidth() or 84) * 0.78)))
+                drawerBtn:SetWidth(math.max(66, math.floor((drawerBtn:GetWidth() or 84) * 0.80)))
+            end
         end
 
         local ch = ns.Group and ns.Group:GetChannelName()
         local canLead = ch and ((UnitIsGroupLeader and ns.Safe.Value(UnitIsGroupLeader("player"))) or (UnitIsGroupAssistant and ns.Safe.Value(UnitIsGroupAssistant("player"))))
         local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
         local tightRow2 = (bw < 620)
-        Theme:AutoFitButton(typeBtn, tightRow2 and 48 or 58, tightRow2 and 8 or 12, tightRow2 and 86 or 106)
-        for _, rb in ipairs(roleBtns) do
-            Theme:AutoFitButton(rb, tightRow2 and 56 or 72, tightRow2 and 8 or 12, tightRow2 and 82 or 100)
+        if narrowEmbed then
+            typeBtn:SetWidth(48)
+            for _, rb in ipairs(roleBtns) do
+                rb:SetWidth(50)
+            end
+            listGroupBtn:SetWidth(64)
+        else
+            Theme:AutoFitButton(typeBtn, tightRow2 and 48 or 58, tightRow2 and 8 or 12, tightRow2 and 86 or 106)
+            for _, rb in ipairs(roleBtns) do
+                Theme:AutoFitButton(rb, tightRow2 and 56 or 72, tightRow2 and 8 or 12, tightRow2 and 82 or 100)
+            end
+            Theme:AutoFitButton(listGroupBtn, tightRow2 and 66 or 74, tightRow2 and 10 or 12, tightRow2 and 96 or 116)
         end
-        Theme:AutoFitButton(listGroupBtn, tightRow2 and 66 or 74, tightRow2 and 10 or 12, tightRow2 and 96 or 116)
         local leftRow2W = (typeBtn:GetWidth() or 58) + 12
         for _, rb in ipairs(roleBtns) do
             leftRow2W = leftRow2W + (rb:GetWidth() or 72)
         end
+        if smartFitBtn then
+            local partyInfo = (ns.LFG and ns.LFG.GetPartyMissingRolesSummary) and ns.LFG:GetPartyMissingRolesSummary() or nil
+            local smartMode = (ns.LFG and ns.LFG.GetSmartQuickMode) and ns.LFG:GetSmartQuickMode() or nil
+            if partyInfo and partyInfo.inParty then
+                smartFitBtn._scSmartPresetMode = "FILL_PARTY"
+                Theme:SetButtonText(smartFitBtn, L["Need: %s"]:format(partyInfo.shortLabel))
+                Theme:StyleButton(smartFitBtn, (smartMode == "FILL_PARTY") and "primary" or "default")
+            else
+                smartFitBtn._scSmartPresetMode = "MY_FIT"
+                Theme:SetButtonText(smartFitBtn, L["Need My Role"])
+                Theme:StyleButton(smartFitBtn, (smartMode == "MY_FIT") and "primary" or "default")
+            end
+            Theme:AutoFitButton(smartFitBtn, tightRow2 and 78 or 90, tightRow2 and 10 or 12, tightRow2 and 112 or 132)
+            local rightBaseW = (listGroupBtn:GetWidth() or 74) + 32
+            local canFitSmart = (not narrowEmbed) and ((bw - leftRow2W - rightBaseW - (smartFitBtn:GetWidth() or 90)) >= 8)
+            smartFitBtn:SetShown(canFitSmart)
+            if canFitSmart then
+                leftRow2W = leftRow2W + (smartFitBtn:GetWidth() or 90) + 6
+            end
+        end
         local rightNeedWithRc = (listGroupBtn:GetWidth() or 74) + 24 + (roleCheckBtn:GetWidth() or 82) + 24
-        local showRoleCheckNow = (canLead == true) and ((bw - leftRow2W - rightNeedWithRc) >= 6)
+        local showRoleCheckNow = (not narrowEmbed) and (canLead == true) and ((bw - leftRow2W - rightNeedWithRc) >= 6)
         roleCheckBtn:SetShown(showRoleCheckNow)
         roleCheckBtn:SetEnabled(not inCombat)
+        bulletinBtn:SetShown(not narrowEmbed)
         bulletinBtn:ClearAllPoints()
         bulletinBtn:SetPoint("RIGHT", listGroupBtn, "LEFT", -4, 0)
         roleCheckBtn:ClearAllPoints()
         roleCheckBtn:SetPoint("RIGHT", bulletinBtn, "LEFT", -4, 0)
 
-        local chips = (ns.LFG and ns.LFG.GetActiveFilterChips) and ns.LFG:GetActiveFilterChips() or {}
+        local chips = (ns.LFG and (ns.LFG.GetAllBrowseFilterChips and ns.LFG:GetAllBrowseFilterChips() or (ns.LFG.GetActiveFilterChips and ns.LFG:GetActiveFilterChips()))) or {}
         local hasChips = (#chips > 0)
         chipBar:SetShown(hasChips)
         local prevChip = nil
-        local maxBarW = math.max(240, (chipBar:GetWidth() or 460) - 58)
+        local maxBarW = math.max(180, (chipBar:GetWidth() or (bw - 16)) - 64)
         local usedW = 0
         for ci = 1, #chipPool do
             local chBtn = chipPool[ci]
@@ -3952,6 +4033,10 @@ local function CreateGroupLfgSubView(panel, listCard)
             rows, emptyMsg = tab:GetSharedBrowseData()
         end
         lfgScroll:SetData(rows, emptyMsg, resetScroll)
+        if bv._emptyResetBtn then
+            local showEmptyReset = (#rows == 0) and (tab._emptyHasActiveFilters == true or hasChips)
+            bv._emptyResetBtn:SetShown(showEmptyReset)
+        end
     end
 
     bv:SetScript("OnSizeChanged", function(selfFrm, w)
@@ -5067,10 +5152,15 @@ function SocialPanels:CreateGroupPanel(parent)
 
         local instTag = "  ·  " .. L["Instances (1h): %d/%d"]:format(instStat.used or 0, instStat.max or 5)
         if isBrowseView then
-            if ns.LFGFrameTab and not ns.LFGFrameTab._hasSearchedThisSession then
-                ns.LFGFrameTab._hasSearchedThisSession = true
-                if ns.LFGFrameTab.TriggerOfficialBrowseSearch then
-                    ns.LFGFrameTab:TriggerOfficialBrowseSearch(false)
+            if ns.LFGFrameTab then
+                if ns.LFGFrameTab.LoadSavedBrowseFilters then
+                    ns.LFGFrameTab:LoadSavedBrowseFilters(false)
+                end
+                if not ns.LFGFrameTab._hasSearchedThisSession then
+                    ns.LFGFrameTab._hasSearchedThisSession = true
+                    if ns.LFGFrameTab.TriggerOfficialBrowseSearch then
+                        ns.LFGFrameTab:TriggerOfficialBrowseSearch(false)
+                    end
                 end
             end
             titleLbl:SetText(L["Find Groups (LFG)"])
@@ -5159,6 +5249,10 @@ function SocialPanels:CreateGroupPanel(parent)
     local browseSyncQueued = false
     local function QueueBrowseViewSync()
         if not (panel:IsShown() and panel._view == "browse" and panel.browseView and panel.browseView.Refresh) then
+            return
+        end
+        local nowT = GetTime and GetTime() or 0
+        if panel.browseView._skipNextQueuedSyncAt and (nowT - panel.browseView._skipNextQueuedSyncAt) < 0.05 then
             return
         end
         if C_Timer and C_Timer.After then
@@ -5286,6 +5380,15 @@ local function OpenNewDirectChatModal(opts)
                     end
                 end
                 if targetName and not ns.Safe.IsSecret(targetName) then
+                    local isFriendTarget = (not UnitIsFriend) or (ns.Safe.Bool(ns.Safe.Call(UnitIsFriend, "player", "target")) == true)
+                    if not isFriendTarget then
+                        local tLk = Compat.ParseCharacterFields and Compat.ParseCharacterFields(targetName) or targetName:lower()
+                        local bInfo = tLk and ns.Social and ns.Social.GetBNetLinkInfo and ns.Social:GetBNetLinkInfo(tLk) or nil
+                        if not (bInfo and bInfo.bnetAccountID) then
+                            ns:Print("%s", L["Cannot whisper opposing-faction targets unless they are Battle.net friends."])
+                            return
+                        end
+                    end
                     input:SetText(targetName)
                 end
             end
@@ -5459,6 +5562,14 @@ local function OpenNewDirectChatModal(opts)
                     if bInfo then
                         bnetAccArg = bInfo.bnetAccountID
                         bnetNameArg = bInfo.bnetName
+                    end
+                end
+                if not bnetAccArg and targetNameArg then
+                    local myFac = Compat.PlayerFaction and Compat.PlayerFaction() or nil
+                    local tgtFac = Compat.ResolveCharacterFaction and Compat.ResolveCharacterFaction(targetNameArg) or nil
+                    if myFac and tgtFac and tgtFac ~= myFac then
+                        ns:Print("%s", L["Cannot whisper opposing-faction targets unless they are Battle.net friends."])
+                        return
                     end
                 end
                 ns.Chat.focusInputPending = true
@@ -6640,10 +6751,12 @@ local function MatchesChatTypeFilter(item, filterId)
     return true
 end
 
-local function FilterChatThreadsByType(filterId, forceIncludeOffline)
+local function FilterChatThreadsByType(filterId, forceIncludeOffline, precomputedAll)
     local fId = filterId or "all"
-    local baseFilter = (fId == "pinned" or fId == "favorites" or fId == "online" or fId == "offline") and "all" or fId
-    local raw = (ns.Chat and ns.Chat.GetThreadsList) and ns.Chat:GetThreadsList(baseFilter) or {}
+    local isDerivedFromAll = (fId == "all" or fId == "pinned" or fId == "favorites" or fId == "online" or fId == "offline")
+    local baseFilter = isDerivedFromAll and "all" or fId
+    local raw = (isDerivedFromAll and type(precomputedAll) == "table") and precomputedAll
+        or ((ns.Chat and ns.Chat.GetThreadsList) and ns.Chat:GetThreadsList(baseFilter) or {})
     local hideOff = (fId ~= "offline") and (not forceIncludeOffline)
         and (ns.db and ns.db.settings and ns.db.settings.chatShowOffline == false)
     local out = {}
@@ -7902,21 +8015,16 @@ function SocialPanels:CreateChatPanel(parent)
         if r.kindIcon then r.kindIcon:Show() end
         local isSel = ns.Chat and ns.Chat.activeThreadKey == item.key
         local hasUnread = (not item.muted and item.unread and item.unread > 0)
-        if r._hadUnreadBorder and not hasUnread then
+        if r._hadUnreadBorder then
             r._scBackdropSig = nil
+            r._hadUnreadBorder = false
         end
-        Theme:ApplyBackdrop(r, (isSel or hasUnread) and "surface" or ((idx % 2 == 1) and "row" or "rowAlt"), pal)
+        Theme:ApplyBackdrop(r, isSel and "surface" or ((idx % 2 == 1) and "row" or "rowAlt"), pal)
         if not r._scRowHoverTex then
             local rh = r:CreateTexture(nil, "HIGHLIGHT")
             rh:SetAllPoints()
             rh:SetColorTexture(1, 0.94, 0.78, 0.06)
             r._scRowHoverTex = rh
-        end
-        if hasUnread and r.SetBackdropBorderColor then
-            r:SetBackdropBorderColor(0.86, 0.24, 0.28, 0.90)
-            r._hadUnreadBorder = true
-        else
-            r._hadUnreadBorder = false
         end
         if r.selBar then
             if hasUnread then
@@ -7933,7 +8041,7 @@ function SocialPanels:CreateChatPanel(parent)
             end
         end
         if r.unreadDot then
-            r.unreadDot:SetShown(hasUnread)
+            r.unreadDot:Hide()
         end
         if r.unreadBadge then
             local rowTone = (Theme and Theme.GetChatToneForKind) and Theme:GetChatToneForKind(item.kind) or "whisper"
@@ -8308,7 +8416,11 @@ function SocialPanels:CreateChatPanel(parent)
                 if Compat.IsStreamerMode and Compat.IsStreamerMode() and (act.kind == "BN_WHISPER" or tostring(shortSender):find("#", 1, true)) and Compat.MaskStreamerBNetName then
                     shortSender = Compat.MaskStreamerBNetName(shortSender)
                 end
-                table.insert(buf, ts .. shortSender .. ": " .. rawTxt)
+                if entry.noSenderColon or shortSender == "" then
+                    table.insert(buf, ts .. rawTxt)
+                else
+                    table.insert(buf, ts .. shortSender .. ": " .. rawTxt)
+                end
             end
         end
         if ns.UI and ns.UI.OpenCopyModal then
@@ -8537,7 +8649,7 @@ function SocialPanels:CreateChatPanel(parent)
         local whoDisp = ns.QuickReply and ns.QuickReply.ResolveThreadWhoTarget and ns.QuickReply:ResolveThreadWhoTarget(t) or nil
         if not whoDisp then
             local rawTarget = t.targetName or (t.kind == "WHISPER" and t.title) or nil
-            local parsed = (type(rawTarget) == "string" and rawTarget ~= "" and not rawTarget:find("#", 1, true) and Compat.ParseCharacterName) and Compat.ParseCharacterName(rawTarget) or nil
+            local parsed = (type(rawTarget) == "string" and rawTarget ~= "" and not rawTarget:find("#", 1, true) and not rawTarget:find("|K", 1, true) and Compat.ParseCharacterName) and Compat.ParseCharacterName(rawTarget) or nil
             whoDisp = parsed and parsed.displayName or rawTarget
         end
         if whoDisp and ns.Watchlist and ns.Watchlist.CheckCharacter then
@@ -8545,19 +8657,18 @@ function SocialPanels:CreateChatPanel(parent)
         end
     end)
 
-    local peerBar = CreateFrame("Frame", nil, rightCard)
-    peerBar:SetPoint("TOPLEFT", rightHdr, "BOTTOMLEFT", 0, -4)
-    peerBar:SetPoint("TOPRIGHT", rightHdr, "BOTTOMRIGHT", 0, -4)
-    peerBar:SetHeight(20)
+    local peerBar = CreateFrame("Frame", nil, rightHdr)
+    peerBar:SetSize(78, 20)
+    peerBar:SetPoint("RIGHT", rightHdr, "RIGHT", 0, 0)
 
     local peerStatusIcon = peerBar:CreateTexture(nil, "OVERLAY")
-    peerStatusIcon:SetSize(13, 13)
+    peerStatusIcon:SetSize(12, 12)
     peerStatusIcon:SetPoint("LEFT", 2, 0)
     peerStatusIcon:Hide()
 
     local peerStatusText = peerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    peerStatusText:SetPoint("LEFT", peerStatusIcon, "RIGHT", 5, 0)
-    peerStatusText:SetPoint("RIGHT", peerBar, "RIGHT", -4, 0)
+    peerStatusText:SetPoint("LEFT", peerStatusIcon, "RIGHT", 4, 0)
+    peerStatusText:SetPoint("RIGHT", peerBar, "RIGHT", -2, 0)
     peerStatusText:SetJustifyH("LEFT")
     peerStatusText:SetWordWrap(false)
 
@@ -8580,8 +8691,8 @@ function SocialPanels:CreateChatPanel(parent)
     end)
 
     local pinnedBanner = CreateFrame("Frame", nil, rightCard, "BackdropTemplate")
-    pinnedBanner:SetPoint("TOPLEFT", peerBar, "BOTTOMLEFT", 0, -2)
-    pinnedBanner:SetPoint("TOPRIGHT", peerBar, "BOTTOMRIGHT", 0, -2)
+    pinnedBanner:SetPoint("TOPLEFT", rightHdr, "BOTTOMLEFT", 0, -5)
+    pinnedBanner:SetPoint("TOPRIGHT", rightHdr, "BOTTOMRIGHT", 0, -5)
     pinnedBanner:SetHeight(20)
     Theme:ApplyBackdrop(pinnedBanner, "inset")
     pinnedBanner:Hide()
@@ -8800,8 +8911,9 @@ function SocialPanels:CreateChatPanel(parent)
                 end)
             end
         elseif link:find("addon:SCentral:msgact:", 1, true) then
-            local idx = tonumber(link:match("addon:SCentral:msgact:(%d+)"))
-            local k = ns.Chat and ns.Chat.activeThreadKey
+            local idxStr, linkTKey = link:match("addon:SCentral:msgact:(%d+):?([^|]*)")
+            local idx = tonumber(idxStr)
+            local k = (type(linkTKey) == "string" and linkTKey ~= "") and linkTKey or (ns.Chat and ns.Chat.activeThreadKey)
             local t = k and ns.Chat and ns.Chat.threads and ns.Chat.threads[k]
             local entry = idx and t and t.messages and t.messages[idx]
             if entry and MenuUtil and MenuUtil.CreateContextMenu then
@@ -8822,6 +8934,56 @@ function SocialPanels:CreateChatPanel(parent)
                     local mTsVal = tonumber(entry.ts) or 0
                     local menuTitle = (mTsVal > 0) and (titleSender .. " · " .. date("%H:%M", mTsVal)) or titleSender
                     root:CreateTitle(menuTitle)
+                    local senderRaw = entry.senderCharName or (entry.incoming and entry.sender) or nil
+                    local canActSender = entry.incoming == true
+                        and type(senderRaw) == "string" and senderRaw ~= "" and senderRaw ~= "?"
+                        and (not senderRaw:find("#", 1, true))
+                        and (t.kind ~= "WHISPER" and t.kind ~= "BN_WHISPER")
+                        and (not entry.isStatusNotice) and (not entry.isSystem)
+                        and (not (Compat.IsMe and Compat.IsMe(senderRaw)))
+                    if canActSender then
+                        local sParsed = Compat.ParseCharacterName and Compat.ParseCharacterName(senderRaw)
+                        local sDisp = (sParsed and sParsed.displayName) or senderRaw
+                        local sLk = (sParsed and sParsed.lookupKey) or sDisp:lower()
+                        local bInfo = ns.Social and ns.Social.GetBNetLinkInfo and sLk and ns.Social:GetBNetLinkInfo(sLk) or nil
+                        local bnetAccId = bInfo and bInfo.bnetAccountID or nil
+                        local myFac = Compat.PlayerFaction and Compat.PlayerFaction() or nil
+                        local tgtFac = Compat.ResolveCharacterFaction and Compat.ResolveCharacterFaction(sDisp, nil, bnetAccId) or nil
+                        local isOppFac = (myFac and tgtFac and tgtFac ~= myFac) and true or false
+                        local scConfirmed = ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(sDisp, bnetAccId)
+                        if (not isOppFac) or scConfirmed or bnetAccId ~= nil then
+                            root:CreateButton(string.format(L["Whisper %s"], sDisp), function()
+                                if ns.Chat and ns.Chat.OpenDirectConversation then
+                                    ns.Chat.focusInputPending = true
+                                    ns.Chat:OpenDirectConversation({
+                                        targetName = sDisp,
+                                        bnetAccountID = bnetAccId,
+                                        bnetName = bInfo and bInfo.bnetName or nil,
+                                        autoProbe = true,
+                                    })
+                                    panel:Refresh(false)
+                                end
+                            end)
+                        end
+                        if t.kind ~= "MENTIONS" then
+                            root:CreateButton(string.format(L["Reply with @%s"], sDisp), function()
+                                local tok = "@" .. sDisp .. " "
+                                local cur = replyInput:GetText() or ""
+                                local nextTxt = (cur == "" or cur:sub(-1) == " ") and (cur .. tok) or (cur .. " " .. tok)
+                                replyInput:SetText(nextTxt)
+                                if replyInput.SetCursorPosition then replyInput:SetCursorPosition(#nextTxt) end
+                                if replyInput.SetFocus then replyInput:SetFocus() end
+                            end)
+                        end
+                    end
+                    if k == "ch:general" and tonumber(entry.channelId) and ns.Chat and ns.Chat.SetGeneralTargetChannel then
+                        local msgChId = tonumber(entry.channelId)
+                        root:CreateButton(string.format(L["Switch to /%s"], tostring(msgChId)), function()
+                            ns.Chat:SetGeneralTargetChannel(msgChId)
+                            panel:Refresh(false)
+                            if replyInput.SetFocus then replyInput:SetFocus() end
+                        end)
+                    end
                     if t.kind ~= "MENTIONS" then
                         root:CreateButton(L["Quote Reply"], function()
                             local snippet = (Compat.TruncateUtf8 and Compat.TruncateUtf8(rawPlain, 45))
@@ -8994,12 +9156,12 @@ function SocialPanels:CreateChatPanel(parent)
                     bar:SetPoint("TOPLEFT", pinnedBanner, "BOTTOMLEFT", 0, -2)
                     bar:SetPoint("TOPRIGHT", pinnedBanner, "BOTTOMRIGHT", 0, -2)
                 else
-                    bar:SetPoint("TOPLEFT", peerBar, "BOTTOMLEFT", 0, -2)
-                    bar:SetPoint("TOPRIGHT", peerBar, "BOTTOMRIGHT", 0, -2)
+                    bar:SetPoint("TOPLEFT", rightHdr, "BOTTOMLEFT", 0, -5)
+                    bar:SetPoint("TOPRIGHT", rightHdr, "BOTTOMRIGHT", 0, -5)
                 end
             end
             msgFrame:ClearAllPoints()
-            msgFrame:SetPoint("TOPLEFT", 10, (hasPinned and wantShow and -104) or ((hasPinned or wantShow) and -82) or -60)
+            msgFrame:SetPoint("TOPLEFT", 10, (hasPinned and wantShow and -82) or ((hasPinned or wantShow) and -60) or -38)
             msgFrame:SetPoint("BOTTOMRIGHT", -16, 40)
             UpdateChatMsgScrollbar()
         end
@@ -9033,33 +9195,39 @@ function SocialPanels:CreateChatPanel(parent)
     end
     panel.ApplyHubChatFontSize = ApplyHubChatFontSize
 
-    msgScrollThumb:SetScript("OnMouseDown", function(_, mouseBtn)
-        if mouseBtn ~= "LeftButton" then return end
-        local _, curY = GetCursorPosition()
-        local scale = msgScrollTrack:GetEffectiveScale() or 1
-        local startY = curY / scale
-        local startOff = (msgFrame.GetScrollOffset and msgFrame:GetScrollOffset()) or 0
-        local maxR = (msgFrame.GetMaxScrollRange and msgFrame:GetMaxScrollRange()) or 1
-        if maxR < 1 then maxR = 1 end
-        local trackH = math.max(20, msgScrollTrack:GetHeight() or 100)
-        local travel = math.max(1, trackH - (msgScrollThumb:GetHeight() or 24))
-        msgScrollThumb._dragging = true
-        msgScrollThumb:SetScript("OnUpdate", function()
+    if not msgScrollThumb._dragOnUpdateFn then
+        msgScrollThumb._dragOnUpdateFn = function()
             if not msgScrollThumb._dragging or not IsMouseButtonDown("LeftButton") then
                 msgScrollThumb._dragging = false
                 msgScrollThumb:SetScript("OnUpdate", nil)
                 return
             end
             local _, cy = GetCursorPosition()
-            local dy = (cy / scale) - startY
-            local newOff = math.max(0, math.min(maxR, math.floor(startOff + (dy / travel) * maxR + 0.5)))
+            local dy = (cy / (msgScrollThumb._dragScale or 1)) - (msgScrollThumb._dragStartY or 0)
+            local maxR = msgScrollThumb._dragMaxR or 1
+            local newOff = math.max(0, math.min(maxR, math.floor((msgScrollThumb._dragStartOff or 0) + (dy / (msgScrollThumb._dragTravel or 1)) * maxR + 0.5)))
             if msgFrame.SetScrollOffset then
                 msgFrame:SetScrollOffset(newOff)
             end
             SyncHubScrollBottomPill(false)
             UpdateChatMsgScrollbar()
             if panel._syncHubStickyHeader then panel._syncHubStickyHeader() end
-        end)
+        end
+    end
+    msgScrollThumb:SetScript("OnMouseDown", function(_, mouseBtn)
+        if mouseBtn ~= "LeftButton" then return end
+        local _, curY = GetCursorPosition()
+        local scale = msgScrollTrack:GetEffectiveScale() or 1
+        local maxR = (msgFrame.GetMaxScrollRange and msgFrame:GetMaxScrollRange()) or 1
+        if maxR < 1 then maxR = 1 end
+        local trackH = math.max(20, msgScrollTrack:GetHeight() or 100)
+        msgScrollThumb._dragScale = scale
+        msgScrollThumb._dragStartY = curY / scale
+        msgScrollThumb._dragStartOff = (msgFrame.GetScrollOffset and msgFrame:GetScrollOffset()) or 0
+        msgScrollThumb._dragMaxR = maxR
+        msgScrollThumb._dragTravel = math.max(1, trackH - (msgScrollThumb:GetHeight() or 24))
+        msgScrollThumb._dragging = true
+        msgScrollThumb:SetScript("OnUpdate", msgScrollThumb._dragOnUpdateFn)
     end)
 
     btnScrollBottom = Theme:CreateButton(rightCard, 74, 20, "v " .. L["Latest"], "default")
@@ -9284,7 +9452,7 @@ function SocialPanels:CreateChatPanel(parent)
         local activeKey = ns.Chat and ns.Chat.activeThreadKey
         local activeThr = activeKey and ns.Chat and ns.Chat.threads and ns.Chat.threads[activeKey]
         if (not panel._replyHistNav) and Theme and Theme.UpdateSlashAutocomplete then
-            if selfBox.HasFocus and selfBox:HasFocus() and rawBoxTxt:match("^%s*/") and not rawBoxTxt:match("^%s*//") then
+            if selfBox.HasFocus and selfBox:HasFocus() and ns.Chat and ns.Chat.ShouldShowInputAutocomplete and ns.Chat:ShouldShowInputAutocomplete(rawBoxTxt) then
                 Theme:UpdateSlashAutocomplete(selfBox, activeKey, {
                     anchorFrame = composer,
                     onAccept = HandleHubSlashAccept,
@@ -9324,7 +9492,7 @@ function SocialPanels:CreateChatPanel(parent)
         end
         if Theme and Theme.UpdateSlashAutocomplete then
             local curTxt = selfBox:GetText() or ""
-            if curTxt:match("^%s*/") and not curTxt:match("^%s*//") then
+            if ns.Chat and ns.Chat.ShouldShowInputAutocomplete and ns.Chat:ShouldShowInputAutocomplete(curTxt) then
                 Theme:UpdateSlashAutocomplete(selfBox, ns.Chat and ns.Chat.activeThreadKey, {
                     anchorFrame = composer,
                     onAccept = HandleHubSlashAccept,
@@ -9904,7 +10072,7 @@ function SocialPanels:CreateChatPanel(parent)
                 threads = visAll
             end
         else
-            threads = FilterChatThreadsByType(self._filter, false)
+            threads = FilterChatThreadsByType(self._filter, false, allThreadsCached)
         end
         local tQuery = cw.threadSearch and cw.threadSearch:GetText() or ""
         local qFold = (tQuery ~= "") and ((ns.Chat and ns.Chat.FoldSearchText) and ns.Chat:FoldSearchText(tQuery) or tQuery:lower()) or ""
@@ -10150,6 +10318,9 @@ function SocialPanels:CreateChatPanel(parent)
                 or (ns.Chat and ns.Chat.ResolvePlayerLevel and ns.Chat:ResolvePlayerLevel(active.lookupKey, shownHdrTitle, active.guid, active.bnetAccountID))) or nil
             local hdrLvlTag = (hdrLvl and hdrLvl > 0) and (" |cff9da7b5[" .. L["Lv."] .. tostring(math.floor(hdrLvl)) .. "]|r") or ""
             local hdrOut = hdrStar .. hdrFacIco .. shownHdrTitle .. hdrLvlTag .. (isRoom and ("  |cff3fb950[" .. memberCount .. "]|r") or "") .. availHdrTag .. unreadHdrTag
+            if qFold ~= "" and active._scSearchMatches and active._scSearchMatches > 0 then
+                hdrOut = hdrOut .. "  |cffffd24d[" .. tostring(active._scSearchMatches) .. "]|r"
+            end
             if cw.hdrTitle._scHdrText ~= hdrOut then
                 cw.hdrTitle._scHdrText = hdrOut
                 cw.hdrTitle:SetText(hdrOut)
@@ -10276,6 +10447,13 @@ function SocialPanels:CreateChatPanel(parent)
                     end
                     prevR = rb
                 end
+                cw.peerBar:Show()
+                cw.peerBar:ClearAllPoints()
+                if prevR then
+                    cw.peerBar:SetPoint("RIGHT", prevR, "LEFT", -6, 0)
+                else
+                    cw.peerBar:SetPoint("RIGHT", cw.rightHdr, "RIGHT", -2, 0)
+                end
                 cw.hdrIcoRim:ClearAllPoints()
                 if panel.btnToggleThreads and panel.btnToggleThreads:IsShown() then
                     cw.hdrIcoRim:SetPoint("LEFT", panel.btnToggleThreads, "RIGHT", 6, 0)
@@ -10284,22 +10462,18 @@ function SocialPanels:CreateChatPanel(parent)
                 end
                 cw.hdrTitle:ClearAllPoints()
                 cw.hdrTitle:SetPoint("LEFT", cw.hdrIcoRim, "RIGHT", 6, 0)
-                if prevR then
-                    cw.hdrTitle:SetPoint("RIGHT", prevR, "LEFT", -8, 0)
-                else
-                    cw.hdrTitle:SetPoint("RIGHT", cw.rightHdr, "RIGHT", -4, 0)
-                end
+                cw.hdrTitle:SetPoint("RIGHT", cw.peerBar, "LEFT", -6, 0)
             end
 
-            -- Peer verification bar (compact icon + short tag; full explanation on hover)
+            -- Compact inline peer status pill inside rightHdr (full explanation + AFK/DND message on hover)
             cw.peerStatusIcon:Show()
             if not cw.peerStatusText._scAnchored then
                 cw.peerStatusText._scAnchored = true
                 cw.peerStatusIcon:SetTexCoord(0, 1, 0, 1)
                 cw.peerStatusIcon:SetVertexColor(1, 1, 1)
                 cw.peerStatusText:ClearAllPoints()
-                cw.peerStatusText:SetPoint("LEFT", cw.peerStatusIcon, "RIGHT", 5, 0)
-                cw.peerStatusText:SetPoint("RIGHT", cw.peerBar, "RIGHT", -4, 0)
+                cw.peerStatusText:SetPoint("LEFT", cw.peerStatusIcon, "RIGHT", 4, 0)
+                cw.peerStatusText:SetPoint("RIGHT", cw.peerBar, "RIGHT", -2, 0)
             end
             if themeChanged or cw.peerStatusText._scThemeKey ~= p.key then
                 cw.peerStatusText._scThemeKey = p.key
@@ -10307,8 +10481,13 @@ function SocialPanels:CreateChatPanel(parent)
             end
 
             local function SetPeerStatus(iconTex, r, g, b, shortTxt, tipTitle, tipDesc, texCoord)
+                local finalDesc = tipDesc or ""
+                if isDirect and (availState == "AFK" or availState == "DND") and type(active.peerStatusMsg) == "string" and active.peerStatusMsg ~= "" then
+                    local stTag = (availState == "DND") and L["DND"] or L["AFK"]
+                    finalDesc = (finalDesc ~= "" and (finalDesc .. "\n") or "") .. "|cffffd24d" .. stTag .. ":|r " .. active.peerStatusMsg
+                end
                 cw.peerStatusHover._tipTitle = tipTitle
-                cw.peerStatusHover._tipDesc = tipDesc
+                cw.peerStatusHover._tipDesc = finalDesc
                 local pSig = tostring(iconTex) .. ":" .. tostring(r) .. ":" .. tostring(g) .. ":" .. tostring(b) .. ":" .. tostring(shortTxt)
                 if cw.peerBar._scPeerStatusSig == pSig then
                     return
@@ -10322,7 +10501,18 @@ function SocialPanels:CreateChatPanel(parent)
                     cw.peerStatusIcon:SetTexCoord(0, 1, 0, 1)
                 end
                 cw.peerStatusIcon:SetVertexColor(r, g, b)
-                cw.peerStatusText:SetText(shortTxt)
+                local hdrW = (cw.rightHdr and cw.rightHdr.GetWidth and cw.rightHdr:GetWidth()) or 420
+                local iconOnly = (hdrW > 40 and hdrW < 340)
+                if iconOnly then
+                    cw.peerStatusText:Hide()
+                    cw.peerBar:SetWidth(20)
+                else
+                    cw.peerStatusText:Show()
+                    cw.peerStatusText:SetWidth(0)
+                    cw.peerStatusText:SetText(shortTxt)
+                    local txtW = (cw.peerStatusText.GetStringWidth and cw.peerStatusText:GetStringWidth()) or 40
+                    cw.peerBar:SetWidth(math.max(38, math.min(132, math.ceil(txtW) + 20)))
+                end
             end
 
             local parsedAct = active.targetName and Compat.ParseCharacterName and Compat.ParseCharacterName(active.targetName) or nil
@@ -10620,6 +10810,14 @@ function SocialPanels:CreateChatPanel(parent)
                         AddHubNotice("|cff9da7b5" .. L["All current messages in General are hidden by your tab filters. Right-click the General tab to customize."] .. "|r", { isNotice = true })
                     else
                         panel._showingEmptyGeneralHint = nil
+                        local latestOutgoingAddonIdx = 0
+                        for li = #lines, 1, -1 do
+                            local lm = lines[li]
+                            if type(lm) == "table" and not lm.incoming and lm.viaAddon and not isRoom then
+                                latestOutgoingAddonIdx = li
+                                break
+                            end
+                        end
                         for msgStep = 1, iterCount do
                             local msgIdx = visIdx and visIdx[msgStep] or (startMsgIdx + msgStep - 1)
                             local entry = lines[msgIdx]
@@ -10811,12 +11009,14 @@ function SocialPanels:CreateChatPanel(parent)
                             local mentionPrefix = ""
                             local tick = ""
                             if not entry.incoming and entry.viaAddon and not isRoom then
-                                if entry.deliveryState == "delivered" then
-                                    tick = " |cff3fb950[" .. L["ok"] .. "]|r"
-                                elseif entry.deliveryState == "off" or entry.deliveryState == "declined" then
+                                if entry.deliveryState == "off" or entry.deliveryState == "declined" then
                                     tick = " |cfff54747[" .. L["off"] .. "]|r"
-                                else
-                                    tick = " |cff9da7b5[" .. L["sent"] .. "]|r"
+                                elseif msgIdx == latestOutgoingAddonIdx then
+                                    if entry.deliveryState == "delivered" then
+                                        tick = " |cff3fb950[" .. L["ok"] .. "]|r"
+                                    else
+                                        tick = " |cff9da7b5[" .. L["sent"] .. "]|r"
+                                    end
                                 end
                             end
                             local isDirectMsg = (not isRoom) and (not isNotes) and (not entry.isSystem)
@@ -11016,9 +11216,13 @@ function SocialPanels:CreateChatPanel(parent)
             cw.hdrIcoRim:Hide()
             cw.hdrIcoBg:Hide()
             cw.hdrIcon:Hide()
+            panel._scRightHdrChromeSig = nil
             if cw.rightHdrWash then cw.rightHdrWash:Hide() end
             cw.msgScrollTrack:Hide()
+            cw.hdrTitle._scHdrText = nil
             cw.hdrTitle:SetText(L["Select a conversation or create a Private Room"])
+            cw.peerBar:Hide()
+            cw.peerBar._scPeerStatusSig = nil
             cw.peerStatusText:SetText("")
             cw.peerStatusIcon:Hide()
             cw.peerStatusHover._tipTitle = nil
@@ -11048,10 +11252,12 @@ function SocialPanels:CreateChatPanel(parent)
             cw.btnSend:SetEnabled(false)
             cw.btnQuickReply:SetEnabled(false)
             if cw.replyInput.SetPlaceholder then
-                cw.replyInput:SetPlaceholder(L["Select a conversation to reply..."])
+                local emptyPh = L["Select a conversation to reply..."]
+                cw.replyInput._scLastPhText = emptyPh
+                cw.replyInput:SetPlaceholder(emptyPh)
             end
             if needMsgRebuild then
-                cw.msgFrame:AddMessage(L["Use '+ Chat' for 1-on-1 verified addon chat or '+ Room' for group rooms."], p.textMuted[1], p.textMuted[2], p.textMuted[3])
+                cw.msgFrame:AddMessage(L["Use 'New 1-on-1 Chat' (speech bubble icon) for 1-on-1 chat or '+ Room' (group icon) in the top bar for group rooms."], p.textMuted[1], p.textMuted[2], p.textMuted[3])
                 if cw.msgFrame.FinalizeRender then
                     cw.msgFrame:FinalizeRender()
                 end

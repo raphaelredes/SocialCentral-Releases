@@ -9731,6 +9731,11 @@ local EMBED_HOST_SPECS = {
         updatePanel = function()
             if groupPanel and groupPanel.Refresh then groupPanel:Refresh(false) end
         end,
+        reflowPanel = function()
+            if groupPanel and groupPanel.browseView and groupPanel.browseView:IsShown() and groupPanel.browseView.Refresh then
+                groupPanel.browseView:Refresh(false)
+            end
+        end,
     },
 }
 

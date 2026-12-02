@@ -1521,6 +1521,7 @@ local function CollectDisabledNotificationNames()
     end
     if guildOn and s.clanLfgAlertEnabled == false then out[#out + 1] = L["Clan Dungeon Alerts"] end
     if lfgOn and s.lfgWatchersEnabled == false then out[#out + 1] = L["LFG Watchers in Official Chat"] end
+    if lfgOn and s.lfgApplicantToasts == false then out[#out + 1] = L["LFG Applicant Whisper Toasts"] end
     if guildOn and s.clanSignupAlertEnabled == false then out[#out + 1] = L["Guild Signup Alerts"] end
     if guildOn and s.clanEventReminders == false then out[#out + 1] = L["Guild Event Reminders"] end
     if guildOn and s.spotterScoutAlert == false then out[#out + 1] = L["Guild Scout Alerts"] end
@@ -2816,8 +2817,51 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         L["You can drag Quick Reply anywhere while unlocked, lock its position with the Padlock, place it over Official Chat with the Map button, and reopen straight to your last sent chat using ENTER even during combat."]
     )
 
+    local qrStyleLbl = nf:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    qrStyleLbl:SetPoint("TOPLEFT", qrMasterCb, "BOTTOMLEFT", 0, -8)
+    qrStyleLbl:SetText(L["Quick Reply Visual Style:"])
+    HelpBtn(
+        nf, qrStyleLbl, L["Help: Quick Reply Visual Style"],
+        L["Quickly switch between a clean minimalist Quick Reply (hiding the bottom phrase strip and accessing saved phrases from '...' in the input box) or the classic layout with the quick phrase strip always visible."],
+        L["Choose 'Minimalist (More Chat Space)' for maximum message room, or 'Classic (With Phrases Bar)' to keep saved 1-click phrase buttons pinned above the input box."]
+    )
+
+    Search.SetPendingMeta(
+        L["Quick Reply Visual Style:"],
+        L["Help: Quick Reply Visual Style"],
+        L["Quickly switch between a clean minimalist Quick Reply (hiding the bottom phrase strip and accessing saved phrases from '...' in the input box) or the classic layout with the quick phrase strip always visible."],
+        L["Choose 'Minimalist (More Chat Space)' for maximum message room, or 'Classic (With Phrases Bar)' to keep saved 1-click phrase buttons pinned above the input box."]
+    )
+    local qrStyleRow = CreateChoiceRow(
+        nf, qrStyleLbl, -4,
+        {
+            { value = "minimalist", label = L["Minimalist (More Chat Space)"], width = 220 },
+            { value = "classic", label = L["Classic (With Phrases Bar)"], width = 220 },
+        },
+        function()
+            if ns.db and ns.db.settings and ns.db.settings.quickReplyShowPingsBar == false then
+                return "minimalist"
+            end
+            return "classic"
+        end,
+        function(val)
+            if not (ns.db and ns.db.settings) then return end
+            if val == "minimalist" then
+                ns.db.settings.quickReplyShowPingsBar = false
+                ns.db.settings.quickReplyIdleFade = true
+            else
+                ns.db.settings.quickReplyShowPingsBar = true
+            end
+            if ns.QuickReply and ns.QuickReply.ApplyCombatFadeStep then
+                ns.QuickReply._lastOpaqueActivityAt = (GetTime and GetTime()) or 0
+                ns.QuickReply:ApplyCombatFadeStep(0, true)
+            end
+            NotifySettingChanged("CHAT_UPDATED")
+        end
+    )
+
     local qrDockChatCb = CreateCheckbox(
-        nf, L["Dock Quick Reply over Official WoW Chat (exact size)"], qrMasterCb, -6,
+        nf, L["Dock Quick Reply over Official WoW Chat (exact size)"], qrStyleRow, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.quickReplyDockToChat ~= false end,
         function(checked)
             ns.db.settings.quickReplyDockToChat = checked
@@ -3204,8 +3248,8 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         NotifySettingChanged("CHAT_UPDATED")
     end)
 
-    AddDeps(deps.chat, qrMasterCb, qrDockChatCb, qrLockCb, qrLockModeRow, qrEnterOpenCb, qrIdleFadeCb, qrFadeDurLbl, qrFadeDurStep, qrAutoCloseCb, qrAutoCloseDurLbl, qrAutoCloseDurStep, qrCombatFadeCb, qrDungeonAutoCb, qrSlashOpenCb, qrCtrlWCb, qrPingsBarCb, qrWhisperCb, qrBNetCb, qrPartyCb, qrRaidCb, qrGuildCb, qrRecordSayCb, qrSayNotifyCb, qrFontLbl, qrFontRow)
-    AddDeps(deps.qrActive, qrDockChatCb, qrLockCb, qrLockModeRow, qrEnterOpenCb, qrIdleFadeCb, qrFadeDurLbl, qrFadeDurStep, qrAutoCloseCb, qrAutoCloseDurLbl, qrAutoCloseDurStep, qrCombatFadeCb, qrDungeonAutoCb, qrSlashOpenCb, qrCtrlWCb, qrPingsBarCb, qrWhisperCb, qrBNetCb, qrPartyCb, qrRaidCb, qrGuildCb, qrRecordSayCb, qrSayNotifyCb, qrFontLbl, qrFontRow)
+    AddDeps(deps.chat, qrMasterCb, qrStyleLbl, qrStyleRow, qrDockChatCb, qrLockCb, qrLockModeRow, qrEnterOpenCb, qrIdleFadeCb, qrFadeDurLbl, qrFadeDurStep, qrAutoCloseCb, qrAutoCloseDurLbl, qrAutoCloseDurStep, qrCombatFadeCb, qrDungeonAutoCb, qrSlashOpenCb, qrCtrlWCb, qrPingsBarCb, qrWhisperCb, qrBNetCb, qrPartyCb, qrRaidCb, qrGuildCb, qrRecordSayCb, qrSayNotifyCb, qrFontLbl, qrFontRow)
+    AddDeps(deps.qrActive, qrStyleLbl, qrStyleRow, qrDockChatCb, qrLockCb, qrLockModeRow, qrEnterOpenCb, qrIdleFadeCb, qrFadeDurLbl, qrFadeDurStep, qrAutoCloseCb, qrAutoCloseDurLbl, qrAutoCloseDurStep, qrCombatFadeCb, qrDungeonAutoCb, qrSlashOpenCb, qrCtrlWCb, qrPingsBarCb, qrWhisperCb, qrBNetCb, qrPartyCb, qrRaidCb, qrGuildCb, qrRecordSayCb, qrSayNotifyCb, qrFontLbl, qrFontRow)
     AddDeps(deps.qrFade, qrFadeDurLbl, qrFadeDurStep)
     AddDeps(deps.qrAutoClose, qrAutoCloseDurLbl, qrAutoCloseDurStep)
     AddDeps(deps.qrSayOn, qrSayNotifyCb)
@@ -3521,6 +3565,7 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
             s.worldBuffsExpiryAlert = true
             s.clanLfgAlertEnabled = true
             s.lfgWatchersEnabled = true
+            s.lfgApplicantToasts = true
             s.clanSignupAlertEnabled = true
             s.clanEventReminders = true
             s.spotterScoutAlert = true
@@ -4229,7 +4274,7 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
                 s.alerts.sound = false
                 s.worldBuffsAlerts = true
                 s.worldBuffsExpiryAlert = true
-                s.toastDuration = 10
+                s.toastDuration = 6
                 s.friendOnlineAlertMode = "all"
                 s.friendOnlineAlertToast = true
                 s.friendOnlineAlertChat = false
@@ -4297,6 +4342,8 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
                 s.clanLfgAlertNearLevel = true
                 s.clanLfgAlertSound = true
                 s.clanLfgAlertFilter = ""
+                s.lfgWatchersEnabled = true
+                s.lfgApplicantToasts = true
                 s.clanEventAlertEnabled = false
                 s.clanSignupAlertEnabled = true
                 s.clanEventReminders = true
@@ -4998,7 +5045,7 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         onTrigger = function() copyChatBtn:Click() end,
     })
 
-    AddDeps(deps.officialChat, quickBtnCb, chatShortcutBtnCb, chatButtonLockCb, shortChanCb, senderTagsCb, editHistCb, fastScrollCb, modQuickActionsCb, hideOfficialGroupCb, hideOfficialGuildCb, hideOfficialWhisperCb, errOriginCb, copyChatBtn)
+    AddDeps(deps.officialChat, quickBtnCb, shortChanCb, senderTagsCb, editHistCb, fastScrollCb, modQuickActionsCb, hideOfficialGroupCb, hideOfficialGuildCb, hideOfficialWhisperCb, errOriginCb, copyChatBtn)
     AddDeps(deps.officialChatShortcutOn, chatButtonLockCb)
     AddDeps(deps.defaultBtns, copyChatBtn)
     return copyChatRow
@@ -5151,12 +5198,11 @@ local function BuildLfgSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
         gn, L["Group LFG listings by Dungeon/Raid (Bulletin Board Mode)"], anchorTo, -6,
         function()
             local s = ns.db and ns.db.settings
-            return (s ~= nil) and (s.lfgSplitGroupsAndPlayers == false) and (s.lfgBulletinMode ~= false)
+            return (not s) or s.lfgBulletinMode ~= false
         end,
         function(checked)
             if ns.db and ns.db.settings then
                 ns.db.settings.lfgBulletinMode = checked == true
-                ns.db.settings.lfgSplitGroupsAndPlayers = not (checked == true)
             end
             if ns.LFGFrameTab and ns.LFGFrameTab.RefreshData then ns.LFGFrameTab:RefreshData() end
             ns:Emit("LFG_BROWSE_STATE_CHANGED")
@@ -5204,8 +5250,20 @@ local function BuildLfgSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
         L["Right-click any dungeon header or open the [SC] button in Group Finder (I) to choose which dungeons to watch."]
     )
 
+    local lfgApplicantCb = CreateCheckbox(
+        gn, L["Show 1-click Invite toasts when players whisper for your group"], lfgWatchCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.lfgApplicantToasts ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.lfgApplicantToasts = checked end
+            if NotifySettingChanged then NotifySettingChanged("CLAN_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("CLAN_UPDATED") end
+        end,
+        L["Help: LFG Applicant Whisper Toasts"],
+        L["Detects Tank, Healer, or DPS whispers responding to your active listing and displays an instant 1-click Invite to Group notification toast."],
+        L["Also captures Battle.net friend whispers automatically when your Group Finder listing is active."]
+    )
+
     local lfgInvCb = CreateCheckbox(
-        gn, L["Auto-whisper invited solo players in LFG"], lfgWatchCb, -6,
+        gn, L["Auto-whisper invited solo players in LFG"], lfgApplicantCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.lfgInviteAutoWhisper ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.lfgInviteAutoWhisper = checked end
@@ -5258,7 +5316,7 @@ local function BuildLfgSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
         tplRow, tplBtn,
         L["Help: LFG Whisper Templates"],
         L["Customize both the Apply message sent/pre-filled when contacting group leaders and the optional Invite whisper sent to solo players across Group Finder (I) and Find Groups (LFG)."],
-        L["Supports {level}, {class}, {role}, {spec}, {ilvl}, {activity}, and {activity_en}. Leave Apply blank to use SocialCentral's default automatic greeting."]
+        L["Supports {level}, {class}, {role}, {spec}, {ilvl}, {quests}, {need}, {activity}, {activity_en}, {dungeon}, and {dungeon_en}. Leave Apply blank to use SocialCentral's default automatic greeting."]
     )
     Search.Register({
         kind = "action",
@@ -5267,11 +5325,11 @@ local function BuildLfgSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
         widget = tplBtn,
         helpTitle = L["Help: LFG Whisper Templates"],
         description = L["Customize both the Apply message sent/pre-filled when contacting group leaders and the optional Invite whisper sent to solo players across Group Finder (I) and Find Groups (LFG)."],
-        howText = L["Supports {level}, {class}, {role}, {spec}, {ilvl}, {activity}, and {activity_en}. Leave Apply blank to use SocialCentral's default automatic greeting."],
+        howText = L["Supports {level}, {class}, {role}, {spec}, {ilvl}, {quests}, {need}, {activity}, {activity_en}, {dungeon}, and {dungeon_en}. Leave Apply blank to use SocialCentral's default automatic greeting."],
         onTrigger = function() tplBtn:Click() end,
     })
 
-    AddDeps(deps.lfg, lfgBulletinCb, lfgFullCb, lfgLockCb, lfgWatchCb, lfgInvCb, lfgClassIconsCb, lfgAutoOpenCb, tplBtn)
+    AddDeps(deps.lfg, lfgBulletinCb, lfgFullCb, lfgLockCb, lfgWatchCb, lfgApplicantCb, lfgInvCb, lfgClassIconsCb, lfgAutoOpenCb, tplBtn)
     AddDeps(deps.defaultBtns, tplBtn)
     return tplRow
 end
@@ -6181,23 +6239,28 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 s.tooltipRecipeAlts = true
                 s.tooltipPlayerNotes = true
                 s.clanSync = false
-                s.guildRecipeReply = false
+                s.guildRecipeReply = true
                 s.clanOfficialGreenWall = true
                 s.guildChatFinder = false
                 s.autoStatusInstance = false
-                s.clanAutoCloseFullLfg = false
-                s.globalChatLfgScan = false
+                s.clanAutoCloseFullLfg = true
+                s.globalChatLfgScan = true
                 s.lfgAutoApplyDraft = true
                 s.lfgAntiSpam = true
                 s.embedLfgMirrorBar = true
                 s.lfgBulletinMode = true
-                s.lfgHideFullGroups = false
+                s.lfgHideFullGroups = true
                 s.lfgHideSavedLockouts = false
+                s.lfgSplitGroupsAndPlayers = true
+                s.lfgSideDrawerOpen = false
+                s.lfgHideAvoidEnemy = false
+                s.lfgWatchersEnabled = true
+                s.lfgApplicantToasts = true
                 s.lfgInviteAutoWhisper = true
                 s.lfgShowClassIconsOnRows = true
                 s.lfgAutoOpenOnList = true
-                s.lootRollHelperEnabled = true
-                s.lootRollDisplayMode = "compact_card"
+                s.lootRollHelperEnabled = false
+                s.lootRollDisplayMode = "tabbed"
                 s.lootRollAutoHideWithQuickBar = false
                 s.lootRollResultsButtonLock = false
                 s.lootRollCardLock = false
@@ -6920,7 +6983,7 @@ local function BuildPanel()
             { "guildHistOn", chatModOn and (not s or s.guildChatHistorySave ~= false) },
             { "groupHistOn", chatModOn and (not s or s.groupChatHistorySave ~= false) },
             { "genGroupHistOn", chatModOn and ((not s or s.generalChatHistorySave ~= false) or (not s or s.groupChatHistorySave ~= false)) },
-            { "officialChatShortcutOn", (modStates.officialChat and true or false) and (not s or s.officialChatShortcutButton ~= false) },
+            { "officialChatShortcutOn", not s or s.officialChatShortcutButton ~= false },
         }
         for _, pair in ipairs(subStates) do
             local list = deps[pair[1]]

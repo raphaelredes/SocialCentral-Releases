@@ -238,6 +238,9 @@ function Clan:HasActiveLfgWatchers()
     if type(s.lfgWatchedActivities) == "table" and next(s.lfgWatchedActivities) ~= nil then
         return true
     end
+    if type(s.clanLfgAlertFilter) == "string" and s.clanLfgAlertFilter:match("%S") ~= nil then
+        return true
+    end
     return false
 end
 
@@ -517,7 +520,7 @@ function Clan:SendGuildSync(payload)
 end
 
 function Clan:CheckAutoCloseFullDungeonLFG()
-    if Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan") then
+    if Compat.IsModuleEnabled and not Compat.IsModuleEnabled("lfg") then
         return false
     end
     if not (ns.db and ns.db.settings and ns.db.settings.clanAutoCloseFullLfg ~= false) then
@@ -527,30 +530,102 @@ function Clan:CheckAutoCloseFullDungeonLFG()
         return false
     end
     local _, myKey = ResolveSelfIdentity()
-    if not myKey then return false end
     local bucket = Store and Store.GetClanScopeData and Store:GetClanScopeData()
-    local mine = bucket and bucket.lfg and bucket.lfg[myKey]
+    local mine = (myKey and bucket and bucket.lfg) and bucket.lfg[myKey] or nil
+    local hasOfficial = (C_LFGList and C_LFGList.HasActiveEntryInfo and Safe.Value(Safe.Call(C_LFGList.HasActiveEntryInfo)) == true) == true
+    local numMembers = Compat.GetNumGroupMembers and Compat.GetNumGroupMembers() or 0
+    local inGroup = Compat.IsInGroup and Compat.IsInGroup()
+    local inRaid = Compat.IsInRaid and Compat.IsInRaid()
+    local canManageGroup = (not inGroup) or (
+        (not (Compat.CanManageGroupListing and not Compat.CanManageGroupListing()))
+        and (not (Compat.IsGroupLeader and not Compat.IsGroupLeader("player")))
+    )
+
+    if inGroup and (not inRaid) and numMembers >= 5 and hasOfficial and canManageGroup then
+        local offMax = 5
+        local aInfo = C_LFGList.GetActiveEntryInfo and Safe.Call(C_LFGList.GetActiveEntryInfo) or nil
+        if type(aInfo) == "table" and type(aInfo.activityIDs) == "table" and aInfo.activityIDs[1] then
+            local aTbl = self:GetCachedOfficialActivityInfo(aInfo.activityIDs[1])
+            local mNum = aTbl and Safe.Number(aTbl.maxNumPlayers)
+            if mNum and mNum > 0 then offMax = mNum end
+        end
+        if offMax <= 5 then
+            local nowT = time()
+            if (nowT - (self._lastFullOfficialRemindAt or 0)) >= 90 then
+                self._lastFullOfficialRemindAt = nowT
+                ns:Print("%s", L["Party complete (5/5)! Remember to click Remove on Blizzard's Official Tab 1 to close your public listing."])
+                if ns.NotificationToast and ns.NotificationToast.PushNotification then
+                    ns.NotificationToast:PushNotification({
+                        id = "lfgdelist:full",
+                        kind = "CLAN_LFG",
+                        lfgDelistOfficial = true,
+                        sender = L["Party Complete (5/5)"],
+                        text = L["Click Delist Listing below to close your Official Group Finder entry now."],
+                        sourceTag = L["Group Finder"],
+                        ts = nowT,
+                        priority = 2,
+                    })
+                end
+            end
+        end
+    end
+
     if type(mine) ~= "table" then
         return false
     end
-    if not Compat.IsInGroup() then
+    if not inGroup then
+        if (not hasOfficial) and mine.mode == "LFM" and mine._hadGroupPeers == true then
+            local closedDisbanded = self:ClearMyLFG(false)
+            if closedDisbanded then
+                ns:Print("%s", L["Auto-closed your disbanded LFM listing."])
+                return true
+            end
+        end
         local oldNote = mine.note or ""
         if oldNote:find("%[%d/5[^%]]*%]") then
             local stripped = oldNote:gsub("%s*%[%d/5[^%]]*%]", ""):match("^%s*(.-)%s*$") or ""
-            mine.note = Compat.CleanPayloadField(stripped, 44)
+            mine.note = Compat.TruncateUtf8 and Compat.TruncateUtf8(Compat.CleanPayloadField(stripped, 76), 76) or Compat.CleanPayloadField(stripped, 76)
             mine.updatedAt = time()
             ns:Emit("CLAN_UPDATED")
         end
         return false
     end
-    local numMembers = Compat.GetNumGroupMembers and Compat.GetNumGroupMembers() or 0
-    local inInst, instType = Safe.Call(IsInInstance)
-    if (not Compat.IsInRaid()) and (numMembers >= 5 or (inInst == true and instType == "party" and numMembers >= 5)) then
-        if self:ClearMyLFG() then
-            ns:Print("%s", L["Auto-closed your full Dungeon LFM listing (party complete)."])
-            return true
+    if not canManageGroup then
+        if mine.mode == "LFG" and not (hasOfficial and mine.isOfficial) then
+            local closedJoined = self:ClearMyLFG(false)
+            if closedJoined then
+                ns:Print("%s", L["Paused your solo LFG listing because you joined a group."])
+                return true
+            end
         end
-    elseif (not Compat.IsInRaid()) and numMembers >= 2 and numMembers < 5 then
+        return false
+    end
+    if numMembers >= 2 then
+        mine._hadGroupPeers = true
+    end
+    local inInst, instType = Safe.Call(IsInInstance)
+    local actCap = tonumber(mine.maxMembers) or 0
+    if actCap <= 0 and type(mine.activityIds) == "table" and mine.activityIds[1] and self.GetCachedOfficialActivityInfo then
+        local cInfo = self:GetCachedOfficialActivityInfo(mine.activityIds[1])
+        actCap = (cInfo and Safe.Number(cInfo.maxNumPlayers)) or 0
+    end
+    if actCap <= 0 and mine.activity and mine.activity ~= "" and (mine.activity:lower():find("ubrs", 1, true) or mine.activity:lower():find("upper blackrock", 1, true)) then
+        actCap = 10
+    end
+    local isFiveManDungeon = (actCap <= 5) and (
+        (mine.categoryKind == "DUNGEONS")
+        or (mine.isDungeon == true)
+        or (mine.mode == "LFM" and mine.categoryKind ~= "RAIDS" and mine.categoryKind ~= "PVP")
+    )
+    if (not inRaid) and isFiveManDungeon and (numMembers >= 5 or (inInst == true and instType == "party" and numMembers >= 5)) then
+        if not (hasOfficial and mine.isOfficial) then
+            local closedPrivate = self:ClearMyLFG(false)
+            if closedPrivate then
+                ns:Print("%s", L["Auto-closed your full Dungeon LFM listing (party complete)."])
+                return true
+            end
+        end
+    elseif (not inRaid) and isFiveManDungeon and numMembers >= 2 and numMembers < 5 then
         local prevMode = mine.mode
         local oldNote = mine.note or ""
         local newBracket
@@ -571,23 +646,16 @@ function Clan:CheckAutoCloseFullDungeonLFG()
         else
             newBracket = ("[%d/5]"):format(numMembers)
         end
-        local newNote
-        if oldNote:find("%[%d/5[^%]]*%]") then
-            newNote = oldNote:gsub("%[%d/5[^%]]*%]", function()
-                return newBracket
-            end, 1)
-        elseif oldNote ~= "" then
-            newNote = newBracket .. " " .. oldNote
-        else
-            newNote = newBracket
-        end
-        newNote = Compat.CleanPayloadField(newNote, 44)
+        local strippedOld = oldNote:gsub("%s*%[%d/5[^%]]*%]", ""):match("^%s*(.-)%s*$") or ""
+        local newNote = (strippedOld ~= "") and (newBracket .. " " .. strippedOld) or newBracket
+        newNote = Compat.CleanPayloadField(newNote, 76)
         if newNote ~= oldNote or prevMode ~= "LFM" then
             mine.mode = "LFM"
             mine.note = newNote
             mine.updatedAt = time()
             ns:Emit("CLAN_UPDATED")
             if ns.db and ns.db.settings and ns.db.settings.clanSync and IsInGuild and IsInGuild() and (GetTime() - (self.lastSyncSentAt or 0)) >= 10 then
+                local wireNote = Compat.CleanPayloadField(newNote, 44)
                 local payload = ("LFG~%s~%s~%s~%s~%d~%d~%s"):format(
                     ns.version or "0.0.0",
                     mine.mode,
@@ -595,13 +663,77 @@ function Clan:CheckAutoCloseFullDungeonLFG()
                     Compat.CleanPayloadField(mine.activity or "", 40),
                     tonumber(mine.keyLvl) or 0,
                     tonumber(mine.ilvl) or 0,
-                    mine.note
+                    wireNote
                 )
                 self:SendGuildSync(payload)
             end
         end
     end
     return false
+end
+
+function Clan:CheckInviteLockoutWarning(inviterName)
+    if Compat.IsModuleEnabled and not Compat.IsModuleEnabled("lfg") then
+        return nil
+    end
+    local cleanInv = Compat.CleanInput and Compat.CleanInput(inviterName) or inviterName
+    if type(cleanInv) ~= "string" or cleanInv == "" then
+        return nil
+    end
+    local invLk, invFirst, _, invSurname = Compat.ParseCharacterFields(cleanInv)
+    if not invLk then
+        return nil
+    end
+    local invHasSurname = (type(invSurname) == "string" and invSurname ~= "") or (cleanInv:find("[%s%-]") ~= nil)
+    local locks = self.GetSavedLockouts and self:GetSavedLockouts(true) or nil
+    if type(locks) ~= "table" or #locks == 0 then
+        return nil
+    end
+    local nowSec = time()
+    local monoNow = (GetTime and GetTime()) or 0
+    if self._lastInviteLockoutWarnKey == invLk and (monoNow - (self._lastInviteLockoutWarnAt or 0)) < 25 then
+        return nil
+    end
+
+    local matchedRec = nil
+    local bucket = Store and Store.GetClanScopeData and Store:GetClanScopeData()
+    local pools = {
+        self.officialLfgCache,
+        self.globalChatLFG,
+        bucket and bucket.lfg or nil,
+    }
+    for _, pool in ipairs(pools) do
+        if type(pool) == "table" then
+            for _, rec in pairs(pool) do
+                if type(rec) == "table" and (nowSec - (rec.updatedAt or 0)) <= 600 then
+                    local recLk = rec.lookupKey
+                    local recDisp = rec.displayName or rec.sender
+                    local recFirst = recDisp and select(2, Compat.ParseCharacterFields(recDisp))
+                    if (recLk and recLk == invLk) or ((not invHasSurname) and invFirst and recFirst and recFirst:lower() == invFirst:lower()) then
+                        matchedRec = rec
+                        break
+                    end
+                end
+            end
+        end
+        if matchedRec then break end
+    end
+    if not matchedRec then
+        return nil
+    end
+    local lk = self.MatchSavedLockout and self:MatchSavedLockout(matchedRec, locks) or nil
+    if not lk then
+        return nil
+    end
+    self._lastInviteLockoutWarnKey = invLk
+    self._lastInviteLockoutWarnAt = monoNow
+    local actLabel = (matchedRec.activity and matchedRec.activity ~= "" and matchedRec.activity) or lk.name or L["Instance"]
+    local progSuffix = (lk.numEncounters and lk.numEncounters > 0)
+        and string.format(" (%d/%d)", lk.encounterProgress or 0, lk.numEncounters)
+        or ""
+    local warnMsg = L["Lockout Warning: %s is forming %s, and you are already saved to %s."]:format(cleanInv, actLabel, (lk.name or actLabel) .. progSuffix)
+    ns:Print("%s", warnMsg)
+    return lk
 end
 
 local function GetActiveGroupChannel()
@@ -1068,6 +1200,17 @@ local function EnsureEventRecord(bucket, eventId)
 end
 
 -- Single-pass O(L) token sets + minimal C-level literal/prefix fallbacks (replaces O(K*L) scans).
+local function FoldChatAscii(str)
+    if type(str) ~= "string" then return "" end
+    local s = (Compat.LowerUtf8 and Compat.LowerUtf8(str)) or str:lower()
+    s = s:gsub("á", "a"):gsub("à", "a"):gsub("â", "a"):gsub("ã", "a")
+    s = s:gsub("é", "e"):gsub("ê", "e")
+    s = s:gsub("í", "i")
+    s = s:gsub("ó", "o"):gsub("ô", "o"):gsub("õ", "o")
+    s = s:gsub("ú", "u"):gsub("ç", "c"):gsub("ñ", "n")
+    return s
+end
+
 local DUNGEON_EXACT_WORDS = {
     dg = true, dungeon = true, dungeons = true, masmorra = true, masmorras = true,
     mazmorra = true, mazmorras = true, mythic = true, mythics = true,
@@ -1076,29 +1219,37 @@ local DUNGEON_EXACT_WORDS = {
     hc = true, chave = true, chaves = true, pedra = true, pedras = true,
     piedra = true, piedras = true, keystone = true, keystones = true, key = true,
     timewalking = true, caminhada = true, cam = true, delve = true, delves = true,
-    follower = true, followers = true, deadmines = true, strath = true, stratholme = true,
-    scholo = true, scholomance = true, brd = true, ubrs = true, lbrs = true,
+    follower = true, followers = true, deadmines = true, deadmine = true, strath = true, stratholme = true,
+    scholo = true, scholomance = true, scolomantia = true, brd = true, ubrs = true, lbrs = true,
     maraudon = true, gnomer = true, gnomeregan = true, sunken = true, wailing = true,
     shadowfang = true, sfk = true, sm = true, rfc = true, wc = true,
     stockade = true, stockades = true, uldaman = true, blackrock = true,
-    vc = true, dm = true, strat = true, zg = true, mc = true, bwl = true,
-    aq = true, aq20 = true, aq40 = true, naxx = true, ony = true,
-    bfd = true, rfk = true, rfd = true, st = true, kara = true, ["zul'farrak"] = true, zf = true,
+    dm = true, dme = true, dmw = true, dmn = true, dmt = true,
+    strat = true,
+    bfd = true, rfk = true, rfd = true, st = true, ["zul'farrak"] = true, zf = true,
     thanes = true, lordaeron = true, igneas = true, ululante = true, mortas = true,
-    carcere = true, urzal = true, escarlate = true, submerso = true, gladio = true,
+    carcere = true, urzal = true, escarlate = true, armaria = true, armeria = true,
+    cemiterio = true, cementerio = true, submerso = true, gladio = true,
     rocha = true, minas = true, bastilha = true, profundezas = true, cavernas = true,
-    mazmorras = true, mazmorra = true,
+    digsite = true, wetlands = true, afogada = true, drowned = true, sumergida = true,
+    kroldok = true, alcaz = true, blackmaw = true, bocanera = true, shapers = true,
+    moldador = true, moldeador = true, barrow = true, dalaran = true, hyjal = true,
 }
 
 local DUNGEON_LITERALS = {
     "calabou", "calabozo", "scarlet", "dire maul", "razorfen", "m+",
     "strath", "heroic", "mitic", "masmorra", "mazmorra",
-    "hall of thanes", "salao dos thanes", "salão dos thanes",
-    "ruins of lordaeron", "ruinas de lordaeron", "ruínas de lordaeron",
-    "cavernas igneas", "cavernas ígneas", "caverna ululante", "minas mortas",
-    "presa negra", "profundezas negras", "o carcere", "o cárcere",
-    "monasterio escarlate", "monastério escarlate", "templo submerso",
-    "abismo rocha negra", "pico da rocha negra", "gladio cruel", "gládio cruel",
+    "hall of thanes", "salao dos thanes",
+    "ruins of lordaeron", "ruinas de lordaeron",
+    "digsite: wetlands", "sitio de escavacao",
+    "drowned city", "cidade afogada", "ciudad sumergida",
+    "krol dok", "kroldok", "alcaz island", "blackmaw", "bocanera",
+    "shapers terrace", "terraco do moldador", "terraza del moldeador",
+    "barrow deeps", "city of dalaran", "hyjal summit",
+    "cavernas igneas", "caverna ululante", "minas mortas",
+    "presa negra", "profundezas negras", "o carcere",
+    "monasterio escarlate", "templo submerso",
+    "abismo rocha negra", "pico da rocha negra", "gladio cruel",
     "camara de las sombras", "cuevas de los lamentos", "minas de la muerte",
 }
 
@@ -1109,19 +1260,38 @@ local WTS_SPAM_WORDS = {
 
 local WTS_SPAM_LITERALS = {
     "venda de ouro", "venda de gold", "vendo gold", "vendo ouro",
-    "compro ouro", "compro gold", "gold only", "cheap gold",
-    "discord.gg", "twitch.tv",
+    "vendo boost", "vendo carry", "compro ouro", "compro gold",
+    "gold only", "cheap gold", "recruiting guild", "guilda recrutando",
+    "guild recrutando", "hermandad recluta", "esta recrutando", "estamos recrutando",
+    "is recruiting for", "recrutando para", "recluta para", "reclutando para",
+    "faco portal", "faço portal", "discord.gg", "twitch.tv",
 }
 
-local function MatchesSpamText(low)
-    if type(low) ~= "string" or low == "" then return false end
+local function MatchesSpamText(rawOrLow)
+    if type(rawOrLow) ~= "string" or rawOrLow == "" then return false end
+    local low = FoldChatAscii(rawOrLow)
+    local hasExplicitGroupCall = (low:find("lf%d+m") ~= nil)
     for w in low:gmatch("[%w']+") do
+        if w == "lfm" or w == "lfg" or w == "bora" then
+            hasExplicitGroupCall = true
+        end
         if WTS_SPAM_WORDS[w] then
             return true
         end
     end
     for i = 1, #WTS_SPAM_LITERALS do
         if low:find(WTS_SPAM_LITERALS[i], 1, true) then
+            return true
+        end
+    end
+    if not hasExplicitGroupCall then
+        if low:find("vendo ", 1, true) or low:find("compro ", 1, true)
+            or low:find("selling ", 1, true) or low:find("buying ", 1, true)
+            or low:find("lockpick", 1, true) or low:find("enchanter", 1, true)
+            or low:find("enchanting", 1, true) or low:find("lfw ", 1, true)
+            or low:find("portal para ", 1, true) or low:find("portal pra ", 1, true)
+            or low:find("portal to ", 1, true)
+        then
             return true
         end
     end
@@ -1135,7 +1305,7 @@ local function IsDungeonLFGText(text, category)
     if type(text) ~= "string" or text == "" then
         return false
     end
-    local low = text:lower()
+    local low = FoldChatAscii(text)
     for w in low:gmatch("[%w']+") do
         if DUNGEON_EXACT_WORDS[w] then
             return true
@@ -3000,7 +3170,48 @@ function Clan:GetMySpecAndRole()
             elseif cf == "SHAMAN" then
                 roleToken = (bestTabIdx == 3) and "HEALER" or "DPS"
             elseif cf == "DRUID" then
-                roleToken = (bestTabIdx == 3) and "HEALER" or "DPS"
+                if bestTabIdx == 3 then
+                    roleToken = "HEALER"
+                elseif bestTabIdx == 2 then
+                    local isBear = false
+                    local formId = GetShapeshiftFormID and Safe.Number(Safe.Call(GetShapeshiftFormID)) or nil
+                    if formId == 5 or formId == 8 then
+                        isBear = true
+                    elseif GetShapeshiftForm and GetShapeshiftFormInfo then
+                        local curForm = Safe.Number(Safe.Call(GetShapeshiftForm)) or 0
+                        if curForm > 0 then
+                            local okF, iconPath = pcall(GetShapeshiftFormInfo, curForm)
+                            local ico = okF and Safe.String(iconPath)
+                            if ico and ico:lower():find("bear", 1, true) then
+                                isBear = true
+                            end
+                        end
+                    end
+                    if not isBear and GetNumTalents and GetTalentInfo then
+                        local numT = Safe.Number(Safe.Call(GetNumTalents, 2)) or 0
+                        for ti = 1, numT do
+                            local okT, tName, _, _, _, curRank = pcall(GetTalentInfo, 2, ti)
+                            if okT and (Safe.Number(curRank) or 0) >= 2 then
+                                local tn = (Safe.String(tName) or ""):lower()
+                                if tn:find("thick hide", 1, true)
+                                    or tn:find("pele grossa", 1, true)
+                                    or tn:find("pellejo grueso", 1, true)
+                                    or tn:find("survival of the fittest", 1, true)
+                                    or tn:find("sobreviv", 1, true)
+                                    or tn:find("natural reaction", 1, true)
+                                    or tn:find("reac", 1, true)
+                                    or tn:find("protector of the pack", 1, true)
+                                then
+                                    isBear = true
+                                    break
+                                end
+                            end
+                        end
+                    end
+                    roleToken = isBear and "TANK" or "DPS"
+                else
+                    roleToken = "DPS"
+                end
             else
                 roleToken = "DPS"
             end
@@ -3079,7 +3290,7 @@ function Clan:GetRecommendedRolesForCharacter()
             if lvl < 50 then rec.DPS = true end
         else
             rec.DPS = true
-            if (TANK_FAVORED_RACES[raceFile] and lvl < 52) or totalTalentPts < 15 then
+            if lvl < 52 or totalTalentPts < 15 then
                 rec.TANK = true
             end
         end
@@ -3094,8 +3305,8 @@ function Clan:GetRecommendedRolesForCharacter()
             rec.DPS = true
             if lvl < 50 then
                 rec.HEALER = true
-                if TANK_FAVORED_RACES[raceFile] then rec.TANK = true end
-            elseif HEAL_FAVORED_RACES[raceFile] and totalTalentPts < 15 then
+                rec.TANK = true
+            elseif totalTalentPts < 15 then
                 rec.HEALER = true
             end
         end
@@ -3103,9 +3314,12 @@ function Clan:GetRecommendedRolesForCharacter()
         if primaryRole == "HEALER" then
             rec.HEALER = true
             if lvl < 45 then rec.DPS = true end
+        elseif primaryRole == "TANK" then
+            rec.TANK = true
+            if lvl < 52 then rec.DPS = true end
         else
             rec.DPS = true
-            if TANK_FAVORED_RACES[raceFile] and lvl < 55 then
+            if lvl < 55 then
                 rec.TANK = true
             end
             if lvl < 45 or totalTalentPts < 15 then
@@ -5072,11 +5286,14 @@ function Clan:MatchWatchedLfgActivity(activityText, noteText, activityIds, canon
         end
         local foldedHay = FoldWatcherText((activityText or "") .. " " .. (noteText or ""))
         if foldedHay ~= "" then
+            local paddedHay = " " .. foldedHay:gsub("[%p%c]", " ") .. " "
             for _, wVal in pairs(watched) do
-                if type(wVal) == "string" and #wVal >= 3 then
+                if type(wVal) == "string" and #wVal >= 2 then
                     local foldedW = FoldWatcherText(wVal):match("^([^(]+)") or ""
                     foldedW = foldedW:match("^%s*(.-)%s*$") or ""
-                    if #foldedW >= 3 and foldedHay:find(foldedW, 1, true) then
+                    if #foldedW >= 4 and foldedHay:find(foldedW, 1, true) then
+                        return true, wVal
+                    elseif #foldedW >= 2 and paddedHay:find(" " .. foldedW .. " ", 1, true) then
                         return true, wVal
                     end
                 end
@@ -5194,15 +5411,16 @@ local function ClassifyOfficialActivityKind(categoryId, catName, aInfo)
     if categoryId == 116 or categoryId == 1 then return "QUESTS" end
     if categoryId == 118 or categoryId == 7 or categoryId == 8 or categoryId == 9 then return "PVP" end
     if categoryId == 120 or categoryId == 6 then return "CUSTOM" end
-    local hay = ((catName or "") .. " " .. (aInfo and (aInfo.fullName or aInfo.shortName or "") or "")):lower()
+    local hay = ((Safe.String(catName) or "") .. " " .. (aInfo and (Safe.String(aInfo.fullName) or Safe.String(aInfo.shortName) or "") or "")):lower()
     if aInfo then
-        if aInfo.isCurrentRaidActivity or hay:find("raid") or hay:find("raide") or hay:find("banda") then
+        local maxP = Safe.Number(aInfo.maxNumPlayers) or 0
+        if Safe.Value(aInfo.isCurrentRaidActivity) == true or hay:find("raid") or hay:find("raide") or hay:find("banda") then
             return "RAIDS"
         end
-        if aInfo.isRatedPvpActivity or aInfo.isPvpActivity or hay:find("pvp") or hay:find("jcj") or hay:find("arena") or hay:find("battleground") or hay:find("campo de batalha") then
+        if Safe.Value(aInfo.isRatedPvpActivity) == true or Safe.Value(aInfo.isPvpActivity) == true or hay:find("pvp") or hay:find("jcj") or hay:find("arena") or hay:find("battleground") or hay:find("campo de batalha") then
             return "PVP"
         end
-        if (tonumber(aInfo.maxNumPlayers) or 0) >= 10 then
+        if maxP >= 10 then
             return "RAIDS"
         end
         if hay:find("quest") or hay:find("miss") or hay:find("misi") or hay:find("zona") or hay:find("zone") then
@@ -5211,7 +5429,7 @@ local function ClassifyOfficialActivityKind(categoryId, catName, aInfo)
         if hay:find("custom") or hay:find("personaliz") then
             return "CUSTOM"
         end
-        if (tonumber(aInfo.maxNumPlayers) or 0) == 5 or hay:find("dungeon") or hay:find("masmorra") or hay:find("mazmorra") then
+        if maxP == 5 or hay:find("dungeon") or hay:find("masmorra") or hay:find("mazmorra") then
             return "DUNGEONS"
         end
     end
@@ -5291,7 +5509,7 @@ local function ExtractActiveOfficialEntryMeta(info)
         actDisplay = actDisplay,
         activityAllNames = (#actNames > 0) and table.concat(actNames, ", ") or actDisplay,
         categoryKind = catKind,
-        newPlayerFriendly = (type(info) == "table" and info.newPlayerFriendly == true) or false,
+        newPlayerFriendly = (type(info) == "table" and Safe.Value(info.newPlayerFriendly) == true) or false,
         comment = (type(info) == "table" and Safe.String(info.comment)) or "",
     }
 end
@@ -5459,6 +5677,13 @@ function Clan:GetSavedLockouts(skipSort)
     }
     self._savedLockoutsDirty = false
     return skipSort and out or sorted
+end
+
+function Clan:MatchSavedLockout(itemOrText, cachedLocks)
+    if self._matchSavedLockoutImpl then
+        return self._matchSavedLockoutImpl(self, itemOrText, cachedLocks)
+    end
+    return nil
 end
 
 function Clan:GetAllLockouts()
@@ -6075,7 +6300,13 @@ function Clan:PostLFG(mode, role, activity, keyLvl, note, clanOnly, forceIsDunge
         cleanAct = L["Random / Any Dungeon"]
     end
     local cleanKey = 0
-    local cleanNote = Compat.CleanPayloadField(note or "", 44)
+    local wireNote = Compat.CleanPayloadField(note or "", 44)
+    local localNote = Compat.CleanPayloadField(note or "", 76)
+    if Compat.TruncateUtf8 then
+        localNote = Compat.TruncateUtf8(localNote, 76)
+        wireNote = Compat.TruncateUtf8(wireNote, 44)
+    end
+    local cleanNote = wireNote
     local sum = self:GetPlayerGameSummary()
     local iLvl = sum.avgItemLevel or 0
 
@@ -6097,8 +6328,8 @@ function Clan:PostLFG(mode, role, activity, keyLvl, note, clanOnly, forceIsDunge
         activity = cleanAct,
         keyLvl = cleanKey,
         ilvl = iLvl,
-        note = cleanNote,
-        isDungeon = (forceIsDungeon == true) or IsDungeonLFGText(cleanAct .. " " .. cleanNote, nil),
+        note = localNote,
+        isDungeon = (forceIsDungeon == true) or IsDungeonLFGText(cleanAct .. " " .. localNote, nil),
         updatedAt = time(),
     }
     bucket.myTag = "LFG"
@@ -6113,16 +6344,18 @@ function Clan:PostLFG(mode, role, activity, keyLvl, note, clanOnly, forceIsDunge
 
     if not clanOnly then
         local myGuildName = Compat.CleanPayloadField((Store.guildInfo and Store.guildInfo.name) or Safe.String(Safe.Call(GetGuildInfo, "player")) or "", 24)
+        local extAct = Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanAct, 30) or cleanAct:sub(1, 30)
+        local extNote = Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanNote, 30) or cleanNote:sub(1, 30)
         local extPayload = ("ALFG~%s~%s~%s~%s~%s~%s~%d~%d~%s"):format(
             ns.version or "0.0.0",
             Compat.CleanPayloadField(myParsed.displayName, 26),
             myGuildName,
             cleanMode,
             cleanRole,
-            cleanAct:sub(1, 30),
+            extAct,
             cleanKey,
             iLvl,
-            cleanNote:sub(1, 30)
+            extNote
         )
         BroadcastExternalLFG(self, extPayload)
     end
@@ -6517,8 +6750,27 @@ function Clan:SyncOfficialActiveLfg(forceResync)
                 return
             end
 
+            local clanOnly = (syncMode == "GUILD_ONLY") and (IsInGuild and IsInGuild() == true) or false
+            local rawComment = Compat.Trim(meta.comment or "")
+            local effComment = rawComment
+            if clanOnly and not effComment:find(L["Same Clan"], 1, true) then
+                local tag = "[" .. L["Same Clan"] .. "]"
+                if effComment ~= "" then
+                    local maxBase = math.max(8, 76 - #tag - 1)
+                    if #effComment > maxBase then
+                        effComment = TruncateUtf8Bytes(effComment, math.max(5, maxBase - 3)) .. "..."
+                    end
+                    effComment = effComment .. " " .. tag
+                else
+                    effComment = tag
+                end
+            end
+
+            local officialMode = (Compat.IsInGroup and Compat.IsInGroup()) and "LFM" or "LFG"
+            local actLabel = meta.actDisplay or L["Group"]
             local nowClock = GetTime and GetTime() or 0
-            if (not forceResync) and myParsed and (nowClock - (self._lastAddonOfficialPublishAt or 0)) <= 4.0 then
+            local newSig = officialMode .. "|" .. tostring(officialRole) .. "|" .. tostring(actLabel) .. "|" .. tostring(effComment) .. "|" .. tostring(syncMode)
+            if (not forceResync) and myParsed and (nowClock - (self._lastAddonOfficialPublishAt or 0)) <= 4.0 and self._lastSyncedOfficialSig == newSig then
                 local bucket = Store:GetClanScopeData()
                 local existing = bucket and bucket.lfg and bucket.lfg[myParsed.lookupKey]
                 if type(existing) == "table" then
@@ -6534,17 +6786,7 @@ function Clan:SyncOfficialActiveLfg(forceResync)
                     return
                 end
             end
-
-            local clanOnly = (syncMode == "GUILD_ONLY") and (IsInGuild and IsInGuild() == true) or false
-            local rawComment = Compat.Trim(meta.comment or "")
-            local effComment = rawComment
-            if clanOnly and not effComment:find(L["Same Clan"], 1, true) then
-                local tag = "[" .. L["Same Clan"] .. "]"
-                effComment = (effComment ~= "") and (effComment .. " " .. tag) or tag
-                if #effComment > 80 then
-                    effComment = effComment:sub(1, 77) .. "..."
-                end
-            end
+            self._lastSyncedOfficialSig = newSig
 
             self._syncingFromOfficial = true
             local officialMode = (Compat.IsInGroup and Compat.IsInGroup()) and "LFM" or "LFG"
@@ -6568,11 +6810,6 @@ function Clan:SyncOfficialActiveLfg(forceResync)
                 row.clanOnly = clanOnly
             end
             self._syncingFromOfficial = false
-
-            local sig = table.concat({ officialMode, syncMode, actLabel, rawComment }, "|")
-            if sig ~= self._lastSyncedOfficialSig then
-                self._lastSyncedOfficialSig = sig
-            end
         end
     elseif self._officialLfgActive then
         self._officialLfgActive = false
@@ -6949,15 +7186,10 @@ function Clan:ResolveOfficialActivityIds(catKind, selectedItems)
     return out
 end
 
-function Clan:SearchOfficialLfg(catKind, specificActivityIds, forceIgnoreCooldown)
+function Clan:SearchOfficialLfg(catKind, specificActivityIds, forceIgnoreCooldown, isQueuedSweep)
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
     if inCombat then return false end
     if not (C_LFGList and C_LFGList.Search) then return false end
-    local now = GetTime()
-    local minWait = forceIgnoreCooldown and 0.6 or 1.2
-    if (now - (self._lastOfficialSearchAt or 0)) < minWait then
-        return false
-    end
 
     local actIds = {}
     local seenIds = {}
@@ -6971,28 +7203,43 @@ function Clan:SearchOfficialLfg(catKind, specificActivityIds, forceIgnoreCooldow
         end
     end
 
-    local targetKind = (catKind and catKind ~= "ALL") and catKind or nil
-    if not targetKind and #actIds == 0 and C_LFGList.HasActiveEntryInfo and Safe.Value(Safe.Call(C_LFGList.HasActiveEntryInfo)) == true and C_LFGList.GetActiveEntryInfo then
-        local aInfo = Safe.Call(C_LFGList.GetActiveEntryInfo)
-        if type(aInfo) == "table" then
-            local meta = ExtractActiveOfficialEntryMeta(aInfo)
-            if meta and type(meta.activityIds) == "table" and #meta.activityIds > 0 then
-                for i = 1, #meta.activityIds do
-                    local nid = Safe.Number(meta.activityIds[i])
-                    if nid and nid > 0 and not seenIds[nid] then
-                        seenIds[nid] = true
-                        actIds[#actIds + 1] = nid
-                    end
-                end
-                targetKind = meta.categoryKind
-            end
-        end
+    if not isQueuedSweep then
+        self._allSweepGen = (self._allSweepGen or 0) + 1
+        self._allSweepQueue = nil
     end
 
+    local now = GetTime()
+    local minWait = forceIgnoreCooldown and 0.6 or 1.2
+    local elapsed = now - (self._lastOfficialSearchAt or 0)
+    if elapsed < minWait then
+        if not isQueuedSweep then
+            self._queuedOfficialSearch = {
+                catKind = catKind,
+                specificActivityIds = actIds,
+                forceIgnoreCooldown = forceIgnoreCooldown == true,
+            }
+            if (not self._queuedOfficialSearchTimer) and C_Timer and C_Timer.After then
+                self._queuedOfficialSearchTimer = true
+                local delay = math.max(0.1, minWait - elapsed + 0.05)
+                C_Timer.After(delay, function()
+                    Clan._queuedOfficialSearchTimer = false
+                    local q = Clan._queuedOfficialSearch
+                    Clan._queuedOfficialSearch = nil
+                    if q and not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) and IsGlobalLfgListenerActive() then
+                        Clan:SearchOfficialLfg(q.catKind, q.specificActivityIds, q.forceIgnoreCooldown)
+                    end
+                end)
+            end
+        end
+        return false
+    end
+
+    local wantsAllSweep = (not isQueuedSweep) and (not catKind or catKind == "ALL") and (#actIds == 0)
+    local targetKind = (catKind and catKind ~= "ALL") and catKind or nil
     local catMap = self:GetOfficialCategoryMap()
+    local myLvl = (Safe and Safe.Number(UnitLevel and UnitLevel("player"))) or 60
     if not targetKind then
         targetKind = "DUNGEONS"
-        local myLvl = (Safe and Safe.Number(UnitLevel and UnitLevel("player"))) or 60
         if myLvl > 0 and myLvl < 13 and catMap and catMap.QUESTS then
             targetKind = "QUESTS"
         end
@@ -7045,12 +7292,15 @@ function Clan:SearchOfficialLfg(catKind, specificActivityIds, forceIgnoreCooldow
         end
     end
 
+    local prevKind = self._lastOfficialSearchKind
     self._lastOfficialSearchAt = now
     self._lastOfficialSearchKind = targetKind
     self._lastOfficialSearchActivityIds = actIds
     self._lastOfficialSearchScoped = hasExplicitIds
     self._lastOfficialSearchActivitySet = hasExplicitIds and seenIds or nil
-    self._officialSearchPendingUntil = now + 4.0
+    self._officialSearchSeq = (self._officialSearchSeq or 0) + 1
+    local searchSeq = self._officialSearchSeq
+    self._officialSearchPendingUntil = now + 1.8
 
     local langFilter = (ns.LFG and ns.LFG.BuildLanguageSearchFilter) and ns.LFG:BuildLanguageSearchFilter() or nil
     local ok = false
@@ -7072,11 +7322,80 @@ function Clan:SearchOfficialLfg(catKind, specificActivityIds, forceIgnoreCooldow
     if not ok then
         ok = pcall(C_LFGList.Search, catId)
     end
-    if ok and self.ScanOfficialLfgResults then
-        -- Also harvest any immediately cached results while async update arrives
-        self:ScanOfficialLfgResults(true)
+    if not ok then
+        self._officialSearchPendingUntil = 0
+        QueueClanEmit(0.1)
+    else
+        if self.ScanOfficialLfgResults and (prevKind == nil or prevKind == targetKind) then
+            -- Only harvest already-cached results when staying in the same category so a category switch never stamps old category entries
+            self:ScanOfficialLfgResults(true)
+        end
+        if wantsAllSweep and type(catMap) == "table" then
+            local extraKinds = {}
+            if catMap.DUNGEONS and targetKind ~= "DUNGEONS" then
+                extraKinds[#extraKinds + 1] = "DUNGEONS"
+            end
+            if myLvl >= 50 and catMap.RAIDS and targetKind ~= "RAIDS" then
+                extraKinds[#extraKinds + 1] = "RAIDS"
+            end
+            if catMap.QUESTS and targetKind ~= "QUESTS" then
+                extraKinds[#extraKinds + 1] = "QUESTS"
+            end
+            if catMap.PVP and targetKind ~= "PVP" then
+                extraKinds[#extraKinds + 1] = "PVP"
+            end
+            self._allSweepQueue = { gen = self._allSweepGen, kinds = extraKinds }
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(1.9, function()
+                if Clan._officialSearchSeq == searchSeq and (Clan._officialSearchPendingUntil or 0) > 0 then
+                    Clan._officialSearchPendingUntil = 0
+                    if Clan.ScanOfficialLfgResults then
+                        Clan:ScanOfficialLfgResults(false)
+                    end
+                    if Clan.AdvanceOfficialAllSweep then
+                        Clan:AdvanceOfficialAllSweep()
+                    end
+                    QueueClanEmit(0.05)
+                end
+            end)
+        end
     end
     return ok
+end
+
+function Clan:AdvanceOfficialAllSweep()
+    local q = self._allSweepQueue
+    if type(q) ~= "table" or q.gen ~= self._allSweepGen or type(q.kinds) ~= "table" or #q.kinds == 0 then
+        return false
+    end
+    if self._queuedOfficialSearch ~= nil or not IsClanOrLFGVisible() then
+        self._allSweepQueue = nil
+        return false
+    end
+    if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+        return false
+    end
+    local nextKind = table.remove(q.kinds, 1)
+    if not nextKind then
+        self._allSweepQueue = nil
+        return false
+    end
+    if #q.kinds == 0 then
+        self._allSweepQueue = nil
+    end
+    local now = GetTime()
+    local waitSec = math.max(0.12, 0.72 - (now - (self._lastOfficialSearchAt or 0)))
+    local expectedGen = q.gen
+    if C_Timer and C_Timer.After then
+        C_Timer.After(waitSec, function()
+            if Clan._allSweepGen == expectedGen and Clan._queuedOfficialSearch == nil and IsClanOrLFGVisible() then
+                Clan:SearchOfficialLfg(nextKind, nil, true, true)
+            end
+        end)
+        return true
+    end
+    return self:SearchOfficialLfg(nextKind, nil, true, true)
 end
 
 local function PushUniqueText(list, seenSet, text)
@@ -7473,7 +7792,7 @@ end
 
 local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, scannedKind, hasActiveSelf, freshKeys)
     local info = resId and Safe.Call(C_LFGList.GetSearchResultInfo, resId)
-    if type(info) ~= "table" or info.isDelisted then
+    if type(info) ~= "table" or Safe.Value(info.isDelisted) == true then
         if RemoveOfficialCacheByResId(self.officialLfgCache, resId) then
             return true
         end
@@ -7551,13 +7870,17 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
     end
 
     local actIdsList = {}
+    local seenActIds = {}
     local rawScalar = Safe.Number(info.activityID)
-    if rawScalar then
+    if rawScalar and rawScalar > 0 then
+        seenActIds[rawScalar] = true
         actIdsList[1] = rawScalar
-    elseif type(info.activityIDs) == "table" then
+    end
+    if type(info.activityIDs) == "table" then
         for j = 1, #info.activityIDs do
             local aid = Safe.Number(info.activityIDs[j])
-            if aid then
+            if aid and aid > 0 and not seenActIds[aid] then
+                seenActIds[aid] = true
                 actIdsList[#actIdsList + 1] = aid
             end
         end
@@ -7610,22 +7933,35 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
         filledH = Safe.Number(mc.HEALER) or 0
         filledD = Safe.Number(mc.DAMAGER) or 0
         filledNoRole = Safe.Number(mc.NOROLE) or 0
-        if maxMembers <= 5 then
-            local openSlots = (maxMembers > 0) and math.max(0, maxMembers - numMembers) or 5
-            if openSlots <= 0 then
-                needT, needH, needD = 0, 0, 0
-            elseif (filledT + filledH + filledD) > 0 or filledNoRole == 0 then
+        local effectiveCap = (maxMembers and maxMembers > 0) and maxMembers or ((catKind == "RAIDS") and 40 or 5)
+        local openSlots = math.max(0, effectiveCap - numMembers)
+        if openSlots <= 0 then
+            needT, needH, needD = 0, 0, 0
+        elseif effectiveCap <= 5 then
+            if (filledT + filledH + filledD) > 0 or filledNoRole == 0 then
                 needT = math.min(openSlots, math.max(0, 1 - filledT))
                 openSlots = openSlots - needT
                 needH = math.min(openSlots, math.max(0, 1 - filledH))
                 openSlots = openSlots - needH
                 needD = math.min(openSlots, math.max(0, 3 - filledD))
             elseif filledNoRole > 0 then
+                -- Classic/Forever parties without strict LFG role tags: keep open slots matchable by Tank, Healer, or DPS without hiding near-full 4/5 runs
                 needT = math.min(openSlots, 1)
-                openSlots = openSlots - needT
                 needH = math.min(openSlots, 1)
-                openSlots = openSlots - needH
-                needD = math.min(openSlots, math.max(0, 3 - filledNoRole))
+                needD = math.min(openSlots, 3)
+            end
+        else
+            -- 10-man (UBRS), 20-man (ZG/AQ20), 40-man (MC/BWL/AQ40/Naxx)
+            local wantT = (effectiveCap <= 10) and 2 or ((effectiveCap <= 20) and 2 or 3)
+            local wantH = (effectiveCap <= 10) and 2 or ((effectiveCap <= 20) and 4 or 8)
+            if (filledT + filledH + filledD) > 0 or filledNoRole == 0 then
+                needT = math.min(openSlots, math.max(0, wantT - filledT))
+                needH = math.min(openSlots, math.max(0, wantH - filledH))
+                needD = openSlots
+            else
+                needT = math.min(openSlots, wantT)
+                needH = math.min(openSlots, wantH)
+                needD = openSlots
             end
         end
     end
@@ -7661,6 +7997,17 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
     end
 
     local fallbackKey = "official_" .. tostring(resId)
+    if leaderLk == fallbackKey then
+        for _, existingRec in pairs(self.officialLfgCache) do
+            if type(existingRec) == "table" and existingRec._resId == resId and existingRec._scanSig == scanSig and (now - (existingRec.updatedAt or 0)) < 12
+                and existingRec.isUnknownLeader ~= true and existingRec.displayName ~= L["Official LFG"]
+            then
+                existingRec.updatedAt = now
+                if freshKeys and existingRec.lookupKey then freshKeys[existingRec.lookupKey] = true end
+                return false
+            end
+        end
+    end
     local mbrMeta = InspectOfficialGroupMembers(self, resId, info, leaderLk, leaderDisp)
     if (not leaderRaw or leaderRaw == "" or not leaderDisp or leaderDisp == "" or leaderDisp == L["Official LFG"] or leaderLk == fallbackKey)
         and not isSelfLeader and type(mbrMeta.members) == "table"
@@ -7668,13 +8015,9 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
         local promotedName = nil
         for mi = 1, #mbrMeta.members do
             local m = mbrMeta.members[mi]
-            if type(m) == "table" and not m.isFallbackClass and type(m.name) == "string" and m.name ~= "" and m.name ~= L["Official LFG"] then
-                if m.isLeader then
-                    promotedName = m.name
-                    break
-                elseif not promotedName then
-                    promotedName = m.name
-                end
+            if type(m) == "table" and not m.isFallbackClass and m.isLeader and type(m.name) == "string" and m.name ~= "" and m.name ~= L["Official LFG"] then
+                promotedName = m.name
+                break
             end
         end
         if promotedName and Compat.ParseCharacterFields then
@@ -7755,7 +8098,7 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
         mode = entryMode,
         role = entryRole,
         soloRoles = mbrMeta.soloRoles,
-        newPlayerFriendly = (info.newPlayerFriendly == true),
+        newPlayerFriendly = (Safe.Value(info.newPlayerFriendly) == true),
         filledT = filledT,
         filledH = filledH,
         filledD = filledD,
@@ -7860,24 +8203,24 @@ function Clan:GetCachedLfgPlayerInfo(lookupKey, displayName)
 
     -- Read-only passive peek into already-fetched C_LFGList results in client memory (never invokes Search()).
     local monoNow = GetTime and GetTime() or 0
-    if C_LFGList and (C_LFGList.GetFilteredSearchResults or C_LFGList.GetSearchResults) and C_LFGList.GetSearchResultInfo
+    if C_LFGList and (C_LFGList.GetSearchResults or C_LFGList.GetFilteredSearchResults) and C_LFGList.GetSearchResultInfo
         and (monoNow - (self._lastPassiveLfgPeekAt or 0)) >= 8.0
     then
         self._lastPassiveLfgPeekAt = monoNow
         local r1, r2
-        if C_LFGList.GetFilteredSearchResults then
-            r1, r2 = Safe.Call(C_LFGList.GetFilteredSearchResults)
+        if C_LFGList.GetSearchResults then
+            r1, r2 = Safe.Call(C_LFGList.GetSearchResults)
         end
         local results = (type(r2) == "table" and r2) or (type(r1) == "table" and r1)
-        if (type(results) ~= "table" or #results == 0) and C_LFGList.GetSearchResults then
-            r1, r2 = Safe.Call(C_LFGList.GetSearchResults)
+        if (type(results) ~= "table" or #results == 0) and C_LFGList.GetFilteredSearchResults then
+            r1, r2 = Safe.Call(C_LFGList.GetFilteredSearchResults)
             results = (type(r2) == "table" and r2) or (type(r1) == "table" and r1)
         end
         if type(results) == "table" and #results > 0 then
             for i = 1, math.min(#results, 80) do
                 local resId = results[i]
                 local info = resId and Safe.Call(C_LFGList.GetSearchResultInfo, resId)
-                if type(info) == "table" and not info.isDelisted then
+                if type(info) == "table" and Safe.Value(info.isDelisted) ~= true then
                     local lName = CleanOfficialLeaderCandidate(info.leaderName)
                     local lInfo = C_LFGList.GetSearchResultLeaderInfo and Safe.Call(C_LFGList.GetSearchResultLeaderInfo, resId) or nil
                     if (not lName or lName == "") and lInfo ~= nil then
@@ -7959,18 +8302,22 @@ function Clan:ScanOfficialLfgResults(skipPruningEmpty, specificResIds)
     self._lastOfficialFullScanAt = monoNow
 
     local r1, r2
-    if C_LFGList.GetFilteredSearchResults then
-        r1, r2 = Safe.Call(C_LFGList.GetFilteredSearchResults)
+    if C_LFGList.GetSearchResults then
+        r1, r2 = Safe.Call(C_LFGList.GetSearchResults)
     end
     local results = (type(r2) == "table" and r2) or (type(r1) == "table" and r1)
-    if (type(results) ~= "table" or #results == 0) and C_LFGList.GetSearchResults then
-        r1, r2 = Safe.Call(C_LFGList.GetSearchResults)
+    if (type(results) ~= "table" or #results == 0) and C_LFGList.GetFilteredSearchResults then
+        r1, r2 = Safe.Call(C_LFGList.GetFilteredSearchResults)
         results = (type(r2) == "table" and r2) or (type(r1) == "table" and r1)
     end
-    if type(results) ~= "table" then return end
-
     if not skipPruningEmpty then
         self._officialSearchPendingUntil = 0
+    end
+    if type(results) ~= "table" then
+        if not skipPruningEmpty then
+            QueueClanEmit(0.15)
+        end
+        return
     end
     local freshKeys = self._officialFreshKeysScratch
     if not freshKeys then
@@ -7987,7 +8334,7 @@ function Clan:ScanOfficialLfgResults(skipPruningEmpty, specificResIds)
         end
     end
 
-    if not skipPruningEmpty and #results > 0 then
+    if (not skipPruningEmpty) and #results > 0 then
         local scopedSet = (self._lastOfficialSearchScoped and type(self._lastOfficialSearchActivitySet) == "table") and self._lastOfficialSearchActivitySet or nil
         for k, oldRec in pairs(self.officialLfgCache) do
             if not freshKeys[k] then
@@ -8547,36 +8894,42 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
         table.insert(out, item)
     end
 
+    local hasOfficialSelf = (C_LFGList and C_LFGList.HasActiveEntryInfo and Safe.Value(Safe.Call(C_LFGList.HasActiveEntryInfo)) == true) == true
     for key, rec in pairs(bucket.lfg or {}) do
-        local live = liveByLookup[key]
-        local item = {
-            sourceType = "LFG",
-            lookupKey = key,
-            guid = live and live.guid,
-            displayName = (live and live.displayName) or rec.displayName or key,
-            classFile = (live and live.classFile) or rec.classFile,
-            level = live and live.level,
-            area = live and live.area or "",
-            guild = live and live.guild,
-            online = (live ~= nil) or Compat.IsMe(rec.displayName or key),
-            mode = rec.mode or "LFG",
-            role = rec.role or "ANY",
-            soloRoles = rec.soloRoles,
-            activity = rec.activity or L["Dungeon"],
-            keyLvl = tonumber(rec.keyLvl) or 0,
-            ilvl = tonumber(rec.ilvl) or 0,
-            note = rec.note or "",
-            isDungeon = rec.isDungeon ~= false or IsDungeonLFGText(rec.activity or "", nil),
-            isOfficial = rec.isOfficial == true,
-            activityIds = rec.activityIds,
-            activityAllNames = rec.activityAllNames,
-            categoryKind = rec.categoryKind,
-            newPlayerFriendly = rec.newPlayerFriendly == true,
-            updatedAt = rec.updatedAt or 0,
-            isSelf = Compat.IsMe(rec.displayName or key),
-            _forceClan = true,
-        }
-        PushItem(item)
+        local age = now - (rec.updatedAt or 0)
+        if age > 1800 and not (hasOfficialSelf and rec.isOfficial and Compat.IsMe(rec.displayName or key)) then
+            bucket.lfg[key] = nil
+        else
+            local live = liveByLookup[key]
+            local item = {
+                sourceType = "LFG",
+                lookupKey = key,
+                guid = live and live.guid,
+                displayName = (live and live.displayName) or rec.displayName or key,
+                classFile = (live and live.classFile) or rec.classFile,
+                level = live and live.level,
+                area = live and live.area or "",
+                guild = live and live.guild,
+                online = (live ~= nil) or Compat.IsMe(rec.displayName or key),
+                mode = rec.mode or "LFG",
+                role = rec.role or "ANY",
+                soloRoles = rec.soloRoles,
+                activity = rec.activity or L["Dungeon"],
+                keyLvl = tonumber(rec.keyLvl) or 0,
+                ilvl = tonumber(rec.ilvl) or 0,
+                note = rec.note or "",
+                isDungeon = rec.isDungeon ~= false or IsDungeonLFGText(rec.activity or "", nil),
+                isOfficial = rec.isOfficial == true,
+                activityIds = rec.activityIds,
+                activityAllNames = rec.activityAllNames,
+                categoryKind = rec.categoryKind,
+                newPlayerFriendly = rec.newPlayerFriendly == true,
+                updatedAt = rec.updatedAt or 0,
+                isSelf = Compat.IsMe(rec.displayName or key),
+                _forceClan = true,
+            }
+            PushItem(item)
+        end
     end
 
     for _, evt in pairs(bucket.events or {}) do
@@ -8674,7 +9027,7 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
     for _, row in ipairs(self:GetGuildChatLFGList()) do
         if not seen[row.lookupKey] then
             local live = liveByLookup[row.lookupKey]
-            local gMode = (row.text and row.text:lower():find("lfg", 1, true)) and "LFG" or "LFM"
+            local gMode = row.mode or ((row.text and row.text:lower():find("lfg", 1, true)) and "LFG" or "LFM")
             PushItem({
                 sourceType = "GCHAT",
                 lookupKey = row.lookupKey,
@@ -8686,8 +9039,15 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
                 guild = live and live.guild,
                 online = true,
                 mode = gMode,
-                role = "ANY",
-                activity = L["Guild Chat"],
+                role = row.role or "ANY",
+                soloRoles = row.soloRoles,
+                activity = row.activity or L["Guild Chat"],
+                categoryKind = row.categoryKind,
+                numMembers = row.numMembers,
+                maxMembers = row.maxMembers,
+                needT = row.needT,
+                needH = row.needH,
+                needD = row.needD,
                 keyLvl = 0,
                 ilvl = 0,
                 note = row.text or "",
@@ -8713,7 +9073,16 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
                 online = (live ~= nil) or ((now - (ext.updatedAt or 0)) <= 900),
                 mode = ext.mode or "LFG",
                 role = ext.role or "ANY",
+                soloRoles = ext.soloRoles,
                 activity = ext.activity or L["Dungeon"],
+                categoryKind = ext.categoryKind,
+                minActLvl = ext.minActLvl,
+                maxActLvl = ext.maxActLvl,
+                numMembers = ext.numMembers,
+                maxMembers = ext.maxMembers,
+                needT = ext.needT,
+                needH = ext.needH,
+                needD = ext.needD,
                 keyLvl = tonumber(ext.keyLvl) or 0,
                 ilvl = tonumber(ext.ilvl) or 0,
                 note = ext.note or "",
@@ -8839,7 +9208,14 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
                         online = true,
                         mode = pub.mode or "LFM",
                         role = pub.role or "ANY",
+                        soloRoles = pub.soloRoles,
                         activity = pub.activity or L["Global Chat LFG"],
+                        categoryKind = pub.categoryKind,
+                        numMembers = pub.numMembers,
+                        maxMembers = pub.maxMembers,
+                        needT = pub.needT,
+                        needH = pub.needH,
+                        needD = pub.needD,
                         keyLvl = 0,
                         ilvl = 0,
                         note = pub.note or "",
@@ -8903,6 +9279,17 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
     return out
 end
 
+function Clan:GetOfficialLfgCount()
+    local cnt = 0
+    local now = time()
+    for _, off in pairs(self.officialLfgCache or {}) do
+        if type(off) == "table" and (now - (off.updatedAt or 0)) <= 240 then
+            cnt = cnt + 1
+        end
+    end
+    return cnt
+end
+
 local trustedBdSeen = {}
 local trustedBdResult = { total = 0, clan = 0, ally = 0, friends = 0, sc = 0 }
 local trustedBdAt = 0
@@ -8936,7 +9323,7 @@ function Clan:GetTrustedLFGBreakdown()
     end
 
     for key, rec in pairs((bucket and bucket.lfg) or {}) do
-        if type(rec) == "table" then
+        if type(rec) == "table" and (now - (rec.updatedAt or 0)) <= 1800 then
             local off = self.officialLfgCache and self.officialLfgCache[key]
             local hasFriend = (off and (off.hasFriendMember or (off.numBNetFriends or 0) > 0 or (off.numCharFriends or 0) > 0)) == true
             local hasWatch = (off and off.hasWatchlistMember) == true
@@ -9314,9 +9701,11 @@ function Clan:GetClanBadgeLFGCount()
     local now = time()
     local count = 0
     local seen = {}
-    for key in pairs(bucket.lfg or {}) do
-        seen[key] = true
-        count = count + 1
+    for key, rec in pairs(bucket.lfg or {}) do
+        if type(rec) == "table" and (now - (rec.updatedAt or 0)) <= 1800 then
+            seen[key] = true
+            count = count + 1
+        end
     end
     for _, evt in pairs(bucket.events or {}) do
         if type(evt) == "table" and evt.isOpen ~= false and IsVisibleClanEvent(self, evt) then
@@ -10939,21 +11328,39 @@ end
 
 local LFG_EXACT_WORDS = {
     lfm = true, lfg = true, bora = true, alguem = true, alguien = true,
-    tank = true, tanks = true, heal = true, healer = true, healers = true,
-    dps = true, dg = true, masmorra = true, masmorras = true,
-    mazmorra = true, mazmorras = true, dungeon = true, dungeons = true,
+    tank = true, tanks = true, tanque = true, tanques = true,
+    heal = true, heals = true, healer = true, healers = true, cura = true, curador = true, curadores = true, curandeiro = true, sanador = true,
+    dps = true, dg = true, vaga = true, vagas = true, need = true, needs = true, needed = true,
+    recruiting = true, recrutando = true, reclutando = true, llamando = true, chamando = true,
+    masmorra = true, masmorras = true, mazmorra = true, mazmorras = true, dungeon = true, dungeons = true,
     mythic = true, chave = true, chaves = true, pedra = true, pedras = true,
     raid = true, raids = true, raide = true, raides = true, boss = true, bosses = true,
-    procuro = true, busco = true, falta = true, faltam = true,
-    preciso = true, precisa = true, precisamos = true,
+    procuro = true, busco = true, falta = true, faltam = true, faltan = true,
+    preciso = true, precisa = true, precisamos = true, precisando = true, necesita = true, necesitamos = true,
+    -- Forever & Classic dungeon/raid calls
+    thanes = true, lordaeron = true, digsite = true, drowned = true, afogada = true, sumergida = true,
+    kroldok = true, alcaz = true, blackmaw = true, bocanera = true, shapers = true, moldador = true, moldeador = true,
+    barrow = true, hyjal = true, ragefire = true, deadmines = true, deadmine = true, wailing = true,
+    shadowfang = true, blackfathom = true, stockade = true, gnomer = true, gnomeregan = true,
+    razorfen = true, scarlet = true, armaria = true, armeria = true, cemiterio = true, cementerio = true,
+    uldaman = true, zulfarrak = true, maraudon = true, sunken = true, blackrock = true,
+    stratholme = true, scholomance = true, scolomantia = true, molten = true,
+    blackwing = true, onyxia = true, zulgurub = true, naxx = true, naxxramas = true,
+    dme = true, dmw = true, dmn = true, dmt = true,
+    ubrs = true, lbrs = true, scholo = true, strat = true, zf = true,
+    rfk = true, rfd = true, sfk = true, bfd = true, rfc = true,
+    brd = true, aq20 = true, aq40 = true, bwl = true,
 }
 
 local LFG_LITERALS = {
-    "precis", "falta", "procur", "busc", "heal", "masmorr", "mazmorr", "m+",
+    "precis", "falta", "procur", "busc", "masmorr", "mazmorr", "m+",
+    "dire maul", "krol dok", "shapers terrace", "drowned city", "cidade afogada",
+    "sm cath", "sm arm", "sm lib", "sm gy",
 }
 
-local function MatchesLfgText(low)
-    if type(low) ~= "string" or low == "" then return false end
+local function MatchesLfgText(rawOrLow)
+    if type(rawOrLow) ~= "string" or rawOrLow == "" then return false end
+    local low = FoldChatAscii(rawOrLow)
     for w in low:gmatch("[%w']+") do
         if LFG_EXACT_WORDS[w] then
             return true
@@ -10964,7 +11371,17 @@ local function MatchesLfgText(low)
             return true
         end
     end
-    return low:find("lf%d+m") ~= nil
+    if low:find("lf%d+m") ~= nil then
+        return true
+    end
+    if low:find("%d+%s*/%s*[5124]0?") ~= nil then
+        for w in low:gmatch("[%w']+") do
+            if w == "sm" or w == "wc" or w == "vc" or w == "dm" or w == "mc" or w == "zg" or w == "ony" or w == "bg" or w == "wsg" or w == "ab" or w == "av" then
+                return true
+            end
+        end
+    end
+    return false
 end
 
 local function CapturePassiveGuildProfession(rawMsg, cleanMsg, parsed)
@@ -11062,72 +11479,717 @@ local function OnGuildChatPassive(_, _, text, sender)
     local s = ns.db and ns.db.settings
     if not (s and (s.guildChatFinder or s.clanLfgAlertEnabled)) then return end
 
-    local low = cleanMsg:lower()
+    local low = FoldChatAscii(cleanMsg)
     if not MatchesLfgText(low) then return end
 
     local isDng = IsDungeonLFGText(cleanMsg, nil)
+    local msgMode, roleHint, chatMeta = Clan:ClassifyChatLfgMessage(low)
+    if chatMeta and chatMeta.categoryKind == "DUNGEONS" then
+        isDng = true
+    end
     for i = #Clan.guildChatLFG, 1, -1 do
         if Clan.guildChatLFG[i].lookupKey == parsed.lookupKey then
             table.remove(Clan.guildChatLFG, i)
         end
     end
-    table.insert(Clan.guildChatLFG, 1, {
+    local gRow = {
         lookupKey = parsed.lookupKey,
         sender = parsed.displayName,
         displayName = parsed.displayName,
+        mode = msgMode,
+        role = roleHint,
+        soloRoles = chatMeta and chatMeta.soloRoles or nil,
+        activity = (chatMeta and chatMeta.activityName) or L["Guild Chat"],
+        categoryKind = (chatMeta and chatMeta.categoryKind) or (isDng and "DUNGEONS" or nil),
+        minActLvl = chatMeta and chatMeta.minActLvl or nil,
+        maxActLvl = chatMeta and chatMeta.maxActLvl or nil,
+        numMembers = chatMeta and chatMeta.numMembers or nil,
+        maxMembers = chatMeta and chatMeta.maxMembers or nil,
+        needT = chatMeta and chatMeta.needT or nil,
+        needH = chatMeta and chatMeta.needH or nil,
+        needD = chatMeta and chatMeta.needD or nil,
         text = cleanMsg:sub(1, 120),
         isDungeon = isDng,
         timestamp = time(),
         ts = time(),
-    })
+    }
+    table.insert(Clan.guildChatLFG, 1, gRow)
     while #Clan.guildChatLFG > 16 do
         table.remove(Clan.guildChatLFG)
     end
     if not Compat.IsMe(parsed.displayName) then
-        Clan:MaybeNotifyClanLFG(parsed.lookupKey, parsed.displayName, nil, cleanMsg:sub(1, 120), "", isDng, "GCHAT")
+        local actNote = (chatMeta and chatMeta.activityName) or ""
+        Clan:MaybeNotifyClanLFG(parsed.lookupKey, parsed.displayName, nil, cleanMsg:sub(1, 120), actNote, isDng, "GCHAT")
+        Clan:MaybeTriggerLfgWatcher(gRow, "GCHAT")
     end
     QueueClanEmit(0.6)
 end
 
 local RECRUIT_WORDS = {
-    lfm = true, falta = true, faltam = true, precisa = true, precisamos = true,
-    vaga = true, vagas = true, need = true, needs = true, recruiting = true,
+    lfm = true, falta = true, faltam = true, faltan = true, precisa = true, precisamos = true, precisam = true,
+    precisando = true, vagas = true, need = true, needs = true, needed = true,
+    recruiting = true, recrutando = true, reclutando = true, necesita = true, necesitamos = true, necesitando = true,
+    bora = true, chamando = true, llamando = true, buscamo = true, buscamos = true,
 }
-local TANK_WORDS = { tank = true, tanks = true, tanque = true, tanques = true, prot = true }
-local HEAL_WORDS = { heal = true, healer = true, healers = true, cura = true, curandeiro = true, resto = true, holy = true }
-local DPS_WORDS = { dps = true, dano = true, dd = true }
+local TANK_WORDS = { tank = true, tanks = true, tanque = true, tanques = true, prot = true, mt = true, ot = true, bear = true, urso = true, oso = true }
+local HEAL_WORDS = { heal = true, heals = true, healer = true, healers = true, cura = true, curador = true, curadores = true, curandeiro = true, sanador = true, resto = true, holy = true, rdruid = true, rsham = true, hpal = true, hpala = true }
+local DPS_WORDS = { dps = true, dano = true, dd = true, mage = true, mago = true, rogue = true, ladino = true, hunter = true, lock = true, warlock = true, bruxo = true }
 
-local function ClassifyChatLfgMessage(low)
-    if type(low) ~= "string" or low == "" then return "LFM", "ANY" end
+local CHAT_ACTIVITY_MATCHERS = {
+    -- Forever custom + Classic 5-man Dungeons
+    { kind = "DUNGEONS", maxM = 5, name = "Hall of Thanes",        tokens = { "thanes", "hall of thanes", "salao dos thanes" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Ruins of Lordaeron",    tokens = { "lordaeron", "ruins of lordaeron", "ruinas de lordaeron" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Digsite: Wetlands",     tokens = { "digsite", "sitio de escavacao", "wetlands digsite" } },
+    { kind = "DUNGEONS", maxM = 5, name = "The Drowned City",      tokens = { "drowned city", "cidade afogada", "ciudad sumergida" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Krol Dok",              tokens = { "kroldok", "krol dok" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Alcaz",                 tokens = { "alcaz", "alcaz island" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Blackmaw",              tokens = { "blackmaw", "bocanera" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Shapers Terrace",       tokens = { "shapers terrace", "terraco do moldador", "terraza del moldeador" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Barrow Deeps",          tokens = { "barrow deeps" } },
+    { kind = "DUNGEONS", maxM = 5, name = "City of Dalaran",       tokens = { "city of dalaran" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Hyjal Summit",          tokens = { "hyjal summit" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Ragefire Chasm",        tokens = { "rfc", "ragefire", "cavernas igneas", "simas igneas" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Wailing Caverns",       tokens = { "wc", "wailing", "caverna ululante", "cuevas de los lamentos" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Dire Maul",             tokens = { "dme", "dmw", "dmn", "dmt", "dire maul", "dm east", "dm west", "dm north", "dm este", "dm trib", "dm tribute", "dm tributo", "dm jump", "dm buff", "gladio cruel", "la masacre" } },
+    { kind = "DUNGEONS", maxM = 5, name = "The Deadmines",         tokens = { "deadmines", "deadmine", "dm", "minas mortas", "minas de la muerte" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Shadowfang Keep",       tokens = { "sfk", "shadowfang", "presa negra", "colmillo oscuro" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Blackfathom Deeps",     tokens = { "bfd", "blackfathom", "profundezas negras", "brazanegra" } },
+    { kind = "DUNGEONS", maxM = 5, name = "The Stockade",          tokens = { "stocks", "stockade", "stockades", "carcere", "mazmorras de ventormenta" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Gnomeregan",            tokens = { "gnomer", "gnomeregan" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Razorfen Kraul",        tokens = { "rfk", "razorfen kraul", "urzal dos tuscos", "horado rajacieno" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Scarlet Monastery - Cathedral", tokens = { "sm cath", "cath", "catedral" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Scarlet Monastery - Armory",    tokens = { "sm arm", "armory", "arsenal", "armaria", "armeria" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Scarlet Monastery - Library",   tokens = { "sm lib", "library", "biblioteca", "libreria" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Scarlet Monastery - Graveyard", tokens = { "sm gy", "graveyard", "cemiterio", "cementerio" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Scarlet Monastery",     tokens = { "sm", "scarlet", "monasterio" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Razorfen Downs",        tokens = { "rfd", "razorfen downs", "urzal dos mortos", "zahurda rajacieno" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Uldaman",               tokens = { "ulda", "uldaman" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Zul'Farrak",            tokens = { "zf", "zulfarrak", "zul'farrak" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Maraudon",              tokens = { "mara", "maraudon" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Sunken Temple",         tokens = { "sunken", "atal'hakkar", "atalhakkar", "templo submerso", "st" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Blackrock Depths",      tokens = { "brd", "blackrock depths", "abismo rocha negra", "profundidades de rocanegra" } },
+    { kind = "DUNGEONS", maxM = 10, name = "Upper Blackrock Spire",tokens = { "ubrs", "upper blackrock", "rocha negra superior" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Lower Blackrock Spire", tokens = { "lbrs", "lower blackrock", "rocha negra inferior" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Stratholme",            tokens = { "strat", "stratholme" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Scholomance",           tokens = { "scholo", "scholomance", "scolomantia" } },
+    -- Raids
+    { kind = "RAIDS",    maxM = 40, name = "Onyxia's Lair",        tokens = { "ony", "onyxia" } },
+    { kind = "RAIDS",    maxM = 40, name = "Molten Core",          tokens = { "mc", "molten core", "nucleo derretido", "nucleo de magma" } },
+    { kind = "RAIDS",    maxM = 40, name = "Blackwing Lair",       tokens = { "bwl", "blackwing", "asa negra", "alanegra" } },
+    { kind = "RAIDS",    maxM = 20, name = "Zul'Gurub",            tokens = { "zg", "zulgurub", "zul'gurub" } },
+    { kind = "RAIDS",    maxM = 20, name = "Ruins of Ahn'Qiraj",   tokens = { "aq20", "ruins of ahn" } },
+    { kind = "RAIDS",    maxM = 40, name = "Temple of Ahn'Qiraj",  tokens = { "aq40", "temple of ahn" } },
+    { kind = "RAIDS",    maxM = 40, name = "Naxxramas",            tokens = { "naxx", "naxxramas" } },
+    -- PvP
+    { kind = "PVP",      maxM = 10, name = "Battlegrounds",        tokens = { "wsg", "ab", "av", "bg", "battleground", "premade pvp", "pvp premade" } },
+}
+
+local function MatchChatToken(folded, wordsSet, tok)
+    if tok:find(" ", 1, true) then
+        return folded:find(tok, 1, true) ~= nil
+    end
+    return wordsSet[tok] == true
+end
+
+function Clan:ClassifyChatLfgMessage(low)
+    if type(low) ~= "string" or low == "" then return "LFM", "ANY", nil end
+    local folded = FoldChatAscii(low)
+    local wordsSet = {}
     local hasLfg, hasRecruit = false, false
     local hasTank, hasHeal, hasDps = false, false, false
-    for w in low:gmatch("[%w']+") do
+    local needT, needH, needD = 0, 0, 0
+    local inHaveClause = false
+    local pendingRoleNum = nil
+    local soloRoleDecl = (folded:find("sou tank", 1, true) or folded:find("sou heal", 1, true) or folded:find("sou dps", 1, true)
+        or folded:find("sou cura", 1, true) or folded:find("soy tank", 1, true) or folded:find("soy heal", 1, true)
+        or folded:find("soy dps", 1, true) or folded:find("im tank", 1, true) or folded:find("im heal", 1, true)
+        or folded:find("im dps", 1, true) or folded:find("procuro grupo", 1, true) or folded:find("procuro dg", 1, true)
+        or folded:find("procuro pt", 1, true) or folded:find("busco grupo", 1, true) or folded:find("busco pt", 1, true)
+        or folded:find("tem vaga", 1, true) or folded:find("alguma vaga", 1, true)) ~= nil
+
+    local isShadowMsg = (folded:find("shadow", 1, true) ~= nil)
+    for w in folded:gmatch("[%w']+") do
+        wordsSet[w] = true
         if w == "lfg" then
             hasLfg = true
-        elseif RECRUIT_WORDS[w] then
+        elseif w == "have" or w == "got" or w == "temos" or w == "tenemos" or w == "ja" or w == "full" then
+            inHaveClause = true
+            pendingRoleNum = nil
+        elseif RECRUIT_WORDS[w] or w:find("^lf%d+m$") then
             hasRecruit = true
+            inHaveClause = false
+            pendingRoleNum = nil
+        elseif w == "com" or w == "with" or w == "con" then
+            if hasRecruit and not inHaveClause then
+                inHaveClause = true
+            end
         end
-        if TANK_WORDS[w] then hasTank = true end
-        if HEAL_WORDS[w] then hasHeal = true end
-        if DPS_WORDS[w] then hasDps = true end
+
+        local numW = tonumber(w)
+        local compactNum, compactRole = w:match("^(%d)([thd])$")
+        if numW and numW >= 1 and numW <= 9 then
+            pendingRoleNum = numW
+        elseif compactNum and compactRole then
+            local cCnt = tonumber(compactNum) or 1
+            if compactRole == "t" then
+                hasTank = true
+                if not inHaveClause then needT = math.max(needT, cCnt) end
+            elseif compactRole == "h" then
+                hasHeal = true
+                if not inHaveClause then needH = math.max(needH, cCnt) end
+            elseif compactRole == "d" then
+                hasDps = true
+                if not inHaveClause then needD = math.max(needD, cCnt) end
+            end
+            pendingRoleNum = nil
+        else
+            local roleMatched = false
+            if TANK_WORDS[w] then
+                roleMatched = true
+                hasTank = true
+                if not inHaveClause then
+                    needT = math.max(needT, pendingRoleNum or 1)
+                end
+            end
+            if HEAL_WORDS[w] or w == "curador" or w == "curandeiro" or ((w == "priest" or w == "sacer" or w == "sacerdote") and not isShadowMsg) then
+                roleMatched = true
+                hasHeal = true
+                if not inHaveClause then
+                    needH = math.max(needH, pendingRoleNum or 1)
+                end
+            end
+            if DPS_WORDS[w] or ((w == "priest" or w == "sacer") and isShadowMsg) then
+                roleMatched = true
+                hasDps = true
+                if not inHaveClause then
+                    needD = math.max(needD, pendingRoleNum or 1)
+                end
+            end
+            if roleMatched then
+                pendingRoleNum = nil
+            elseif w ~= "and" and w ~= "e" and w ~= "y" then
+                pendingRoleNum = nil
+            end
+        end
     end
-    if not hasRecruit and low:find("lf%d+m") then
+
+    if not hasRecruit and folded:find("lf%d+m") then
         hasRecruit = true
     end
-    if not hasLfg and (low:find("procuro grupo", 1, true) or low:find("busco grupo", 1, true)
-        or low:find("sou tank", 1, true) or low:find("sou heal", 1, true) or low:find("sou dps", 1, true)) then
+    if wordsSet["vaga"] and (wordsSet["need"] or wordsSet["temos"] or hasRecruit) and not soloRoleDecl then
+        hasRecruit = true
+    end
+    if soloRoleDecl then
         hasLfg = true
     end
-    if not hasHeal and low:find("heal", 1, true) then
-        hasHeal = true
+    -- Solo role declarations like "bora SM Cath sou tank" describe a solo player, not a recruiter
+    local msgMode = (hasLfg and (soloRoleDecl or not hasRecruit)) and "LFG" or "LFM"
+    if msgMode == "LFM" and needT == 0 and needH == 0 and needD == 0 then
+        if hasTank then needT = 1 end
+        if hasHeal then needH = 1 end
+        if hasDps then needD = 1 end
     end
-    local msgMode = (hasLfg and not hasRecruit) and "LFG" or "LFM"
-    local roleCount = (hasTank and 1 or 0) + (hasHeal and 1 or 0) + (hasDps and 1 or 0)
+    local wantT = (msgMode == "LFM" and needT > 0) or (msgMode ~= "LFM" and hasTank)
+    local wantH = (msgMode == "LFM" and needH > 0) or (msgMode ~= "LFM" and hasHeal)
+    local wantD = (msgMode == "LFM" and needD > 0) or (msgMode ~= "LFM" and hasDps)
+    local roleCount = (wantT and 1 or 0) + (wantH and 1 or 0) + (wantD and 1 or 0)
     local roleHint = "ANY"
     if roleCount == 1 then
-        roleHint = hasTank and "TANK" or (hasHeal and "HEALER" or "DPS")
+        if wantT then
+            roleHint = "TANK"
+        elseif wantH then
+            roleHint = "HEALER"
+        else
+            roleHint = "DPS"
+        end
     end
-    return msgMode, roleHint
+
+    local meta = {
+        hasTank = hasTank,
+        hasHeal = hasHeal,
+        hasDps = hasDps,
+    }
+    for i = 1, #CHAT_ACTIVITY_MATCHERS do
+        local entry = CHAT_ACTIVITY_MATCHERS[i]
+        for ti = 1, #entry.tokens do
+            local tok = entry.tokens[ti]
+            -- Disambiguate "dm" (Deadmines Lv17-26 vs Dire Maul Lv56-60)
+            if tok == "dm" and entry.name == "The Deadmines" and wordsSet["dm"] then
+                if wordsSet["60"] or wordsSet["58"] or wordsSet["59"] or wordsSet["57"] or wordsSet["56"]
+                    or wordsSet["trib"] or wordsSet["tribute"] or wordsSet["tributo"] or wordsSet["jump"]
+                    or wordsSet["north"] or wordsSet["east"] or wordsSet["west"] or wordsSet["buff"]
+                    or wordsSet["norte"] or wordsSet["leste"] or wordsSet["oeste"] or wordsSet["este"] then
+                    entry = CHAT_ACTIVITY_MATCHERS[i - 1]
+                end
+            end
+            if MatchChatToken(folded, wordsSet, tok) then
+                meta.activityName = L[entry.name] or entry.name
+                meta.categoryKind = entry.kind
+                meta.maxMembers = entry.maxM
+                break
+            end
+        end
+        if meta.activityName then break end
+    end
+    if not meta.activityName and wordsSet["vc"] then
+        -- Only treat "vc" as Deadmines (VanCleef) when not used as Portuguese shorthand for "você"
+        local isPtPronoun = wordsSet["precisa"] or wordsSet["vai"] or wordsSet["quer"] or wordsSet["tem"]
+            or wordsSet["eh"] or wordsSet["ta"] or wordsSet["pode"] or wordsSet["faz"] or wordsSet["sabe"]
+            or folded:find("vc dps", 1, true) or folded:find("vc heal", 1, true) or folded:find("vc tank", 1, true)
+        if not isPtPronoun and (hasRecruit or hasLfg) then
+            meta.activityName = L["The Deadmines"] or "The Deadmines"
+            meta.categoryKind = "DUNGEONS"
+            meta.maxMembers = 5
+        end
+    end
+
+    local rMin, rMax = folded:match("(%d%d?)%s*%-%s*(%d%d?)")
+    rMin, rMax = tonumber(rMin), tonumber(rMax)
+    if rMin and rMax and rMin >= 10 and rMax <= 60 and rMin <= rMax then
+        meta.minActLvl = rMin
+        meta.maxActLvl = rMax
+    else
+        local lvSingle = tonumber(folded:match("lv[l]?%s*(%d%d?)"))
+        if lvSingle and lvSingle >= 10 and lvSingle <= 60 then
+            meta.minActLvl = lvSingle
+            meta.maxActLvl = math.min(60, lvSingle + 6)
+        end
+    end
+
+    local curM, capM = folded:match("(%d+)%s*/%s*(%d+)")
+    curM = tonumber(curM)
+    capM = tonumber(capM)
+    if curM and capM and curM >= 1 and curM <= capM and (capM == 5 or capM == 10 or capM == 20 or capM == 40) then
+        meta.numMembers = curM
+        meta.maxMembers = capM
+    elseif msgMode == "LFM" then
+        local lfNeed = tonumber(folded:match("lf(%d+)m"))
+            or tonumber(folded:match("falta[mn]?%s+(%d+)"))
+            or tonumber(folded:match("precis[ao]?[mn]?d?o?%s+(%d+)"))
+            or tonumber(folded:match("need%s+(%d+)"))
+        local totalNeedRoles = needT + needH + needD
+        if (not lfNeed or lfNeed <= 0) and totalNeedRoles >= 1 and totalNeedRoles < (meta.maxMembers or 5) then
+            lfNeed = totalNeedRoles
+        end
+        local baseCap = meta.maxMembers or 5
+        if lfNeed and lfNeed >= 1 and lfNeed < baseCap then
+            meta.numMembers = baseCap - lfNeed
+            meta.maxMembers = baseCap
+        end
+    end
+
+    if msgMode == "LFM" then
+        if needT > 0 then meta.needT = needT end
+        if needH > 0 then meta.needH = needH end
+        if needD > 0 then meta.needD = needD end
+    else
+        if hasTank or hasHeal or hasDps then
+            meta.soloRoles = { TANK = hasTank, HEALER = hasHeal, DPS = hasDps }
+        end
+    end
+
+    return msgMode, roleHint, meta
+end
+
+function Clan:_matchSavedLockoutImpl(itemOrText, cachedLocks)
+    local hay
+    if type(itemOrText) == "table" then
+        hay = ((itemOrText.activity or "") .. " " .. (itemOrText.activityAllNames or "")):lower()
+    elseif type(itemOrText) == "string" then
+        hay = itemOrText:lower()
+    else
+        return nil
+    end
+    if #hay < 2 then return nil end
+    local locks = type(cachedLocks) == "table" and cachedLocks or self:GetSavedLockouts(true)
+    if type(locks) ~= "table" or #locks == 0 then
+        return nil
+    end
+    local hayFolded = FoldChatAscii(hay)
+    local hayWords = {}
+    for w in hayFolded:gmatch("[%w']+") do
+        hayWords[w] = true
+    end
+    local function FindMatcherForText(foldedStr, wordsTbl)
+        for i = 1, #CHAT_ACTIVITY_MATCHERS do
+            local entry = CHAT_ACTIVITY_MATCHERS[i]
+            local enLow = FoldChatAscii(entry.name)
+            local locLow = FoldChatAscii(L[entry.name] or entry.name)
+            if foldedStr:find(enLow, 1, true) or foldedStr:find(locLow, 1, true) then
+                return entry.name
+            end
+            if wordsTbl then
+                for ti = 1, #entry.tokens do
+                    if MatchChatToken(foldedStr, wordsTbl, entry.tokens[ti]) then
+                        return entry.name
+                    end
+                end
+            end
+        end
+        return nil
+    end
+    local hayCanon = FindMatcherForText(hayFolded, hayWords)
+    for _, lk in ipairs(locks) do
+        if type(lk) == "table" and (lk.locked or lk.extended) then
+            local inst = lk.name and tostring(lk.name):lower()
+            if inst and #inst >= 4 then
+                if hay:find(inst, 1, true) then
+                    return lk
+                end
+                local shortInst = inst:gsub("^the ", ""):gsub("^o ", ""):gsub("^a ", ""):gsub("^el ", ""):gsub("^os ", ""):gsub("^as ", ""):gsub("^las? ", ""):gsub("^los ", "")
+                if #shortInst >= 4 and hay:find(shortInst, 1, true) then
+                    return lk
+                end
+                if hayCanon then
+                    local lkCanon = FindMatcherForText(FoldChatAscii(inst), nil)
+                    if lkCanon and lkCanon == hayCanon then
+                        return lk
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+function Clan:GetSuggestedContextActivity()
+    local gqList = self.GetActiveGroupQuests and self:GetActiveGroupQuests() or nil
+    if type(gqList) == "table" then
+        for _, q in ipairs(gqList) do
+            if type(q) == "table" and type(q.header) == "string" and q.header ~= "" then
+                local hFold = FoldChatAscii(q.header)
+                local hWords = {}
+                for w in hFold:gmatch("[%w']+") do hWords[w] = true end
+                for i = 1, #CHAT_ACTIVITY_MATCHERS do
+                    local entry = CHAT_ACTIVITY_MATCHERS[i]
+                    local matched = hFold:find(FoldChatAscii(entry.name), 1, true) or hFold:find(FoldChatAscii(L[entry.name] or entry.name), 1, true)
+                    if not matched then
+                        for ti = 1, #entry.tokens do
+                            if MatchChatToken(hFold, hWords, entry.tokens[ti]) then
+                                matched = true
+                                break
+                            end
+                        end
+                    end
+                    if matched then
+                        local actDisp = L[entry.name] or entry.name
+                        if not self:MatchSavedLockout({ activity = actDisp, activityAllNames = entry.name }) then
+                            return {
+                                category = entry.kind,
+                                activityName = actDisp,
+                                englishName = entry.name,
+                                reason = "quest",
+                                detail = q.title,
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local zoneRaw = Compat.EnglishZoneName and Compat.EnglishZoneName() or (Compat.CurrentZoneName and Compat.CurrentZoneName()) or ""
+    local zLow = FoldChatAscii(zoneRaw)
+    if zLow == "" then return nil end
+    local myLvl = (Safe and Safe.Number(UnitLevel and UnitLevel("player"))) or 1
+    local zoneMap = self._zoneDungeonMap
+    if not zoneMap then
+        zoneMap = {
+            { pat = "westfall", cat = "DUNGEONS", name = "The Deadmines", minL = 14, maxL = 26 },
+            { pat = "silverpine", cat = "DUNGEONS", name = "Shadowfang Keep", minL = 17, maxL = 28 },
+            { pat = "barrens", cat = "DUNGEONS", name = "Wailing Caverns", minL = 14, maxL = 26 },
+            { pat = "ashenvale", cat = "DUNGEONS", name = "Blackfathom Deeps", minL = 19, maxL = 32 },
+            { pat = "loch modan", cat = "DUNGEONS", name = "Hall of Thanes", minL = 12, maxL = 22 },
+            { pat = "wetlands", cat = "DUNGEONS", name = "Digsite: Wetlands", minL = 20, maxL = 32 },
+            { pat = "tirisfal", cat = "DUNGEONS", name = "Scarlet Monastery", minL = 26, maxL = 44 },
+            { pat = "badlands", cat = "DUNGEONS", name = "Uldaman", minL = 35, maxL = 47 },
+            { pat = "tanaris", cat = "DUNGEONS", name = "Zul'Farrak", minL = 41, maxL = 52 },
+            { pat = "desolace", cat = "DUNGEONS", name = "Maraudon", minL = 42, maxL = 55 },
+            { pat = "swamp of sorrows", cat = "DUNGEONS", name = "Sunken Temple", minL = 46, maxL = 58 },
+            { pat = "searing gorge", cat = "DUNGEONS", name = "Blackrock Depths", minL = 48, maxL = 60 },
+            { pat = "burning steppes", cat = "DUNGEONS", name = "Blackrock Depths", minL = 48, maxL = 60 },
+            { pat = "feralas", cat = "DUNGEONS", name = "Dire Maul", minL = 53, maxL = 60 },
+            { pat = "eastern plaguelands", cat = "DUNGEONS", name = "Stratholme", minL = 54, maxL = 60 },
+            { pat = "western plaguelands", cat = "DUNGEONS", name = "Scholomance", minL = 54, maxL = 60 },
+            { pat = "stranglethorn", cat = "RAIDS", name = "Zul'Gurub", minL = 58, maxL = 60 },
+            { pat = "dustwallow", cat = "RAIDS", name = "Onyxia's Lair", minL = 58, maxL = 60 },
+            { pat = "silithus", cat = "RAIDS", name = "Ruins of Ahn'Qiraj", minL = 58, maxL = 60 },
+        }
+        self._zoneDungeonMap = zoneMap
+    end
+    for _, zm in ipairs(zoneMap) do
+        if zLow:find(zm.pat, 1, true) and myLvl >= (zm.minL - 2) and myLvl <= (zm.maxL + 8) then
+            local dispName = L[zm.name] or zm.name
+            if not self:MatchSavedLockout({ activity = dispName, activityAllNames = zm.name }) then
+                return {
+                    category = zm.cat,
+                    activityName = dispName,
+                    englishName = zm.name,
+                    reason = "zone",
+                    detail = Compat.CurrentZoneName and Compat.CurrentZoneName() or zoneRaw,
+                }
+            end
+        end
+    end
+    return nil
+end
+
+function Clan:GetOfficialApplicantsSummary()
+    local out = {}
+    if not (C_LFGList and C_LFGList.HasActiveEntryInfo and Safe.Value(Safe.Call(C_LFGList.HasActiveEntryInfo)) == true) then
+        return out
+    end
+    local apps = C_LFGList.GetApplicants and Safe.Call(C_LFGList.GetApplicants) or nil
+    if type(apps) ~= "table" or #apps == 0 then
+        return out
+    end
+    for _, appId in ipairs(apps) do
+        local info = (appId and C_LFGList.GetApplicantInfo) and Safe.Call(C_LFGList.GetApplicantInfo, appId) or nil
+        if type(info) == "table" then
+            local statusStr = Safe.String(info.applicationStatus) or ""
+            if statusStr == "" or statusStr == "applied" or statusStr == "invited" then
+                local numMem = math.min(math.max(1, Safe.Number(info.numMembers) or 1), 5)
+                local m1 = (C_LFGList.GetApplicantMemberInfo) and Safe.Call(C_LFGList.GetApplicantMemberInfo, appId, 1) or nil
+                local rawName, classFile, lvl, roleT, roleH, roleD
+                if type(m1) == "table" then
+                    rawName = Safe.String(m1.name) or Safe.String(m1.fullName)
+                    classFile = Safe.String(m1.classFileName) or Safe.String(m1.classFilename)
+                    lvl = Safe.Number(m1.level)
+                    roleT = (Safe.Value(m1.assignedRole) == "TANK") or (Safe.Value(m1.isTank) == true)
+                    roleH = (Safe.Value(m1.assignedRole) == "HEALER") or (Safe.Value(m1.isHealer) == true)
+                    roleD = (Safe.Value(m1.assignedRole) == "DAMAGER") or (Safe.Value(m1.isDamage) == true)
+                end
+                local lk, _, disp = nil, nil, rawName or L["Applicant"]
+                if rawName and rawName ~= "" and Compat.ParseCharacterFields then
+                    local pLk, _, pDisp = Compat.ParseCharacterFields(rawName)
+                    lk = pLk
+                    if pDisp and pDisp ~= "" then disp = pDisp end
+                end
+                local isClan, isAlly, isFriend, isWatch = false, false, false, false
+                if lk then
+                    isClan, isAlly, isFriend, isWatch = self:GetPlayerRelationshipFlags(lk, disp)
+                end
+                local sMeta = lk and Store and (Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(lk) or (Store.GetSocialMeta and Store:GetSocialMeta(lk))) or nil
+                local ignored = lk and Store and Store.IsAccountIgnored and Store:IsAccountIgnored(lk) or false
+                out[#out + 1] = {
+                    appId = appId,
+                    numMembers = numMem,
+                    lookupKey = lk,
+                    displayName = disp,
+                    classFile = classFile,
+                    level = lvl,
+                    comment = Safe.String(info.comment) or "",
+                    status = statusStr,
+                    tank = roleT == true,
+                    healer = roleH == true,
+                    dps = roleD == true,
+                    isClan = isClan == true,
+                    isAllied = isAlly == true,
+                    isFriend = isFriend == true,
+                    isWatchlist = isWatch == true,
+                    isGood = (sMeta and sMeta.flag == "GOOD") == true,
+                    isAvoid = ((sMeta and sMeta.flag == "AVOID") or ignored) == true,
+                    ignored = ignored == true,
+                }
+            end
+        end
+    end
+    return out
+end
+
+function Clan:HandlePotentialLfgApplicantWhisper(text, sender, rawGuid, bnPresenceId)
+    local s = ns.db and ns.db.settings
+    if Compat.IsModuleEnabled and not Compat.IsModuleEnabled("lfg") then return end
+    if s and s.lfgApplicantToasts == false then return end
+    if Safe.IsSecret(text) or Safe.IsSecret(sender) then return end
+    local rawMsg = Safe.String(text)
+    if not rawMsg or rawMsg == "" then return end
+
+    -- Strict gate: only trigger when the player currently has an active LFM listing and can invite
+    local inGroup = Compat.IsInGroup and Compat.IsInGroup()
+    if inGroup and Compat.CanManageGroupListing and not Compat.CanManageGroupListing() then
+        return
+    end
+    local inRaid = Compat.IsInRaid and Compat.IsInRaid()
+    if inGroup and Compat.GetNumGroupMembers then
+        local curM = Compat.GetNumGroupMembers() or 0
+        if (not inRaid and curM >= 5) or (inRaid and curM >= 40) then
+            return
+        end
+    end
+
+    local hasActiveLfm = false
+    local activeActivity = nil
+    local _, myKey = ResolveSelfIdentity()
+    local bucket = Store and Store.GetClanScopeData and Store:GetClanScopeData()
+    local mine = bucket and bucket.lfg and myKey and bucket.lfg[myKey]
+    if C_LFGList and C_LFGList.HasActiveEntryInfo and Safe.Value(Safe.Call(C_LFGList.HasActiveEntryInfo)) == true then
+        local aInfo = C_LFGList.GetActiveEntryInfo and Safe.Call(C_LFGList.GetActiveEntryInfo) or nil
+        if inGroup or (type(mine) == "table" and mine.mode == "LFM") then
+            hasActiveLfm = true
+        elseif type(aInfo) == "table" and type(aInfo.activityIDs) == "table" and aInfo.activityIDs[1] then
+            local aTbl = self:GetCachedOfficialActivityInfo(aInfo.activityIDs[1])
+            local commentStr = Safe.String(aInfo.comment) or ""
+            if commentStr ~= "" and commentStr:lower():find("lf", 1, true) and not commentStr:lower():find("lfg", 1, true) then
+                hasActiveLfm = true
+            elseif aTbl and (Safe.Number(aTbl.maxNumPlayers) or 0) > 1 and mine == nil and inGroup then
+                hasActiveLfm = true
+            end
+        end
+        if hasActiveLfm and type(aInfo) == "table" then
+            local aMeta = ExtractActiveOfficialEntryMeta(aInfo)
+            activeActivity = aMeta and aMeta.actDisplay or nil
+        end
+    elseif type(mine) == "table" and (mine.mode == "LFM" or inGroup) and (time() - (mine.updatedAt or 0)) <= 1800 then
+        hasActiveLfm = true
+        activeActivity = mine.activity
+    end
+    if not hasActiveLfm then return end
+
+    local cleanGuid = Safe.String(rawGuid)
+    local senderLk, senderDisp, resolvedLvl, bnetAccId, bnetName, isSameFaction
+    if bnPresenceId then
+        local bnRec = (ns.Chat and ns.Chat.GetBNetOnlineInviteTarget) and ns.Chat:GetBNetOnlineInviteTarget(bnPresenceId) or nil
+        local fallbackSender = Safe.String(sender)
+        bnetAccId = (bnRec and bnRec.accId) or bnPresenceId
+        bnetName = (bnRec and bnRec.accName) or fallbackSender
+        if bnRec and bnRec.fullChar and bnRec.fullChar ~= "" then
+            senderDisp = bnRec.fullChar
+            senderLk = bnRec.lookupKey or (Compat.ParseCharacterFields and Compat.ParseCharacterFields(bnRec.fullChar)) or bnRec.fullChar:lower()
+            resolvedLvl = bnRec.charLevel
+        elseif fallbackSender and fallbackSender ~= "" then
+            senderDisp = fallbackSender
+            senderLk = "bn:" .. tostring(bnetAccId)
+        else
+            return
+        end
+        local bInfo = (ns.Social and ns.Social.GetBNetLinkInfo) and ns.Social:GetBNetLinkInfo(senderLk) or nil
+        isSameFaction = not (bInfo and bInfo.sameFaction == false)
+    else
+        local cleanSender = Safe.String(sender)
+        if not cleanSender or cleanSender == "" then return end
+        local parsedLk, parsedShort, parsedDisp = Compat.ParseCharacterFields(cleanSender)
+        senderLk = parsedLk or (type(parsedShort) == "string" and parsedShort:lower()) or cleanSender:lower()
+        senderDisp = parsedDisp or cleanSender
+        isSameFaction = true
+    end
+
+    if not senderLk or not senderDisp or Compat.IsMe(senderDisp, cleanGuid) then return end
+    if (Store and Store.IsAccountIgnored and Store:IsAccountIgnored(senderLk)) then
+        return
+    end
+    local appMeta = Store and (Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(senderLk) or (Store.GetSocialMeta and Store:GetSocialMeta(senderLk)))
+    if appMeta and appMeta.flag == "AVOID" then
+        return
+    end
+    if (Store and Store.groupByLookup and Store.groupByLookup[senderLk])
+        or (Compat.IsInMyGroup and Compat.IsInMyGroup(senderDisp, cleanGuid))
+    then
+        return
+    end
+
+    local cleanMsg = Compat.CleanInput(rawMsg)
+    if not cleanMsg or cleanMsg == "" then return end
+    local folded = FoldChatAscii(cleanMsg)
+    if folded:find("%?") and (folded:find("achou ", 1, true) or folded:find("got a ", 1, true) or folded:find("have a ", 1, true) or folded:find("vai de ", 1, true))
+        and (not folded:find("inv", 1, true)) and (not folded:find("vaga", 1, true))
+    then
+        return
+    end
+    local isApplicant = false
+    local appTank, appHeal, appDps = false, false, false
+    local explicitRoleDecl = (folded:find("sou tank", 1, true) or folded:find("sou heal", 1, true) or folded:find("sou dps", 1, true)
+        or folded:find("sou cura", 1, true) or folded:find("soy tank", 1, true) or folded:find("soy heal", 1, true)
+        or folded:find("soy dps", 1, true) or folded:find("im tank", 1, true) or folded:find("im heal", 1, true)
+        or folded:find("im dps", 1, true) or folded:find("i am tank", 1, true) or folded:find("i am heal", 1, true)
+        or folded:find("i am dps", 1, true)) ~= nil
+    if explicitRoleDecl then
+        isApplicant = true
+    end
+    for w in folded:gmatch("[%w']+") do
+        if w == "inv" or w == "invite" or w == "invita" or w == "invitas" or w == "vaga" or w == "lfg" then
+            isApplicant = true
+        end
+        if TANK_WORDS[w] then appTank = true end
+        if HEAL_WORDS[w] or w == "curador" or w == "curandeiro" then appHeal = true end
+        if DPS_WORDS[w] then appDps = true end
+    end
+    if not isApplicant then
+        if folded:find("quero ir", 1, true) or folded:find("posso ir", 1, true)
+            or folded:find("eu vou", 1, true) or folded:find("bota eu", 1, true)
+            or folded:find("puedo ir", 1, true) or folded:find("me chama", 1, true)
+            or folded:find("me invita", 1, true) or folded:find("tem vaga", 1, true)
+            or folded:find("hay sitio", 1, true) or folded:find("need spot", 1, true)
+            or ((appTank or appHeal or appDps) and #folded <= 22)
+        then
+            isApplicant = true
+        end
+    end
+    if not isApplicant then return end
+    if not resolvedLvl then
+        local lvlHit = tonumber(folded:match("lv[l]?%s*(%d%d?)")) or tonumber(folded:match("^(%d%d?)%s+"))
+        if lvlHit and lvlHit >= 10 and lvlHit <= 60 then
+            resolvedLvl = lvlHit
+        end
+    end
+
+    local now = time()
+    self._applicantToastCooldowns = self._applicantToastCooldowns or {}
+    local prevAt = self._applicantToastCooldowns[senderLk] or 0
+    if (now - prevAt) < 45 then return end
+    self._applicantToastCooldowns[senderLk] = now
+    local cdCount = 0
+    for k, ts in pairs(self._applicantToastCooldowns) do
+        if (now - ts) > 300 then
+            self._applicantToastCooldowns[k] = nil
+        else
+            cdCount = cdCount + 1
+        end
+    end
+    if cdCount > 50 then
+        wipe(self._applicantToastCooldowns)
+        self._applicantToastCooldowns[senderLk] = now
+    end
+
+    if not resolvedLvl or resolvedLvl <= 0 then
+        resolvedLvl = (ns.Chat and ns.Chat.ResolvePlayerLevel) and ns.Chat:ResolvePlayerLevel(senderLk, senderDisp, cleanGuid, bnetAccId) or nil
+    end
+    local live = Store and Store.socialByLookup and Store.socialByLookup[senderLk]
+    local clsFile = (live and live.classFile) or nil
+    if not clsFile and cleanGuid and GetPlayerInfoByGUID then
+        local _, engCls = Safe.Call(GetPlayerInfoByGUID, cleanGuid)
+        clsFile = Safe.String(engCls)
+    end
+    local roleParts = {}
+    if appTank then roleParts[#roleParts + 1] = L["Tank"] end
+    if appHeal then roleParts[#roleParts + 1] = L["Healer"] end
+    if appDps then roleParts[#roleParts + 1] = L["DPS"] end
+    local metaParts = {}
+    if #roleParts > 0 then
+        metaParts[#metaParts + 1] = table.concat(roleParts, "/")
+    end
+    if resolvedLvl and resolvedLvl > 0 then
+        metaParts[#metaParts + 1] = L["Lv %d"]:format(resolvedLvl)
+    end
+    local truncBody = (Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 120)) or cleanMsg:sub(1, 120)
+    local fullText = (#metaParts > 0) and ("[" .. table.concat(metaParts, " · ") .. "] " .. truncBody) or truncBody
+    if ns.NotificationToast and ns.NotificationToast.PushNotification then
+        ns.NotificationToast:PushNotification({
+            id = "lfgapp:" .. senderLk .. ":" .. tostring(now),
+            kind = "CLAN_LFG",
+            lfgApplicantInvite = true,
+            sender = senderDisp,
+            lookupKey = senderLk,
+            bnetAccountID = bnetAccId,
+            bnetName = bnetName,
+            sameFaction = isSameFaction,
+            activity = activeActivity,
+            senderClass = clsFile,
+            text = fullText,
+            sourceTag = L["LFG Applicant"],
+            ts = now,
+            priority = 2,
+        })
+    end
 end
 
 local function AcquireGlobalChatSlot(tbl, senderLk)
@@ -11138,7 +12200,7 @@ local function AcquireGlobalChatSlot(tbl, senderLk)
     return {}
 end
 
-local function OnExternalChatPassive(_, _, text, sender, ...)
+local function OnExternalChatPassive(_, eventName, text, sender, ...)
     local sTop = ns.db and ns.db.settings
     if sTop and sTop.embedLfgWindow == false then return end
     if Safe.IsSecret(text) or Safe.IsSecret(sender) then return end
@@ -11146,9 +12208,22 @@ local function OnExternalChatPassive(_, _, text, sender, ...)
     local cleanSender = Safe.String(sender)
     if not rawMsg or not cleanSender then return end
 
-    -- Idle optimization: when LFG UI hasn't been used recently, skip parsing global/trade
-    -- spam from strangers BEFORE allocating lowercase/cleaned strings; only allow known allies/friends.
-    local listenGlobal = IsGlobalLfgListenerActive()
+    local chRawPre = (eventName == "CHAT_MSG_CHANNEL") and Safe.String(select(2, ...)) or ""
+    local chShortPre = chRawPre:match("^%d+%.%s*(.+)$") or chRawPre
+    local chLowPre = chShortPre:lower()
+    local isDedicatedLfgChan = (eventName == "CHAT_MSG_CHANNEL") and (
+        chLowPre:find("lookingforgroup", 1, true) ~= nil
+        or chLowPre:find("procurandogrupo", 1, true) ~= nil
+        or chLowPre:find("buscargrupo", 1, true) ~= nil
+        or chLowPre == "lfg"
+        or chLowPre == "world"
+        or chLowPre == "global"
+    )
+    local bgGlobalOn = isDedicatedLfgChan and ((not sTop) or sTop.globalChatLfgScan ~= false)
+
+    -- Idle optimization: always capture dedicated LFG/World channels passively in background;
+    -- otherwise skip strangers before allocating cleaned strings unless LFG UI/watchers are active.
+    local listenGlobal = bgGlobalOn or IsGlobalLfgListenerActive()
     local senderLkPre, _, senderDispPre = Compat.ParseCharacterFields(cleanSender)
     if not listenGlobal then
         if not senderLkPre then return end
@@ -11168,7 +12243,7 @@ local function OnExternalChatPassive(_, _, text, sender, ...)
         if not cleanMsg then return end
     end
 
-    local scanLow = (cleanMsg or rawMsg):lower()
+    local scanLow = FoldChatAscii(cleanMsg or rawMsg)
     if not MatchesLfgText(scanLow) then return end
 
     local s = ns.db and ns.db.settings
@@ -11194,15 +12269,25 @@ local function OnExternalChatPassive(_, _, text, sender, ...)
         return
     end
 
-    local low = cleanMsg:lower()
+    local low = FoldChatAscii(cleanMsg)
     local isDng = IsDungeonLFGText(cleanMsg, nil)
-    local msgMode, roleHint = ClassifyChatLfgMessage(low)
+    local msgMode, roleHint, chatMeta = Clan:ClassifyChatLfgMessage(low)
+    if (not isDedicatedLfgChan) and (not (isAllied or isFriend or isWatchlist or isClan)) and (not (chatMeta and chatMeta.activityName)) and (not isDng) then
+        return
+    end
+    if chatMeta and chatMeta.categoryKind == "DUNGEONS" then
+        isDng = true
+    end
     local nowTs = time()
 
     if scanGlobal then
         Clan.globalChatLFG = Clan.globalChatLFG or {}
-        local chRaw = Safe.String(select(2, ...)) or ""
-        local chShort = chRaw:match("^%d+%.%s*(.+)$") or chRaw
+        local chShort = chShortPre
+        if eventName == "CHAT_MSG_SAY" then
+            chShort = L["Say"]
+        elseif eventName == "CHAT_MSG_YELL" then
+            chShort = L["Yell"]
+        end
         local row = AcquireGlobalChatSlot(Clan.globalChatLFG, senderLk)
         row.sourceType = "PUBLIC_CHAT"
         row.lookupKey = senderLk
@@ -11212,9 +12297,19 @@ local function OnExternalChatPassive(_, _, text, sender, ...)
         row.channel = Compat.CleanPayloadField and Compat.CleanPayloadField(chShort, 28) or ""
         row.mode = msgMode
         row.role = roleHint
-        row.activity = (chShort ~= "" and ("[" .. chShort .. "] ") or "") .. cleanMsg:sub(1, 36)
-        row.note = cleanMsg:sub(1, 130)
+        row.activity = (chatMeta and chatMeta.activityName)
+            or ((chShort ~= "" and ("[" .. chShort .. "] ") or "") .. ((Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 36)) or cleanMsg:sub(1, 36)))
+        row.note = (Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 130)) or cleanMsg:sub(1, 130)
         row.isDungeon = isDng
+        row.categoryKind = (chatMeta and chatMeta.categoryKind) or (isDng and "DUNGEONS" or nil)
+        row.minActLvl = chatMeta and chatMeta.minActLvl or nil
+        row.maxActLvl = chatMeta and chatMeta.maxActLvl or nil
+        row.numMembers = chatMeta and chatMeta.numMembers or nil
+        row.maxMembers = chatMeta and chatMeta.maxMembers or nil
+        row.needT = chatMeta and chatMeta.needT or nil
+        row.needH = chatMeta and chatMeta.needH or nil
+        row.needD = chatMeta and chatMeta.needD or nil
+        row.soloRoles = chatMeta and chatMeta.soloRoles or nil
         row.updatedAt = nowTs
         Clan.globalChatLFG[senderLk] = row
         PruneAndBoundByTimestamp(Clan.globalChatLFG, Clan.MAX_GLOBAL_CHAT_LFG or 35, 600, nowTs)
@@ -11237,10 +12332,19 @@ local function OnExternalChatPassive(_, _, text, sender, ...)
         guild = resolvedGuild,
         mode = msgMode,
         role = roleHint,
-        activity = cleanMsg:sub(1, 44),
+        soloRoles = chatMeta and chatMeta.soloRoles or nil,
+        activity = (chatMeta and chatMeta.activityName) or (Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 44) or cleanMsg:sub(1, 44)),
+        categoryKind = (chatMeta and chatMeta.categoryKind) or (isDng and "DUNGEONS" or nil),
+        minActLvl = chatMeta and chatMeta.minActLvl or nil,
+        maxActLvl = chatMeta and chatMeta.maxActLvl or nil,
+        numMembers = chatMeta and chatMeta.numMembers or nil,
+        maxMembers = chatMeta and chatMeta.maxMembers or nil,
+        needT = chatMeta and chatMeta.needT or nil,
+        needH = chatMeta and chatMeta.needH or nil,
+        needD = chatMeta and chatMeta.needD or nil,
         keyLvl = 0,
         ilvl = 0,
-        note = cleanMsg:sub(1, 120),
+        note = Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 120) or cleanMsg:sub(1, 120),
         isDungeon = isDng,
         isFriend = isFriend,
         isWatchlist = isWatchlist,
@@ -11250,12 +12354,14 @@ local function OnExternalChatPassive(_, _, text, sender, ...)
     PruneAndBoundByTimestamp(Clan.externalLFG, Clan.MAX_EXTERNAL_LFG or 40, 1800, nowTs)
 
     local srcBadge = (isFriend or isWatchlist) and L["Friends"] or (isAllied and L["Allied Clans"] or L["Clan LFG"])
+    local shortNotifNote = Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 90) or cleanMsg:sub(1, 90)
+    local shortNotifAct = (chatMeta and chatMeta.activityName) or (Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 44) or cleanMsg:sub(1, 44))
     local notifiedExternal = Clan:MaybeNotifyClanLFG(
         senderLk,
         senderDisp,
         nil,
-        cleanMsg:sub(1, 90),
-        cleanMsg:sub(1, 44),
+        shortNotifNote,
+        shortNotifAct,
         isDng,
         "ALLY_LFG",
         nil,
@@ -11760,6 +12866,30 @@ function Clan:SyncExternalChatEvents()
     end
 end
 
+function Clan:TrimRuntimeCaches()
+    local nowEpoch = time()
+    if type(self.lfgAlertCooldowns) == "table" then
+        for k, ts in pairs(self.lfgAlertCooldowns) do
+            if (nowEpoch - (tonumber(ts) or 0)) >= 240 then
+                self.lfgAlertCooldowns[k] = nil
+            end
+        end
+    end
+    if type(self.lfgWatcherCooldowns) == "table" then
+        for k, ts in pairs(self.lfgWatcherCooldowns) do
+            if (nowEpoch - (tonumber(ts) or 0)) >= 240 then
+                self.lfgWatcherCooldowns[k] = nil
+            end
+        end
+    end
+    if type(self.globalChatLFG) == "table" and next(self.globalChatLFG) ~= nil then
+        PruneAndBoundByTimestamp(self.globalChatLFG, self.MAX_GLOBAL_CHAT_LFG or 35, 600, nowEpoch)
+    end
+    if type(self.officialLfgCache) == "table" and next(self.officialLfgCache) ~= nil then
+        PruneAndBoundByTimestamp(self.officialLfgCache, 120, 240, nowEpoch)
+    end
+end
+
 function Clan:Init()
     if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
         pcall(C_ChatInfo.RegisterAddonMessagePrefix, self.PREFIX)
@@ -11937,7 +13067,7 @@ function Clan:Init()
         return false
     end
 
-    for _, grpEv in ipairs({ "GROUP_ROSTER_UPDATE", "PARTY_MEMBERS_CHANGED", "RAID_ROSTER_UPDATE" }) do
+    for _, grpEv in ipairs({ "GROUP_ROSTER_UPDATE", "PARTY_MEMBERS_CHANGED", "RAID_ROSTER_UPDATE", "ROLE_CHANGED_INFORM" }) do
         ns.RegisterEvent(self, grpEv, function()
             if C_Timer and C_Timer.After and not Clan._autoCloseLfgQueued then
                 Clan._autoCloseLfgQueued = true
@@ -11974,6 +13104,7 @@ function Clan:Init()
     ns.RegisterEvent(self, "ZONE_CHANGED_NEW_AREA", function()
         C_Timer.After(2.0, function()
             Clan:ApplyAutoInstanceStatus()
+            Clan:CheckAutoCloseFullDungeonLFG()
         end)
     end)
 
@@ -11984,24 +13115,49 @@ function Clan:Init()
         end
     end)
 
+    ns.RegisterEvent(self, "LFG_LIST_APPLICANT_LIST_UPDATED", function()
+        QueueClanEmit(0.25)
+    end)
+
     ns.RegisterEvent(self, "LFG_LIST_SEARCH_RESULTS_RECEIVED", function()
+        Clan._officialSearchPendingUntil = 0
         if Clan.ScanOfficialLfgResults then
             Clan:ScanOfficialLfgResults()
         end
+        if Clan.AdvanceOfficialAllSweep then
+            Clan:AdvanceOfficialAllSweep()
+        end
+    end)
+
+    ns.RegisterEvent(self, "LFG_LIST_SEARCH_FAILED", function()
+        Clan._officialSearchPendingUntil = 0
+        if Clan.AdvanceOfficialAllSweep then
+            Clan:AdvanceOfficialAllSweep()
+        end
+        QueueClanEmit(0.1)
+    end)
+
+    ns.RegisterEvent(self, "CHAT_MSG_WHISPER", function(_, _, text, sender, ...)
+        Clan:HandlePotentialLfgApplicantWhisper(text, sender, select(10, ...))
+    end)
+
+    ns.RegisterEvent(self, "CHAT_MSG_BN_WHISPER", function(_, _, text, sender, ...)
+        Clan:HandlePotentialLfgApplicantWhisper(text, sender, nil, Safe.Number(select(11, ...)))
     end)
 
     ns.RegisterEvent(self, "LFG_LIST_SEARCH_RESULT_UPDATED", function(_, _, searchResultID)
         if not IsGlobalLfgListenerActive() then
             return
         end
-        if searchResultID and not Clan._dirtySearchTooMany then
+        local rid = Safe.Number(searchResultID)
+        if rid and rid > 0 and not Clan._dirtySearchTooMany then
             Clan._dirtySearchIds = Clan._dirtySearchIds or {}
-            if not Clan._dirtySearchIds[searchResultID] then
+            if not Clan._dirtySearchIds[rid] then
                 Clan._dirtySearchIdCount = (Clan._dirtySearchIdCount or 0) + 1
                 if Clan._dirtySearchIdCount > 20 then
                     Clan._dirtySearchTooMany = true
                 else
-                    Clan._dirtySearchIds[searchResultID] = true
+                    Clan._dirtySearchIds[rid] = true
                 end
             end
         else
@@ -12017,8 +13173,8 @@ function Clan:Init()
                 local batchBuf = Clan._dirtySearchBatchBuf
                 wipe(batchBuf)
                 if (not Clan._dirtySearchTooMany) and Clan._dirtySearchIds and (Clan._dirtySearchIdCount or 0) > 0 then
-                    for rid in pairs(Clan._dirtySearchIds) do
-                        batchBuf[rid] = true
+                    for rKey in pairs(Clan._dirtySearchIds) do
+                        batchBuf[rKey] = true
                     end
                     batch = batchBuf
                 end
@@ -12038,30 +13194,6 @@ function Clan:Init()
             Clan._flushDirtySearchResultsFn()
         end
     end)
-
-function Clan:TrimRuntimeCaches()
-    local nowEpoch = time()
-    if type(self.lfgAlertCooldowns) == "table" then
-        for k, ts in pairs(self.lfgAlertCooldowns) do
-            if (nowEpoch - (tonumber(ts) or 0)) >= 240 then
-                self.lfgAlertCooldowns[k] = nil
-            end
-        end
-    end
-    if type(self.lfgWatcherCooldowns) == "table" then
-        for k, ts in pairs(self.lfgWatcherCooldowns) do
-            if (nowEpoch - (tonumber(ts) or 0)) >= 240 then
-                self.lfgWatcherCooldowns[k] = nil
-            end
-        end
-    end
-    if type(self.globalChatLFG) == "table" and next(self.globalChatLFG) ~= nil then
-        PruneAndBoundByTimestamp(self.globalChatLFG, self.MAX_GLOBAL_CHAT_LFG or 35, 600, nowEpoch)
-    end
-    if type(self.officialLfgCache) == "table" and next(self.officialLfgCache) ~= nil then
-        PruneAndBoundByTimestamp(self.officialLfgCache, 120, 240, nowEpoch)
-    end
-end
 
     ns:On("SETTINGS_UPDATED", function()
         local s = ns.db and ns.db.settings

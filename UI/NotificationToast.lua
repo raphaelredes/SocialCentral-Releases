@@ -312,7 +312,16 @@ local function NavigateForItem(item)
             ns:NavigateToModule("clan", { clanRightView = "events", eventId = item.eventId })
         end
     elseif k == "CLAN_LFG" then
-        if ns.NavigateToModule then
+        if item.lfgApplicantInvite and ns.Chat and ns.Chat.OpenPreferredConversation then
+            ns.Chat:OpenPreferredConversation({
+                targetName = item.sender,
+                lookupKey = item.lookupKey,
+                bnetAccountID = item.bnetAccountID,
+                bnetName = item.bnetName,
+                isCrossFaction = (item.sameFaction == false),
+                focusInput = true,
+            })
+        elseif ns.NavigateToModule then
             ns:NavigateToModule("lfg", { clanRightView = "browse", lfgSelectKey = item.lookupKey })
         end
     elseif k == "RMI" then
@@ -1153,7 +1162,38 @@ function Toast:EnsureFrame(index)
     buffAnnounceBtn:SetScript("OnClick", function()
         local item = f.itemData
         if item and item.kind == "CLAN_LFG" then
-            if ns.LFGFrameTab and ns.LFGFrameTab.QuickApplyToPlayer then
+            if item.lfgDelistOfficial then
+                if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+                    ns:Print("%s", L["Unavailable during combat."])
+                    return
+                end
+                if ns.Clan and ns.Clan.ClearMyLFG then
+                    ns.Clan:ClearMyLFG(true)
+                end
+                if ns.LFGFrameTab and ns.LFGFrameTab.HandleOwnListingRemoved then
+                    ns.LFGFrameTab:HandleOwnListingRemoved()
+                end
+            elseif item.lfgApplicantInvite and (item.sender or item.bnetAccountID) then
+                if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+                    ns:Print("%s", L["Unavailable during combat."])
+                elseif Compat and Compat.Invite then
+                    local invited = Compat.Invite(item.sender, item.bnetAccountID)
+                    if not invited then
+                        return
+                    end
+                    local invMsg = (ns.LFG and ns.LFG.FormatInviteMessage)
+                        and ns.LFG:FormatInviteMessage({ activity = item.activity }, nil, false)
+                        or nil
+                    if invMsg and ns.Chat and ns.Chat.SendDirectLfgWhisper then
+                        ns.Chat:SendDirectLfgWhisper(item.sender or "", invMsg, true, true, {
+                            lookupKey = item.lookupKey,
+                            bnetAccountID = item.bnetAccountID,
+                            bnetName = item.bnetName,
+                            isCrossFaction = (item.sameFaction == false),
+                        })
+                    end
+                end
+            elseif ns.LFGFrameTab and ns.LFGFrameTab.QuickApplyToPlayer then
                 ns.LFGFrameTab:QuickApplyToPlayer(item.sender, item.lookupKey, item.activity)
             end
             Toast:DismissItem(item)
@@ -1359,7 +1399,7 @@ local function RenderItemOnFrame(f, item, showNav)
     f.itemData = item
 
     local isInvite = (item.kind == "RMI" and item.roomId and item.roomId ~= "")
-    local isLfgAction = (item.kind == "CLAN_LFG" and item.sender and item.sender ~= "")
+    local isLfgAction = (item.kind == "CLAN_LFG" and (item.lfgDelistOfficial == true or (item.sender and item.sender ~= "")))
     local isAvoidAddAction = (item.actionKind == "ADD_AVOID" and item.avoidCandidateKey and item.avoidCandidateKey ~= "")
     local hasActionRow = isInvite or isLfgAction or isAvoidAddAction
     local navOffset = showNav and NAV_H or 0
@@ -1566,8 +1606,16 @@ local function RenderItemOnFrame(f, item, showNav)
         f.acceptBtn:Hide()
         f.declineBtn:Hide()
         if f.buffAnnounceBtn then
-            Theme:SetButtonText(f.buffAnnounceBtn, L["Quick Apply (/w)"])
-            Theme:AutoFitButton(f.buffAnnounceBtn, 120, 16, 210)
+            if item.lfgDelistOfficial then
+                Theme:SetButtonText(f.buffAnnounceBtn, L["Delist Listing"])
+                Theme:AutoFitButton(f.buffAnnounceBtn, 120, 16, 210)
+            elseif item.lfgApplicantInvite then
+                Theme:SetButtonText(f.buffAnnounceBtn, L["Invite to Group"])
+                Theme:AutoFitButton(f.buffAnnounceBtn, 120, 16, 210)
+            else
+                Theme:SetButtonText(f.buffAnnounceBtn, L["Quick Apply (/w)"])
+                Theme:AutoFitButton(f.buffAnnounceBtn, 120, 16, 210)
+            end
             f.buffAnnounceBtn:Show()
         end
         f.actionRow:Show()
@@ -1657,7 +1705,7 @@ function Toast:ShowTutorialIfNeeded()
             return nil
         end
         local durSecText = math.floor(GetConfiguredToastDuration() + 0.5)
-        Theme:PromptWindowTutorial({
+        self.tutorialDialog = Theme:PromptWindowTutorial({
             tutorialKey = "toastTutorialShown",
             title = L["Floating Notifications"],
             guideSpec = {
@@ -1825,7 +1873,8 @@ function Toast:LayoutStack()
             if not it or not card then return end
 
             local confirmOpen = Toast.confirmPopup and Toast.confirmPopup:IsShown()
-            local tutorialOpen = Toast.tutorialDialog and Toast.tutorialDialog:IsShown()
+            local tutorialOpen = (Toast.tutorialDialog and Toast.tutorialDialog:IsShown())
+                or (Theme and Theme.IsNpcGuideShown and Theme:IsNpcGuideShown())
             local isHovered = confirmOpen or tutorialOpen
                 or (card:IsShown() and (card:IsMouseOver() or (card.navBar and card.navBar:IsShown() and card.navBar:IsMouseOver())))
 
@@ -2025,6 +2074,17 @@ local function DescribeDisableTarget(item)
                         ns.Clan:SyncOfficialLfgEvents()
                     end
                     EmitDisabledFeedback(L["LFG Watchers in Official Chat"], function(it) return it and it.kind == "CLAN_LFG" and type(it.id) == "string" and it.id:sub(1, 9) == "lfgwatch:" end)
+                end,
+            }
+        elseif itemId:sub(1, 7) == "lfgapp:" or itemId:sub(1, 10) == "lfgdelist:" then
+            return {
+                label = L["LFG Applicant Whisper Toasts"],
+                desc = L["Stop showing 1-click Invite or Delist popups for your Group Finder listing."],
+                disableFn = function()
+                    if ns.db and ns.db.settings then
+                        ns.db.settings.lfgApplicantToasts = false
+                    end
+                    EmitDisabledFeedback(L["LFG Applicant Whisper Toasts"], function(it) return it and it.kind == "CLAN_LFG" and type(it.id) == "string" and (it.id:sub(1, 7) == "lfgapp:" or it.id:sub(1, 10) == "lfgdelist:") end)
                 end,
             }
         end
@@ -2291,8 +2351,8 @@ function Toast:ShowConfirmDisablePopup(anchorToast, item)
         Theme:StyleButton(pop.confirmBtn, "primary")
         Theme:StyleButton(pop.playerBtn, "default")
         Theme:StyleButton(pop.cancelBtn, "default")
-        if pop.helpBtn and pop.helpBtn.RefreshTheme then
-            pop.helpBtn:RefreshTheme()
+        if pop.helpBtn and Theme and Theme.StyleButton then
+            Theme:StyleButton(pop.helpBtn, "default")
         end
     end
 
@@ -2465,6 +2525,12 @@ function Toast:PushNotification(item)
             if itemId:sub(1, 9) == "lfgwatch:" then
                 if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("lfg") then return end
                 if s and s.lfgWatchersEnabled == false then return end
+            elseif item.lfgDelistOfficial or itemId:sub(1, 10) == "lfgdelist:" then
+                if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("lfg") then return end
+                if s and s.clanAutoCloseFullLfg == false then return end
+            elseif item.lfgApplicantInvite or itemId:sub(1, 7) == "lfgapp:" then
+                if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("lfg") then return end
+                if s and s.lfgApplicantToasts == false then return end
             else
                 if Compat and Compat.IsWindowIntegrationEnabled and not Compat.IsWindowIntegrationEnabled("J") then return end
                 if s and s.clanLfgAlertEnabled == false then

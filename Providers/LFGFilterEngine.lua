@@ -241,6 +241,7 @@ function LFG:ToggleLanguage(code)
     local locked = self:GetLockedLanguages()
     if locked[code] then return false end
     local st = self:GetCharState()
+    st._smartQuickMode = nil
     if st.languages[code] then
         st.languages[code] = nil
     else
@@ -443,7 +444,9 @@ end
 
 function LFG:SetListingType(kind)
     if kind ~= "ALL" and kind ~= "GROUPS" and kind ~= "SOLO" then kind = "ALL" end
-    self:GetCharState().listingType = kind
+    local st = self:GetCharState()
+    st.listingType = kind
+    st._smartQuickMode = nil
     if kind == "SOLO" then
         ClearLegacyBrowseRoleFilter()
     end
@@ -457,7 +460,9 @@ end
 function LFG:SetRoleState(role, val)
     if role ~= "TANK" and role ~= "HEALER" and role ~= "DPS" then return end
     val = (val == 1 or val == 2) and val or 0
-    self:GetCharState().roleStates[role] = val
+    local st = self:GetCharState()
+    st.roleStates[role] = val
+    st._smartQuickMode = nil
     ClearLegacyBrowseRoleFilter()
     EmitBrowseChanged()
 end
@@ -473,12 +478,15 @@ end
 
 function LFG:ToggleGroupClassExcluded(classFile)
     local st = self:GetCharState()
+    st._smartQuickMode = nil
     st.groupExcludedClasses[classFile] = not (st.groupExcludedClasses[classFile] == true) and true or nil
     EmitBrowseChanged()
 end
 
 function LFG:ClearGroupClassExcluded()
-    wipe(self:GetCharState().groupExcludedClasses)
+    local st = self:GetCharState()
+    st._smartQuickMode = nil
+    wipe(st.groupExcludedClasses)
     EmitBrowseChanged()
 end
 
@@ -489,7 +497,9 @@ end
 
 function LFG:SetSoloRoleAllowed(roleKey, allowed)
     if roleKey ~= "TANK" and roleKey ~= "HEALER" and roleKey ~= "DPS" then return end
-    self:GetCharState().soloRoles[roleKey] = (allowed == true)
+    local st = self:GetCharState()
+    st._smartQuickMode = nil
+    st.soloRoles[roleKey] = (allowed == true)
     ClearLegacyBrowseRoleFilter()
     EmitBrowseChanged()
 end
@@ -557,12 +567,14 @@ end
 
 function LFG:ToggleSoloClass(classFile)
     local st = self:GetCharState()
+    st._smartQuickMode = nil
     st.soloClasses[classFile] = not self:IsSoloClassSelected(classFile)
     EmitBrowseChanged()
 end
 
 function LFG:SetAllSoloClasses(flag)
     local st = self:GetCharState()
+    st._smartQuickMode = nil
     local on = (flag == true)
     for _, cf in ipairs(LFG.CLASSIC_CLASSES) do
         st.soloClasses[cf] = on
@@ -588,6 +600,7 @@ function LFG:SetSoloClassesArchetype(archetypeId)
     local tbl = SOLO_ARCHETYPE_CLASSES[archetypeId]
     if not tbl then return end
     local st = self:GetCharState()
+    st._smartQuickMode = nil
     for _, cf in ipairs(LFG.CLASSIC_CLASSES) do
         st.soloClasses[cf] = (tbl[cf] == true)
     end
@@ -601,6 +614,7 @@ end
 
 function LFG:SetSoloLevelRange(minL, maxL)
     local st = self:GetCharState()
+    st._smartQuickMode = nil
     local lo = math.max(0, math.min(999, math.floor(tonumber(minL) or 0)))
     local hi = math.max(0, math.min(999, math.floor(tonumber(maxL) or 0)))
     if lo > 0 and hi > 0 and lo > hi then
@@ -636,11 +650,12 @@ end
 
 function LFG:TogglePlaystyle(key)
     local st = self:GetCharState()
+    st._smartQuickMode = nil
     st.playstyles[key] = not (st.playstyles[key] == true) and true or nil
     EmitBrowseChanged()
 end
 
-function LFG:ResetAdvancedFilters()
+function LFG:ResetAdvancedFilters(forceShowAllLevels)
     local st = self:GetCharState()
     st.listingType = "ALL"
     st.roleStates = { TANK = 0, HEALER = 0, DPS = 0 }
@@ -652,7 +667,21 @@ function LFG:ResetAdvancedFilters()
     st.soloSortOrder = "newest"
     wipe(st.playstyles)
     wipe(st.languages)
+    st._smartQuickMode = nil
     ClearLegacyBrowseRoleFilter()
+    local tab = ns.LFGFrameTab
+    if tab then
+        tab.sourceFilter = "ALL"
+        tab.roleFilter = "ALL"
+        tab.query = ""
+        tab.suitableLevelOnly = (forceShowAllLevels ~= true)
+        if tab.controls and tab.controls.searchBox and tab.controls.searchBox.SetText then
+            tab.controls.searchBox:SetText("")
+        end
+        if tab.SaveBrowseFilters then
+            tab:SaveBrowseFilters()
+        end
+    end
     EmitBrowseChanged()
 end
 
@@ -725,6 +754,7 @@ function LFG:ApplyPreset(name)
         if p.name == name then
             local st = self:GetCharState()
             local src = p.state
+            st._smartQuickMode = nil
             st.listingType = (src.listingType == "GROUPS" or src.listingType == "SOLO") and src.listingType or "ALL"
             st.roleStates = {
                 TANK = src.roleStates and (tonumber(src.roleStates.TANK) or 0) or 0,
@@ -845,14 +875,35 @@ function LFG:MatchesAdvancedFilters(item)
         local isRaidGroup = maxM > 5
         local hasStructuredCounts = (item.filledT ~= nil or item.filledH ~= nil or item.filledD ~= nil)
         local hasNeeds = (item.needT ~= nil or item.needH ~= nil or item.needD ~= nil)
-        if not PassesGroupRoleFilter(rs.TANK or 0, item.filledT, item.needT, 1, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
-            return false
-        end
-        if not PassesGroupRoleFilter(rs.HEALER or 0, item.filledH, item.needH, 1, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
-            return false
-        end
-        if not PassesGroupRoleFilter(rs.DPS or 0, item.filledD, item.needD, 3, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
-            return false
+        if st._smartQuickMode == "MY_FIT" and (rs.TANK or 0) == 0 and (rs.HEALER or 0) == 0 and (rs.DPS or 0) == 0 then
+            local myRoles = self:GetMyDesiredRoles()
+            if myRoles then
+                local numM = Safe.Number(item.numMembers) or 0
+                if numM > 0 and maxM > 0 and numM >= maxM then
+                    return false
+                end
+                local anyFit = false
+                if myRoles.TANK and PassesGroupRoleFilter(1, item.filledT, item.needT, 1, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
+                    anyFit = true
+                elseif myRoles.HEALER and PassesGroupRoleFilter(1, item.filledH, item.needH, 1, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
+                    anyFit = true
+                elseif myRoles.DPS and PassesGroupRoleFilter(1, item.filledD, item.needD, 3, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
+                    anyFit = true
+                end
+                if not anyFit then
+                    return false
+                end
+            end
+        else
+            if not PassesGroupRoleFilter(rs.TANK or 0, item.filledT, item.needT, 1, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
+                return false
+            end
+            if not PassesGroupRoleFilter(rs.HEALER or 0, item.filledH, item.needH, 1, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
+                return false
+            end
+            if not PassesGroupRoleFilter(rs.DPS or 0, item.filledD, item.needD, 3, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
+                return false
+            end
         end
 
         local exCnt = CountBoolSet(st.groupExcludedClasses)
@@ -885,6 +936,11 @@ function LFG:CountActiveAdvancedFilters()
     if st.listingType ~= "ALL" then n = n + 1 end
     for _, rk in ipairs({ "TANK", "HEALER", "DPS" }) do
         if (st.roleStates[rk] or 0) > 0 then n = n + 1 end
+    end
+    if (st._smartQuickMode == "MY_FIT" or st._smartQuickMode == "FILL_PARTY")
+        and (st.roleStates.TANK or 0) == 0 and (st.roleStates.HEALER or 0) == 0 and (st.roleStates.DPS or 0) == 0
+    then
+        n = n + 1
     end
     local exCnt = CountBoolSet(st.groupExcludedClasses)
     if exCnt > 0 and exCnt < #LFG.CLASSIC_CLASSES then n = n + 1 end
@@ -1025,6 +1081,90 @@ function LFG:GetActiveFilterChips()
             onClear = function() LFG:SetAllLanguages(false) end,
         }
     end
+    if st._smartQuickMode == "FILL_PARTY" then
+        chips[#chips + 1] = {
+            id = "smart_fit",
+            label = L["Recruit Missing Roles"],
+            onClear = function() LFG:ApplySmartOneClickPreset("FILL_PARTY") end,
+        }
+    elseif st._smartQuickMode == "MY_FIT" and (st.roleStates.TANK or 0) == 0 and (st.roleStates.HEALER or 0) == 0 and (st.roleStates.DPS or 0) == 0 then
+        chips[#chips + 1] = {
+            id = "smart_fit",
+            label = L["Need My Role"],
+            onClear = function() LFG:ApplySmartOneClickPreset("MY_FIT") end,
+        }
+    end
+    return chips
+end
+
+function LFG:GetAllBrowseFilterChips()
+    local chips = self:GetActiveFilterChips()
+    local tab = ns.LFGFrameTab
+    if not tab then return chips end
+    if tab.sourceFilter and tab.sourceFilter ~= "ALL" then
+        chips[#chips + 1] = {
+            id = "src_" .. tostring(tab.sourceFilter),
+            label = tab.GetBrowseSourceFilterLabel and tab:GetBrowseSourceFilterLabel(tab.sourceFilter) or tostring(tab.sourceFilter),
+            onClear = function()
+                tab.sourceFilter = "ALL"
+                if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
+                if tab.RefreshData then tab:RefreshData() end
+                EmitBrowseChanged()
+            end,
+        }
+    end
+    if tab.categoryFilter and tab.categoryFilter ~= "ALL" then
+        chips[#chips + 1] = {
+            id = "cat_" .. tostring(tab.categoryFilter),
+            label = tab.GetBrowseCategoryFilterLabel and tab:GetBrowseCategoryFilterLabel(tab.categoryFilter) or tostring(tab.categoryFilter),
+            onClear = function()
+                tab.categoryFilter = "ALL"
+                if type(tab.browseActivityFilter) == "table" then wipe(tab.browseActivityFilter) end
+                if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
+                if tab.TriggerOfficialBrowseSearch then tab:TriggerOfficialBrowseSearch(true) end
+                if tab.RefreshData then tab:RefreshData() end
+                EmitBrowseChanged()
+            end,
+        }
+    end
+    if type(tab.browseActivityFilter) == "table" and next(tab.browseActivityFilter) ~= nil then
+        local actCnt = 0
+        local firstLbl = nil
+        for _, v in pairs(tab.browseActivityFilter) do
+            actCnt = actCnt + 1
+            if not firstLbl and type(v) == "table" then
+                firstLbl = v.shortLabel or v.label
+            end
+        end
+        if actCnt > 0 then
+            chips[#chips + 1] = {
+                id = "browse_acts",
+                label = (actCnt == 1 and firstLbl) and firstLbl or (L["Activities"] .. " (" .. tostring(actCnt) .. ")"),
+                onClear = function()
+                    wipe(tab.browseActivityFilter)
+                    if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
+                    if tab.TriggerOfficialBrowseSearch then tab:TriggerOfficialBrowseSearch(true) end
+                    if tab.RefreshData then tab:RefreshData() end
+                    EmitBrowseChanged()
+                end,
+            }
+        end
+    end
+    if type(tab.query) == "string" and tab.query ~= "" then
+        chips[#chips + 1] = {
+            id = "browse_query",
+            label = "\"" .. tab.query .. "\"",
+            onClear = function()
+                tab.query = ""
+                if tab.controls and tab.controls.searchBox and tab.controls.searchBox.SetText then
+                    tab.controls.searchBox:SetText("")
+                end
+                if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
+                if tab.RefreshData then tab:RefreshData() end
+                EmitBrowseChanged()
+            end,
+        }
+    end
     return chips
 end
 
@@ -1048,6 +1188,10 @@ function LFG:SortRows(rows)
         local bSolo = (b.mode == "LFG" and b.sourceType ~= "EVENT")
         if aSolo ~= bSolo then
             return not aSolo
+        end
+        local sa, sb = (a._scSmartScore or 0), (b._scSmartScore or 0)
+        if sa ~= sb then
+            return sa > sb
         end
         if aSolo and bSolo then
             if soloOrder == "oldest" then
@@ -1083,6 +1227,216 @@ function LFG:SortRows(rows)
         return tostring(a.displayName or "") < tostring(b.displayName or "")
     end)
     return rows
+end
+
+function LFG:GetPartyMissingRolesSummary()
+    local inGroup = Compat and Compat.IsInGroup and Compat.IsInGroup()
+    local inRaid = Compat and Compat.IsInRaid and Compat.IsInRaid()
+    if (not inGroup) or inRaid then
+        return { inParty = false }
+    end
+    local counts = (ns.Group and ns.Group.GetSummaryCounts and ns.Group:GetSummaryCounts()) or { total = 0, TANK = 0, HEALER = 0, DAMAGER = 0 }
+    local total = tonumber(counts.total) or 0
+    if total < 1 or total >= 5 then
+        return { inParty = false, total = total }
+    end
+    local openSlots = math.max(0, 5 - total)
+    local needT = math.min(openSlots, math.max(0, 1 - (tonumber(counts.TANK) or 0)))
+    openSlots = openSlots - needT
+    local needH = math.min(openSlots, math.max(0, 1 - (tonumber(counts.HEALER) or 0)))
+    openSlots = openSlots - needH
+    local needD = math.min(openSlots, math.max(0, 3 - (tonumber(counts.DAMAGER) or 0)))
+    local parts = {}
+    if needT > 0 then parts[#parts + 1] = tostring(needT) .. "T" end
+    if needH > 0 then parts[#parts + 1] = tostring(needH) .. "H" end
+    if needD > 0 then parts[#parts + 1] = tostring(needD) .. "D" end
+    local shortLbl = (#parts > 0) and table.concat(parts, " ") or L["Any"]
+    return {
+        inParty = true,
+        total = total,
+        open = 5 - total,
+        needT = needT,
+        needH = needH,
+        needD = needD,
+        shortLabel = shortLbl,
+        noteText = L["[%d/5 · Need: %s]"]:format(total, shortLbl),
+    }
+end
+
+function LFG:GetMyDesiredRoles()
+    local tab = ns.LFGFrameTab
+    local out = { TANK = false, HEALER = false, DPS = false, primary = "DPS" }
+    local anyExplicit = false
+    if tab and type(tab.roles) == "table" then
+        if tab.roles.TANK then out.TANK = true; anyExplicit = true end
+        if tab.roles.HEALER then out.HEALER = true; anyExplicit = true end
+        if tab.roles.DPS then out.DPS = true; anyExplicit = true end
+    end
+    if anyExplicit then
+        if out.TANK then out.primary = "TANK"
+        elseif out.HEALER then out.primary = "HEALER"
+        else out.primary = "DPS" end
+        return out
+    end
+    local rec = (ns.Clan and ns.Clan.GetRecommendedRolesForCharacter) and ns.Clan:GetRecommendedRolesForCharacter() or nil
+    if rec and type(rec.recommended) == "table" then
+        out.TANK = rec.recommended.TANK == true
+        out.HEALER = rec.recommended.HEALER == true
+        out.DPS = rec.recommended.DPS == true
+        out.primary = rec.primaryRole or (out.TANK and "TANK" or (out.HEALER and "HEALER" or "DPS"))
+        return out
+    end
+    out.DPS = true
+    return out
+end
+
+function LFG:BuildSmartListingNote()
+    local party = self:GetPartyMissingRolesSummary()
+    if party and party.inParty and party.noteText then
+        return party.noteText
+    end
+    local myLvl = (Safe and Safe.Number(Safe.Call(UnitLevel, "player"))) or 60
+    local clsLoc = (Safe and Safe.String(Safe.Call(UnitClass, "player"))) or ""
+    local specName = self.GetPrimarySpecName and self:GetPrimarySpecName() or ""
+    local roles = self:GetMyDesiredRoles()
+    local rParts = {}
+    if roles.TANK then rParts[#rParts + 1] = L["Tank"] end
+    if roles.HEALER then rParts[#rParts + 1] = L["Healer"] end
+    if roles.DPS then rParts[#rParts + 1] = L["DPS"] end
+    local roleTxt = (#rParts > 0) and table.concat(rParts, "/") or L["DPS"]
+    local desc
+    if specName ~= "" and clsLoc ~= "" then
+        desc = string.format("%s %s %s (%s)", L["Lv %d"]:format(myLvl), specName, clsLoc, roleTxt)
+    elseif clsLoc ~= "" then
+        desc = string.format("%s %s (%s)", L["Lv %d"]:format(myLvl), clsLoc, roleTxt)
+    else
+        desc = string.format("%s (%s)", L["Lv %d"]:format(myLvl), roleTxt)
+    end
+    if #desc > 88 then
+        desc = (Compat.TruncateUtf8 and Compat.TruncateUtf8(desc, 88)) or desc:sub(1, 88)
+    end
+    return desc
+end
+
+function LFG:GetSmartQuickMode()
+    local st = self:GetCharState()
+    return st and st._smartQuickMode or nil
+end
+
+function LFG:ApplySmartOneClickPreset(mode)
+    local st = self:GetCharState()
+    local tab = ns.LFGFrameTab
+    if not st then return end
+
+    if mode == "TRUSTED" then
+        if tab then
+            tab.sourceFilter = (tab.sourceFilter == "TRUSTED") and "ALL" or "TRUSTED"
+            if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
+            tab._hasSearchedThisSession = true
+            if tab.RefreshData then tab:RefreshData() end
+        end
+        EmitBrowseChanged()
+        return
+    end
+
+    if st._smartQuickMode == mode then
+        st._smartQuickMode = nil
+        st.listingType = "ALL"
+        st.roleStates = { TANK = 0, HEALER = 0, DPS = 0 }
+        st.soloRoles = { TANK = true, HEALER = true, DPS = true }
+        if tab and tab.RefreshData then
+            tab:RefreshData()
+        end
+        EmitBrowseChanged()
+        return
+    end
+
+    -- Preserve user's sourceFilter / category / searchBox so Smart Role Fit composes cleanly with Guild & Friends
+    st.roleStates = { TANK = 0, HEALER = 0, DPS = 0 }
+    wipe(st.groupExcludedClasses)
+    st.soloRoles = { TANK = true, HEALER = true, DPS = true }
+    wipe(st.soloClasses)
+    st.soloMinLevel = 0
+    st.soloMaxLevel = 0
+    wipe(st.playstyles)
+    wipe(st.languages)
+    ClearLegacyBrowseRoleFilter()
+
+    if mode == "FILL_PARTY" then
+        local party = self:GetPartyMissingRolesSummary()
+        st.listingType = "SOLO"
+        if party and party.inParty then
+            st.soloRoles.TANK = (party.needT or 0) > 0
+            st.soloRoles.HEALER = (party.needH or 0) > 0
+            st.soloRoles.DPS = (party.needD or 0) > 0
+            if not (st.soloRoles.TANK or st.soloRoles.HEALER or st.soloRoles.DPS) then
+                st.soloRoles = { TANK = true, HEALER = true, DPS = true }
+            end
+        end
+        st._smartQuickMode = "FILL_PARTY"
+    else
+        st.listingType = "GROUPS"
+        st._smartQuickMode = "MY_FIT"
+    end
+
+    if tab then
+        tab.roleFilter = "ALL"
+        if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
+        tab._hasSearchedThisSession = true
+        if tab.TriggerOfficialBrowseSearch then tab:TriggerOfficialBrowseSearch(true) end
+        if tab.RefreshData then tab:RefreshData() end
+    end
+    EmitBrowseChanged()
+end
+
+function LFG:EvaluateSmartItemMatch(item, activeQuestTitlesSet, partyMissing, myRoles)
+    if not item or item.isSelf then
+        return nil, false, 0
+    end
+    local score = 0
+    local questMatch = false
+    if type(activeQuestTitlesSet) == "table" and next(activeQuestTitlesSet) ~= nil then
+        local hay = ((item.activity or "") .. " " .. (item.note or "")):lower()
+        if hay ~= "" then
+            for qLow in pairs(activeQuestTitlesSet) do
+                if #qLow >= 4 and hay:find(qLow, 1, true) then
+                    questMatch = true
+                    score = score + 2
+                    break
+                end
+            end
+        end
+    end
+
+    local isSolo = (item.mode == "LFG" and item.sourceType ~= "EVENT")
+    local matchKind = nil
+    if partyMissing and partyMissing.inParty then
+        if isSolo then
+            local fits = ((partyMissing.needT or 0) > 0 and SoloOffersRole(item, "TANK"))
+                or ((partyMissing.needH or 0) > 0 and SoloOffersRole(item, "HEALER"))
+                or ((partyMissing.needD or 0) > 0 and SoloOffersRole(item, "DPS"))
+            if fits then
+                matchKind = "FILLS_PARTY"
+                score = score + 1
+            end
+        end
+    else
+        if (not isSolo) and myRoles then
+            local maxM = Safe.Number(item.maxMembers) or ((item.categoryKind == "RAIDS") and 40 or 5)
+            local numM = Safe.Number(item.numMembers) or 0
+            local notFull = (numM == 0 or maxM == 0 or numM < maxM)
+            if notFull then
+                local fits = (myRoles.TANK and (item.needT or 0) > 0)
+                    or (myRoles.HEALER and (item.needH or 0) > 0)
+                    or (myRoles.DPS and (item.needD or 0) > 0)
+                if fits then
+                    matchKind = "ROLE_MATCH"
+                    score = score + 1
+                end
+            end
+        end
+    end
+    return matchKind, questMatch, score
 end
 
 local reverseLocaleMap = nil
@@ -1175,6 +1529,10 @@ local function SubstituteTemplateTokens(tmpl, vars)
         { "{ilvl}", vars.ilvlPart },
         { "{activity}", vars.activity },
         { "{activity_en}", vars.activityEn },
+        { "{dungeon}", vars.activity },
+        { "{dungeon_en}", vars.activityEn },
+        { "{quests}", vars.quests },
+        { "{need}", vars.need },
     }
     for _, tk in ipairs(tokens) do
         local rep = tk[2] or ""
@@ -1184,22 +1542,55 @@ local function SubstituteTemplateTokens(tmpl, vars)
     return out
 end
 
-local function ResolveTemplateRoleLabel()
+local function ResolveTemplateRoleLabel(item)
     local ft = ns.LFGFrameTab
     local r = ft and ft.roles
-    if type(r) == "table" then
-        local parts = {}
-        if r.TANK then parts[#parts + 1] = L["Tank"] end
-        if r.HEALER then parts[#parts + 1] = L["Healer"] end
-        if r.DPS then parts[#parts + 1] = L["DPS"] end
-        if #parts > 0 then
-            return table.concat(parts, " / ")
+    local capT, capH, capD = false, false, false
+    if type(r) == "table" and (r.TANK or r.HEALER or r.DPS) then
+        capT, capH, capD = (r.TANK == true), (r.HEALER == true), (r.DPS == true)
+    else
+        local roleToken = (ns.Clan and ns.Clan.GetMySpecAndRole) and select(1, ns.Clan:GetMySpecAndRole()) or nil
+        capT = (roleToken == "TANK")
+        capH = (roleToken == "HEALER")
+        capD = (not capT and not capH)
+    end
+    if item and item.mode ~= "LFG" and (item.needT ~= nil or item.needH ~= nil or item.needD ~= nil) then
+        local matchParts = {}
+        if capT and (item.needT or 0) > 0 then matchParts[#matchParts + 1] = L["Tank"] end
+        if capH and (item.needH or 0) > 0 then matchParts[#matchParts + 1] = L["Healer"] end
+        if capD and (item.needD or 0) > 0 then matchParts[#matchParts + 1] = L["DPS"] end
+        if #matchParts > 0 then
+            return table.concat(matchParts, " / ")
         end
     end
-    local roleToken = (ns.Clan and ns.Clan.GetMySpecAndRole) and select(1, ns.Clan:GetMySpecAndRole()) or nil
-    if roleToken == "TANK" then return L["Tank"] end
-    if roleToken == "HEALER" then return L["Healer"] end
+    local parts = {}
+    if capT then parts[#parts + 1] = L["Tank"] end
+    if capH then parts[#parts + 1] = L["Healer"] end
+    if capD then parts[#parts + 1] = L["DPS"] end
+    if #parts > 0 then
+        return table.concat(parts, " / ")
+    end
     return L["DPS"]
+end
+
+local function ResolveMatchingQuestsSummary(actStr, actEn)
+    if not (ns.Clan and ns.Clan.GetActiveGroupQuests) then return "" end
+    local gq = ns.Clan:GetActiveGroupQuests()
+    if type(gq) ~= "table" or #gq == 0 then return "" end
+    local hay = ((actStr or "") .. " " .. (actEn or "")):lower()
+    if hay == "" then return "" end
+    local titles = {}
+    for _, q in ipairs(gq) do
+        if type(q) == "table" and type(q.header) == "string" and #q.header >= 4 then
+            local hLow = q.header:lower()
+            if hay:find(hLow, 1, true) or hLow:find(hay:sub(1, 6), 1, true) then
+                titles[#titles + 1] = q.title
+                if #titles >= 2 then break end
+            end
+        end
+    end
+    if #titles == 0 then return "" end
+    return "(" .. table.concat(titles, ", ") .. ")"
 end
 
 function LFG:FormatApplyMessage(item, tmplOverride, allowWhenDisabled)
@@ -1211,7 +1602,7 @@ function LFG:FormatApplyMessage(item, tmplOverride, allowWhenDisabled)
     if tmpl == nil then
         tmpl = (s and type(s.lfgWhisperTemplate) == "string") and s.lfgWhisperTemplate or ""
     end
-    local baseRole = ResolveTemplateRoleLabel()
+    local baseRole = ResolveTemplateRoleLabel(item)
     local sum = (ns.Clan and ns.Clan.GetPlayerGameSummary) and ns.Clan:GetPlayerGameSummary() or nil
     local ilvlVal = (sum and (sum.avgItemLevel or 0) > 0) and tostring(sum.avgItemLevel) or ""
     local ilvlPart = (ilvlVal ~= "") and ("iLvl " .. ilvlVal) or ""
@@ -1224,6 +1615,7 @@ function LFG:FormatApplyMessage(item, tmplOverride, allowWhenDisabled)
     local activityEn = (item and type(item.activityIds) == "table" and self:ResolveEnglishActivitiesText(item.activityIds, true, 3)) or ""
     if activityEn == "" then activityEn = TranslateLocalizedActivityToEnglish(actStr) end
     if activityEn == "" then activityEn = actStr end
+    local questsPart = ResolveMatchingQuestsSummary(actStr, activityEn)
 
     if type(tmpl) == "string" and tmpl:find("%S") then
         local msg = SubstituteTemplateTokens(tmpl, {
@@ -1234,6 +1626,8 @@ function LFG:FormatApplyMessage(item, tmplOverride, allowWhenDisabled)
             ilvlPart = ilvlPart,
             activity = actStr,
             activityEn = activityEn,
+            quests = questsPart,
+            need = "",
         })
         if msg ~= "" then return msg end
     end
@@ -1259,7 +1653,7 @@ function LFG:FormatInviteMessage(item, tmplOverride, allowWhenDisabled)
     if tmpl == nil then
         tmpl = (s and type(s.lfgInviteWhisperTemplate) == "string" and s.lfgInviteWhisperTemplate ~= "")
             and s.lfgInviteWhisperTemplate
-            or "Hi! Inviting you to our {activity_en} group!"
+            or L["Hi! Inviting you to our {activity_en} group!"]
     end
     if type(tmpl) ~= "string" or not tmpl:find("%S") then
         return nil
@@ -1289,14 +1683,18 @@ function LFG:FormatInviteMessage(item, tmplOverride, allowWhenDisabled)
     local sum = (ns.Clan and ns.Clan.GetPlayerGameSummary) and ns.Clan:GetPlayerGameSummary() or nil
     local ilvlVal = (sum and (sum.avgItemLevel or 0) > 0) and tostring(sum.avgItemLevel) or ""
     local ilvlPart = (ilvlVal ~= "") and ("iLvl " .. ilvlVal) or ""
+    local partySum = self:GetPartyMissingRolesSummary()
+    local needPart = (partySum and partySum.inParty and partySum.shortLabel and partySum.shortLabel ~= "") and partySum.shortLabel or ""
     local msg = SubstituteTemplateTokens(tmpl, {
         level = tostring(Safe.Number(Safe.Call(UnitLevel, "player")) or 60),
         classLoc = Safe.String(Safe.Call(UnitClass, "player")) or "",
         spec = self:GetPrimarySpecName(),
-        role = ResolveTemplateRoleLabel(),
+        role = ResolveTemplateRoleLabel(item),
         ilvlPart = ilvlPart,
         activity = actStr,
         activityEn = (activityEn ~= "") and activityEn or actStr,
+        quests = "",
+        need = needPart,
     })
     return (msg ~= "") and msg or nil
 end
@@ -1340,12 +1738,36 @@ function LFG:ExecuteRowAction(item, isHardwareEvent)
             ns:Print("%s", L["Unavailable during combat."])
             return false
         end
+        if isCrossFac and not bnetAccId then
+            ns:Print("%s", L["Cannot invite opposite-faction characters without Battle.net cooperation."])
+            return false
+        end
+        local invited = true
         if Compat.Invite then
-            Compat.Invite(targetName, bnetAccId)
+            invited = (Compat.Invite(targetName, bnetAccId) == true)
+        end
+        if not invited then
+            return false
         end
         local invMsg = self:FormatInviteMessage(item)
         if invMsg and ns.Chat and ns.Chat.SendDirectLfgWhisper then
-            ns.Chat:SendDirectLfgWhisper(targetName, invMsg, isHardwareEvent == true, true)
+            local sent = ns.Chat:SendDirectLfgWhisper(targetName, invMsg, isHardwareEvent == true, true, {
+                lookupKey = rKey,
+                bnetAccountID = bnetAccId,
+                bnetName = bnetName,
+                isCrossFaction = isCrossFac,
+            })
+            if (not sent) and ns.Chat.OpenPreferredConversation then
+                ns.Chat:OpenPreferredConversation({
+                    targetName = targetName,
+                    lookupKey = rKey,
+                    bnetAccountID = bnetAccId,
+                    bnetName = bnetName,
+                    isCrossFaction = isCrossFac,
+                    draftText = invMsg,
+                    focusInput = true,
+                })
+            end
         end
         return true
     end
@@ -1372,7 +1794,13 @@ function LFG:ExecuteRowAction(item, isHardwareEvent)
         return Compat.BNetWhisper(bnetName, targetName, draft)
     end
     if draft and isHardwareEvent == true and ns.Chat and ns.Chat.SendDirectLfgWhisper then
-        return ns.Chat:SendDirectLfgWhisper(targetName, draft, true, false)
+        return ns.Chat:SendDirectLfgWhisper(targetName, draft, true, false, {
+            lookupKey = rKey,
+            bnetAccountID = bnetAccId,
+            bnetName = bnetName,
+            isCrossFaction = isCrossFac,
+            scConfirmed = scConfirmed,
+        })
     end
     if Compat.Whisper then
         return Compat.Whisper(targetName, draft)
@@ -2128,11 +2556,23 @@ end
 
 local function BuildDrawerHeader(drawer)
     local Theme = ns.Theme
+    local topRim = drawer:CreateTexture(nil, "OVERLAY", nil, 1)
+    topRim:SetHeight(1)
+    topRim:SetPoint("TOPLEFT", drawer, "TOPLEFT", 5, -3)
+    topRim:SetPoint("TOPRIGHT", drawer, "TOPRIGHT", -5, -3)
+    topRim:SetColorTexture(1.0, 0.84, 0.40, 0.34)
+
     local hdr = CreateFrame("Frame", nil, drawer)
     hdr:SetPoint("TOPLEFT", drawer, "TOPLEFT", 8, -8)
     hdr:SetPoint("TOPRIGHT", drawer, "TOPRIGHT", -8, -8)
     hdr:SetHeight(30)
     drawer.header = hdr
+
+    local hdrRule = hdr:CreateTexture(nil, "ARTWORK", nil, 1)
+    hdrRule:SetHeight(1)
+    hdrRule:SetPoint("BOTTOMLEFT", hdr, "BOTTOMLEFT", 0, -1)
+    hdrRule:SetPoint("BOTTOMRIGHT", hdr, "BOTTOMRIGHT", 0, -1)
+    hdrRule:SetColorTexture(0.76, 0.58, 0.28, 0.34)
 
     local logo = hdr:CreateTexture(nil, "ARTWORK")
     logo:SetSize(22, 22)
@@ -2146,10 +2586,11 @@ local function BuildDrawerHeader(drawer)
         if ns.db and ns.db.settings then
             ns.db.settings.lfgSideDrawerOpen = false
         end
-        LFG:HideSideDrawer()
+        LFG:HideSideDrawer(false)
         if ns.LFGFrameTab and ns.LFGFrameTab.RefreshData then
             ns.LFGFrameTab:RefreshData()
         end
+        EmitBrowseChanged()
     end)
     drawer.closeBtn = closeBtn
 
@@ -2424,8 +2865,8 @@ local function BuildDrawerOfficialMode(drawer, parent)
     end
     minBox:SetScript("OnEnterPressed", function(sb) sb:ClearFocus(); CommitLevels() end)
     maxBox:SetScript("OnEnterPressed", function(sb) sb:ClearFocus(); CommitLevels() end)
-    minBox:SetScript("OnEditFocusLost", CommitLevels)
-    maxBox:SetScript("OnEditFocusLost", CommitLevels)
+    minBox:HookScript("OnEditFocusLost", CommitLevels)
+    maxBox:HookScript("OnEditFocusLost", CommitLevels)
     minBox:SetScript("OnEscapePressed", function(sb) sb:ClearFocus() end)
     maxBox:SetScript("OnEscapePressed", function(sb) sb:ClearFocus() end)
 
@@ -2737,10 +3178,7 @@ local function BuildDrawerSocialMode(drawer, parent)
         end },
         { id = "bul",   lbl = L["Group by Dungeon (Bulletin)"], desc = L["Clusters listings under collapsible Dungeon and Raid headers with slot summaries."], w = 264, x = 278, y = -27, fn = function()
             if ns.db and ns.db.settings then
-                local curBull = (ns.db.settings.lfgSplitGroupsAndPlayers == false) and (ns.db.settings.lfgBulletinMode ~= false)
-                local targetBull = not curBull
-                ns.db.settings.lfgBulletinMode = targetBull
-                ns.db.settings.lfgSplitGroupsAndPlayers = not targetBull
+                ns.db.settings.lfgBulletinMode = not (ns.db.settings.lfgBulletinMode ~= false)
             end
         end },
         { id = "saved", lbl = L["Hide Saved Lockouts"], desc = L["Hides dungeon and raid listings for instances where your character already has a saved lockout."], w = 264, x = 6,   y = -55, fn = function()
@@ -3034,10 +3472,14 @@ end
 
 local function RefreshDrawerSocialMode(d, tab)
     local Theme = ns.Theme
-    if Theme and Theme.ApplyBackdrop then
-        if d.socialBanner then Theme:ApplyBackdrop(d.socialBanner, "inset") end
-        for _, card in ipairs({ d.srcCard, d.favCard, d.orgCard, d.rateCard }) do
-            if card then Theme:ApplyBackdrop(card, "surface") end
+    local pKey = (Theme and Theme.GetThemeName and Theme:GetThemeName()) or "blizzard"
+    if d._lastSocialThemeKey ~= pKey then
+        d._lastSocialThemeKey = pKey
+        if Theme and Theme.ApplyBackdrop then
+            if d.socialBanner then Theme:ApplyBackdrop(d.socialBanner, "inset") end
+            for _, card in ipairs({ d.srcCard, d.favCard, d.orgCard, d.rateCard }) do
+                if card then Theme:ApplyBackdrop(card, "surface") end
+            end
         end
     end
     local curSrc = (tab and tab.sourceFilter) or "ALL"
@@ -3073,7 +3515,10 @@ local function RefreshDrawerSocialMode(d, tab)
         if fb and opt and Theme then
             local isSel = (tab and tab.browseActivityFilter and tab.browseActivityFilter[opt.key] ~= nil)
             local lbl = opt.label or "?"
-            if #lbl > 34 then lbl = lbl:sub(1, 32) .. ".." end
+            if #lbl > 32 then
+                local cut = (Compat.TruncateUtf8 and Compat.TruncateUtf8(lbl, 30)) or lbl:sub(1, 30)
+                lbl = cut .. ".."
+            end
             Theme:SetButtonText(fb, STAR_TEX .. " " .. lbl)
             Theme:StyleButton(fb, isSel and "primary" or "default")
             fb:SetScript("OnClick", function()
@@ -3094,7 +3539,7 @@ local function RefreshDrawerSocialMode(d, tab)
 
     local sCfg = ns.db and ns.db.settings
     local isSplit = (not sCfg) or sCfg.lfgSplitGroupsAndPlayers ~= false
-    local isBull = (not isSplit) and ((not sCfg) or sCfg.lfgBulletinMode ~= false)
+    local isBull = (not sCfg) or sCfg.lfgBulletinMode ~= false
     local orgActive = {
         sep = isSplit,
         bul = isBull,
@@ -3136,6 +3581,40 @@ function LFG:GetSideDrawer()
     d:SetClampedToScreen(true)
     d:EnableMouse(true)
     table.insert(UISpecialFrames, "SocialCentralLFGSideDrawer")
+    d:SetScript("OnHide", function(selfFrame)
+        if selfFrame._scHidingTemp then
+            selfFrame._scHidingTemp = nil
+            return
+        end
+        local function CommitUserDrawerClose()
+            if LFG:IsSideDrawerShown() then return end
+            local tab = LFG._sideDrawerHost or ns.LFGFrameTab
+            local subPanel = tab and tab.subPanel
+            local standHost = tab and tab.standaloneHost
+            local lfgHost = _G.LFGParentFrame
+            local mainFrame = _G.SocialCentralFrame
+            local anyHostShown = (subPanel and subPanel.IsShown and subPanel:IsShown())
+                or (standHost and standHost.IsShown and standHost:IsShown())
+                or (lfgHost and lfgHost.IsShown and lfgHost:IsShown() and tab and tab.active)
+                or (mainFrame and mainFrame.IsShown and mainFrame:IsShown())
+            if not anyHostShown then
+                -- Whole parent window closed (e.g. ESC): keep user's open-drawer preference for next reopen
+                return
+            end
+            if ns.db and ns.db.settings and ns.db.settings.lfgSideDrawerOpen then
+                ns.db.settings.lfgSideDrawerOpen = false
+                EmitBrowseChanged()
+                if ns.LFGFrameTab and ns.LFGFrameTab.RefreshData then
+                    ns.LFGFrameTab:RefreshData()
+                end
+            end
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0, CommitUserDrawerClose)
+        else
+            CommitUserDrawerClose()
+        end
+    end)
 
     local bg = d:CreateTexture(nil, "BACKGROUND", nil, -8)
     bg:SetAllPoints(d)
@@ -3183,6 +3662,14 @@ function LFG:PositionSideDrawer(hostTab)
         end
     elseif tab and tab.standaloneHost and tab.standaloneHost.IsShown and tab.standaloneHost:IsShown() then
         anchorHost = tab.standaloneHost
+        if not anchorHost._scSideDrawerMoveHooked and type(anchorHost.StopMovingOrSizing) == "function" and hooksecurefunc then
+            anchorHost._scSideDrawerMoveHooked = true
+            hooksecurefunc(anchorHost, "StopMovingOrSizing", function()
+                if LFG:IsSideDrawerShown() then
+                    LFG:PositionSideDrawer(LFG._sideDrawerHost)
+                end
+            end)
+        end
     elseif subPanel and subPanel.IsShown and subPanel:IsShown() then
         anchorHost = subPanel
     elseif mainFrame and mainFrame.IsShown and mainFrame:IsShown() then
@@ -3214,10 +3701,19 @@ function LFG:PositionSideDrawer(hostTab)
     end
     local topOff = useLfgHost and -2 or 0
     local uiW = (_G.UIParent and _G.UIParent.GetWidth and _G.UIParent:GetWidth()) or 1280
+    local hostLeft = (anchorHost.GetLeft and anchorHost:GetLeft()) or 0
     local hostRight = (anchorHost.GetRight and anchorHost:GetRight()) or 0
-    local flipLeft = (hostRight + rightGap + DRAWER_W) > (uiW - 8)
+    local spaceRight = uiW - (hostRight + rightGap) - 8
+    local spaceLeft = hostLeft - 12
+    local flipLeft = (spaceRight < DRAWER_W) and (spaceLeft > spaceRight)
+    local bestSpace = flipLeft and spaceLeft or spaceRight
+    local drawScale = 1.0
+    if bestSpace < DRAWER_W and bestSpace > 240 then
+        drawScale = math.max(0.76, math.min(1.0, (bestSpace - 4) / DRAWER_W))
+    end
 
     d:ClearAllPoints()
+    d:SetScale(drawScale)
     d:SetSize(DRAWER_W, DRAWER_H)
     if flipLeft then
         d:SetPoint("TOPRIGHT", anchorHost, "TOPLEFT", -4, topOff)
@@ -3253,7 +3749,23 @@ function LFG:RefreshSideDrawer(hostTab)
     end
     local advCnt = self:CountActiveAdvancedFilters()
     if d.badgeFs then
-        d.badgeFs:SetText(advCnt > 0 and ("|cff3fb950" .. L["%d filters"]:format(advCnt) .. "|r") or "")
+        local bParts = {}
+        local curSrc = (tab and tab.sourceFilter) or "ALL"
+        if curSrc ~= "ALL" then
+            local srcName = curSrc
+            if curSrc == "TRUSTED" then srcName = L["Trusted Network"]
+            elseif curSrc == "CLAN" then srcName = L["Guild"]
+            elseif curSrc == "ALLY" then srcName = L["Allied Clans"]
+            elseif curSrc == "FRIENDS" then srcName = L["Friends / Watchlist"]
+            elseif curSrc == "SC_USERS" then srcName = L["SocialCentral [SC]"]
+            elseif curSrc == "OFFICIAL" then srcName = L["Official LFG"] end
+            bParts[#bParts + 1] = "|cffffb347" .. srcName .. "|r"
+        end
+        if advCnt > 0 then
+            local fTxt = (advCnt == 1) and L["%d filter"]:format(advCnt) or L["%d filters"]:format(advCnt)
+            bParts[#bParts + 1] = "|cff3fb950" .. fTxt .. "|r"
+        end
+        d.badgeFs:SetText(table.concat(bParts, "  ·  "))
     end
     if Theme and Theme.StyleButton then
         Theme:StyleButton(d.closeBtn, "default")
@@ -3283,24 +3795,30 @@ function LFG:ShowSideDrawer(hostTab)
     self:RefreshSideDrawer(self._sideDrawerHost)
 end
 
-function LFG:HideSideDrawer()
+function LFG:HideSideDrawer(tempOnly)
     if self._sideDrawer and self._sideDrawer.IsShown and self._sideDrawer:IsShown() then
+        self._sideDrawer._scHidingTemp = (tempOnly ~= false)
         self._sideDrawer:Hide()
+        self._sideDrawer._scHidingTemp = nil
     end
 end
 
 function LFG:ToggleSideDrawer(hostTab)
     if self:IsSideDrawerShown() then
-        self:HideSideDrawer()
+        if ns.db and ns.db.settings then
+            ns.db.settings.lfgSideDrawerOpen = false
+        end
+        self:HideSideDrawer(true)
     else
         self:ShowSideDrawer(hostTab)
-    end
-    if ns.db and ns.db.settings then
-        ns.db.settings.lfgSideDrawerOpen = self:IsSideDrawerShown()
+        if ns.db and ns.db.settings then
+            ns.db.settings.lfgSideDrawerOpen = self:IsSideDrawerShown()
+        end
     end
     if ns.LFGFrameTab and ns.LFGFrameTab.RefreshData then
         ns.LFGFrameTab:RefreshData()
     end
+    EmitBrowseChanged()
 end
 
 function LFG:Init()

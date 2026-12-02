@@ -5,6 +5,33 @@ Versioning follows Semantic Versioning (`MAJOR.MINOR.PATCH`). Ongoing developmen
 
 ## [Unreleased]
 
+## [0.2.35] - 2026-12-01
+### Added
+- **Guild Discord Bridge Support & Live `@` Player Mention Autocomplete (`Providers/Chat.lua`, `UI/Theme.lua`, `UI/Minimap.lua`, `UI/SocialPanels.lua`, `Locales/Locale.lua`):**
+  - Registered `CHAT_MSG_GUILD_DISCORD` safely through chat filters and `ch:guild`, tagging Discord-bridged guild messages with a `[Discord]` badge.
+  - Added `@player` mention autocomplete across both **SC Chat (Quick Reply)** and **Hub Conversations** (prioritizing current chat speakers, groupmates, favorites, and online social/guild members with `Tab`/`Up`/`Down`/click completion while keeping `Enter` submit intact unless explicitly navigated).
+- **Minimalist Chat Presets, Channel > 20 & Two-Word `@` Autocomplete (`UI/Settings.lua`, `UI/Minimap.lua`, `UI/SocialPanels.lua`, `Providers/Chat.lua`, `Locales/Locale.lua`):**
+  - Added a 1-click **Quick Reply Visual Style** selector (*Minimalist (More Chat Space)* vs *Classic (With Phrases Bar)*) alongside existing toggles so players can toggle clean composer-only phrasing vs pinned phrase bars without losing any configuration.
+  - Raised official numbered channel support cap from `<= 20` to `<= 200` across `GetJoinedOfficialChannels`, `GetOfficialChannelInfo`, `SetGeneralTargetChannel`, `GetGeneralTargetInfo`, and `EnsureOfficialNumberedChannelThread` so higher custom/world channels (`/22`, `/46`, etc.) switch, autocomplete, and send cleanly.
+  - Upgraded `@player` autocomplete with a shared `ShouldShowInputAutocomplete` contract supporting Blizzard's Official Chat bar, Forever two-word names (`@FirstName Surname`), live `party`/`raid` unit lookups, and clean Guild Discord empty-author handling, while fixing Quick Reply sender-link / message-menu whisper tab switching (`OpenDirectConversation` key handling + Battle.net/cross-faction guard), `/r <message>` body preservation & `/w <offline>` error handling (`ExecuteSlashCommand`), tightening docked/free `SyncDockGeometry` bar heights (`22/30/20`), compact Whispers chip width, `0.42` idle transparency, narrow `Conversas` header icon-pill fallback, and 1-click **Whisper**, **Reply with @Player**, and **Switch to `/channel`** message right-click actions.
+
+### Changed
+- **Responsive Pre-Populated Group Loot Roll Window (`Providers/LootRoll.lua`, `UI/LootRollFrame.lua`, `Locales/Locale.lua`):**
+  - Pre-populated all eligible group/raid participants inside the roll card from the first frame (`Waiting...` -> live choice -> winner/no-roll in place) so incoming teammate rolls no longer expand the list row-by-row.
+  - Added smart adaptive edge anchoring (`BOTTOMLEFT` in the lower half of the screen, `TOPLEFT` in the upper half) plus theme-key dirty caching in `LootRollUI:Refresh()` so the roll card never jumps or crawls upward when docked near the bottom of the screen and reacts instantaneously to clicks and incoming votes.
+- **Minimalist SC Chat & Hub Conversations Chrome Consolidation (`UI/Minimap.lua`, `UI/SocialPanels.lua`):**
+  - Consolidated SC Chat's top title bar from 9 controls into 4 clean controls (`+`, unified `...` window/history/logs/lock/visibility menu, `?`, `X`), simplified `infoBar` to contextual-only controls (`Lv.?`, `/s v`, keywords, compact magnifier Search, and Thread Options housing Invite/Watchlist/Card/Mute), added an inline composer `...` quick-replies trigger when the phrase strip is hidden, tightened bar vertical padding, and updated Chromie `?` tour steps & target anchors to match.
+  - Moved Hub Conversations' peer status strip inline into `rightHdr` (reclaiming 22px of vertical message height and showing active search match counts and `AFK`/`DND` status messages on hover), simplified unread thread row accents (removing redundant red borders/dots in favor of the accent bar and badge counter), narrowed `AFK`/`DND` inline status repeat notices from 60s to 600s, and limited `[ok]`/`[sent]` delivery ticks strictly to the latest outgoing addon message (while preserving `[off]` failure markers).
+- **Compact Post-Choice Group Loot Roll Card, Hover/Click Auto-Fade & Combat Chat Protection (`Providers/LootRoll.lua`, `UI/LootRollFrame.lua`, `UI/Minimap.lua`, `UI/Theme.lua`, `UI/Settings.lua`, `Core/Init.lua`, `Locales/Locale.lua`):**
+  - Collapsed the active Loot Roll card automatically after voting or resolution into a slim compact bar (`308px`) displaying the item, your vote/winner, live group tally drawer, and a header toggle (`expandBtn`) to inspect full stat comparisons anytime, while simplifying non-gear notes, tightening 1-line stat comparison headers, and slimming action bars cleanly.
+  - Added smooth uniform idle fade-out -> click-through invisible hold (`3s`) -> automatic dismissal once resolved or waiting on teammates (`DismissResolvedActiveRolls`), while waking immediately to `100%` visibility on hover, click, drag, or context menu interaction without premature timer loss.
+  - Preserved SC Chat input keyboard focus when entering combat (`inputBox:HasFocus()`) so typing mid-pull never blurs into unintended action hotkeys, restored the second integrated-chat shortcut icon with working arrival badge pulses, and aligned `/sc help` `/sc roll preview` vs `/sc rolls` commands.
+
+### Fixed
+- **Loot Roll Lifecycle, Official Bar Combat Mouse Block & Cross-Module Stability Fixes (`Core/Compat.lua`, `Core/Init.lua`, `Core/Store.lua`, `Providers/Group.lua`, `Providers/LootRoll.lua`, `Providers/Social.lua`, `UI/ClanSpotterHUD.lua`, `UI/GatherHighlight.lua`, `UI/LootRollFrame.lua`):**
+  - Fixed resolved Loot Roll cards getting stuck open when a late self vote cleared `hideAfterAt` after `CANCEL_LOOT_ROLL`, enforced defensive resolution deadlines (`EnsureResolvedHideDeadline`), disabled mouse hitboxes on hidden Blizzard official roll bars during combat, handled uncached items (`LOADING` pill instead of false `= iLvl`), scoped bag-slot comparison to standard bags (`subClassID == 0`), prevented ambiguous bare `FirstName` choice collisions across groupmates, and included `/sc roll preview` simulations in active roll badge counts.
+  - Fixed combat routing for LFG/Diplomacy notifications, Battle.net token filtering on Watchlist import/export, Forever `"etertormenta"` map lookup, `SocialUIFrame` scan suppression, solo dungeon composition cache clearing, filtered Radar paging, GatherHighlight toggle/icon sync, and `@` mention party full-name resolution.
+
 ## [0.2.34] - 2026-12-01
 ### Added
 - **Live Slash Command & Player Suggestions with Autocomplete (`Providers/Chat.lua`, `UI/Theme.lua`, `UI/Minimap.lua`, `UI/SocialPanels.lua`, `Locales/Locale.lua`):**
