@@ -6013,6 +6013,9 @@ function Chat:LoadGuildHistoryIfReady()
     local guildLimit = self:GetGuildHistoryLimit()
     local hist = GetHistoryScopeTable()
     if not hist or guildLimit <= 0 then return false end
+    if not (Compat and Compat.IsInGuild and Compat.IsInGuild()) then
+        return false
+    end
     local curGuild = Compat and Compat.GuildName and Compat.GuildName() or nil
     if type(curGuild) ~= "string" or curGuild == "" then
         curGuild = nil
@@ -6130,10 +6133,87 @@ function Chat:LoadGuildHistoryIfReady()
         end
     end
     self._guildHistLoadedScope = loadedScope
+    self._lastKnownInGuild = true
+    if curGuild then
+        self._lastKnownGuildName = curGuild
+    end
     if loadedAny then
         ns:Emit("CHAT_UPDATED")
     end
     return loadedAny
+end
+
+function Chat:ClearGuildSessionThreads(clearSessionOpen)
+    local cleared = false
+    for _, gKey in ipairs({ "ch:guild", "ch:officer" }) do
+        local t = self.threads and self.threads[gKey]
+        if t then
+            if (t.messages and #t.messages > 0)
+                or (t.pinned and #t.pinned > 0)
+                or (t.unread or 0) > 0
+                or t.hasMention
+            then
+                cleared = true
+            end
+            t.messages = {}
+            t.pinned = {}
+            t.unread = 0
+            t.hasMention = nil
+            t.lastAt = 0
+            t.unreadFromIdx = nil
+            t.lastPinnedAt = nil
+        end
+        if clearSessionOpen and self.sessionQuickReplyOpened and self.sessionQuickReplyOpened[gKey] then
+            self.sessionQuickReplyOpened[gKey] = nil
+            cleared = true
+        end
+    end
+    self._guildHistLoadedScope = nil
+    self:InvalidateUnreadCache()
+    if ns.QuickReply then
+        ns.QuickReply._forceMsgRebuild = true
+    end
+    return cleared
+end
+
+function Chat:SyncGuildContextChange(isGuildUpdateEvent)
+    local inGuild = (Compat and Compat.IsInGuild and Compat.IsInGuild()) == true
+    local curGuild = (inGuild and Compat and Compat.GuildName and Compat.GuildName()) or nil
+    if type(curGuild) ~= "string" or curGuild == "" then
+        curGuild = nil
+    end
+    if isGuildUpdateEvent and not inGuild then
+        self._recentGuildChatSeenAt = nil
+    end
+    local changed = false
+    if not inGuild then
+        if self._lastKnownInGuild or self._lastKnownGuildName or self._guildHistLoadedScope then
+            if self:ClearGuildSessionThreads(true) then
+                changed = true
+            else
+                self._guildHistLoadedScope = nil
+                changed = true
+            end
+        end
+        self._lastKnownInGuild = false
+        self._lastKnownGuildName = nil
+    else
+        if curGuild and self._lastKnownGuildName and self._lastKnownGuildName ~= curGuild then
+            self:ClearGuildSessionThreads(false)
+            changed = true
+        end
+        self._lastKnownInGuild = true
+        if curGuild then
+            self._lastKnownGuildName = curGuild
+        end
+        if self:LoadGuildHistoryIfReady() then
+            changed = true
+        end
+    end
+    if changed then
+        ns:Emit("CHAT_UPDATED")
+    end
+    return changed
 end
 
 function Chat:EnsureThreadHydrated(threadOrKey)
@@ -10526,13 +10606,14 @@ function Chat:_HandleIncomingDirectMetaPacket(op, parts, t, peerDisplay, isFromM
     elseif op == "DMD" then
         if entry.incoming ~= true or entry.deleted then return end
         if math.abs((time() or 0) - (tonumber(entry.ts) or 0)) > Chat._ext.EDIT_WIRE_SLACK_SECONDS then return end
+        local refKey = Chat._ext.ComputeEntryRefKey(entry)
         entry.deleted = true
         entry.text = L["[Message deleted]"]
         entry.reactions = nil
         entry.replyToMsgId = nil
         entry.replyToSender = nil
         entry.replyToSnippet = nil
-        self:UnpinMessage(t.key, Chat._ext.ComputeEntryRefKey(entry))
+        self:UnpinMessage(t.key, refKey)
         if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
             RewriteThreadHistory(t)
         end
@@ -10585,13 +10666,14 @@ function Chat:_HandleIncomingRoomMetaPacket(op, parts, cleanSender, parsedSender
             entry.text = self:FormatRaidTargetTokens(Compat.CleanInput(rawNew) or rawNew)
             entry.editedAt = time()
         else
+            local refKey = Chat._ext.ComputeEntryRefKey(entry)
             entry.deleted = true
             entry.text = L["[Message deleted]"]
             entry.reactions = nil
             entry.replyToMsgId = nil
             entry.replyToSender = nil
             entry.replyToSnippet = nil
-            self:UnpinMessage(t.key, Chat._ext.ComputeEntryRefKey(entry))
+            self:UnpinMessage(t.key, refKey)
         end
         if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
             RewriteThreadHistory(t)
@@ -11930,9 +12012,18 @@ end
 
 local function IsInAllowedOfficialChannel(kind)
     if kind == "GUILD" or kind == "OFFICER" then
-        return (Compat.IsInGuild and Compat.IsInGuild())
+        if (Compat.IsInGuild and Compat.IsInGuild())
             or (IsInGuild and Safe.Value(IsInGuild()) == true)
-            or false
+        then
+            return true
+        end
+        if (kind == "GUILD" or kind == "OFFICER") and Chat._recentGuildChatSeenAt then
+            local nowClock = GetTime and GetTime() or 0
+            if (nowClock - Chat._recentGuildChatSeenAt) <= 180 then
+                return true
+            end
+        end
+        return false
     elseif kind == "PARTY" then
         local inGrp = (Compat.IsInGroup and Compat.IsInGroup()) or (IsInGroup and Safe.Value(IsInGroup()) == true)
         local inRaid = (Compat.IsInRaid and Compat.IsInRaid()) or (IsInRaid and Safe.Value(IsInRaid()) == true)
@@ -14162,6 +14253,9 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         end
     end
     if safeChanKey then
+        if self.EnsureStaticChannelThread then
+            self:EnsureStaticChannelThread(safeChanKey)
+        end
         if rest ~= "" then
             local okSent, openMode = self:OpenOfficialChatForThread(safeChanKey, rest, true)
             if okSent then
@@ -17504,6 +17598,12 @@ local function OnChatEvent(event, textRaw, authorRaw, ...)
     end
 
     if chKey then
+        if chKind == "GUILD" or chKind == "OFFICER" then
+            Chat._recentGuildChatSeenAt = (GetTime and GetTime()) or 0
+            if Chat.SyncGuildContextChange then
+                Chat:SyncGuildContextChange(false)
+            end
+        end
         local isDiscordBridge = (event == "CHAT_MSG_GUILD_DISCORD")
         local author = Safe.String(authorRaw)
         local msgText = (isDiscordBridge and author and author ~= "") and ("|cff7289da[Discord]|r " .. text) or text
@@ -19529,6 +19629,12 @@ function Chat:Init()
         self:SyncGroupConnectionSnapshot(false)
     end)
 
+    ns.RegisterEvent(self, "PLAYER_GUILD_UPDATE", function(_, _, unitToken)
+        local u = Safe.String(unitToken)
+        if u and u ~= "player" then return end
+        self:SyncGuildContextChange(true)
+    end)
+
     ns.RegisterEvent(self, "CLUB_MESSAGE_ADDED", function(_, _, clubIdRaw, streamIdRaw, messageIdRaw)
         if not self:IsChatHistoryCaptureEnabled() then
             return
@@ -19674,8 +19780,12 @@ function Chat:Init()
         "GUILD_ROSTER_UPDATE",
     }) do
         ns.RegisterEvent(self, ev, function()
-            if ev == "GUILD_ROSTER_UPDATE" and self.LoadGuildHistoryIfReady then
-                self:LoadGuildHistoryIfReady()
+            if ev == "GUILD_ROSTER_UPDATE" then
+                if self.SyncGuildContextChange then
+                    self:SyncGuildContextChange(false)
+                elseif self.LoadGuildHistoryIfReady then
+                    self:LoadGuildHistoryIfReady()
+                end
             end
             ClearOfflineForLiveSocial()
             local nowClock = GetTime and GetTime() or 0

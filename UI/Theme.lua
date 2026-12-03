@@ -2256,7 +2256,7 @@ function Theme:ShowHyperlinkTooltip(owner, link)
         GameTooltip:Show()
         return true
     elseif link:find("addon:SCentral:react:", 1, true) then
-        local tKey, idxStr, reactId = link:match("addon:SCentral:react:([^:]+):(%d+):([^|]+)")
+        local tKey, idxStr, reactId = link:match("addon:SCentral:react:(.+):(%d+):([^:|]+)")
         if (not tKey or tKey == "") and ns.Chat then
             tKey = (ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.activeKey) or ns.Chat.activeThreadKey
         end

@@ -12928,7 +12928,7 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Lock & Position",
         target = "lock",
         badgesKey = "TOUR_FOCUS_BADGES",
-        captionKey = "Click '...' in the top bar for Lock Modes (Unlocked, Position Locked, Fully Locked) and Snap back over Official Chat.",
+        captionKey = "Click the Lock icon in the top bar to cycle Lock Modes (Unlocked, Position Locked, Fully Locked), or '...' to Snap back over Official Chat.",
     },
     {
         titleKey = "Header Controls",
@@ -13989,7 +13989,12 @@ function QuickReply:OpenPinnedMenu(anchorBtn)
                             QuickReply:ToggleMsgSearchBar(false)
                             mf:ScrollToMessageIndex(foundIdx)
                         end
-                        if QuickReply.UpdateMsgScrollbar then QuickReply:UpdateMsgScrollbar(QuickReply.frame) end
+                        if QuickReply.frame then
+                            QuickReply.frame._scExplicitHistoryBrowse = (not mf.AtBottom) or (mf:AtBottom() == false)
+                            if QuickReply.SyncScrollBottomPill then QuickReply:SyncScrollBottomPill(QuickReply.frame, false) end
+                            if QuickReply.SyncStickySectionHeader then QuickReply:SyncStickySectionHeader(QuickReply.frame) end
+                            if QuickReply.UpdateMsgScrollbar then QuickReply:UpdateMsgScrollbar(QuickReply.frame) end
+                        end
                     else
                         QuickReply:ShowTransientStatus("|cffffb347" .. L["Unable to locate that message in current history."] .. "|r", 2.6, "pin_miss")
                     end
@@ -14493,7 +14498,7 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
                 end)
             end
         elseif link:find("addon:SCentral:jump:", 1, true) then
-            local linkTKey, idxStr = link:match("addon:SCentral:jump:([^:]+):(%d+)")
+            local linkTKey, idxStr = link:match("addon:SCentral:jump:(.+):(%d+)")
             local msgIdx = tonumber(idxStr)
             local tk = (linkTKey and linkTKey ~= "") and linkTKey or QuickReply.activeKey
             local curT = tk and ns.Chat and ns.Chat.threads and ns.Chat.threads[tk]
@@ -14505,13 +14510,16 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
                         QuickReply:ToggleMsgSearchBar(false)
                         f.msgFrame:ScrollToMessageIndex(jumpIdx)
                     end
+                    f._scExplicitHistoryBrowse = (not f.msgFrame.AtBottom) or (f.msgFrame:AtBottom() == false)
+                    if QuickReply.SyncScrollBottomPill then QuickReply:SyncScrollBottomPill(f, false) end
+                    if QuickReply.SyncStickySectionHeader then QuickReply:SyncStickySectionHeader(f) end
                     if QuickReply.UpdateMsgScrollbar then QuickReply:UpdateMsgScrollbar(f) end
                 else
                     QuickReply:ShowTransientStatus("|cffffb347" .. L["Unable to locate that message in current history."] .. "|r", 2.4, "jump_miss")
                 end
             end
         elseif link:find("addon:SCentral:react:", 1, true) then
-            local linkTKey, idxStr, reactId = link:match("addon:SCentral:react:([^:]+):(%d+):([^|]+)")
+            local linkTKey, idxStr, reactId = link:match("addon:SCentral:react:(.+):(%d+):([^:|]+)")
             local tk = (linkTKey and linkTKey ~= "") and linkTKey or QuickReply.activeKey
             if tk and idxStr and reactId and ns.Chat and ns.Chat.ToggleReaction then
                 ns.Chat:ToggleReaction(tk, tonumber(idxStr), reactId)
@@ -18294,8 +18302,9 @@ function QuickReply:Refresh()
     local chanLabel = L["Whisper"]
     if t.kind == "BN_WHISPER" then chanLabel = L["Battle.net"]
     elseif t.kind == "GUILD" then
-        local gName = (ns.Store and ns.Store.guildInfo and ns.Store.guildInfo.name)
+        local gName = (ns.Compat and ns.Compat.GuildName and ns.Compat.GuildName())
             or (ns.Safe and _G.GetGuildInfo and ns.Safe.String(ns.Safe.Call(_G.GetGuildInfo, "player")))
+            or (ns.Store and ns.Store.guildInfo and ns.Store.guildInfo.name)
             or nil
         local gOnline = (ns.Store and ns.Store.guildInfo and tonumber(ns.Store.guildInfo.onlineCount)) or nil
         if (not gOnline or gOnline <= 0) and GetNumGuildMembers then
@@ -18307,8 +18316,9 @@ function QuickReply:Refresh()
         local baseGuild = (gName and gName ~= "") and ("<" .. gName .. ">") or L["Guild Chat"]
         chanLabel = (gOnline and gOnline > 0) and (baseGuild .. " · " .. tostring(gOnline) .. " " .. L["Online"]) or baseGuild
     elseif t.kind == "OFFICER" then
-        local gName = (ns.Store and ns.Store.guildInfo and ns.Store.guildInfo.name)
+        local gName = (ns.Compat and ns.Compat.GuildName and ns.Compat.GuildName())
             or (ns.Safe and _G.GetGuildInfo and ns.Safe.String(ns.Safe.Call(_G.GetGuildInfo, "player")))
+            or (ns.Store and ns.Store.guildInfo and ns.Store.guildInfo.name)
             or nil
         chanLabel = (gName and gName ~= "") and ("<" .. gName .. "> · " .. L["Officer Channel"]) or L["Officer Channel"]
     elseif t.kind == "ALLIANCE" then chanLabel = L["Allied Guilds Chat"]

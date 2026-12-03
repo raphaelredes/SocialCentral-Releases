@@ -1563,8 +1563,8 @@ end
 
 function SocialPanels:GetRecentGuildSuggestions(limit)
     local cap = tonumber(limit) or 14
-    local myGuild = nil
-    if GetGuildInfo and ns.Safe then
+    local myGuild = (Compat and Compat.GuildName and Compat.GuildName()) or nil
+    if (not myGuild or myGuild == "") and GetGuildInfo and ns.Safe then
         myGuild = ns.Safe.String(ns.Safe.Call(GetGuildInfo, "player"))
     end
     local myGuildLow = (myGuild and myGuild ~= "") and ((Compat.LowerUtf8 and Compat.LowerUtf8(myGuild)) or myGuild:lower()) or ""
@@ -1689,7 +1689,9 @@ function SocialPanels:AppendGuildDiplomacyMenu(root, guildName, faction)
         return false
     end
     local gTrim = (Compat.Trim and Compat.Trim(guildName)) or guildName
-    local myGuild = GetGuildInfo and ns.Safe and ns.Safe.String(ns.Safe.Call(GetGuildInfo, "player")) or nil
+    local myGuild = (Compat and Compat.GuildName and Compat.GuildName())
+        or (GetGuildInfo and ns.Safe and ns.Safe.String(ns.Safe.Call(GetGuildInfo, "player")))
+        or nil
     if myGuild and myGuild ~= "" then
         local gLow = (Compat.LowerUtf8 and Compat.LowerUtf8(gTrim)) or gTrim:lower()
         local mLow = (Compat.LowerUtf8 and Compat.LowerUtf8(myGuild)) or myGuild:lower()
@@ -8930,12 +8932,16 @@ function SocialPanels:CreateChatPanel(parent)
         local pinItem = pins[idx]
         local msgIdx = pinItem and ns.Chat:FindMessageIndexByRef(k, pinItem.id) or nil
         if msgIdx and panel._cw and panel._cw.msgFrame and panel._cw.msgFrame.ScrollToMessageIndex then
-            if not panel._cw.msgFrame:ScrollToMessageIndex(msgIdx) and panel._cw.threadSearch and (panel._cw.threadSearch:GetText() or "") ~= "" then
+            local mf = panel._cw.msgFrame
+            if not mf:ScrollToMessageIndex(msgIdx) and panel._cw.threadSearch and (panel._cw.threadSearch:GetText() or "") ~= "" then
                 panel._cw.threadSearch:SetText("")
                 panel:Refresh(false)
-                panel._cw.msgFrame:ScrollToMessageIndex(msgIdx)
+                mf:ScrollToMessageIndex(msgIdx)
             end
+            panel._scExplicitHistoryBrowse = (not mf.AtBottom) or (mf:AtBottom() == false)
+            if panel._cw.SyncHubScrollBottomPill then panel._cw.SyncHubScrollBottomPill(false) end
             if panel._cw.UpdateChatMsgScrollbar then panel._cw.UpdateChatMsgScrollbar() end
+            if panel._syncHubStickyHeader then panel._syncHubStickyHeader() end
         elseif panel.ShowTransientStatus then
             panel:ShowTransientStatus("|cffffb347" .. L["Unable to locate that message in current history."] .. "|r", 2.4)
         end
@@ -8963,6 +8969,7 @@ function SocialPanels:CreateChatPanel(parent)
         handleWheel = true,
         dragScroll = true,
         onDragScrollUpdate = function()
+            panel._scExplicitHistoryBrowse = (msgFrame and msgFrame.AtBottom and msgFrame:AtBottom() == false) and true or nil
             if SyncHubScrollBottomPill then SyncHubScrollBottomPill(false) end
             if UpdateChatMsgScrollbar then UpdateChatMsgScrollbar() end
             if panel._syncHubStickyHeader then panel._syncHubStickyHeader() end
@@ -8983,7 +8990,7 @@ function SocialPanels:CreateChatPanel(parent)
     msgFrame:SetScript("OnHyperlinkClick", function(selfFrame, link, text, button)
         if type(link) ~= "string" then return end
         if link:find("addon:SCentral:jump:", 1, true) then
-            local linkTKey, idxStr = link:match("addon:SCentral:jump:([^:]+):(%d+)")
+            local linkTKey, idxStr = link:match("addon:SCentral:jump:(.+):(%d+)")
             local msgIdx = tonumber(idxStr)
             local tk = (linkTKey and linkTKey ~= "") and linkTKey or (ns.Chat and ns.Chat.activeThreadKey)
             local curT = tk and ns.Chat and ns.Chat.threads and ns.Chat.threads[tk]
@@ -8996,14 +9003,17 @@ function SocialPanels:CreateChatPanel(parent)
                         panel:Refresh(false)
                         msgFrame:ScrollToMessageIndex(jumpIdx)
                     end
+                    panel._scExplicitHistoryBrowse = (not msgFrame.AtBottom) or (msgFrame:AtBottom() == false)
+                    if SyncHubScrollBottomPill then SyncHubScrollBottomPill(false) end
                     if UpdateChatMsgScrollbar then UpdateChatMsgScrollbar() end
+                    if panel._syncHubStickyHeader then panel._syncHubStickyHeader() end
                 elseif panel.ShowTransientStatus then
                     panel:ShowTransientStatus("|cffffb347" .. L["Unable to locate that message in current history."] .. "|r", 2.4)
                 end
             end
             return
         elseif link:find("addon:SCentral:react:", 1, true) then
-            local linkTKey, idxStr, reactId = link:match("addon:SCentral:react:([^:]+):(%d+):([^|]+)")
+            local linkTKey, idxStr, reactId = link:match("addon:SCentral:react:(.+):(%d+):([^:|]+)")
             local tk = (linkTKey and linkTKey ~= "") and linkTKey or (ns.Chat and ns.Chat.activeThreadKey)
             if tk and idxStr and reactId and ns.Chat and ns.Chat.ToggleReaction then
                 ns.Chat:ToggleReaction(tk, tonumber(idxStr), reactId)
@@ -9609,6 +9619,7 @@ function SocialPanels:CreateChatPanel(parent)
         if GameTooltip and GameTooltip:IsOwned(selfBtn) then GameTooltip:Hide() end
     end)
     btnScrollBottom:SetScript("OnClick", function()
+        panel._scExplicitHistoryBrowse = nil
         if msgFrame.ScrollToBottom then
             msgFrame:ScrollToBottom()
         end
@@ -10030,6 +10041,21 @@ function SocialPanels:CreateChatPanel(parent)
                 if replyInput and replyInput.SetText then
                     replyInput:SetText("")
                 end
+                return true
+            end
+        elseif item and item.isChannelSwitch and item.available ~= false and type(item.insert) == "string"
+            and ns.Chat and ns.QuickReply and ns.QuickReply.ResolveLiveSlashThread
+        then
+            local targetKey = ns.QuickReply:ResolveLiveSlashThread(item.insert, nil, nil, true, nil, true)
+            if targetKey then
+                ns.Chat.focusInputPending = true
+                if ns.Chat.SetActiveThread then
+                    ns.Chat:SetActiveThread(targetKey)
+                end
+                if replyInput and replyInput.SetText then
+                    replyInput:SetText("")
+                end
+                ns:Emit("CHAT_UPDATED")
                 return true
             end
         end
@@ -10931,13 +10957,42 @@ function SocialPanels:CreateChatPanel(parent)
             or panel._renderedMsgDelivSig ~= delivSig
             or panel._renderedSearchFold ~= qFold
         local prevTotalH = (canIncrementalAppend and cw.msgFrame.GetTotalHeight) and (cw.msgFrame:GetTotalHeight() or 0) or 0
-        panel._pendingRestoreScrollOffset = (prevSameThread and (not filterChangedNow) and (not wasAtBottom) and savedScrollOff > 0) and savedScrollOff or nil
+        local visDeltaAdded = 0
+        local hasOutgoingAdded = false
+        if prevSameThread and (not filterChangedNow) and (qFold == "") and lines and lineCount > prevMsgCount then
+            local chkFrom = canIncrementalAppend and incStartMsgIdx or math.max(1, prevMsgCount + 1)
+            for di = chkFrom, lineCount do
+                local dm = lines[di]
+                if type(dm) == "table" and dm.text and ((not isGeneralAct) or (not ns.Chat) or (not ns.Chat.IsGeneralEntryVisible) or ns.Chat:IsGeneralEntryVisible(dm)) then
+                    visDeltaAdded = visDeltaAdded + 1
+                    if dm.incoming == false then
+                        hasOutgoingAdded = true
+                    end
+                end
+            end
+        end
+        local shouldPreserveHubScroll = false
+        if prevSameThread and (not filterChangedNow) and (qFold == "") and (not hasOutgoingAdded) and (not wasAtBottom) and savedScrollOff > 0 then
+            if visDeltaAdded <= 0 or panel._scExplicitHistoryBrowse == true or not cw.msgFrame._isStreamViewport then
+                shouldPreserveHubScroll = true
+            else
+                local vpH = (cw.msgFrame.GetHeight and cw.msgFrame:GetHeight()) or 220
+                local nearBottomThreshold = math.max(54, math.min(96, math.floor(vpH * 0.36 + 0.5)))
+                if savedScrollOff > nearBottomThreshold then
+                    shouldPreserveHubScroll = true
+                end
+            end
+        end
+        panel._pendingRestoreScrollOffset = shouldPreserveHubScroll and savedScrollOff or nil
         panel._pendingRestorePrevLines = prevRenderedLines
         panel._pendingRestorePrevTotalH = prevTotalH
-        if not prevSameThread then
+        if not prevSameThread or hasOutgoingAdded or not shouldPreserveHubScroll then
             panel._scrollUnreadNew = 0
-        elseif panel._pendingRestoreScrollOffset and lineCount > prevMsgCount then
-            panel._scrollUnreadNew = (panel._scrollUnreadNew or 0) + (lineCount - prevMsgCount)
+            if not prevSameThread or hasOutgoingAdded then
+                panel._scExplicitHistoryBrowse = nil
+            end
+        elseif panel._pendingRestoreScrollOffset and visDeltaAdded > 0 then
+            panel._scrollUnreadNew = (panel._scrollUnreadNew or 0) + visDeltaAdded
         end
         cw.ApplyHubChatFontSize()
         if needMsgRebuild then
@@ -11891,7 +11946,8 @@ function SocialPanels:CreateChatPanel(parent)
                 if cw.msgFrame.FinalizeRender then
                     cw.msgFrame:FinalizeRender()
                 end
-                if panel._pendingRestoreScrollOffset and panel._pendingRestoreScrollOffset > 0 and cw.msgFrame.SetScrollOffset then
+                local restoredHubScroll = (panel._pendingRestoreScrollOffset and panel._pendingRestoreScrollOffset > 0) == true
+                if restoredHubScroll and cw.msgFrame.SetScrollOffset then
                     if cw.msgFrame._isStreamViewport and cw.msgFrame.GetTotalHeight then
                         cw.msgFrame:SetScrollOffset(panel._pendingRestoreScrollOffset + addedPx)
                     else
@@ -11906,7 +11962,7 @@ function SocialPanels:CreateChatPanel(parent)
                 panel._pendingRestoreScrollOffset = nil
                 panel._pendingRestorePrevLines = nil
                 panel._pendingRestorePrevTotalH = nil
-                cw.SyncHubScrollBottomPill(false)
+                cw.SyncHubScrollBottomPill(not restoredHubScroll)
                 cw.UpdateChatMsgScrollbar()
             end
             if panel._syncHubStickyHeader then

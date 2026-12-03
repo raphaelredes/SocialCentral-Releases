@@ -5945,7 +5945,7 @@ local function BuildFilteredRows()
         local inGuild = (Compat.ShouldShowGuildFeatures and Compat.ShouldShowGuildFeatures())
             or (Compat.IsInGuild and Compat.IsInGuild())
         local demoActive = ns.DemoShowcase and ns.DemoShowcase.IsActive and ns.DemoShowcase:IsActive()
-        local myGuildName = inGuild and ((ns.Store and ns.Store.guildInfo and ns.Store.guildInfo.name) or (GetGuildInfo and Safe.String(Safe.Call(GetGuildInfo, "player")))) or nil
+        local myGuildName = inGuild and ((Compat.GuildName and Compat.GuildName()) or (ns.Store and ns.Store.guildInfo and ns.Store.guildInfo.name) or (GetGuildInfo and Safe.String(Safe.Call(GetGuildInfo, "player")))) or nil
         local myGuildLower = (type(myGuildName) == "string" and myGuildName ~= "") and ((Compat.LowerUtf8 and Compat.LowerUtf8(myGuildName)) or myGuildName:lower()) or ""
         return UI._BuildGroupedSectionRows(out, "watchlist", function(it)
             return it.status == "online"

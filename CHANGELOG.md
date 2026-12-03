@@ -5,6 +5,11 @@ Versioning follows Semantic Versioning (`MAJOR.MINOR.PATCH`). Ongoing developmen
 
 ## [Unreleased]
 
+## [0.2.38] - 2026-12-02
+### Fixed
+- **Live Guild-Switch Sending & History Isolation (`Core/Compat.lua`, `Providers/Social.lua`, `Providers/Chat.lua`, `UI/Minimap.lua`, `UI/SocialPanels.lua`, `UI/MainFrame.lua`):** Fixed an issue where leaving one guild and joining another in the same WoW Forever session caused Guild/Officer sends from SC Chat to fail with `"You are not currently in that channel."`, hid `<GuildName>` in the SC Chat header, or kept previous-guild lines mixed above new-guild chat. Live guild detection now resolves membership and guild names across delayed client API updates, automatically syncs `PLAYER_GUILD_UPDATE`/`GUILD_ROSTER_UPDATE` changes, isolates per-guild message streams cleanly in memory without erasing saved per-guild history, and automatically creates static channel tabs when sending slash commands like `/g` or `/p`.
+- **Quote Jump, Reaction Chips, Slash Switching & Sync Polish (`Providers/Chat.lua`, `UI/Minimap.lua`, `UI/SocialPanels.lua`, `UI/Theme.lua`, `Locales/Locale.lua`):** Fixed quote-header jump links (`jump:`) and inline reaction chip clicks/tooltips (`react:`) failing on thread keys containing `:` (such as `w:*`, `bn:*`, `notes:self`, `room:*`, `ch:*`), fixed remote delete unpinning (`DMD`/`RMD`) computing legacy pin keys before wiping text, added autocomplete channel-switching support inside Hub Conversations, brought Hub Conversations scroll preservation, own-send auto-scroll, filtered General unread counts, and sticky/latest pill sync to parity with SC Chat, and synced the SC Chat Lock guide text across English, Portuguese, and Spanish.
+
 ## [0.2.37] - 2026-12-02
 ### Added
 - **WhatsApp / Telegram-Style Messaging Upgrades Across SC Chat & Hub Conversations (`Providers/Chat.lua`, `UI/Theme.lua`, `UI/Minimap.lua`, `UI/SocialPanels.lua`, `Locales/Locale.lua`):**

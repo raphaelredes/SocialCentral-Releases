@@ -314,7 +314,8 @@ local function IsGuildOrSocialUiOpen()
 end
 
 local function ScanGuild(onlineCtx, dirCtx, wlObsMap)
-    local inGuild = Safe.Value(IsInGuild and IsInGuild()) == true
+    local inGuild = (Compat.IsInGuild and Compat.IsInGuild())
+        or (Safe.Value(IsInGuild and IsInGuild()) == true)
     local info = Store.guildInfo
     info.inGuild = inGuild
     local includeOffline = IsGuildOrSocialUiOpen()
@@ -328,6 +329,9 @@ local function ScanGuild(onlineCtx, dirCtx, wlObsMap)
     Store.guildOfflineByLookup = guildOfflineByLookup
     if not inGuild or not GetGuildRosterInfo then
         wipe(rosterRanks)
+        if not inGuild then
+            Social._suppressAltGuildFallback = true
+        end
         info.name, info.motd, info.onlineCount, info.totalCount = nil, nil, 0, 0
         info.myRankIndex, info.myRankName, info.isGuildLeader = nil, nil, false
         return
@@ -339,9 +343,22 @@ local function ScanGuild(onlineCtx, dirCtx, wlObsMap)
     info.myRankName = nil
 
     local liveGuildName = Safe.String(Safe.Call(GetGuildInfo, "player"))
+    if (not liveGuildName or liveGuildName == "") and C_Club and C_Club.GetGuildClubId and C_Club.GetClubInfo then
+        local gClubId = Safe.Number(Safe.Call(C_Club.GetGuildClubId)) or 0
+        if gClubId > 0 then
+            local cInfo = Safe.Call(C_Club.GetClubInfo, gClubId)
+            if type(cInfo) == "table" then
+                liveGuildName = Safe.String(cInfo.name)
+            end
+        end
+    end
     if liveGuildName and liveGuildName ~= "" then
+        if info.name and info.name ~= "" and info.name ~= liveGuildName then
+            Social._suppressAltGuildFallback = nil
+        end
         info.name = liveGuildName
-    elseif not info.name or info.name == "" then
+        Social._suppressAltGuildFallback = nil
+    elseif (not info.name or info.name == "") and not Social._suppressAltGuildFallback then
         local altRec = Store.GetCurrentAltRecord and Store:GetCurrentAltRecord()
             or (ns.db and ns.db.alts and Compat.CharacterKey and ns.db.alts[Compat.CharacterKey()])
         if altRec and altRec.guild and altRec.guild ~= "" then
@@ -1375,7 +1392,7 @@ function Social:RequestRosters(force)
     local now = GetTime()
     if not force and (now - LAST_ROSTER_ASK) < ROSTER_MIN_GAP then return end
     LAST_ROSTER_ASK = now
-    if IsInGuild and IsInGuild() then
+    if (Compat.IsInGuild and Compat.IsInGuild()) or (IsInGuild and IsInGuild()) then
         if C_GuildInfo and C_GuildInfo.GuildRoster then
             pcall(C_GuildInfo.GuildRoster)
         elseif GuildRoster then
@@ -2002,7 +2019,30 @@ function Social:Init()
         "BN_FRIEND_INVITE_REMOVED",
         "BN_FRIEND_INVITE_LIST_INITIALIZED",
     }) do
-        ns.RegisterEvent(self, eventName, function()
+        ns.RegisterEvent(self, eventName, function(_, _, unitToken)
+            if eventName == "PLAYER_GUILD_UPDATE" then
+                local u = Safe.String(unitToken)
+                if u and u ~= "player" then return end
+                Social._suppressAltGuildFallback = true
+                if Store and Store.guildInfo then
+                    local liveG = Safe.String(Safe.Call(GetGuildInfo, "player"))
+                    if liveG and liveG ~= "" then
+                        Store.guildInfo.name = liveG
+                        Social._suppressAltGuildFallback = nil
+                    else
+                        Store.guildInfo.name = nil
+                    end
+                end
+                local nowMono = (GetTime and GetTime()) or 0
+                if not Social._lastGuildRosterUpdateAsk or (nowMono - Social._lastGuildRosterUpdateAsk) >= 2.0 then
+                    Social._lastGuildRosterUpdateAsk = nowMono
+                    if C_GuildInfo and C_GuildInfo.GuildRoster then
+                        pcall(C_GuildInfo.GuildRoster)
+                    elseif GuildRoster then
+                        pcall(GuildRoster)
+                    end
+                end
+            end
             Social:QueueScan()
         end)
     end

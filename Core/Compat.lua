@@ -2590,7 +2590,28 @@ function Compat.ResolveCharacterFaction(nameOrKey, guidHint, bnetAccountID)
 end
 
 function Compat.IsInGuild()
-    return (IsInGuild and Safe and Safe.Value and Safe.Value(Safe.Call(IsInGuild)) == true) or false
+    if IsInGuild and Safe and Safe.Value and Safe.Value(Safe.Call(IsInGuild)) == true then
+        return true
+    end
+    if GetGuildInfo and Safe and Safe.String then
+        local gName = Safe.String(Safe.Call(GetGuildInfo, "player"))
+        if gName and gName ~= "" then
+            return true
+        end
+    end
+    if GetNumGuildMembers and Safe and Safe.Number then
+        local total = Safe.Number(Safe.Call(GetNumGuildMembers)) or 0
+        if total > 0 then
+            return true
+        end
+    end
+    if C_Club and C_Club.GetGuildClubId and Safe and Safe.Number then
+        local gClubId = Safe.Number(Safe.Call(C_Club.GetGuildClubId)) or 0
+        if gClubId > 0 then
+            return true
+        end
+    end
+    return false
 end
 
 function Compat.ShouldShowGuildFeatures()
@@ -3066,8 +3087,19 @@ function Compat.GuildName()
     if not (Compat.IsInGuild and Compat.IsInGuild()) then
         return nil
     end
-    local g = (ns.Store and ns.Store.guildInfo and ns.Store.guildInfo.name)
-        or Safe.String(Safe.Call(GetGuildInfo, "player"))
+    local g = GetGuildInfo and Safe and Safe.String and Safe.String(Safe.Call(GetGuildInfo, "player")) or nil
+    if (not g or g == "") and C_Club and C_Club.GetGuildClubId and C_Club.GetClubInfo and Safe and Safe.Number then
+        local gClubId = Safe.Number(Safe.Call(C_Club.GetGuildClubId)) or 0
+        if gClubId > 0 then
+            local cInfo = Safe.Call(C_Club.GetClubInfo, gClubId)
+            if type(cInfo) == "table" and Safe.String then
+                g = Safe.String(cInfo.name)
+            end
+        end
+    end
+    if (not g or g == "") and ns.Store and ns.Store.guildInfo then
+        g = ns.Store.guildInfo.name
+    end
     if type(g) == "string" and g ~= "" then
         return g
     end
