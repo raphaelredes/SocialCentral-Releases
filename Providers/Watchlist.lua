@@ -1903,13 +1903,16 @@ local function ComputeWatchlistCheckPriority(entry, now)
         end
     end
     local favMult = (entry.favorite == true) and 1.8 or 1.0
+    local charInterScore = (Store and Store.GetCurrentCharacterInteractionScore)
+        and Store:GetCurrentCharacterInteractionScore(entry.id, now) or 0
+    local interMult = 1.0 + math.min(2.5, math.max(0, charInterScore) / 100)
     local seenAge = entry.lastSeen and math.max(0, now - entry.lastSeen) or (14 * 86400)
     local activePrior = 1.0 + (0.5 / (1 + (seenAge / 86400)))
     local passivePenalty = isPassiveKnown and 0.15 or 1.0
     local base = isUnknown and (1000000 + (entry._expiredOnline and 50000 or 0) + math.min(age, 86400))
         or (needsEnrich and (850000 + math.min(age, 86400)))
         or (isUnverifiedOnline and (50000 + math.min(age, 86400)) or (math.min(age, 86400) * 0.35))
-    return base * favMult * activePrior * passivePenalty
+    return base * favMult * interMult * activePrior * passivePenalty
 end
 
 -- Picks the entry needing verification most urgently; when all entries are online in Social/Friends/Guild,
@@ -2782,6 +2785,9 @@ function Watchlist:Init()
 
     ns.RegisterEvent(self, "PARTY_INVITE_REQUEST", function(_, _, inviterName)
         CheckOfficialPopupAlert(inviterName, "INVITE")
+        if Store and Store.RecordCharacterInteraction and type(inviterName) == "string" and inviterName ~= "" then
+            Store:RecordCharacterInteraction(inviterName, "social")
+        end
         if ns.Clan and ns.Clan.CheckInviteLockoutWarning then
             ns.Clan:CheckInviteLockoutWarning(inviterName)
         end
@@ -2795,6 +2801,9 @@ function Watchlist:Init()
         local npcResolved = Compat.ResolveUnitFullName and Compat.ResolveUnitFullName("NPC")
         local trader = (npcResolved and npcResolved.fullName) or (UnitName and Safe.String(Safe.Call(UnitName, "NPC")))
         CheckOfficialPopupAlert(trader, "TRADE")
+        if Store and Store.RecordCharacterInteraction and type(trader) == "string" and trader ~= "" then
+            Store:RecordCharacterInteraction(trader, "social")
+        end
     end)
     ns.RegisterEvent(self, "TRADE_CLOSED", HideOfficialPopupAlertBanner)
 end

@@ -101,50 +101,197 @@ local TRACKING_CATEGORIES = {
     },
 }
 
+-- Verified Classic / TBC / WotLK GameObject Entry IDs for gathering nodes & treasure chests.
+-- Language-independent ground truth from UnitGUID("softinteract").
+local NODE_ENTRY_IDS = {
+    -- Herbs (Classic, TBC & WotLK)
+    [1617] = "HERB",   -- Silverleaf
+    [1618] = "HERB",   -- Peacebloom
+    [1619] = "HERB",   -- Earthroot
+    [1620] = "HERB",   -- Mageroyal
+    [1621] = "HERB",   -- Briarthorn
+    [1622] = "HERB",   -- Bruiseweed
+    [1623] = "HERB",   -- Wild Steelbloom
+    [1624] = "HERB",   -- Kingsblood
+    [1628] = "HERB",   -- Grave Moss
+    [2041] = "HERB",   -- Liferoot
+    [2042] = "HERB",   -- Fadeleaf
+    [2043] = "HERB",   -- Khadgar's Whisker
+    [2044] = "HERB",   -- Wintersbite
+    [2045] = "HERB",   -- Stranglekelp
+    [2046] = "HERB",   -- Goldthorn
+    [2866] = "HERB",   -- Firebloom
+    [142140] = "HERB", -- Purple Lotus
+    [142141] = "HERB", -- Arthas' Tears
+    [142142] = "HERB", -- Sungrass
+    [142143] = "HERB", -- Blindweed
+    [142144] = "HERB", -- Ghost Mushroom
+    [142145] = "HERB", -- Gromsblood
+    [176583] = "HERB", -- Golden Sansam
+    [176584] = "HERB", -- Dreamfoil
+    [176586] = "HERB", -- Mountain Silversage
+    [176587] = "HERB", -- Plaguebloom
+    [176588] = "HERB", -- Icecap
+    [176589] = "HERB", -- Black Lotus
+    [181270] = "HERB", -- Felweed
+    [190172] = "HERB", -- Icethorn
+
+    -- Mining Veins & Deposits
+    [324] = "ORE",     -- Small Thorium Vein
+    [1731] = "ORE",    -- Copper Vein
+    [1732] = "ORE",    -- Tin Vein
+    [1733] = "ORE",    -- Silver Vein
+    [1734] = "ORE",    -- Gold Vein
+    [1735] = "ORE",    -- Iron Deposit
+    [2040] = "ORE",    -- Mithril Deposit
+    [2047] = "ORE",    -- Truesilver Deposit
+    [165658] = "ORE",  -- Dark Iron Deposit
+    [175404] = "ORE",  -- Rich Thorium Vein
+    [181555] = "ORE",  -- Fel Iron Deposit
+    [189978] = "ORE",  -- Cobalt Deposit
+
+    -- Fishing Pools & Wreckage
+    [180662] = "FISH", -- Schooner Wreckage
+    [180685] = "FISH", -- Waterlogged Wreckage
+    [180751] = "FISH", -- Floating Wreckage
+    [180901] = "FISH", -- Bloodsail Wreckage
+
+    -- Treasure Chests
+    [2843] = "TREASURE",   -- Battered Chest
+    [2850] = "TREASURE",   -- Solid Chest
+    [2852] = "TREASURE",   -- Solid Chest
+    [2855] = "TREASURE",   -- Solid Chest
+    [75296] = "TREASURE",  -- Large Iron Bound Chest
+    [106318] = "TREASURE", -- Battered Chest
+    [106319] = "TREASURE", -- Battered Chest
+}
+
+local NODE_META_BY_KIND = {
+    HERB = { icon = "Interface\\Icons\\Trade_Herbalism", labelKey = "Herb" },
+    ORE = { icon = "Interface\\Icons\\Trade_Mining", labelKey = "Mineral / Ore" },
+    FISH = { icon = "Interface\\Icons\\Trade_Fishing", labelKey = "Fishing Pool" },
+    TREASURE = { icon = "Interface\\Icons\\INV_Misc_Map_01", labelKey = "Treasure / Resource" },
+}
+
+-- Strict padded-word / phrase tokens (all normalized accent-folded lowercase with punctuation replaced by single spaces).
 local NODE_KEYWORDS = {
     HERB = {
-        "herb", "erva", "hierba", "flor", "flower", "bloom", "blossom", "leaf", "folha", "hoja",
-        "root", "raiz", "lotus", "loto", "moss", "musgo", "musg", "thistle", "cardo",
-        "kelp", "alga", "mushroom", "fung", "cogumel", "hongo", "lily", "lirio",
-        "petal", "petala", "petalo", "briar", "steelbloom", "kingsblood", "mageroyal",
-        "earthroot", "peacebloom", "silverleaf", "bruiseweed", "fadeleaf", "goldthorn",
-        "wintersbite", "sungrass", "blindweed", "ghost mushroom", "gromsblood", "sansam",
-        "dreamfoil", "silversage", "plaguebloom", "icecap", "felweed", "dreaming glory",
-        "ragveil", "flame cap", "terocone", "lichen", "netherbloom", "nightmare vine",
-        "goldclover", "tiger lily", "talandra", "adder", "lichbloom", "icethorn",
-        "cinderbloom", "stormvine", "whiptail", "jasmine", "poppy", "saxifrage",
-        "hochenblume", "writhebark", "mycobloom", "luredrop", "orboreal", "bush", "arbusto",
+        -- Classic Herbs (EN / PT-BR / ES)
+        "peacebloom", "flor da paz", "botao da paz", "flor de paz",
+        "silverleaf", "folha prata", "folha prateada", "hojaplata",
+        "earthroot", "raiz telurica", "raiz de tierra",
+        "mageroyal", "magia real", "magi real", "marregal",
+        "briarthorn", "cravespinho", "brezospina",
+        "stranglekelp", "ervamossa", "erva mossa", "alga estranguladora", "algas estranguladoras",
+        "bruiseweed", "erva maculada", "hierba cardenal",
+        "wild steelbloom", "steelbloom", "acoro", "aco flor", "acero salvaje",
+        "grave moss", "musgo de tumba", "musgo de tumbas",
+        "kingsblood", "sangue real", "sanguerregia", "sangre de reyes",
+        "liferoot", "raiz da vida", "vidarraiz",
+        "fadeleaf", "folha oculta", "palida",
+        "goldthorn", "espinho de ouro", "espina de oro",
+        "khadgar s whisker", "bigode de khadgar", "mostacho de khadgar", "vibrisa de khadgar",
+        "wintersbite", "boquinha do inverno", "dente de inverno", "ivernalis",
+        "firebloom", "flor de fogo", "botao de fogo", "ignidea", "flor de fuego",
+        "purple lotus", "lotus roxo", "loto morado", "loto purpura",
+        "arthas tears", "lagrimas de arthas",
+        "sungrass", "ervassol", "solea",
+        "blindweed", "cegavidro", "erva cega", "carolina",
+        "ghost mushroom", "cogumelo fantasma", "champinon fantasma",
+        "gromsblood", "sangue de grom", "sangre de grom",
+        "golden sansam", "sansam dourado", "sansam dorado", "sansam",
+        "dreamfoil", "folha de sonho", "folha dos sonhos", "hojasueno",
+        "mountain silversage", "silversage", "salvia prata", "salvia prateada", "salvia silvestre", "salviargenta",
+        "plaguebloom", "flor da peste", "pragonia", "musgopena",
+        "icecap", "chapeu de gelo", "setelo",
+        "black lotus", "lotus preto", "lotus negro", "loto negro",
+        "bloodvine", "vinha sangrenta",
+        -- TBC / WotLK / Cataclysm Herbs
+        "felweed", "erva vil", "hierba vil",
+        "dreaming glory", "gloria onirica", "gloria de ensueno",
+        "ragveil", "veu rag", "capim rag", "velada",
+        "flame cap", "chapeu de chama", "seta flamigera",
+        "terocone", "tero cone", "teropina",
+        "ancient lichen", "liquen anciao", "liquen antigo", "liquen antiguo",
+        "netherbloom", "flor abissal", "flor do eter", "flor abisal",
+        "nightmare vine", "vinha do pesadelo", "vid pesadilla",
+        "mana thistle", "cardo de mana",
+        "goldclover", "trevo dourado", "trevo de ouro", "trebol de oro",
+        "tiger lily", "lirio tigre", "atirrio",
+        "talandra s rose", "rosa de talandra",
+        "adder s tongue", "lingua de vibora", "lengua de vibora",
+        "deadnettle", "urtiga morta", "ortiga muerta",
+        "firethorn", "espinho de fogo",
+        "lichbloom", "flor de lich", "flor exanime",
+        "icethorn", "espinho de gelo", "espina de hielo",
+        "frost lotus", "lotus gelido", "loto de escarcha",
+        "cinderbloom", "stormvine", "whiptail", "heartblossom", "twilight jasmine", "azshara s veil",
     },
     ORE = {
-        "vein", "veio", "veta", "deposit", "deposito", "ore", "minerio", "mineral", "seam", "filao", "filon",
-        "copper", "cobre", "tin", "estanho", "estano", "silver", "prata", "plata",
-        "iron", "ferro", "hierro", "gold", "ouro", "oro", "mithril", "mitril",
-        "thorium", "torio", "adamantite", "adamantita", "khorium", "cobalt", "cobalto",
-        "saronite", "saronita", "titanium", "titanio", "obsidium", "elementium", "pyrite", "pirita",
-        "ghost iron", "trillium", "kyparite", "leystone", "felslate", "monelite", "storm silver",
-        "osmenite", "laestrite", "elethium", "solenium", "oxxein", "phaedrum", "sinvyr",
-        "serevite", "draconium", "khaz", "bismuth", "aqirite", "ironclaw",
+        -- Explicit mining containers/patterns (avoid matching bare "iron gate" / "gold coin" / "silver cup")
+        "copper vein", "tin vein", "silver vein", "gold vein", "iron deposit",
+        "mithril deposit", "mithril vein", "rich mithril", "ooze covered mithril",
+        "truesilver", "veraprata", "dark iron deposit", "dark iron vein",
+        "small thorium", "thorium vein", "rich thorium", "rich vein",
+        "ooze covered vein", "ooze covered deposit", "ooze covered thorium", "ooze covered silver", "ooze covered gold", "ooze covered truesilver",
+        "fel iron", "ferro vil", "hierro vil",
+        "adamantite", "adamantita", "khorium", "korio",
+        "cobalt deposit", "rich cobalt", "deposito de cobalto", "filon de cobalto",
+        "saronite deposit", "rich saronite", "deposito de saronita", "filon de saronita",
+        "titanium vein", "deposito de titanio", "filon de titanio",
+        "obsidium", "obsidio", "elementium vein", "pyrite deposit", "pyrite vein",
+        "veio de", "veio rico", "deposito de", "deposito rico",
+        "filon de", "filon rico", "veta de", "veta rica",
+        "mineral vein", "minerio de",
+        "mithril", "mitril", "thorium", "torio", "saronite", "saronita", "cobalt", "cobalto",
     },
     FISH = {
-        "school", "cardume", "banco", "pool", "poca", "bobber", "boia", "flote",
-        "wreckage", "destrocos", "restos", "swarm", "enfer", "sagefish", "deviate",
-        "firefin", "oily blackmouth", "floating", "fish", "peixe", "pez", "peces",
+        "school of", "mixed school", "sagefish school", "firefin snapper school",
+        "blackmouth school", "stonescale eel swarm", "floating wreckage", "floating debris",
+        "schooner wreckage", "waterlogged wreckage", "bloodsail wreckage",
+        "muddy churned", "pure water", "pool of fire", "steam pump flotsam", "oil spill",
+        "cardume", "enxame de enguias", "destrocos flutuantes", "destrocos encharcados",
+        "destrocos da escuna", "destrocos da vela", "aguas agitadas", "agua turva", "agua pura",
+        "mancha de oleo",
+        "banco de", "enjambre de anguilas", "restos flotantes", "restos encharcados",
+        "restos de goleta", "aguas revueltas",
     },
     TREASURE = {
-        "chest", "bau", "cofre", "treasure", "tesouro", "tesoro", "cache", "esconderijo",
-        "lockbox", "timber", "madeira", "madera", "lumber", "lenha", "crate", "caixa", "caja",
+        "battered chest", "solid chest", "sturdy chest", "bound chest", "locked chest",
+        "treasure chest", "glinting chest", "arcane chest", "dark iron chest",
+        "iron bound chest", "mithril bound chest", "strongbox", "footlocker", "heavy junkbox",
+        "relic coffer", "bau desgastado", "bau macico", "bau reforcado", "bau trancado",
+        "bau de tesouro", "bau do tesouro", "cofre de reliquias", "cofre reforcado",
+        "cofre maltrecho", "cofre solido", "cofre reforzado", "cofre cerrado",
+        "cofre de tesoro", "cofre del tesoro", "caixote trancado",
+        "treasure", "tesouro", "tesoro", "bau", "chest", "arcon",
     },
 }
 
+-- Whole-word exclusions for world/quest/town props (checked BEFORE name whitelist when ID is unmapped).
 local UTILITY_EXCLUSIONS = {
+    "perigo", "danger", "wanted", "procura", "procura se", "procurado", "recompensa", "bounty",
+    "cartaz", "poster", "aviso", "mural", "quadro", "tablon", "bulletin", "notice", "board", "lista",
+    "sign", "signpost", "placa", "plaque", "tabuleta", "command", "map", "mapa", "note", "nota", "bilhete",
     "mailbox", "caixa de correio", "correio", "buzon",
     "anvil", "bigorna", "yunque", "forge", "forja", "fragua",
     "campfire", "fogueira", "hoguera", "bonfire",
     "portal", "summoning", "pedra de evocacao", "piedra de invocacion", "meeting stone",
     "chair", "cadeira", "silla", "stool", "banquinho", "bench", "banco",
     "door", "porta", "puerta", "gate", "portao", "verja", "elevator", "elevador",
-    "mission table", "mesa de missoes", "command", "bulletin", "mural", "tablon",
-    "guild vault", "cofre da guilda", "bank", "flight", "hearth",
+    "crate", "caixa", "caja", "caixote", "barrel", "barril", "tonel", "keg",
+    "ladder", "escada", "escalera", "lever", "alavanca", "palanca", "switch", "button", "botao",
+    "book", "livro", "libro", "tome", "tomo", "letter", "carta", "journal", "diario", "diary", "scroll", "pergaminho",
+    "candle", "vela", "torch", "tocha", "antorcha", "brazier", "braseiro",
+    "bed", "cama", "tent", "tenda", "tienda", "altar", "shrine", "santuario", "statue", "estatua",
+    "fountain", "fonte", "fuente", "table", "mesa", "mission table", "mesa de missoes",
+    "guild vault", "cofre da guilda", "bank", "hearth", "cauldron", "caldeirao", "panela",
+    "bell", "sino", "campana", "banner", "estandarte", "flag", "bandeira", "orb", "orbe",
+    "cage", "jaula", "coffin", "caixao", "grave", "tumulo", "tomb", "urn", "urna",
+    "rack", "estante", "well", "poco", "pozo", "flight", "teleporter", "teleport",
+    "suprimento", "suprimentos", "suministro", "suministros", "municao", "municion", "ammo", "polvora", "gunpowder",
+    "weapon", "weapons", "arma", "armas", "vase", "vaso", "jarro", "jarron", "garland", "guirlanda", "guirnalda",
+    "armario", "cabinet", "wardrobe", "closet", "cadaver", "corpse", "esqueleto", "skeleton", "signpost", "poste",
 }
 
 local GATHER_ACCENT_FOLD = {
@@ -177,6 +324,41 @@ local function ContainsAnyToken(haystackNorm, tokens)
         end
     end
     return false
+end
+
+local function BuildPaddedNorm(rawName)
+    local norm = StripLatinAccents(rawName)
+    if norm == "" then
+        return "", ""
+    end
+    local cleaned = norm:gsub("[%p%c]+", " "):gsub("%s+", " "):gsub("^%s*(.-)%s*$", "%1")
+    if cleaned == "" then
+        return norm, ""
+    end
+    return norm, (" " .. cleaned .. " ")
+end
+
+local function ContainsPaddedToken(padded, tokens)
+    if not padded or padded == "" or not tokens then
+        return false
+    end
+    for i = 1, #tokens do
+        if padded:find(" " .. tokens[i] .. " ", 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function ExtractGameObjectEntryId(guid)
+    if type(guid) ~= "string" or guid == "" then
+        return nil
+    end
+    if not guid:find("^GameObject%-") and not guid:find("^Object%-") then
+        return nil
+    end
+    local _, _, _, _, _, idStr = strsplit("-", guid)
+    return tonumber(idStr)
 end
 
 local function IsInCombatNow()
@@ -345,13 +527,12 @@ function Gather:SyncOfficialCVars()
     end
     local saved = s.gatherHighlightSavedCVars
 
-    -- Official WoW Soft-Target world-object detection & overhead icon (herbs, ore, fish & chests).
-    -- SoftTargetIconInteract MUST be "1" alongside SoftTargetIconGameObject="1" because Blizzard_NamePlates
-    -- gates softinteract icon rendering on GetCVarBool("SoftTargetIconInteract").
+    -- Official WoW Soft-Target forward world-object detection & overhead icon (herbs, ore, fish & chests).
+    -- Arc = "1" targets forward view (matching "Nearby in front"); Range = "22" catches visible herbs without latching behind walls.
     local changed = false
     if SnapshotAndApplySingleCVar(saved, "SoftTargetInteract", "3") then changed = true end
-    if SnapshotAndApplySingleCVar(saved, "SoftTargetInteractArc", "2") then changed = true end
-    if SnapshotAndApplySingleCVar(saved, "SoftTargetInteractRange", "30") then changed = true end
+    if SnapshotAndApplySingleCVar(saved, "SoftTargetInteractArc", "1") then changed = true end
+    if SnapshotAndApplySingleCVar(saved, "SoftTargetInteractRange", "22") then changed = true end
     if SnapshotAndApplySingleCVar(saved, "SoftTargetNameplateInteract", "1") then changed = true end
     if SnapshotAndApplySingleCVar(saved, "SoftTargetIconGameObject", "1") then changed = true end
     if SnapshotAndApplySingleCVar(saved, "SoftTargetIconInteract", "1") then changed = true end
@@ -699,38 +880,45 @@ function Gather:DismissPrompt(permanent)
     self:SyncUnitAndNodeEvents()
 end
 
-local function ClassifyNodeObject(name)
-    local norm = StripLatinAccents(name)
-    if norm == "" then
-        return nil
-    end
-    if ContainsAnyToken(norm, UTILITY_EXCLUSIONS) then
-        return nil
-    end
-    if ContainsAnyToken(norm, NODE_KEYWORDS.HERB) then
-        return "HERB", "Interface\\Icons\\Trade_Herbalism", L["Herb"]
-    end
-    if ContainsAnyToken(norm, NODE_KEYWORDS.ORE) then
-        return "ORE", "Interface\\Icons\\Trade_Mining", L["Mineral / Ore"]
-    end
-    if ContainsAnyToken(norm, NODE_KEYWORDS.FISH) then
-        return "FISH", "Interface\\Icons\\Trade_Fishing", L["Fishing Pool"]
-    end
-    if ContainsAnyToken(norm, NODE_KEYWORDS.TREASURE) then
-        return "TREASURE", "Interface\\Icons\\INV_Misc_Map_01", L["Treasure / Resource"]
+local function ClassifyNodeObject(name, entryId)
+    local idCat = entryId and NODE_ENTRY_IDS[entryId] or nil
+    if idCat then
+        local meta = NODE_META_BY_KIND[idCat]
+        if meta then
+            return idCat, meta.icon, L[meta.labelKey]
+        end
     end
 
-    -- Fallback: when the player has one specific profession tracker on, highlight generic interactable objects
-    local inferredKind = Gather:GetSingleActiveTrackingKind()
-    if inferredKind == "HERB" then
-        return "HERB", "Interface\\Icons\\Trade_Herbalism", L["Herb"]
-    elseif inferredKind == "ORE" then
-        return "ORE", "Interface\\Icons\\Trade_Mining", L["Mineral / Ore"]
-    elseif inferredKind == "FISH" then
-        return "FISH", "Interface\\Icons\\Trade_Fishing", L["Fishing Pool"]
-    elseif inferredKind == "TREASURE" or Gather:HasAnyActiveProfTracking() then
-        return "OBJECT", "Interface\\Icons\\INV_Misc_Spyglass_03", L["Collectible"]
+    local _, padded = BuildPaddedNorm(name)
+    if padded == "" then
+        return nil
     end
+
+    -- Exact multi-word herbs/pools that contain words also present in utility exclusions ("grave moss", "banco de ...").
+    local exactBeforeExcl = {
+        { kind = "HERB", tokens = { "grave moss", "musgo de tumba", "musgo de tumbas" } },
+        { kind = "FISH", tokens = { "banco de peces", "banco de pargos", "banco de bocanegra", "banco de sabiolas", "banco de anguilas", "banco de fuego", "banco mixto", "school of", "cardume", "enxame de enguias", "enjambre de anguilas" } },
+        { kind = "TREASURE", tokens = { "cofre de reliquias", "relic coffer", "dark iron chest", "large iron bound chest", "mithril bound chest", "solid chest", "battered chest", "bau desgastado", "bau macico", "bau reforcado" } },
+    }
+    for i = 1, #exactBeforeExcl do
+        local group = exactBeforeExcl[i]
+        if ContainsPaddedToken(padded, group.tokens) then
+            local meta = NODE_META_BY_KIND[group.kind]
+            return group.kind, meta.icon, L[meta.labelKey]
+        end
+    end
+
+    if ContainsPaddedToken(padded, UTILITY_EXCLUSIONS) then
+        return nil
+    end
+
+    for _, kind in ipairs({ "HERB", "ORE", "FISH", "TREASURE" }) do
+        if ContainsPaddedToken(padded, NODE_KEYWORDS[kind]) then
+            local meta = NODE_META_BY_KIND[kind]
+            return kind, meta.icon, L[meta.labelKey]
+        end
+    end
+
     return nil
 end
 
@@ -829,20 +1017,36 @@ function Gather:RefreshSoftInteractNode(eventNewGuid, hintUnit, forceEmit)
         return
     end
 
-    local guid = Safe.String(Safe.Call(UnitGUID, "softinteract"))
+    local liveGuid = Safe.String(Safe.Call(UnitGUID, "softinteract"))
+    local guid = liveGuid
     if (not guid or guid == "") and type(eventNewGuid) == "string" and eventNewGuid ~= "" then
         guid = Safe.String(eventNewGuid)
-    elseif (not guid or guid == "") and type(self.lastEventGuid) == "string" and self.lastEventGuid ~= "" then
-        guid = self.lastEventGuid
     end
+    local exists = Safe.Value(Safe.Call(UnitExists, "softinteract")) == true
+    if not exists and (not liveGuid or liveGuid == "") and not (type(eventNewGuid) == "string" and eventNewGuid ~= "") then
+        self.lastEventGuid = nil
+        if self.activeNode ~= nil then
+            self.activeNode = nil
+            ns:Emit("GATHER_NODE_CHANGED", nil)
+        end
+        return
+    end
+
     local name = Safe.String(Safe.Call(UnitName, "softinteract"))
     if name == UNKNOWNOBJECT or name == "" then
         name = nil
     end
-    local exists = Safe.Value(Safe.Call(UnitExists, "softinteract")) == true
     local isWorldObject = (guid ~= nil and (guid:find("^GameObject%-") ~= nil or guid:find("^Object%-") ~= nil))
 
-    if not exists and not isWorldObject and not guid then
+    if not exists and not isWorldObject then
+        self.lastEventGuid = nil
+        if self.activeNode ~= nil then
+            self.activeNode = nil
+            ns:Emit("GATHER_NODE_CHANGED", nil)
+        end
+        return
+    end
+    if UnitIsGameObject and (not isWorldObject) and Safe.Value(Safe.Call(UnitIsGameObject, "softinteract")) == false then
         if self.activeNode ~= nil then
             self.activeNode = nil
             ns:Emit("GATHER_NODE_CHANGED", nil)
@@ -875,21 +1079,8 @@ function Gather:RefreshSoftInteractNode(eventNewGuid, hintUnit, forceEmit)
         return
     end
 
-    local category, icon, catLabel = nil, nil, nil
-    if name then
-        category, icon, catLabel = ClassifyNodeObject(name)
-    elseif isWorldObject then
-        local inferredKind = Gather:GetSingleActiveTrackingKind()
-        if inferredKind == "HERB" then
-            category, icon, catLabel = "HERB", "Interface\\Icons\\Trade_Herbalism", L["Herb"]
-        elseif inferredKind == "ORE" then
-            category, icon, catLabel = "ORE", "Interface\\Icons\\Trade_Mining", L["Mineral / Ore"]
-        elseif inferredKind == "FISH" then
-            category, icon, catLabel = "FISH", "Interface\\Icons\\Trade_Fishing", L["Fishing Pool"]
-        else
-            category, icon, catLabel = "OBJECT", "Interface\\Icons\\INV_Misc_Spyglass_03", L["Collectible"]
-        end
-    end
+    local entryId = ExtractGameObjectEntryId(guid)
+    local category, icon, catLabel = ClassifyNodeObject(name, entryId)
 
     if not category then
         if self.activeNode ~= nil then
@@ -945,10 +1136,15 @@ function Gather:RefreshSoftInteractNode(eventNewGuid, hintUnit, forceEmit)
                 return
             end
             if Gather.activeNode and Gather.activeNode.guid == retryGuid then
+                local liveG = Safe.String(Safe.Call(UnitGUID, "softinteract"))
+                if liveG ~= retryGuid and Safe.Value(Safe.Call(UnitExists, "softinteract")) ~= true then
+                    Gather:RefreshSoftInteractNode()
+                    return
+                end
                 local lateName = (not hadName) and Safe.String(Safe.Call(UnitName, "softinteract")) or nil
                 local latePlate = (not hadPlate) and Gather:FindSafeSoftInteractPlate(retryGuid, nil) or nil
                 if (lateName and lateName ~= "" and lateName ~= UNKNOWNOBJECT) or latePlate then
-                    Gather:RefreshSoftInteractNode(retryGuid, nil, true)
+                    Gather:RefreshSoftInteractNode(nil, nil, true)
                 end
             end
         end
@@ -1052,6 +1248,7 @@ function Gather:Init()
             Gather:RefreshSoftInteractNode()
         elseif event == "MINIMAP_UPDATE_TRACKING" then
             Gather:ScanProfessionTracking("new_only")
+            Gather:RefreshSoftInteractNode()
         elseif event == "PLAYER_SOFT_INTERACT_CHANGED" then
             local cleanGuid = Safe and Safe.String and Safe.String(arg2) or nil
             Gather.lastEventGuid = (cleanGuid and cleanGuid ~= "") and cleanGuid or nil

@@ -7415,7 +7415,8 @@ function SocialPanels:CreateChatPanel(parent)
                     title = L["Conversation List"],
                     tag = "2/4 · " .. L["Threads"],
                     text = L["Select a chat on the left, drag pinned chats to reorder, or right-click to Pin, Mute, or filter General."]
-                        .. "\n\n" .. L["Character conversations show live Online, AFK, DND, or Offline status dots and refresh presence periodically while Conversations is open."],
+                        .. "\n\n" .. L["Character conversations show live Online, AFK, DND, or Offline status dots and refresh presence periodically while Conversations is open."]
+                        .. "\n\n" .. L["On login, SocialCentral also prioritizes verifying the online status of the characters your current character interacts with most."],
                     target = function()
                         return (panel._leftCard and panel._leftCard:IsShown() and panel._leftCard) or panel._rightCard or panel
                     end,
@@ -9738,7 +9739,9 @@ function SocialPanels:CreateChatPanel(parent)
                 rawPlain = rawPlain:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
                 rawPlain = rawPlain:gsub("[\r\n]+", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
             end
-            local senderName = m.sender or (m.incoming == false and L["You"]) or t.title or "?"
+            local senderName = (m.incoming == false and ns.Chat and ns.Chat.ResolveOutgoingSenderDisplay)
+                and ns.Chat:ResolveOutgoingSenderDisplay(m.sender)
+                or (m.sender or (m.incoming == false and L["You"]) or t.title or "?")
             if senderName:find("|", 1, true) then
                 senderName = senderName:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
             end
@@ -10848,7 +10851,30 @@ function SocialPanels:CreateChatPanel(parent)
             end
         end
         if ns.Chat and (not ns.Chat.activeThreadKey or not ns.Chat.threads[ns.Chat.activeThreadKey]) and #threads > 0 then
-            ns.Chat:SetActiveThread(threads[1].key, (threads[1].unread or 0) > 0)
+            local bestUnread = FindNewestUnreadThread(threads)
+            local initKey = bestUnread and bestUnread.key or nil
+            if (not initKey) and ns.QuickReply and ns.QuickReply.activeKey and ns.Chat.threads[ns.QuickReply.activeKey] then
+                for i = 1, #threads do
+                    if threads[i] and threads[i].key == ns.QuickReply.activeKey then
+                        initKey = threads[i].key
+                        break
+                    end
+                end
+            end
+            if not initKey then
+                for i = 1, #threads do
+                    local tk = threads[i] and threads[i].key
+                    if tk and tk ~= "notes:self" and tk ~= "mentions:radar" and (threads[i].count or 0) > 0 then
+                        initKey = tk
+                        break
+                    end
+                end
+            end
+            if not initKey then
+                initKey = threads[1].key
+            end
+            local isPanelVisible = panel.IsVisible and panel:IsVisible() or panel:IsShown()
+            ns.Chat:SetActiveThread(initKey, not isPanelVisible)
         end
         local activeKeyNow = ns.Chat and ns.Chat.activeThreadKey
         if activeKeyNow and panel:IsShown() and ns.Chat and ns.Chat.GetPeerAddonState and ns.Chat.ShouldAutoProbe and ns.Chat.ProbePeerAddon then
@@ -11660,18 +11686,31 @@ function SocialPanels:CreateChatPanel(parent)
                             showedBreakLine = true
                             AddHubDivider("|cffffd24d» |r|cffffe89a" .. L["New Messages"] .. "|r", { isUnread = true, accentRgb = { 1.0, 0.78, 0.24 } })
                         end
+                        local myDispName = nil
+                        if not entry.incoming then
+                            myDispName = (ns.Chat and ns.Chat.ResolveOutgoingSenderDisplay)
+                                and ns.Chat:ResolveOutgoingSenderDisplay(entry.sender)
+                                or ((entry.sender and entry.sender ~= "" and entry.sender ~= L["You"] and entry.sender ~= "You") and entry.sender or L["You"])
+                            if Compat.IsStreamerMode and Compat.IsStreamerMode()
+                                and tostring(myDispName):find("#", 1, true)
+                                and Compat.MaskStreamerBNetName
+                            then
+                                myDispName = Compat.MaskStreamerBNetName(myDispName)
+                            end
+                        end
                         local curSenderKey = nil
                         if (qFold == "") and (not isNotes) and (not isMentions)
                             and (not entry.isStatusNotice) and (not entry.isSystem) and (not entry.noSenderColon) and (not entry.guildEventKind)
                         then
                             if isGeneralAct then
-                                if entry.sender and entry.sender ~= "" and entry.sender ~= L["System"] then
-                                    curSenderKey = "gen:" .. tostring(entry.senderCharName or entry.sender) .. "|" .. tostring(entry.generalTag or "")
+                                local gWho = (not entry.incoming and myDispName) or entry.senderCharName or entry.sender
+                                if gWho and gWho ~= "" and gWho ~= L["System"] then
+                                    curSenderKey = "gen:" .. tostring(gWho) .. "|" .. tostring(entry.generalTag or "")
                                 end
                             elseif entry.incoming then
                                 curSenderKey = "in:" .. tostring(entry.senderCharName or entry.sender or "?")
                             else
-                                curSenderKey = "me:" .. tostring(entry.sender or "") .. "|" .. tostring(entry.targetChar or "")
+                                curSenderKey = "me:" .. tostring(myDispName or entry.sender or "") .. "|" .. tostring(entry.targetChar or "")
                             end
                         end
                         local isSameAuthorGroup = (ns.Chat and ns.Chat.ShouldGroupWithPreviousTurn)
@@ -11684,6 +11723,10 @@ function SocialPanels:CreateChatPanel(parent)
                             local tsRaw = entry.ts and entry.ts > 0 and date("[%H:%M]", entry.ts) or nil
                             ts = tsRaw and (entry.isStatusNotice and ("|cff8b949e" .. tsRaw .. "|r ") or ("|Haddon:SCentral:msgact:" .. tostring(msgIdx) .. ":" .. tostring(active.key) .. "|h|cff8b949e" .. tsRaw .. "|r|h ")) or ""
                         end
+                        local tsRawHdr = (entry.ts and entry.ts > 0) and date("%H:%M", entry.ts) or nil
+                        local tsBadge = tsRawHdr
+                            and (entry.isStatusNotice and ("|cff8b949e" .. tsRawHdr .. "|r") or ("|Haddon:SCentral:msgact:" .. tostring(msgIdx) .. ":" .. tostring(active.key) .. "|h|cff8b949e" .. tsRawHdr .. "|r|h"))
+                            or ""
                         local bodyTxt = entry.rawText or entry.text or ""
                         if (not ns.db or not ns.db.settings or ns.db.settings.chatClickableUrls ~= false) and ns.Chat and ns.Chat.LinkifyUrls then
                             bodyTxt = ns.Chat:LinkifyUrls(bodyTxt)
@@ -11729,20 +11772,22 @@ function SocialPanels:CreateChatPanel(parent)
                             AddHubNotice(ts .. searchHitTag .. sCol .. "[" .. (entry.sender or L["Status"]) .. "]|r " .. wrappedStatus, { isNotice = true, accentRgb = { 0.95, 0.60, 0.24 } })
                         elseif isNotes then
                             local delLink = entry.noteId and ("|Haddon:SCentral:delnote:" .. tostring(entry.noteId) .. "|h|cffff6b6b[x]|r|h ") or ""
-                            local noteLine = ts .. searchHitTag .. delLink .. "|cffffd24d" .. (entry.sender or "") .. "|r: " .. bodyTxt
+                            local noteSender = tostring(myDispName or entry.sender or "")
                             if cw.msgFrame._isStreamViewport and cw.msgFrame.PushChatMessage then
+                                local noteHdr = "|cffffdf85" .. noteSender .. "|r" .. ((tsBadge ~= "") and (" |cff6e7681·|r " .. tsBadge) or "")
                                 cw.msgFrame:PushChatMessage({
                                     msgIdx = msgIdx,
                                     threadKey = active.key,
                                     ts = eTs,
-                                    text = noteLine,
+                                    headerText = noteHdr,
+                                    text = searchHitTag .. delLink .. bodyTxt,
                                     isSelf = true,
                                     hasMention = false,
                                     senderKey = nil,
                                     appendToLastTurn = false,
                                 })
                             else
-                                AddHubDivider(noteLine, { r = 0.93, g = 0.95, b = 0.98 })
+                                AddHubDivider(ts .. searchHitTag .. delLink .. "|cffffd24d" .. noteSender .. "|r: " .. bodyTxt, { r = 0.93, g = 0.95, b = 0.98 })
                             end
                         elseif isMentions then
                             local hex = entry.classFile and Compat.ClassHex(entry.classFile) or "|cff58a6ff"
@@ -11752,11 +11797,13 @@ function SocialPanels:CreateChatPanel(parent)
                             local senderLink = "|Haddon:SCentral:w:" .. sName .. "|h" .. hex .. "[" .. sName .. "]|r|h"
                             local mLine = ts .. searchHitTag .. chTag .. kwTag .. senderLink .. ": " .. bodyTxt
                             if cw.msgFrame._isStreamViewport and cw.msgFrame.PushChatMessage then
+                                local mHdr = chTag .. kwTag .. senderLink .. ((tsBadge ~= "") and (" |cff6e7681·|r " .. tsBadge) or "")
                                 cw.msgFrame:PushChatMessage({
                                     msgIdx = msgIdx,
                                     threadKey = active.key,
                                     ts = eTs,
-                                    text = mLine,
+                                    headerText = mHdr,
+                                    text = searchHitTag .. bodyTxt,
                                     isSelf = false,
                                     hasMention = true,
                                     senderKey = nil,
@@ -11822,23 +11869,20 @@ function SocialPanels:CreateChatPanel(parent)
                                     isSameAuthorGroup = false
                                 end
                             end
-                            local shortSender = entry.sender or ""
-                            if isDirectMsg and shortSender ~= "" and Compat.ParseCharacterFields then
-                                local _, sFirst = Compat.ParseCharacterFields(shortSender)
-                                if sFirst and sFirst ~= "" then
-                                    shortSender = sFirst
-                                end
-                            end
+                            local shortSender = (not entry.incoming and myDispName) or entry.sender or ""
                             if Compat.IsStreamerMode and Compat.IsStreamerMode()
                                 and (active.kind == "BN_WHISPER" or tostring(shortSender):find("#", 1, true))
                                 and Compat.MaskStreamerBNetName
                             then
                                 shortSender = Compat.MaskStreamerBNetName(shortSender)
                             end
-                            local hex = entry.classFile and Compat.ClassHex(entry.classFile) or (entry.incoming and "|cffd2a8ff" or "|cff58a6ff")
+                            local hex = (not entry.incoming and "|cffffdf85")
+                                or (entry.classFile and Compat.ClassHex(entry.classFile))
+                                or "|cffd2a8ff"
                             local msgLvlTag = ""
+                            local mLvl = nil
                             if entry.incoming and not entry.isStatusNotice then
-                                local mLvl = (tonumber(entry.senderLevel) and tonumber(entry.senderLevel) > 0 and math.floor(tonumber(entry.senderLevel)))
+                                mLvl = (tonumber(entry.senderLevel) and tonumber(entry.senderLevel) > 0 and math.floor(tonumber(entry.senderLevel)))
                                     or (ns.Chat and ns.Chat.ResolvePlayerLevel and ns.Chat:ResolvePlayerLevel(nil, entry.senderCharName or entry.sender, entry.senderGuid, isDirectMsg and active.bnetAccountID or nil, true))
                                     or nil
                                 if mLvl and mLvl > 0 then
@@ -11859,10 +11903,11 @@ function SocialPanels:CreateChatPanel(parent)
                                 msgLvlTag = inlineWhoTag
                             end
                             local senderCore = hex .. shortSender .. "|r"
-                            if (not isNotes) and cleanWho ~= "" and clickTarget ~= L["System"] then
+                            if entry.incoming and (not isNotes) and cleanWho ~= "" and clickTarget ~= L["System"] then
                                 senderCore = "|Haddon:SCentral:w:" .. cleanWho .. "|h" .. senderCore .. "|h"
                             end
                             local senderDisp = senderCore .. msgLvlTag
+                            local genTagPart = (entry.generalTag and entry.generalTag ~= "") and (entry.generalTag .. " ") or ""
                             local turnBarCol = nil
                             if not entry.incoming then
                                 turnBarCol = Theme and Theme.CHAT_SELF_BAR_COLOR or { 0.35, 0.65, 1.0 }
@@ -11873,15 +11918,12 @@ function SocialPanels:CreateChatPanel(parent)
                                 turnBarCol = cr and { cr, cg, cb } or nil
                             end
                             if cw.msgFrame._isStreamViewport and cw.msgFrame.PushChatMessage then
-                                local fullLineTxt
-                                if isSameAuthorGroup then
-                                    local groupedPrefix = (ns.Chat and ns.Chat.BuildMessageTimestampPrefix)
-                                        and ns.Chat:BuildMessageTimestampPrefix(entry.ts, msgIdx, active.key, false, true, lastSenderTs, cw.msgFrame, lastSenderTextX)
-                                        or ""
-                                    fullLineTxt = groupedPrefix .. searchHitTag .. mentionPrefix .. bodyTxt .. tick
-                                else
-                                    fullLineTxt = ts .. searchHitTag .. mentionPrefix .. addonTag .. senderDisp .. ": " .. bodyTxt .. tick
+                                local headerText = nil
+                                if not isSameAuthorGroup then
+                                    local sepTs = (tsBadge ~= "") and (" |cff6e7681·|r " .. tsBadge) or ""
+                                    headerText = addonTag .. genTagPart .. senderDisp .. sepTs
                                 end
+                                local fullLineTxt = searchHitTag .. mentionPrefix .. bodyTxt .. tick
                                 local pSpec = panel._pushSpecScratch
                                 if not pSpec then
                                     pSpec = {}
@@ -11890,6 +11932,7 @@ function SocialPanels:CreateChatPanel(parent)
                                 pSpec.msgIdx = msgIdx
                                 pSpec.threadKey = active.key
                                 pSpec.ts = eTs
+                                pSpec.headerText = headerText
                                 pSpec.text = fullLineTxt
                                 pSpec.barColor = turnBarCol
                                 pSpec.isSelf = (not entry.incoming)

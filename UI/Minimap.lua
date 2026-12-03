@@ -276,6 +276,18 @@ local function GetChatSoundLabel()
     return L["Whispers & Rooms (Guild off)"], 0.58, 0.88, 0.98
 end
 
+local function GetEffectiveMinimapClickMode()
+    local s = ns.db and ns.db.settings
+    local clickMode = (s and s.minimapLeftClickAction) or "quick_reply"
+    if clickMode == "hub" then
+        clickMode = "quick_reply"
+    end
+    local isOfficial = (Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode()) == true
+    local chatModOn = (not ns.Compat or not ns.Compat.IsModuleEnabled) or ns.Compat.IsModuleEnabled("chat")
+    local qrEnabled = (not s) or s.quickReplyEnabled ~= false
+    return clickMode, isOfficial, chatModOn, qrEnabled
+end
+
 local function PopulateTooltip(tt)
     tt:ClearLines()
     tt:AddDoubleLine("SocialCentral", "v" .. (ns.version or "0.0.0"), 0.25, 0.72, 0.98, 0.65, 0.70, 0.78)
@@ -468,8 +480,7 @@ local function PopulateTooltip(tt)
         or L["SocialCentral Chat (Quick Reply)"]
     tt:AddDoubleLine(L["Exclusive Chat Mode"], activeModeLbl, 0.78, 0.84, 0.92, 0.98, 0.82, 0.35)
 
-    local clickMode = (ns.db and ns.db.settings and ns.db.settings.minimapLeftClickAction) or "smart"
-    local isOfficialMode = Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode()
+    local clickMode, isOfficialMode, chatModOn, qrEnabled = GetEffectiveMinimapClickMode()
     local leftHint, shiftHint
     if isOfficialMode then
         leftHint = L["Left-click: toggle Main Window"]
@@ -477,7 +488,7 @@ local function PopulateTooltip(tt)
     elseif clickMode == "menu" then
         leftHint = L["Left-click: choose Main Window or Settings"]
         shiftHint = L["Shift+Click: toggle Quick Reply"]
-    elseif clickMode == "quick_reply" then
+    elseif clickMode == "quick_reply" and chatModOn and qrEnabled then
         leftHint = L["Left-click: toggle Quick Reply"]
         shiftHint = L["Shift+Click: toggle Main Window"]
     else
@@ -1891,8 +1902,36 @@ end
 
 local leftChooserFrame
 
+local function ResolvePendingUnreadThreadForHub(lastPreviewKey)
+    local _, isOfficial, chatModOn = GetEffectiveMinimapClickMode()
+    if isOfficial or not chatModOn or not ns.Chat then
+        return nil
+    end
+    local summary = ns.Chat.GetUnreadSummary and ns.Chat:GetUnreadSummary()
+    local topUnread = summary and summary.senders and summary.senders[1]
+    if topUnread and topUnread.key and ns.Chat.threads and ns.Chat.threads[topUnread.key] then
+        return topUnread.key
+    end
+    if lastPreviewKey and lastPreviewKey ~= "notes:self" and lastPreviewKey ~= "ch:general" and lastPreviewKey ~= "mentions:radar" then
+        local t = ns.Chat.threads and ns.Chat.threads[lastPreviewKey]
+        if t and (t.unread or 0) > 0 then
+            return lastPreviewKey
+        end
+    end
+    return nil
+end
+
 local function OpenMainWindowFromMinimap()
+    local lastPreviewKey = BadgeCluster.lastPreviewThreadKey
     MinimapBtn:ClearPreviewCounts()
+    local unreadKey = ResolvePendingUnreadThreadForHub(lastPreviewKey)
+    if unreadKey and ns.UI and ns.UI.ShowHub then
+        if ns.UI.SetChatNavigation then
+            ns.UI:SetChatNavigation({ chatFilter = "all", chatThreadKey = unreadKey })
+        end
+        ns.UI:ShowHub("chat")
+        return
+    end
     if ns.UI and ns.UI.ShowHub then
         ns.UI:ShowHub()
     elseif ns.UI and ns.UI.Toggle then
@@ -1966,7 +2005,7 @@ local function OpenLeftClickMenu(anchor)
                 f,
                 L["Help: Minimap Button Shortcuts"],
                 L["Provides quick access to Quick Reply, the Main SocialCentral Hub, Settings, and contextual alerts right beside your Minimap or Official Chat."],
-                L["Use Left-Click to toggle the Main Window, Shift+Click to toggle Quick Reply, Alt+Click for Target Radar, Ctrl+Click for Conversations, Right-Click for quick toggles, or Drag to move."],
+                L["Use Left-Click to toggle Quick Reply (jumping straight to unread messages), Shift+Click to toggle the Main Window, Alt+Click for Target Radar, Ctrl+Click for Conversations, Right-Click for quick toggles, or Drag to move."],
                 16,
                 { target = f }
             )
@@ -2001,13 +2040,25 @@ local function OpenLeftClickMenu(anchor)
 end
 
 local function ToggleMainWindowFromMinimap()
+    local lastPreviewKey = BadgeCluster.lastPreviewThreadKey
     if BadgeCluster:ClearSessionPreviewCounts() then
         BadgeCluster.testCounts = nil
         UpdateBadge(false)
     end
+    local isVisible = ns.UI and ns.UI.IsMainVisible and ns.UI:IsMainVisible()
+    if (not isVisible) and ns.UI and ns.UI.ShowHub then
+        local unreadKey = ResolvePendingUnreadThreadForHub(lastPreviewKey)
+        if unreadKey then
+            if ns.UI.SetChatNavigation then
+                ns.UI:SetChatNavigation({ chatFilter = "all", chatThreadKey = unreadKey })
+            end
+            ns.UI:ShowHub("chat")
+            return
+        end
+    end
     if ns.UI and ns.UI.Toggle then
         ns.UI:Toggle()
-    elseif ns.UI and ns.UI.IsMainVisible and ns.UI:IsMainVisible() then
+    elseif isVisible then
         if ns.UI.Hide then ns.UI:Hide() end
     else
         OpenMainWindowFromMinimap()
@@ -2035,6 +2086,20 @@ local function ToggleQuickReplyFromMinimap()
     end
     local qrOpen = ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() == true
     if qrOpen then
+        local unreadJumpKey = (ns.QuickReply.GetFirstPendingActionKey and ns.QuickReply:GetFirstPendingActionKey(true)) or nil
+        if (not unreadJumpKey) and lastPreviewKey and ns.Chat and ns.Chat.threads and ns.Chat.threads[lastPreviewKey] then
+            local lpT = ns.Chat.threads[lastPreviewKey]
+            if (lpT.unread or 0) > 0 then
+                unreadJumpKey = lastPreviewKey
+            end
+        end
+        if unreadJumpKey and ns.QuickReply.OpenThread then
+            local curT = ns.QuickReply.activeKey and ns.Chat and ns.Chat.threads and ns.Chat.threads[ns.QuickReply.activeKey]
+            if unreadJumpKey ~= ns.QuickReply.activeKey or (curT and (curT.unread or 0) > 0) then
+                ns.QuickReply:OpenThread(unreadJumpKey, false)
+                return
+            end
+        end
         if ns.QuickReply.SaveCurrentDraft then
             ns.QuickReply:SaveCurrentDraft()
         end
@@ -2057,16 +2122,16 @@ local function ToggleQuickReplyFromMinimap()
 end
 
 function MinimapBtn:PerformSmartLeftClick(anchor)
-    if Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode() then
+    local clickMode, isOfficial, chatModOn, qrEnabled = GetEffectiveMinimapClickMode()
+    if isOfficial then
         ToggleMainWindowFromMinimap()
         return
     end
-    local clickMode = (ns.db and ns.db.settings and ns.db.settings.minimapLeftClickAction) or "smart"
     if clickMode == "menu" then
         OpenLeftClickMenu(anchor or button)
         return
     end
-    if clickMode == "quick_reply" then
+    if clickMode == "quick_reply" and chatModOn and qrEnabled then
         ToggleQuickReplyFromMinimap()
         return
     end
@@ -2102,9 +2167,8 @@ local function HandleMinimapClick(anchor, mouseButton)
         OpenViaOfficialOrHub("chat")
     elseif IsShiftKeyDown and IsShiftKeyDown() then
         if GameTooltip then GameTooltip:Hide() end
-        local clickMode = (ns.db and ns.db.settings and ns.db.settings.minimapLeftClickAction) or "smart"
-        local isOfficial = Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode()
-        if (not isOfficial) and clickMode == "quick_reply" then
+        local clickMode, isOfficial, chatModOn, qrEnabled = GetEffectiveMinimapClickMode()
+        if (not isOfficial) and clickMode == "quick_reply" and chatModOn and qrEnabled then
             ToggleMainWindowFromMinimap()
         else
             ToggleQuickReplyFromMinimap()
@@ -12917,6 +12981,7 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         badgesKey = "TOUR_TABS_BADGES",
         captionKey = "General combines /s, /y, loot & channels. Click Channel or Filters on the bar below (or right-click) anytime.",
         extraCaptionKey = "Character tabs also show live Online/Offline dots and refresh presence automatically while chat is open.",
+        extraCaptionKey2 = "On login, SocialCentral also prioritizes verifying the online status of the characters your current character interacts with most.",
     },
     {
         titleKey = "Quick Replies & Links",
@@ -13016,7 +13081,8 @@ function QuickReply:ShowTutorial(forceShow)
     for _, st in ipairs(QUICK_REPLY_TUTORIAL_STEPS) do
         local badgesTxt = FormatQuickReplyTourBadges(st.badgesKey)
         local extraTxt = st.extraCaptionKey and ("\n\n" .. (L[st.extraCaptionKey] or st.extraCaptionKey)) or ""
-        local bodyTxt = (badgesTxt ~= "" and (badgesTxt .. "\n\n") or "") .. (L[st.captionKey] or st.captionKey) .. extraTxt
+        local extraTxt2 = st.extraCaptionKey2 and ("\n\n" .. (L[st.extraCaptionKey2] or st.extraCaptionKey2)) or ""
+        local bodyTxt = (badgesTxt ~= "" and (badgesTxt .. "\n\n") or "") .. (L[st.captionKey] or st.captionKey) .. extraTxt .. extraTxt2
         local tgtKind = st.target
         guideSteps[#guideSteps + 1] = {
             title = L[st.titleKey] or st.titleKey,
@@ -13892,7 +13958,9 @@ function QuickReply:StartReplyToMessage(tKey, idx, entry)
         rawPlain = rawPlain:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
         rawPlain = rawPlain:gsub("[\r\n]+", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
     end
-    local senderName = entry.sender or (entry.incoming == false and L["You"]) or (t and t.title) or "?"
+    local senderName = (entry.incoming == false and ns.Chat and ns.Chat.ResolveOutgoingSenderDisplay)
+        and ns.Chat:ResolveOutgoingSenderDisplay(entry.sender)
+        or (entry.sender or (entry.incoming == false and L["You"]) or (t and t.title) or "?")
     if senderName:find("|", 1, true) then
         senderName = senderName:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
     end
@@ -15817,7 +15885,7 @@ function QuickReply:EnsureFrame()
     local btnHelp = Theme:CreateHelpButton(
         header,
         L["Quick Reply Guide"],
-        L["General keeps Say, Yell, Emotes & Public Channels unified; use the Channel and Filters pills to switch /s, /y, /1 or filter feeds, '+' to start a whisper, Search to filter messages, and Options to copy or customize."] .. "\n\n" .. L["Character tabs show Online, AFK, DND, or Offline indicators and refresh their presence automatically from time to time while chat is open."] .. "\n\n" .. L["Sticky bar shows the group or day at the top of the message list — click it to jump straight to the start of that block, or right-click a group bar for teammate actions."] .. "\n\n" .. L["Double-click a bubble to quote reply."] .. "\n\n" .. L["Incoming messages pulse the window and tab highlights (preserving idle transparency) and auto-scroll unless you scrolled far back or jumped to another date."] .. "\n\n" .. L["Shift+Click inserts item links here only when SC Chat is focused or was your last selected window — keeping Auction House, Bag searches, and stack splits uninterrupted."],
+        L["General keeps Say, Yell, Emotes & Public Channels unified; use the Channel and Filters pills to switch /s, /y, /1 or filter feeds, '+' to start a whisper, Search to filter messages, and Options to copy or customize."] .. "\n\n" .. L["Character tabs show Online, AFK, DND, or Offline indicators and refresh their presence automatically from time to time while chat is open."] .. "\n\n" .. L["On login, SocialCentral also prioritizes verifying the online status of the characters your current character interacts with most."] .. "\n\n" .. L["Sticky bar shows the group or day at the top of the message list — click it to jump straight to the start of that block, or right-click a group bar for teammate actions."] .. "\n\n" .. L["Double-click a bubble to quote reply."] .. "\n\n" .. L["Incoming messages pulse the window and tab highlights (preserving idle transparency) and auto-scroll unless you scrolled far back or jumped to another date."] .. "\n\n" .. L["Shift+Click inserts item links here only when SC Chat is focused or was your last selected window — keeping Auction House, Bag searches, and stack splits uninterrupted."],
         L["Click '?' anytime to reopen Chromie's step-by-step Quick Reply tour."],
         20
     )
@@ -18967,18 +19035,31 @@ function QuickReply:Refresh()
                         showedBreakLine = true
                         AddQrDivider("|cffffd24d» |r|cffffe89a" .. L["New Messages"] .. "|r", { isUnread = true, accentRgb = { 1.0, 0.78, 0.24 } })
                     end
+                    local myDispName = nil
+                    if not m.incoming then
+                        myDispName = (ns.Chat and ns.Chat.ResolveOutgoingSenderDisplay)
+                            and ns.Chat:ResolveOutgoingSenderDisplay(m.sender)
+                            or ((m.sender and m.sender ~= "" and m.sender ~= L["You"] and m.sender ~= "You") and m.sender or L["You"])
+                        if ns.Compat and ns.Compat.IsStreamerMode and ns.Compat.IsStreamerMode()
+                            and tostring(myDispName):find("#", 1, true)
+                            and ns.Compat.MaskStreamerBNetName
+                        then
+                            myDispName = ns.Compat.MaskStreamerBNetName(myDispName)
+                        end
+                    end
                     local curSenderKey = nil
                     if (qFold == "") and (t.kind ~= "NOTES") and (t.kind ~= "MENTIONS")
                         and (not m.isStatusNotice) and (not m.isSystem) and (not m.noSenderColon) and (not m.guildEventKind)
                     then
                         if isGeneralThread then
-                            if m.sender and m.sender ~= "" and m.sender ~= L["System"] then
-                                curSenderKey = "gen:" .. tostring(m.senderCharName or m.sender) .. "|" .. tostring(m.generalTag or "")
+                            local gWho = (not m.incoming and myDispName) or m.senderCharName or m.sender
+                            if gWho and gWho ~= "" and gWho ~= L["System"] then
+                                curSenderKey = "gen:" .. tostring(gWho) .. "|" .. tostring(m.generalTag or "")
                             end
                         elseif m.incoming then
                             curSenderKey = "in:" .. tostring(m.senderCharName or m.sender or "?")
                         else
-                            curSenderKey = "me:" .. tostring(m.sender or "") .. "|" .. tostring(m.targetChar or "")
+                            curSenderKey = "me:" .. tostring(myDispName or m.sender or "") .. "|" .. tostring(m.targetChar or "")
                         end
                     end
                     local isSameAuthorGroup = (ns.Chat and ns.Chat.ShouldGroupWithPreviousTurn)
@@ -18994,6 +19075,13 @@ function QuickReply:Refresh()
                             and (m.isStatusNotice and (tsColor .. "[" .. tsStr .. "]|r ") or ("|Haddon:SCentral:msgact:" .. tostring(i) .. ":" .. tostring(self.activeKey) .. "|h" .. tsColor .. "[" .. tsStr .. "]|r|h "))
                             or ""
                         tsPart = isSameAuthorGroup and "" or tsLink
+                    end
+                    local tsStrHdr = (m.ts and m.ts > 0) and date("%H:%M", m.ts) or ""
+                    local tsBadge = ""
+                    if tsStrHdr ~= "" then
+                        local tsCol = "|cff8b949e" .. tsStrHdr .. "|r"
+                        tsBadge = m.isStatusNotice and tsCol
+                            or ("|Haddon:SCentral:msgact:" .. tostring(i) .. ":" .. tostring(self.activeKey) .. "|h" .. tsCol .. "|h")
                     end
                     local genTagPart = (m.generalTag and m.generalTag ~= "") and (m.generalTag .. " ") or ""
                     local senderHex = (m.classFile and ns.Compat and ns.Compat.ClassHex and ns.Compat.ClassHex(m.classFile)) or "|cffffd24d"
@@ -19028,7 +19116,7 @@ function QuickReply:Refresh()
                     elseif m.incoming then
                         senderLbl = senderHex .. tostring(m.sender or "?") .. "|r"
                     else
-                        senderLbl = "|cffffdf85" .. L["You"] .. "|r"
+                        senderLbl = "|cffffdf85" .. tostring(myDispName or L["You"]) .. "|r"
                     end
                     local bodyTxt = tostring((t.kind == "MENTIONS" and m.rawText) or m.text)
                     if ns.Chat and ns.Chat.FormatRaidTargetTokens then
@@ -19088,12 +19176,12 @@ function QuickReply:Refresh()
                     elseif m.isStatusNotice or m.isSystem then
                         AddQrNotice(tsPart .. genTagPart .. senderLbl .. ": " .. bodyTxt, { isNotice = true, accentRgb = m.isStatusNotice and { 0.95, 0.60, 0.24 } or { 0.54, 0.66, 0.82 } })
                     elseif f.msgFrame._isStreamViewport and f.msgFrame.PushChatMessage then
-                        local fullLineTxt
-                        if isSameAuthorGroup then
-                            fullLineTxt = tsPart .. delLink .. mentionBadges .. bodyTxt .. tickPart
-                        else
-                            fullLineTxt = tsPart .. genTagPart .. delLink .. mentionBadges .. senderLbl .. ": " .. bodyTxt .. tickPart
+                        local headerText = nil
+                        if not isSameAuthorGroup then
+                            local sepTs = (tsBadge ~= "") and (" |cff6e7681·|r " .. tsBadge) or ""
+                            headerText = genTagPart .. senderLbl .. sepTs
                         end
+                        local fullLineTxt = delLink .. mentionBadges .. bodyTxt .. tickPart
                         local pSpec = f._pushSpecScratch
                         if not pSpec then
                             pSpec = {}
@@ -19102,6 +19190,7 @@ function QuickReply:Refresh()
                         pSpec.msgIdx = i
                         pSpec.threadKey = self.activeKey
                         pSpec.ts = mTs
+                        pSpec.headerText = headerText
                         pSpec.text = fullLineTxt
                         pSpec.barColor = turnBarCol
                         pSpec.isSelf = (t.kind == "NOTES") or (not m.incoming)
@@ -19301,7 +19390,14 @@ function QuickReply:OpenPreviewOrLatest(preferredPreviewKey, focusInput)
     local targetKey = self:GetPreservedThreadKey()
     if not targetKey and ns.Chat.GetThreadsList then
         local list = ns.Chat:GetThreadsList("all") or {}
-        if list[1] and list[1].key then
+        for i = 1, #list do
+            local it = list[i]
+            if it and it.key and it.key ~= "notes:self" and it.key ~= "mentions:radar" then
+                targetKey = it.key
+                break
+            end
+        end
+        if not targetKey and list[1] and list[1].key then
             targetKey = list[1].key
         end
     end

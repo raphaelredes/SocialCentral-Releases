@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.38"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.38" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.39"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.39" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -112,7 +112,8 @@ local DEFAULTS = {
             anglesByRes = {},
             lock = false,
         },
-        minimapLeftClickAction = "smart", -- "smart" (Left: Toggle Main Hub, Shift+Left: Toggle Quick Reply) | "quick_reply" | "menu"
+        minimapLeftClickAction = "quick_reply", -- "quick_reply" (Left: Toggle Quick Reply, Shift+Left: Toggle Main Hub) | "smart" (Left: Main Hub, Shift+Left: Quick Reply) | "menu"
+        minimapQuickReplyDefaultV1Migrated = false, -- one-time upgrade setting Quick Reply as default Minimap Left-Click action
         streamerMode = false,       -- opt-in privacy mode masking BattleTags/Real IDs & sensitive message previews
         chatModifierQuickActions = true, -- Alt+Click player names to Invite, Ctrl+Click for Social Card
         versionCheck = true,        -- passive DBM-style peer version check (rate-limited)
@@ -147,6 +148,7 @@ local DEFAULTS = {
         generalChatHistoryLimit = 300, -- saved lines per General, Room, Group, Alliance & Mentions thread (50 to 2000, default 300)
         historyLimitsExpandedV2Migrated = false, -- one-time upgrade expanding default saved history limits with 100MB account text cap
         addonDirectChat = true,     -- enable verified 1-on-1 SocialCentral direct chat & peer handshake
+        loginPriorityPresenceCheck = true, -- prioritize checking online status of current character's most-interacted players on login
         chatDirectOfficialSend = true, -- send official /w, Battle.net, and guild/group replies in 1 click from Conversations (hardware-event only)
         chatGroupReconnectSync = true, -- auto-sync missed group chat messages after disconnect/reconnect (0ms idle CPU)
         mentionAlertsEnabled = true, -- Mentions & Custom Keyword Radar in chat
@@ -939,6 +941,16 @@ function ns:SetAccountTutorialShown(key, shown)
     end
 end
 
+local function MigrateMinimapQuickReplyDefault(s)
+    if type(s) ~= "table" or s.minimapQuickReplyDefaultV1Migrated == true then
+        return
+    end
+    if not s.minimapLeftClickAction or s.minimapLeftClickAction == "smart" or s.minimapLeftClickAction == "hub" then
+        s.minimapLeftClickAction = "quick_reply"
+    end
+    s.minimapQuickReplyDefaultV1Migrated = true
+end
+
 ns.RegisterEvent(boot, "ADDON_LOADED", function(_, _, loaded)
     if loaded ~= ADDON_NAME then return end
     SocialCentralDB = SocialCentralDB or {}
@@ -1053,6 +1065,7 @@ ns.RegisterEvent(boot, "ADDON_LOADED", function(_, _, loaded)
         SocialCentralDB.settings.lootRollWinnerBanner = false
         SocialCentralDB.settings.lootRollHideOfficialV1Migrated = true
     end
+    MigrateMinimapQuickReplyDefault(SocialCentralDB.settings)
     ns._accountSettings = SocialCentralDB.settings
     if SocialCentralCharDB.useCharProfile == true then
         if type(SocialCentralCharDB.settings) ~= "table" then
@@ -1131,6 +1144,7 @@ ns.RegisterEvent(boot, "ADDON_LOADED", function(_, _, loaded)
                 SocialCentralCharDB.settings.lootRollWinnerBanner = false
                 SocialCentralCharDB.settings.lootRollHideOfficialV1Migrated = true
             end
+            MigrateMinimapQuickReplyDefault(SocialCentralCharDB.settings)
         end
         SocialCentralDB.settings = SocialCentralCharDB.settings
     end
@@ -1195,6 +1209,7 @@ function ns:ResetCurrentSettingsToDefaults()
     fresh.lfgFilterCenterRoleResetV1 = true
     fresh.historyLimitsExpandedV2Migrated = true
     fresh.lootRollHideOfficialV1Migrated = true
+    fresh.minimapQuickReplyDefaultV1Migrated = true
     fresh.welcomeMenuShown = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("welcomeMenuShown")) and true or false
     if ns:IsCharProfileEnabled() then
         SocialCentralCharDB = SocialCentralCharDB or {}

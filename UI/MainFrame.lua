@@ -210,6 +210,39 @@ function UI:SetAltsNavigation(opts)
     self:QueueRefresh(true)
 end
 
+local function QueueUnreadChatNavIfNeeded(wasWindowShown, prevActiveTab)
+    if UI._pendingChatNav or not (ns.Chat and ns.Chat.GetUnreadSummary) then
+        return
+    end
+    if Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode() then
+        return
+    end
+    local curKey = ns.Chat.activeThreadKey
+    local curThread = curKey and ns.Chat.threads and ns.Chat.threads[curKey]
+    local curHasUnread = curThread and ((curThread.unread or 0) > 0)
+    local shouldRoute = (not wasWindowShown)
+        or (not curThread)
+        or (curKey == "notes:self")
+        or (prevActiveTab ~= "chat" and not curHasUnread)
+    if not shouldRoute then
+        return
+    end
+    local summary = ns.Chat:GetUnreadSummary()
+    local topUnread = summary and summary.senders and summary.senders[1]
+    if topUnread and topUnread.key and ns.Chat.threads and ns.Chat.threads[topUnread.key] then
+        UI._pendingChatNav = { chatFilter = "all", chatThreadKey = topUnread.key }
+    end
+end
+
+local function ApplyPendingChatNav()
+    if not (activeTab == "chat" and chatPanel and UI._pendingChatNav and chatPanel.ApplyNavigation) then
+        return
+    end
+    local nav = UI._pendingChatNav
+    UI._pendingChatNav = nil
+    chatPanel:ApplyNavigation(nav)
+end
+
 function UI:SetChatNavigation(opts)
     if type(opts) ~= "table" then return end
     UI._pendingChatNav = opts
@@ -12316,10 +12349,14 @@ local function BuildMainFrame()
             if Theme:IsBlizzard() and PlaySound and SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB then
                 pcall(PlaySound, SOUNDKIT.IG_CHARACTER_INFO_TAB)
             end
-            if activeTab ~= def.id then
+            local prevTab = activeTab
+            if prevTab ~= def.id then
                 ClearSearchFilter()
             end
             activeTab = def.id
+            if def.id == "chat" then
+                QueueUnreadChatNavIfNeeded(true, prevTab)
+            end
             local activeContainer = embedContainers[def.id]
             if activeContainer and activeContainer._active and activeContainer._host then
                 UI:CloseEmbeddedIfHost(activeContainer._host)
@@ -12587,7 +12624,8 @@ local function BuildMainFrame()
                 {
                     title = L["Safe Manual /who Verification"],
                     tag = "3/3 · /who",
-                    text = L["Click Check out of combat to verify the next player via safe /who."],
+                    text = L["Click Check out of combat to verify the next player via safe /who."]
+                        .. "\n\n" .. L["Both automatic login checks and manual /who verification prioritize the characters your current character interacts with most."],
                     target = function() return frame and frame.verifyBtn end,
                 },
             },
@@ -14347,7 +14385,11 @@ function UI:Refresh(resetScroll)
         end
     elseif activeTab == "chat" and chatPanel then
         if showChat then
-            chatPanel:Refresh(resetScroll)
+            if UI._pendingChatNav and chatPanel.ApplyNavigation then
+                ApplyPendingChatNav()
+            else
+                chatPanel:Refresh(resetScroll)
+            end
         end
     elseif activeTab == "alts" and altsPanel then
         if showAlts then
@@ -15946,12 +15988,16 @@ function UI:ShowHub(defaultTab)
             frame:SetFrameLevel(600)
         end
     end
+    local prevActiveTab = activeTab
+    local wasShown = frame:IsShown()
     if defaultTab and tabButtons[defaultTab] and IsTabAllowed(defaultTab) then
         activeTab = defaultTab
     elseif not IsTabAllowed(activeTab) then
         activeTab = PickFirstAllowedTab() or activeTab
     end
-    local wasShown = frame:IsShown()
+    if activeTab == "chat" then
+        QueueUnreadChatNavIfNeeded(wasShown, prevActiveTab)
+    end
     if (activeTab == "social" or activeTab == "clan") and ns.Social and ns.Social.EnsureFullGuildScan then
         ns.Social:EnsureFullGuildScan()
     end
@@ -15966,11 +16012,10 @@ function UI:ShowHub(defaultTab)
     else
         UI:SyncFrameSectionLayers()
     end
-    if defaultTab == "chat" and activeTab == "chat" and chatPanel then
+    if activeTab == "chat" and chatPanel then
         if UI._pendingChatNav and chatPanel.ApplyNavigation then
-            chatPanel:ApplyNavigation(UI._pendingChatNav)
-            UI._pendingChatNav = nil
-        elseif chatPanel._filter ~= "all" then
+            ApplyPendingChatNav()
+        elseif defaultTab == "chat" and chatPanel._filter ~= "all" then
             chatPanel._filter = "all"
             if chatPanel.Refresh then
                 chatPanel:Refresh(true)
@@ -16121,10 +16166,14 @@ function UI:OpenTab(tabId)
             end
         end
     end
+    local prevActiveTab = activeTab
+    local wasShown = frame:IsShown()
     if tabId and tabButtons[tabId] then
         activeTab = tabId
     end
-    local wasShown = frame:IsShown()
+    if activeTab == "chat" then
+        QueueUnreadChatNavIfNeeded(wasShown, prevActiveTab)
+    end
     if (activeTab == "social" or activeTab == "clan") and ns.Social and ns.Social.EnsureFullGuildScan then
         ns.Social:EnsureFullGuildScan()
     end
@@ -16138,8 +16187,7 @@ function UI:OpenTab(tabId)
     end
     if activeTab == "chat" and chatPanel then
         if UI._pendingChatNav and chatPanel.ApplyNavigation then
-            chatPanel:ApplyNavigation(UI._pendingChatNav)
-            UI._pendingChatNav = nil
+            ApplyPendingChatNav()
         else
             chatPanel._filter = "all"
             if chatPanel.Refresh then

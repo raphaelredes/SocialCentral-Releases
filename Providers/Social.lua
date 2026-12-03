@@ -1386,6 +1386,9 @@ function Social:Scan()
     end
 
     ns:Emit("SOCIAL_UPDATED")
+    if ns.Chat and ns.Chat.OnSocialPresenceUpdated then
+        ns.Chat:OnSocialPresenceUpdated()
+    end
 end
 
 function Social:RequestRosters(force)
@@ -2079,8 +2082,13 @@ function Social:Init()
         end)
     end
 
-    C_Timer.After(2, function()
-        self:RequestRosters(true)
+    C_Timer.After(0.9, function()
+        if not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
+            self:RequestRosters(true)
+        end
+        self:Scan()
+    end)
+    C_Timer.After(2.4, function()
         self:Scan()
     end)
 end

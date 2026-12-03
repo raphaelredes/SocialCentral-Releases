@@ -8680,16 +8680,22 @@ if ns.RegisterEvent then
 end
 
 do
-    local STREAM_TEXT_X_HEAD = 10
-    local STREAM_TEXT_X_CONT = 10
-    local STREAM_TEXT_PAD_RIGHT = 10
-    local STREAM_TURN_PAD_TOP = 5
-    local STREAM_TURN_PAD_BOT = 5
+    local STREAM_TEXT_X_HEAD = 11
+    local STREAM_TEXT_X_CONT = 11
+    local STREAM_TEXT_PAD_RIGHT = 11
+    local STREAM_TURN_PAD_TOP = 6
+    local STREAM_TURN_PAD_BOT = 6
+    local STREAM_HEADER_GAP = 3
     local STREAM_LINE_GAP = 2
     local STREAM_TURN_GAP = 7
     local STREAM_DIVIDER_GAP = 3
-    local STREAM_BUBBLE_MARGIN_X = 7
-    local BUBBLE_BORDER_PX = 1.5
+    local STREAM_BUBBLE_MARGIN_X = 9
+    local BUBBLE_RIM_PX = 1
+    local BUBBLE_TAIL_W = 7
+    local BUBBLE_TAIL_H = 9
+    local BUBBLE_CORNER_TEX = "Interface\\AddOns\\SocialCentral\\Media\\bubble-corner"
+    local BUBBLE_RIM_TEX = "Interface\\AddOns\\SocialCentral\\Media\\bubble-rim-corner"
+    local BUBBLE_TAIL_TEX = "Interface\\AddOns\\SocialCentral\\Media\\bubble-tail"
     local EMPTY_DIV_OPTS = {}
 
     local function ReleaseStreamItem(vp, it)
@@ -8701,7 +8707,7 @@ do
                 local ln = lines[j]
                 if ln then
                     ln.msgIdx, ln.threadKey, ln.ts, ln.text = nil, nil, nil, nil
-                    ln.isContinuation, ln.xOffset, ln.textWidth, ln.naturalTextW, ln.yOffset, ln.height, ln.wrappedRows = nil, nil, nil, nil, nil, nil, nil
+                    ln.isHeader, ln.isContinuation, ln.xOffset, ln.textWidth, ln.naturalTextW, ln.yOffset, ln.height, ln.wrappedRows = nil, nil, nil, nil, nil, nil, nil, nil
                     if ePool and #ePool < 320 then
                         ePool[#ePool + 1] = ln
                     end
@@ -8748,7 +8754,7 @@ do
 
     local function CreateChatBubbleChrome(bubbleBox)
         local c = {}
-        -- Non-overlapping interior fill bands
+        -- Non-overlapping interior fill bands (zero double-alpha seams during idle fade)
         local topFill = bubbleBox:CreateTexture(nil, "BACKGROUND", nil, 2)
         topFill:SetTexture(WHITE8X8)
         local botFill = bubbleBox:CreateTexture(nil, "BACKGROUND", nil, 2)
@@ -8760,12 +8766,12 @@ do
         c.botFill = botFill
         c.midFill = midFill
 
-        -- Subtle Chromie-inspired inner top highlight edge
+        -- Subtle Chromie-inspired inner top cushion sheen
         local sheenStrip = bubbleBox:CreateTexture(nil, "BACKGROUND", nil, 3)
         sheenStrip:SetTexture(WHITE8X8)
         c.sheenStrip = sheenStrip
 
-        -- Non-overlapping outer comic ink edges
+        -- Soft 1px outer contour edges (strictly outside interior fill, zero harsh border)
         local topEdge = bubbleBox:CreateTexture(nil, "BACKGROUND", nil, 0)
         topEdge:SetTexture(WHITE8X8)
         local botEdge = bubbleBox:CreateTexture(nil, "BACKGROUND", nil, 0)
@@ -8780,120 +8786,97 @@ do
         c.leftEdge = leftEdge
         c.rightEdge = rightEdge
 
-        -- 4 clipped corner frames containing circle-masked outer + inner arcs (Chromie style)
-        local cornerAnchors = { "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" }
-        c.corners = {}
-        c.cornerOuter = {}
-        c.cornerInner = {}
+        -- 4 pixel-clean quarter-circle corners & matching 1px outer rim arcs (no nested SetClipsChildren)
+        local cornerSpecs = {
+            { anc = "TOPLEFT",    ox = -1, oy =  1, tc = { 0, 1, 0, 1 } },
+            { anc = "TOPRIGHT",   ox =  1, oy =  1, tc = { 1, 0, 0, 1 } },
+            { anc = "BOTTOMLEFT", ox = -1, oy = -1, tc = { 0, 1, 1, 0 } },
+            { anc = "BOTTOMRIGHT",ox =  1, oy = -1, tc = { 1, 0, 1, 0 } },
+        }
+        c.cornerFills = {}
+        c.rimCorners = {}
         for i = 1, 4 do
-            local anc = cornerAnchors[i]
-            local cf = CreateFrame("Frame", nil, bubbleBox)
-            cf:EnableMouse(false)
-            if cf.SetClipsChildren then cf:SetClipsChildren(true) end
-            cf:SetPoint(anc, bubbleBox, anc, 0, 0)
+            local sp = cornerSpecs[i]
+            local cfTex = bubbleBox:CreateTexture(nil, "BACKGROUND", nil, 2)
+            cfTex:SetPoint(sp.anc, bubbleBox, sp.anc, 0, 0)
+            cfTex:SetTexture(BUBBLE_CORNER_TEX)
+            cfTex:SetTexCoord(sp.tc[1], sp.tc[2], sp.tc[3], sp.tc[4])
 
-            local oTex = cf:CreateTexture(nil, "BACKGROUND", nil, 0)
-            oTex:SetPoint(anc, cf, anc, 0, 0)
-            oTex:SetTexture(WHITE8X8)
-            ApplyCircleMaskToTexture(cf, oTex)
+            local rcTex = bubbleBox:CreateTexture(nil, "BACKGROUND", nil, 0)
+            rcTex:SetPoint(sp.anc, bubbleBox, sp.anc, sp.ox * BUBBLE_RIM_PX, sp.oy * BUBBLE_RIM_PX)
+            rcTex:SetTexture(BUBBLE_RIM_TEX)
+            rcTex:SetTexCoord(sp.tc[1], sp.tc[2], sp.tc[3], sp.tc[4])
 
-            local iTex = cf:CreateTexture(nil, "BACKGROUND", nil, 2)
-            local inX = (anc:find("LEFT", 1, true) and BUBBLE_BORDER_PX) or -BUBBLE_BORDER_PX
-            local inY = (anc:find("TOP", 1, true) and -BUBBLE_BORDER_PX) or BUBBLE_BORDER_PX
-            iTex:SetPoint(anc, cf, anc, inX, inY)
-            iTex:SetTexture(WHITE8X8)
-            ApplyCircleMaskToTexture(cf, iTex)
-
-            c.corners[i] = cf
-            c.cornerOuter[i] = oTex
-            c.cornerInner[i] = iTex
+            c.cornerFills[i] = cfTex
+            c.rimCorners[i] = rcTex
         end
 
-        -- Directional comic speech tail clipped cleanly at inner border line
-        local tailBox = CreateFrame("Frame", nil, bubbleBox)
-        tailBox:EnableMouse(false)
-        tailBox:SetSize(8, 16)
-        if tailBox.SetClipsChildren then tailBox:SetClipsChildren(true) end
-        local tailBorder = tailBox:CreateTexture(nil, "BACKGROUND", nil, 1)
-        tailBorder:SetSize(10, 10)
-        tailBorder:SetTexture(WHITE8X8)
-        tailBorder:SetRotation(math.pi * 0.25)
-        local tailFill = tailBox:CreateTexture(nil, "ARTWORK", nil, 1)
-        tailFill:SetSize(10, 10)
-        tailFill:SetTexture(WHITE8X8)
-        tailFill:SetRotation(math.pi * 0.25)
-        c.tailBox = tailBox
-        c.tailBorder = tailBorder
-        c.tailFill = tailFill
+        -- Seamless Chromie-style curved comic speech tail (mirrored cleanly for self vs incoming)
+        local tailTex = bubbleBox:CreateTexture(nil, "ARTWORK", nil, 1)
+        tailTex:SetSize(BUBBLE_TAIL_W, BUBBLE_TAIL_H)
+        tailTex:SetTexture(BUBBLE_TAIL_TEX)
+        c.tailTex = tailTex
 
         return c
     end
 
     local function LayoutChatBubbleChrome(c, bubbleBox, bubbleW, bubbleH, isSelfTurn)
         if not c then return end
-        local r = math.max(5, math.min(8, math.floor(bubbleH * 0.40), math.floor(bubbleW * 0.32)))
-        local tailY = math.min(11, math.max(7, math.floor(bubbleH * 0.50)))
+        local r = math.max(5, math.min(10, math.floor((bubbleH - BUBBLE_TAIL_H) * 0.5), math.floor(bubbleW * 0.28)))
         local sideKey = isSelfTurn and "R" or "L"
-        if c._lastR ~= r then
+        local rChanged = (c._lastR ~= r)
+        local sideChanged = (c._lastTailSide ~= sideKey)
+        if rChanged then
             c._lastR = r
-            local diamOuter = r * 2
-            local diamInner = math.max(4, (r - BUBBLE_BORDER_PX) * 2)
+            local rimSize = r + BUBBLE_RIM_PX
             for i = 1, 4 do
-                c.corners[i]:SetSize(r, r)
-                c.cornerOuter[i]:SetSize(diamOuter, diamOuter)
-                c.cornerInner[i]:SetSize(diamInner, diamInner)
+                c.cornerFills[i]:SetSize(r, r)
+                c.rimCorners[i]:SetSize(rimSize, rimSize)
             end
             c.topEdge:ClearAllPoints()
-            c.topEdge:SetPoint("TOPLEFT", bubbleBox, "TOPLEFT", r, 0)
-            c.topEdge:SetPoint("TOPRIGHT", bubbleBox, "TOPRIGHT", -r, 0)
-            c.topEdge:SetHeight(BUBBLE_BORDER_PX)
+            c.topEdge:SetPoint("TOPLEFT", bubbleBox, "TOPLEFT", r, BUBBLE_RIM_PX)
+            c.topEdge:SetPoint("BOTTOMRIGHT", bubbleBox, "TOPRIGHT", -r, 0)
 
             c.botEdge:ClearAllPoints()
-            c.botEdge:SetPoint("BOTTOMLEFT", bubbleBox, "BOTTOMLEFT", r, 0)
-            c.botEdge:SetPoint("BOTTOMRIGHT", bubbleBox, "BOTTOMRIGHT", -r, 0)
-            c.botEdge:SetHeight(BUBBLE_BORDER_PX)
-
-            c.leftEdge:ClearAllPoints()
-            c.leftEdge:SetPoint("TOPLEFT", bubbleBox, "TOPLEFT", 0, -r)
-            c.leftEdge:SetPoint("BOTTOMLEFT", bubbleBox, "BOTTOMLEFT", 0, r)
-            c.leftEdge:SetWidth(BUBBLE_BORDER_PX)
-
-            c.rightEdge:ClearAllPoints()
-            c.rightEdge:SetPoint("TOPRIGHT", bubbleBox, "TOPRIGHT", 0, -r)
-            c.rightEdge:SetPoint("BOTTOMRIGHT", bubbleBox, "BOTTOMRIGHT", 0, r)
-            c.rightEdge:SetWidth(BUBBLE_BORDER_PX)
+            c.botEdge:SetPoint("TOPLEFT", bubbleBox, "BOTTOMLEFT", r, 0)
+            c.botEdge:SetPoint("BOTTOMRIGHT", bubbleBox, "BOTTOMRIGHT", -r, -BUBBLE_RIM_PX)
 
             c.topFill:ClearAllPoints()
-            c.topFill:SetPoint("TOPLEFT", bubbleBox, "TOPLEFT", r, -BUBBLE_BORDER_PX)
+            c.topFill:SetPoint("TOPLEFT", bubbleBox, "TOPLEFT", r, 0)
             c.topFill:SetPoint("BOTTOMRIGHT", bubbleBox, "TOPRIGHT", -r, -r)
 
             c.botFill:ClearAllPoints()
             c.botFill:SetPoint("TOPLEFT", bubbleBox, "BOTTOMLEFT", r, r)
-            c.botFill:SetPoint("BOTTOMRIGHT", bubbleBox, "BOTTOMRIGHT", -r, BUBBLE_BORDER_PX)
+            c.botFill:SetPoint("BOTTOMRIGHT", bubbleBox, "BOTTOMRIGHT", -r, 0)
 
             c.midFill:ClearAllPoints()
-            c.midFill:SetPoint("TOPLEFT", bubbleBox, "TOPLEFT", BUBBLE_BORDER_PX, -r)
-            c.midFill:SetPoint("BOTTOMRIGHT", bubbleBox, "BOTTOMRIGHT", -BUBBLE_BORDER_PX, r)
+            c.midFill:SetPoint("TOPLEFT", bubbleBox, "TOPLEFT", 0, -r)
+            c.midFill:SetPoint("BOTTOMRIGHT", bubbleBox, "BOTTOMRIGHT", 0, r)
 
             c.sheenStrip:ClearAllPoints()
-            c.sheenStrip:SetPoint("TOPLEFT", bubbleBox, "TOPLEFT", r + 1, -BUBBLE_BORDER_PX)
-            c.sheenStrip:SetPoint("TOPRIGHT", bubbleBox, "TOPRIGHT", -(r + 1), -BUBBLE_BORDER_PX)
+            c.sheenStrip:SetPoint("TOPLEFT", bubbleBox, "TOPLEFT", r + 1, -1)
+            c.sheenStrip:SetPoint("TOPRIGHT", bubbleBox, "TOPRIGHT", -(r + 1), -1)
             c.sheenStrip:SetHeight(1)
         end
-        if c._lastTailSide ~= sideKey or c._lastTailY ~= tailY then
+        if rChanged or sideChanged then
             c._lastTailSide = sideKey
-            c._lastTailY = tailY
-            c.tailBox:ClearAllPoints()
-            c.tailBorder:ClearAllPoints()
-            c.tailFill:ClearAllPoints()
+            c.leftEdge:ClearAllPoints()
+            c.rightEdge:ClearAllPoints()
+            c.tailTex:ClearAllPoints()
             if isSelfTurn then
-                c.tailBox:SetPoint("LEFT", bubbleBox, "TOPRIGHT", -BUBBLE_BORDER_PX, -tailY)
-                c.tailBorder:SetPoint("LEFT", c.tailBox, "LEFT", 0, 0)
-                c.tailFill:SetPoint("LEFT", c.tailBox, "LEFT", -2.1, 0)
+                c.leftEdge:SetPoint("TOPLEFT", bubbleBox, "TOPLEFT", -BUBBLE_RIM_PX, -r)
+                c.leftEdge:SetPoint("BOTTOMLEFT", bubbleBox, "BOTTOMLEFT", 0, r)
+                c.rightEdge:SetPoint("TOPLEFT", bubbleBox, "TOPRIGHT", 0, -(r + BUBBLE_TAIL_H))
+                c.rightEdge:SetPoint("BOTTOMRIGHT", bubbleBox, "BOTTOMRIGHT", BUBBLE_RIM_PX, r)
+                c.tailTex:SetTexCoord(1, 0, 0, 1)
+                c.tailTex:SetPoint("TOPLEFT", bubbleBox, "TOPRIGHT", 0, -r)
             else
-                c.tailBox:SetPoint("RIGHT", bubbleBox, "TOPLEFT", BUBBLE_BORDER_PX, -tailY)
-                c.tailBorder:SetPoint("RIGHT", c.tailBox, "RIGHT", 0, 0)
-                c.tailFill:SetPoint("RIGHT", c.tailBox, "RIGHT", 2.1, 0)
+                c.leftEdge:SetPoint("TOPLEFT", bubbleBox, "TOPLEFT", -BUBBLE_RIM_PX, -(r + BUBBLE_TAIL_H))
+                c.leftEdge:SetPoint("BOTTOMLEFT", bubbleBox, "BOTTOMLEFT", 0, r)
+                c.rightEdge:SetPoint("TOPLEFT", bubbleBox, "TOPRIGHT", 0, -r)
+                c.rightEdge:SetPoint("BOTTOMRIGHT", bubbleBox, "BOTTOMRIGHT", BUBBLE_RIM_PX, r)
+                c.tailTex:SetTexCoord(0, 1, 0, 1)
+                c.tailTex:SetPoint("TOPRIGHT", bubbleBox, "TOPLEFT", 0, -r)
             end
         end
     end
@@ -8905,82 +8888,90 @@ do
         local fr, fg, fb
         local sr, sg, sb
         local br, bg, bb
+        local borderA = 0.24
+        local sheenA = 0.14
         if isSelf then
-            -- Original warm Warcraft bronze/garnet-amber palette (distinct from external chat apps & Chromie parchment)
+            -- Warm Chromie bronze-amber sculpted bubble
             if key == "native" then
-                fr, fg, fb = 0.195, 0.095, 0.105
-                sr, sg, sb = 0.42, 0.22, 0.23
-                br, bg, bb = 0.68, 0.34, 0.32
+                fr, fg, fb = 0.205, 0.108, 0.115
+                sr, sg, sb = 0.46, 0.26, 0.27
+                br, bg, bb = 0.08, 0.04, 0.04
             elseif key == "blizzard" then
-                fr, fg, fb = 0.178, 0.128, 0.088
-                sr, sg, sb = 0.40, 0.30, 0.20
-                br, bg, bb = 0.68, 0.50, 0.24
+                fr, fg, fb = 0.190, 0.142, 0.095
+                sr, sg, sb = 0.44, 0.34, 0.22
+                br, bg, bb = 0.08, 0.05, 0.03
             else
-                fr, fg, fb = 0.180, 0.130, 0.082
-                sr, sg, sb = 0.42, 0.32, 0.20
-                br, bg, bb = 0.72, 0.52, 0.22
+                fr, fg, fb = 0.195, 0.144, 0.092
+                sr, sg, sb = 0.46, 0.35, 0.22
+                br, bg, bb = 0.08, 0.05, 0.03
             end
         else
-            -- Original cool arcane slate palette, subtly rim-tinted with the speaker's class color
+            -- Deep velvety Chromie slate bubble with subtle class warmth on sheen/hover
             if key == "dark" then
-                fr, fg, fb = 0.095, 0.118, 0.175
-                sr, sg, sb = 0.24, 0.30, 0.44
-                br, bg, bb = 0.30, 0.38, 0.54
+                fr, fg, fb = 0.105, 0.128, 0.184
+                sr, sg, sb = 0.28, 0.34, 0.48
+                br, bg, bb = 0.03, 0.04, 0.07
             elseif key == "native" then
-                fr, fg, fb = 0.112, 0.120, 0.140
-                sr, sg, sb = 0.26, 0.28, 0.34
-                br, bg, bb = 0.36, 0.39, 0.46
+                fr, fg, fb = 0.122, 0.130, 0.154
+                sr, sg, sb = 0.30, 0.33, 0.40
+                br, bg, bb = 0.04, 0.04, 0.06
             else
-                fr, fg, fb = 0.110, 0.118, 0.142
-                sr, sg, sb = 0.26, 0.28, 0.34
-                br, bg, bb = 0.36, 0.39, 0.48
+                fr, fg, fb = 0.120, 0.128, 0.156
+                sr, sg, sb = 0.30, 0.33, 0.40
+                br, bg, bb = 0.04, 0.04, 0.06
             end
             if item and type(item.barColor) == "table" and item.barColor[1] then
-                local cr, cg, cb = item.barColor[1], item.barColor[2] or bg, item.barColor[3] or bb
-                br = (br * 0.58) + (cr * 0.42)
-                bg = (bg * 0.58) + (cg * 0.42)
-                bb = (bb * 0.58) + (cb * 0.42)
+                local cr, cg, cb = item.barColor[1], item.barColor[2] or sg, item.barColor[3] or sb
+                sr = (sr * 0.72) + (cr * 0.28)
+                sg = (sg * 0.72) + (cg * 0.28)
+                sb = (sb * 0.72) + (cb * 0.28)
+                br = (br * 0.80) + (cr * 0.20)
+                bg = (bg * 0.80) + (cg * 0.20)
+                bb = (bb * 0.80) + (cb * 0.20)
             end
         end
         local isFlashing = item and item._flashUntil and ((GetTime and GetTime() or 0) < item._flashUntil)
         if isFlashing then
-            fr = math.min(1.0, fr + 0.15)
-            fg = math.min(1.0, fg + 0.12)
+            fr = math.min(1.0, fr + 0.14)
+            fg = math.min(1.0, fg + 0.11)
             fb = math.min(1.0, fb + 0.05)
-            br, bg, bb = 1.0, 0.85, 0.30
+            br, bg, bb = 1.0, 0.85, 0.32
+            borderA = 0.80
         elseif hasMention then
-            fr = math.min(1.0, fr + 0.06)
+            fr = math.min(1.0, fr + 0.05)
             fg = math.min(1.0, fg + 0.04)
-            br, bg, bb = 0.96, 0.72, 0.24
+            br, bg, bb = 0.96, 0.74, 0.26
+            borderA = 0.62
         elseif isHovering then
-            fr = math.min(1.0, fr + 0.03)
-            fg = math.min(1.0, fg + 0.03)
-            fb = math.min(1.0, fb + 0.03)
-            br = math.min(1.0, br + 0.16)
-            bg = math.min(1.0, bg + 0.16)
-            bb = math.min(1.0, bb + 0.16)
+            fr = math.min(1.0, fr + 0.032)
+            fg = math.min(1.0, fg + 0.032)
+            fb = math.min(1.0, fb + 0.035)
+            br = math.min(1.0, (sr * 0.85))
+            bg = math.min(1.0, (sg * 0.85))
+            bb = math.min(1.0, (sb * 0.85))
+            borderA = 0.46
+            sheenA = 0.22
         end
-        return fr, fg, fb, sr, sg, sb, br, bg, bb
+        return fr, fg, fb, sr, sg, sb, br, bg, bb, borderA, sheenA
     end
 
     local function ApplyDarkTurnBlockFade(block, item, bAlpha, cAlpha, palette, isHovering)
-        local fr, fg, fb, sr, sg, sb, br, bg, bb = ResolveBubbleColors(item, palette, isHovering)
+        local fr, fg, fb, sr, sg, sb, br, bg, bb, borderA, sheenA = ResolveBubbleColors(item, palette, isHovering)
         local c = block.bubbleChrome
         if c then
-            local fillA = 0.94 * bAlpha
-            local borderA = 0.92 * bAlpha
-            local sheenA = 0.22 * bAlpha
+            local fillA = 0.96 * bAlpha
+            local effBorderA = (borderA or 0.24) * bAlpha
+            local effSheenA = (sheenA or 0.14) * bAlpha
             for i = 1, 3 do
                 c.fills[i]:SetVertexColor(fr, fg, fb, fillA)
             end
             for i = 1, 4 do
-                c.edges[i]:SetVertexColor(br, bg, bb, borderA)
-                c.cornerOuter[i]:SetVertexColor(br, bg, bb, borderA)
-                c.cornerInner[i]:SetVertexColor(fr, fg, fb, fillA)
+                c.edges[i]:SetVertexColor(br, bg, bb, effBorderA)
+                c.rimCorners[i]:SetVertexColor(br, bg, bb, effBorderA)
+                c.cornerFills[i]:SetVertexColor(fr, fg, fb, fillA)
             end
-            c.tailBorder:SetVertexColor(br, bg, bb, borderA)
-            c.tailFill:SetVertexColor(fr, fg, fb, fillA)
-            c.sheenStrip:SetVertexColor(sr, sg, sb, sheenA)
+            c.tailTex:SetVertexColor(fr, fg, fb, fillA)
+            c.sheenStrip:SetVertexColor(sr, sg, sb, effSheenA)
         end
         if block.hoverTimePill and block.hoverTimePill:IsShown() then
             block.hoverTimePill:SetAlpha(cAlpha)
@@ -9146,9 +9137,18 @@ do
             local yAcc = STREAM_TURN_PAD_TOP
             local lineCount = #item.lines
             local maxLineW = 24
+            local bodyFontSize = vp._fontSize or 12
+            local hdrFontSize = math.max(10, bodyFontSize - 1)
             for li = 1, lineCount do
                 local ln = item.lines[li]
-                local lh, wrappedRows, effW = ComputeStreamLineMetrics(vp._measureFs, ln.text, headTextW, vp._fontSize)
+                local useSize = ln.isHeader and hdrFontSize or bodyFontSize
+                if ln.isHeader and vp._measureFs and hdrFontSize ~= bodyFontSize then
+                    vp._measureFs:SetFont(vp._fontPath, hdrFontSize, vp._fontFlags)
+                end
+                local lh, wrappedRows, effW = ComputeStreamLineMetrics(vp._measureFs, ln.text, headTextW, useSize)
+                if ln.isHeader and vp._measureFs and hdrFontSize ~= bodyFontSize then
+                    vp._measureFs:SetFont(vp._fontPath, bodyFontSize, vp._fontFlags)
+                end
                 if effW > maxLineW then
                     maxLineW = effW
                 end
@@ -9160,7 +9160,7 @@ do
                 ln.wrappedRows = wrappedRows
                 yAcc = yAcc + lh
                 if li < lineCount then
-                    yAcc = yAcc + STREAM_LINE_GAP
+                    yAcc = yAcc + (ln.isHeader and STREAM_HEADER_GAP or STREAM_LINE_GAP)
                 end
             end
             local bubbleTextW = math.min(headTextW, maxLineW)
@@ -9601,15 +9601,6 @@ do
                             end
                             block.bubbleBox:SetWidth(bubbleW)
                             if block.bubbleChrome then
-                                if block.bubbleChrome.tailBox and (block.bubbleChrome.tailBox:GetFrameLevel() or 0) ~= (baseLvl + 1) then
-                                    block.bubbleChrome.tailBox:SetFrameLevel(baseLvl + 1)
-                                end
-                                for ci = 1, 4 do
-                                    local cf = block.bubbleChrome.corners[ci]
-                                    if cf and (cf:GetFrameLevel() or 0) ~= (baseLvl + 1) then
-                                        cf:SetFrameLevel(baseLvl + 1)
-                                    end
-                                end
                                 LayoutChatBubbleChrome(block.bubbleChrome, block.bubbleBox, bubbleW, bubbleH, isSelfTurn)
                             end
                         end
@@ -9628,15 +9619,17 @@ do
                             lf._msgIdx = ln.msgIdx
                             lf._threadKey = ln.threadKey
                             lf._wrappedRows = ln.wrappedRows or 1
-                            lf._hoverTimeStr = (ln.ts and ln.ts > 0) and date("%H:%M:%S", ln.ts) or nil
+                            lf._hoverTimeStr = (not ln.isHeader and ln.ts and ln.ts > 0) and date("%H:%M:%S", ln.ts) or nil
                             lf:ClearAllPoints()
                             lf:SetPoint("TOPLEFT", bubbleAnchorTarget, "TOPLEFT", STREAM_TEXT_X_HEAD, -(ln.yOffset or STREAM_TURN_PAD_TOP))
                             lf:SetPoint("TOPRIGHT", bubbleAnchorTarget, "TOPRIGHT", -STREAM_TEXT_PAD_RIGHT, -(ln.yOffset or STREAM_TURN_PAD_TOP))
                             lf:SetHeight(ln.height or 14)
                             if lf.fs then
-                                if lf.fs._scFontSig ~= self._fontSig then
-                                    lf.fs._scFontSig = self._fontSig
-                                    lf.fs:SetFont(self._fontPath, self._fontSize, self._fontFlags)
+                                local lineFontSize = ln.isHeader and math.max(10, (self._fontSize or 12) - 1) or (self._fontSize or 12)
+                                local wantFontSig = tostring(self._fontSig or "") .. (ln.isHeader and ":H" or ":B")
+                                if lf.fs._scFontSig ~= wantFontSig then
+                                    lf.fs._scFontSig = wantFontSig
+                                    lf.fs:SetFont(self._fontPath, lineFontSize, self._fontFlags)
                                 end
                                 lf.fs:SetWidth(expTextW)
                                 lf.fs:SetText(ln.text or "")
@@ -9753,7 +9746,7 @@ do
                                 ln.yOffset = yAcc
                                 yAcc = yAcc + (ln.height or 14)
                                 if li < lc then
-                                    yAcc = yAcc + STREAM_LINE_GAP
+                                    yAcc = yAcc + (ln.isHeader and STREAM_HEADER_GAP or STREAM_LINE_GAP)
                                 end
                             end
                             it.height = math.max(12, yAcc + STREAM_TURN_PAD_BOT)
@@ -9875,6 +9868,7 @@ do
             end
             local rawTxt = tostring(spec.text or "")
             local lineEntry = table.remove(self._lineEntryPool) or {}
+            lineEntry.isHeader = nil
             lineEntry.msgIdx = spec.msgIdx
             lineEntry.threadKey = spec.threadKey
             lineEntry.ts = tonumber(spec.ts) or 0
@@ -9884,7 +9878,8 @@ do
             if spec.appendToLastTurn and lastItem and lastItem.kind == "TURN" then
                 local oldH = lastItem.height or 18
                 local prevLine = lastItem.lines[#lastItem.lines]
-                local newY = prevLine and ((prevLine.yOffset or STREAM_TURN_PAD_TOP) + (prevLine.height or 14) + STREAM_LINE_GAP) or STREAM_TURN_PAD_TOP
+                local gap = (prevLine and prevLine.isHeader) and STREAM_HEADER_GAP or STREAM_LINE_GAP
+                local newY = prevLine and ((prevLine.yOffset or STREAM_TURN_PAD_TOP) + (prevLine.height or 14) + gap) or STREAM_TURN_PAD_TOP
                 local lh, wrappedRows, effW = ComputeStreamLineMetrics(self._measureFs, rawTxt, headTextW, self._fontSize)
                 local maxLineW = math.max(lastItem.bubbleTextW or 24, effW or 24)
                 local bubbleTextW = math.min(headTextW, maxLineW)
@@ -9913,7 +9908,18 @@ do
             end
 
             local linesArr = table.remove(self._linesArrPool) or {}
-            linesArr[1] = lineEntry
+            local bodyIdx = 1
+            if type(spec.headerText) == "string" and spec.headerText ~= "" then
+                local hdrEntry = table.remove(self._lineEntryPool) or {}
+                hdrEntry.isHeader = true
+                hdrEntry.msgIdx = spec.msgIdx
+                hdrEntry.threadKey = spec.threadKey
+                hdrEntry.ts = tonumber(spec.ts) or 0
+                hdrEntry.text = spec.headerText
+                linesArr[1] = hdrEntry
+                bodyIdx = 2
+            end
+            linesArr[bodyIdx] = lineEntry
             local item = table.remove(self._itemPool) or {}
             item.kind = "TURN"
             item.isSelf = (spec.isSelf == true)

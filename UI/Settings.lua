@@ -5375,6 +5375,32 @@ local function BuildLfgSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
     return tplRow
 end
 
+local function BuildLoginPresenceCheckbox(parent, prevAnchor, NotifySettingChanged)
+    Search.SetPendingMeta(
+        L["Verify online status of your most-interacted characters first at login"],
+        L["Help: Login Priority Presence Check"],
+        L["Upon logging in or reloading, automatically prioritizes verifying whether the characters your current character whispers, groups with, trades with, and interacts with most are online or offline."],
+        L["Keep checked so your main contacts display live Online or Offline status shortly after login using Blizzard Friends, Guild, Battle.net, Group, and silent availability checks without extra spam."],
+        "login logar prioridade priority online status presence interagidos whispers"
+    )
+    return CreateCheckbox(
+        parent,
+        L["Verify online status of your most-interacted characters first at login"],
+        prevAnchor,
+        -10,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.loginPriorityPresenceCheck ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.loginPriorityPresenceCheck = checked
+            end
+            NotifySettingChanged("SETTINGS_UPDATED")
+        end,
+        L["Help: Login Priority Presence Check"],
+        L["Upon logging in or reloading, automatically prioritizes verifying whether the characters your current character whispers, groups with, trades with, and interacts with most are online or offline."],
+        L["Keep checked so your main contacts display live Online or Offline status shortly after login using Blizzard Friends, Guild, Battle.net, Group, and silent availability checks without extra spam."]
+    )
+end
+
 local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySettingChanged, refs)
     local extHdr = AddSectionHeader(
         gn,
@@ -5718,8 +5744,10 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
         NotifySettingChanged()
     end)
 
+    local loginPrioAnchor = BuildLoginPresenceCheckbox(gn, cdRow, NotifySettingChanged)
+
     local nearbyHeader = CreateFieldLabel(
-        gn, L["Nearby retention (minutes)"], cdRow, -10,
+        gn, L["Nearby retention (minutes)"], loginPrioAnchor, -10,
         L["Help: Nearby Retention"],
         L["Defines how many minutes passive friendly Nearby sightings remain listed before expiring automatically."],
         L["Adjust from 5 to 60 minutes with '-' and '+'. Older sightings are pruned cleanly to save memory."]
@@ -6092,17 +6120,17 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     local minimapClickHeader = CreateFieldLabel(
         gn, L["Minimap Left-Click behavior"], chatModeRow, -10,
         L["Help: Minimap Left-Click"],
-        L["Chooses what happens when you left-click the Minimap or Official Chat shortcut buttons (by default Left-Click toggles the Main Window and Shift+Click toggles Quick Reply)."],
-        L["'Main Window (Shift+Click: Quick Reply)' toggles the Main Window on Left-Click and Quick Reply on Shift+Click."]
+        L["Chooses what happens when you left-click the Minimap or Official Chat shortcut buttons (by default Left-Click opens Quick Reply directly on any unread message and Shift+Click toggles the Main Window)."],
+        L["'Quick Reply (Shift+Click: Main)' opens Quick Reply directly on unread messages on Left-Click and toggles the Main Window on Shift+Click."]
     )
     local minimapClickRow = CreateChoiceRow(gn, minimapClickHeader, -6, {
-        { value = "smart", label = L["Main Window (Shift+Click: Quick Reply)"], width = 248 },
         { value = "quick_reply", label = L["Quick Reply (Shift+Click: Main)"], width = 224 },
+        { value = "smart", label = L["Main Window (Shift+Click: Quick Reply)"], width = 248 },
         { value = "menu", label = L["Quick Chooser Menu"], width = 170 },
     }, function()
         local val = ns.db and ns.db.settings and ns.db.settings.minimapLeftClickAction
         if not val or val == "hub" then
-            return "smart"
+            return "quick_reply"
         end
         return val
     end, function(val)
@@ -6281,7 +6309,7 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
             local s = ns.db and ns.db.settings
             if s then
                 s.chatUiMode = "addon"
-                s.minimapLeftClickAction = "smart"
+                s.minimapLeftClickAction = "quick_reply"
                 s.tooltipItemAlts = true
                 s.tooltipRecipeAlts = true
                 s.tooltipPlayerNotes = true
@@ -6313,6 +6341,7 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 s.lootRollCardLock = false
                 s.whoMode = "silent_ui"
                 s.whoCooldown = 6
+                s.loginPriorityPresenceCheck = true
                 s.nearbyRetentionMin = 15
                 s.chatHistoryLimit = 300
                 s.guildChatHistorySave = true

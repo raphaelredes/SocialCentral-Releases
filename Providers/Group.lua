@@ -293,6 +293,12 @@ function Group:Scan()
                             role = role,
                             zone = currentZone,
                         })
+                        if Store.RecordCharacterInteraction then
+                            Store:RecordCharacterInteraction(parsed.displayName, "group", {
+                                guid = guid,
+                                zone = currentZone,
+                            })
+                        end
                     end
                 end
             end

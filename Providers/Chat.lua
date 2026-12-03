@@ -4587,26 +4587,46 @@ function Chat:MeasureMessagePrefixWidth(msgFrame, text)
     return math.max(0, totalW - markerW)
 end
 
+function Chat:GetMyDisplayName()
+    return (GetMyInfo())
+end
+
+function Chat:ResolveOutgoingSenderDisplay(rawSender)
+    local myDisp = GetMyInfo()
+    local raw = (type(rawSender) == "string" and rawSender ~= "" and rawSender ~= L["You"] and rawSender ~= "You" and rawSender ~= "Você" and rawSender ~= "Tú" and rawSender ~= "Tu")
+        and rawSender
+        or myDisp
+    if type(raw) ~= "string" or raw == "" then
+        return L["You"]
+    end
+    if Compat and Compat.ParseCharacterName then
+        local pRaw = Compat.ParseCharacterName(raw)
+        local pMe = myDisp and Compat.ParseCharacterName(myDisp) or nil
+        if pRaw and (not pRaw.surname or pRaw.surname == "") and pRaw.firstName then
+            if pMe and pMe.surname and pMe.surname ~= "" and pMe.firstName and pRaw.firstName:lower() == pMe.firstName:lower() then
+                return pMe.displayName
+            end
+            local fullAlt = LookupFullAltByFirst(pRaw.firstName)
+            if fullAlt then
+                return fullAlt
+            end
+        end
+    end
+    return raw
+end
+
 Chat.AUTHOR_GROUP_MAX_GAP_SEC = 180
 Chat.AUTHOR_GROUP_MAX_SPAN_SEC = 300
 
 --- Returns true when a consecutive message from the same speaker should join
---- the active proximity turn block (within a 3-minute gap and 5-minute span).
+--- the active turn bubble before another player speaks or a section break occurs.
 function Chat:ShouldGroupWithPreviousTurn(curSenderKey, lastSenderKey, lastSenderTs, turnStartTs, curTs, showedBreakLine)
     local tVal = tonumber(curTs) or 0
     local prevVal = tonumber(lastSenderTs) or 0
-    local startVal = tonumber(turnStartTs) or 0
     if curSenderKey == nil or showedBreakLine == true or lastSenderKey ~= curSenderKey then
         return false
     end
-    if tVal <= 0 or prevVal <= 0 then
-        return false
-    end
-    local delta = tVal - prevVal
-    if delta < 0 or delta > (self.AUTHOR_GROUP_MAX_GAP_SEC or 180) then
-        return false
-    end
-    if startVal > 0 and (tVal - startVal) > (self.AUTHOR_GROUP_MAX_SPAN_SEC or 300) then
+    if tVal > 0 and prevVal > 0 and tVal < prevVal then
         return false
     end
     return true
@@ -5888,6 +5908,20 @@ local function AppendMessage(thread, senderName, text, incoming, classFile, skip
             RewriteThreadHistory(thread)
         else
             PersistWhisperLine(thread.key, entry, thread.unread, thread)
+        end
+    end
+    if isDirectThread and not isStatus and not (extraFields and (extraFields.isBackfill or extraFields.deleted))
+        and Store and Store.RecordCharacterInteraction
+    then
+        local interactPeer = incoming
+            and ((extraFields and extraFields.senderCharName) or thread.targetName or senderDisp)
+            or (targetDisp or thread.targetName or thread.title)
+        if type(interactPeer) == "string" and interactPeer ~= "" and not interactPeer:find("#", 1, true) then
+            Store:RecordCharacterInteraction(interactPeer, incoming and "whisper_in" or "whisper_out", {
+                ts = ts,
+                guid = incoming and (extraFields and extraFields.senderGuid) or nil,
+                bnetAccountID = thread.bnetAccountID,
+            })
         end
     end
     local qrVisible = ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown()
@@ -11179,6 +11213,101 @@ function Chat:GetThreadPresenceStatus(threadKey)
     return Chat:_MakePresenceResult("unknown", nil, bestOnAt > 0 and bestOnAt or nil, false, false, isCrossFac)
 end
 
+function Chat:GetCharacterPresenceStatus(rawNameOrKey)
+    if type(rawNameOrKey) ~= "string" or rawNameOrKey == "" then return nil end
+    if rawNameOrKey:find("#", 1, true) then return nil end
+    local lk = Compat.ParseCharacterFields and Compat.ParseCharacterFields(rawNameOrKey)
+    if not lk or lk == "" then
+        local p = Compat.ParseCharacterName and Compat.ParseCharacterName(rawNameOrKey)
+        lk = p and p.lookupKey or nil
+    end
+    if not lk or lk == "" then return nil end
+    if self.threads and self.threads["w:" .. lk] then
+        return self:GetThreadPresenceStatus("w:" .. lk)
+    end
+
+    local nowEpoch = time()
+    local monoNow = (GetTime and GetTime()) or 0
+    local isProbingNow = (self.pendingPresenceProbes and self.pendingPresenceProbes[lk] ~= nil) == true
+    local seenAt = self.seenOnlineChars and self.seenOnlineChars[lk] or nil
+    local chatRec = self.chatPresenceState and self.chatPresenceState[lk] or nil
+    local chatAt = (type(chatRec) == "table" and tonumber(chatRec.checkedAt)) or 0
+
+    if Compat.GetMyGroupMemberConnection then
+        local grpConn = Compat.GetMyGroupMemberConnection(rawNameOrKey, nil)
+        if grpConn == true then
+            return Chat:_MakePresenceResult("online", L["Group"], nowEpoch, false, true, false)
+        elseif grpConn == false then
+            return Chat:_MakePresenceResult("offline", L["Group"], nowEpoch, false, false, false)
+        end
+    elseif Compat.IsInMyGroup and Compat.IsInMyGroup(rawNameOrKey) then
+        return Chat:_MakePresenceResult("online", L["Group"], nowEpoch, false, true, false)
+    end
+
+    local bInfo = ns.Social and ns.Social.GetBNetLinkInfo and ns.Social:GetBNetLinkInfo(lk)
+    if bInfo and bInfo.isBNet and bInfo.online == true then
+        return Chat:_MakePresenceResult("online", L["Battle.net"], nowEpoch, false, (bInfo.activeLookupKey == lk), bInfo.sameFaction == false)
+    end
+
+    local socRow = Store and Store.socialByLookup and Store.socialByLookup[lk]
+    local dirRow = Store and Store.socialDirectoryByLookup and Store.socialDirectoryByLookup[lk]
+    if type(socRow) == "table" and socRow.online == true then
+        local srcLbl = (socRow.guildOnline and L["Guild"])
+            or (socRow.friendOnline and L["Friends"])
+            or (socRow.bnetOnline and L["Battle.net"])
+            or L["Social"]
+        return Chat:_MakePresenceResult("online", srcLbl, nowEpoch, false, true, false)
+    end
+
+    local isGuildOff = Store and Store.guildOfflineByLookup and Store.guildOfflineByLookup[lk] == true
+    local isFriendOff = dirRow and dirRow.sources and dirRow.sources.friend == true and dirRow.friendOnline ~= true
+    if (isGuildOff or isFriendOff)
+        and (not seenAt or (nowEpoch - seenAt) > 25)
+        and (not chatRec or chatRec.online ~= true or (nowEpoch - chatAt) > 25)
+    then
+        return Chat:_MakePresenceResult("offline", isGuildOff and L["Guild"] or L["Friends"], nowEpoch, false, false, false)
+    end
+
+    if Store and Store.GetWatchlistTable then
+        local wl = Store:GetWatchlistTable()
+        local wlEntry = wl and wl[lk]
+        if wlEntry then
+            local wlChecked = tonumber(wlEntry.lastChecked or wlEntry.lastSeen or 0) or 0
+            if wlEntry.status == "online" and wlChecked >= chatAt then
+                return Chat:_MakePresenceResult("online", L["Watchlist"], wlChecked > 0 and wlChecked or nil, isProbingNow, true, false)
+            elseif wlEntry.status == "offline"
+                and (not seenAt or wlChecked >= seenAt)
+                and (not chatRec or chatRec.online ~= true or wlChecked >= chatAt)
+            then
+                return Chat:_MakePresenceResult("offline", L["Watchlist"], wlChecked > 0 and wlChecked or nil, isProbingNow, false, false)
+            end
+        end
+    end
+
+    local offlineUntil = self.sessionOfflineChars and self.sessionOfflineChars[lk]
+    if (offlineUntil and monoNow < offlineUntil)
+        or (type(chatRec) == "table" and chatRec.online == false and (not seenAt or chatAt >= seenAt))
+    then
+        local offSrc = (type(chatRec) == "table" and chatRec.source == "whisper") and L["Whisper"] or L["Periodic check"]
+        return Chat:_MakePresenceResult("offline", offSrc, chatAt > 0 and chatAt or nil, isProbingNow, false, false)
+    end
+
+    local peerRec = self.sessionPeers and self.sessionPeers[lk]
+    local peerVerifiedAt = (type(peerRec) == "table" and tonumber(peerRec.verifiedAt)) or 0
+    local bestOnAt = math.max(chatAt, seenAt or 0, peerVerifiedAt)
+    if bestOnAt > 0 and (nowEpoch - bestOnAt) <= 180 then
+        local onSrc = (type(chatRec) == "table" and chatRec.source == "probe" and L["Periodic check"])
+            or (peerVerifiedAt >= math.max(chatAt, seenAt or 0) and L["Live check"])
+            or L["Whisper"]
+        return Chat:_MakePresenceResult("online", onSrc, bestOnAt, isProbingNow, true, false)
+    end
+
+    if isProbingNow then
+        return Chat:_MakePresenceResult("checking", L["Periodic check"], bestOnAt > 0 and bestOnAt or nil, true, false, false)
+    end
+    return Chat:_MakePresenceResult("unknown", nil, bestOnAt > 0 and bestOnAt or nil, false, false, false)
+end
+
 function Chat:MarkPeerVerified(targetChar, bnetGameAccId, versionStr, sourceTag, peerClass, peerLevel, peerZone)
     local now = time()
     local monoNow = GetTime and GetTime() or now
@@ -11238,6 +11367,8 @@ function Chat:MarkPeerVerified(targetChar, bnetGameAccId, versionStr, sourceTag,
                 monoAt = monoNow,
                 source = sourceTag or "addon",
             }
+            local activeProbeRec = self.pendingPresenceProbes and self.pendingPresenceProbes[lk]
+            local suppressLoginProbeAlert = (type(activeProbeRec) == "table" and activeProbeRec.suppressAlert == true) or nil
             if self.pendingPresenceProbes then self.pendingPresenceProbes[lk] = nil end
             if self.sessionOfflineChars then self.sessionOfflineChars[lk] = nil end
             if self.sessionUnverifiedPeers then self.sessionUnverifiedPeers[lk] = nil end
@@ -11263,7 +11394,7 @@ function Chat:MarkPeerVerified(targetChar, bnetGameAccId, versionStr, sourceTag,
                     level = cleanPeerLvl,
                     area = cleanPeerZone,
                     source = "addon",
-                })
+                }, suppressLoginProbeAlert and { suppressAlert = true } or nil)
             end
 
             -- Also clear pending/failed probe state on any matching BN_WHISPER or WHISPER thread for this character.
@@ -13083,6 +13214,130 @@ function Chat:SyncChatThreadPresenceNow(threadKey)
     return true
 end
 
+function Chat:IsLoginPriorityEnabled()
+    local s = ns.db and ns.db.settings
+    return not (s and s.loginPriorityPresenceCheck == false)
+end
+
+function Chat:HasLoginPriorityWork()
+    if not self:IsLoginPriorityEnabled() then
+        if self.loginPriorityQueue then
+            wipe(self.loginPriorityQueue)
+        end
+        return false
+    end
+    local q = self.loginPriorityQueue
+    if type(q) ~= "table" or #q == 0 then
+        return false
+    end
+    local wAllowed = not (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false)
+    local cAllowed = self:IsDirectChatEnabled()
+    if (not wAllowed) and (not cAllowed) then
+        return false
+    end
+    self.lastPresenceProbedAt = self.lastPresenceProbedAt or {}
+    self.pendingPresenceProbes = self.pendingPresenceProbes or {}
+    local idx = 1
+    while idx <= #q do
+        local item = q[idx]
+        local lk = item and item.lookupKey
+        local disp = item and item.displayName
+        if (not lk) or (not disp)
+            or disp:find("#", 1, true)
+            or not disp:find(" ", 1, true)
+            or self.lastPresenceProbedAt[lk] ~= nil
+            or self.pendingPresenceProbes[lk] ~= nil
+            or self:_IsChatRosterAlreadyConfirmed(lk, disp, item.guid)
+        then
+            table.remove(q, idx)
+        else
+            idx = idx + 1
+        end
+    end
+    return #q > 0
+end
+
+function Chat:PopulateLoginPriorityQueue(forceRebuild)
+    if self._loginPriorityBuilt and not forceRebuild then
+        return (type(self.loginPriorityQueue) == "table" and #self.loginPriorityQueue) or 0
+    end
+    if not self:IsLoginPriorityEnabled() then
+        self.loginPriorityQueue = {}
+        return 0
+    end
+    if (IsInInstance and Safe.Value(Safe.Call(IsInInstance)) == true)
+        or (IsTrialAccount and Safe.Value(Safe.Call(IsTrialAccount)) == true)
+    then
+        return 0
+    end
+    local wAllowed = not (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false)
+    local cAllowed = self:IsDirectChatEnabled()
+    if (not wAllowed) and (not cAllowed) then
+        self.loginPriorityQueue = {}
+        return 0
+    end
+
+    if Store and Store.SeedCharInteractionsFromHistory then
+        Store:SeedCharInteractionsFromHistory()
+    end
+
+    local queue = {}
+    self.loginPriorityQueue = queue
+    self.lastPresenceProbedAt = self.lastPresenceProbedAt or {}
+    self.pendingPresenceProbes = self.pendingPresenceProbes or {}
+
+    local topList = (Store and Store.GetTopInteractedCharacters) and Store:GetTopInteractedCharacters(24) or {}
+    local seen = {}
+    for _, cand in ipairs(topList) do
+        if #queue >= 12 then break end
+        local rawDisp = cand and cand.displayName
+        local resolvedDisp = (rawDisp and ResolveChatSenderDisplay) and ResolveChatSenderDisplay(rawDisp, nil, rawDisp) or rawDisp
+        local parsed = resolvedDisp and Compat.ParseCharacterName and Compat.ParseCharacterName(resolvedDisp) or nil
+        local lk = parsed and parsed.lookupKey or (cand and cand.lookupKey)
+        local disp = (parsed and parsed.displayName) or resolvedDisp
+        if lk and disp and disp:find(" ", 1, true) and not disp:find("#", 1, true) and not seen[lk] then
+            seen[lk] = true
+            local isSelf = (Compat.IsMe and Compat.IsMe(disp)) == true
+            local dirRow = Store and Store.socialDirectoryByLookup and Store.socialDirectoryByLookup[lk]
+            local bInfo = ns.Social and ns.Social.GetBNetLinkInfo and ns.Social:GetBNetLinkInfo(lk)
+            local isCross = (dirRow and dirRow.sameFaction == false)
+                or (bInfo and bInfo.sameFaction == false)
+                or self:IsThreadCharacterCrossFaction({ targetName = disp, lookupKey = lk }, parsed)
+            if (not isSelf) and (not isCross)
+                and not self.lastPresenceProbedAt[lk]
+                and not self.pendingPresenceProbes[lk]
+                and not self:_IsChatRosterAlreadyConfirmed(lk, disp, cand.guid)
+            then
+                local grpConn = Compat.GetMyGroupMemberConnection and Compat.GetMyGroupMemberConnection(disp, cand.guid) or nil
+                if grpConn == nil and not (Compat.IsInMyGroup and Compat.IsInMyGroup(disp, cand.guid)) then
+                    queue[#queue + 1] = {
+                        lookupKey = lk,
+                        displayName = disp,
+                        score = cand.score or 0,
+                        isChat = self:HasChatThreadForLookup(lk),
+                        fromLoginPriority = true,
+                        suppressAlert = true,
+                    }
+                end
+            end
+        end
+    end
+
+    self._loginPriorityBuilt = true
+    return #queue
+end
+
+function Chat:OnSocialPresenceUpdated()
+    if type(self.loginPriorityQueue) == "table" and #self.loginPriorityQueue > 0 then
+        self:HasLoginPriorityWork()
+    end
+    self:SyncPresenceProbeTicker()
+    if self:HasOpenChatPresenceWork() or self._presenceInitialSyncEmitted ~= true then
+        self._presenceInitialSyncEmitted = true
+        QueueChatEmit(0.15)
+    end
+end
+
 function Chat:SyncPresenceProbeTicker()
     local watchAllowed = not (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false)
     local chatAllowed = self:IsDirectChatEnabled()
@@ -13101,7 +13356,8 @@ function Chat:SyncPresenceProbeTicker()
     local hasChat = chatAllowed and self:HasOpenChatPresenceWork()
     local hasPending = (type(self.pendingPresenceProbes) == "table" and next(self.pendingPresenceProbes) ~= nil)
     local hasUrgent = (type(self.urgentPresenceQueue) == "table" and #self.urgentPresenceQueue > 0)
-    if not (hasList or hasChat or hasPending or hasUrgent) then
+    local hasLoginPrio = self:HasLoginPriorityWork()
+    if not (hasList or hasChat or hasPending or hasUrgent or hasLoginPrio) then
         self:StopPresenceProbeTicker()
         return
     end
@@ -13117,6 +13373,7 @@ function Chat:SyncPresenceProbeTicker()
             or (cAllowed and Chat:HasOpenChatPresenceWork())
             or (type(Chat.pendingPresenceProbes) == "table" and next(Chat.pendingPresenceProbes) ~= nil)
             or (type(Chat.urgentPresenceQueue) == "table" and #Chat.urgentPresenceQueue > 0)
+            or Chat:HasLoginPriorityWork()
         if ((not wAllowed) and (not cAllowed)) or instNow or not anyWork then
             Chat:StopPresenceProbeTicker()
             return
@@ -13182,14 +13439,15 @@ function Chat:StepPresenceProbes()
     local hasPending = next(self.pendingPresenceProbes) ~= nil
     local lastOut = math.max(self.lastDiscoveryPingAt or 0, self.lastPresenceProbeSentAt or 0)
     local hasUrgent = (self.urgentPresenceQueue and #self.urgentPresenceQueue > 0) == true
-    if (not hasPending) and (not hasUrgent) and (monoNow - lastOut) < 5.2 then
+    local hasLoginPrio = self:HasLoginPriorityWork()
+    if (not hasPending) and (not hasUrgent) and lastOut > 0 and (monoNow - lastOut) < 5.2 then
         return false
     end
 
     local list = watchAllowed and Store and Store.GetWatchlistTable and Store:GetWatchlistTable() or nil
     local hasWatchList = (type(list) == "table" and next(list) ~= nil)
     local hasChatWork = chatAllowed and self:HasOpenChatPresenceWork() == true
-    if (not hasPending) and (not hasUrgent) and (not hasWatchList) and (not hasChatWork) then
+    if (not hasPending) and (not hasUrgent) and (not hasLoginPrio) and (not hasWatchList) and (not hasChatWork) then
         return false
     end
 
@@ -13223,13 +13481,14 @@ function Chat:StepPresenceProbes()
             self.pendingPresenceProbes[lk] = nil
             local isAuthOff, authOffSrc = IsAuthoritativeOffline(lk, pRec.displayName)
             local presChanged = false
+            local wlOpts = (pRec.suppressAlert == true) and { suppressAlert = true } or nil
             if isAuthOff then
                 presChanged = self:RecordCharacterPresence(lk, false, authOffSrc or "probe", pRec.displayName)
                 if watchAllowed and Store and Store.SyncWatchlistObservation then
                     Store:SyncWatchlistObservation(pRec.displayName, {
                         online = false,
                         source = authOffSrc or "probe",
-                    })
+                    }, wlOpts)
                 end
             else
                 presChanged = self:RecordCharacterPresence(lk, true, "probe", pRec.displayName)
@@ -13237,7 +13496,7 @@ function Chat:StepPresenceProbes()
                     Store:SyncWatchlistObservation(pRec.displayName, {
                         online = true,
                         source = "probe",
-                    })
+                    }, wlOpts)
                 end
             end
             if presChanged or pRec.isChat or self:HasChatThreadForLookup(lk) then
@@ -13253,7 +13512,7 @@ function Chat:StepPresenceProbes()
         return false
     end
 
-    if (not hasUrgent) and (not hasWatchList) and (not hasChatWork) then
+    if (not hasUrgent) and (not hasLoginPrio) and (not hasWatchList) and (not hasChatWork) then
         return false
     end
 
@@ -13314,7 +13573,7 @@ function Chat:StepPresenceProbes()
         return false
     end
 
-    local chosenLk, chosenDisp, chosenIsChat = nil, nil, false
+    local chosenLk, chosenDisp, chosenIsChat, chosenSuppressAlert = nil, nil, false, false
     if self.urgentPresenceQueue and #self.urgentPresenceQueue > 0 then
         while #self.urgentPresenceQueue > 0 do
             local item = table.remove(self.urgentPresenceQueue, 1)
@@ -13328,13 +13587,37 @@ function Chat:StepPresenceProbes()
                 chosenLk = item.lookupKey
                 chosenDisp = item.displayName
                 chosenIsChat = (item.isChat == true)
+                chosenSuppressAlert = (item.suppressAlert == true)
+                break
+            end
+        end
+    end
+
+    if not chosenLk and self.loginPriorityQueue and #self.loginPriorityQueue > 0 and self:IsLoginPriorityEnabled() then
+        if lastOut > 0 and (monoNow - lastOut) < 5.2 then
+            return false
+        end
+        while #self.loginPriorityQueue > 0 do
+            local item = table.remove(self.loginPriorityQueue, 1)
+            if item and item.lookupKey and item.displayName
+                and not item.displayName:find("#", 1, true)
+                and item.displayName:find(" ", 1, true)
+                and not self.lastPresenceProbedAt[item.lookupKey]
+                and not self.pendingPresenceProbes[item.lookupKey]
+                and not IsKnownCrossFaction(item.lookupKey)
+                and not IsRosterConfirmed(item.lookupKey, item.displayName, item.guid)
+            then
+                chosenLk = item.lookupKey
+                chosenDisp = item.displayName
+                chosenIsChat = (item.isChat == true) or self:HasChatThreadForLookup(item.lookupKey)
+                chosenSuppressAlert = (item.suppressAlert ~= false)
                 break
             end
         end
     end
 
     if not chosenLk then
-        local bestTier, bestFav, bestAt = 99, -1, nil
+        local bestTier, bestFav, bestInter, bestAt = 99, -1, -1, nil
         local function considerCand(cLk, cDisp, isFav, statusStr, isStaleSettled, forceTier, minGapSec, isChatCand)
             if not cLk or not cDisp or self.pendingPresenceProbes[cLk] then return end
             if cDisp:find("#", 1, true) or not cDisp:find(" ", 1, true) then return end
@@ -13366,13 +13649,17 @@ function Chat:StepPresenceProbes()
             end
             if not tier then return end
             local favRank = isFav and 1 or 0
+            local interScore = (Store and Store.GetCurrentCharacterInteractionScore)
+                and math.max(0, Store:GetCurrentCharacterInteractionScore(cLk)) or 0
             local atVal = lastAt or 0
             if tier < bestTier
                 or (tier == bestTier and favRank > bestFav)
-                or (tier == bestTier and favRank == bestFav and (not bestAt or atVal < bestAt))
+                or (tier == bestTier and favRank == bestFav and interScore > bestInter)
+                or (tier == bestTier and favRank == bestFav and interScore == bestInter and (not bestAt or atVal < bestAt))
             then
                 bestTier = tier
                 bestFav = favRank
+                bestInter = interScore
                 bestAt = atVal
                 chosenLk = cLk
                 chosenDisp = cDisp
@@ -13434,6 +13721,7 @@ function Chat:StepPresenceProbes()
         displayName = chosenDisp,
         sentAt = monoNow,
         isChat = chosenIsChat or self:HasChatThreadForLookup(chosenLk),
+        suppressAlert = chosenSuppressAlert == true,
     }
     self.lastPresenceProbeSentAt = monoNow
     self.lastPresenceProbedAt[chosenLk] = monoNow
@@ -13461,13 +13749,14 @@ function Chat:StepPresenceProbes()
                     local wAllowedNow = not (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false)
                     local isAuthOff, authOffSrc = IsAuthoritativeOffline(chosenLk, chosenDisp)
                     local presChanged = false
+                    local wlOpts = (probeRec.suppressAlert == true) and { suppressAlert = true } or nil
                     if isAuthOff then
                         presChanged = Chat:RecordCharacterPresence(chosenLk, false, authOffSrc or "probe", chosenDisp)
                         if wAllowedNow and Store and Store.SyncWatchlistObservation then
                             Store:SyncWatchlistObservation(chosenDisp, {
                                 online = false,
                                 source = authOffSrc or "probe",
-                            })
+                            }, wlOpts)
                         end
                     else
                         presChanged = Chat:RecordCharacterPresence(chosenLk, true, "probe", chosenDisp)
@@ -13475,7 +13764,7 @@ function Chat:StepPresenceProbes()
                             Store:SyncWatchlistObservation(chosenDisp, {
                                 online = true,
                                 source = "probe",
-                            })
+                            }, wlOpts)
                         end
                     end
                     if presChanged or probeRec.isChat or Chat:HasChatThreadForLookup(chosenLk) then
@@ -20234,10 +20523,18 @@ function Chat:Init()
                 Chat:InstallErrorOriginChatFilter()
             end)
             C_Timer.After(4.0, function()
-                Chat:SyncPresenceProbeTicker()
+                if Chat:PopulateLoginPriorityQueue() > 0 then
+                    Chat:SyncPresenceProbeTicker()
+                    Chat:StepPresenceProbes()
+                else
+                    Chat:SyncPresenceProbeTicker()
+                end
             end)
         else
             Chat:InstallErrorOriginChatFilter()
+            if Chat:PopulateLoginPriorityQueue() > 0 then
+                Chat:SyncPresenceProbeTicker()
+            end
         end
         if not Chat._editHistRestored then
             Chat._editHistRestored = true
@@ -20251,7 +20548,12 @@ function Chat:Init()
         if not Chat._presenceWatchListeners then
             Chat._presenceWatchListeners = true
             ns:On("WATCHLIST_UPDATED", function() Chat:SyncPresenceProbeTicker() end)
-            ns:On("SETTINGS_UPDATED", function() Chat:SyncPresenceProbeTicker() end)
+            ns:On("SETTINGS_UPDATED", function()
+                if Chat:IsLoginPriorityEnabled() and not Chat._loginPriorityBuilt then
+                    Chat:PopulateLoginPriorityQueue()
+                end
+                Chat:SyncPresenceProbeTicker()
+            end)
         end
         if Chat._loginBNetScanScheduled then return end
         Chat._loginBNetScanScheduled = true

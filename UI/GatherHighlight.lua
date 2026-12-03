@@ -243,8 +243,9 @@ local function EnsurePlateGlow(plate)
         selfG._sanityElapsed = (selfG._sanityElapsed or 0) + dt
         if selfG._sanityElapsed >= 0.35 then
             selfG._sanityElapsed = 0
-            local liveGuid = Safe.String(Safe.Call(UnitGUID, "softinteract")) or (ns.GatherHighlight and ns.GatherHighlight.lastEventGuid)
-            if (not liveGuid or liveGuid == "") and ns.GatherHighlight and ns.GatherHighlight.activeNode then
+            local liveExists = Safe.Value(Safe.Call(UnitExists, "softinteract")) == true
+            local liveGuid = Safe.String(Safe.Call(UnitGUID, "softinteract"))
+            if (not liveExists and (not liveGuid or liveGuid == "")) and ns.GatherHighlight and ns.GatherHighlight.activeNode then
                 ns.GatherHighlight:RefreshSoftInteractNode()
                 return
             end
@@ -454,8 +455,9 @@ local function EnsureBeaconFrame()
         selfD._sanityElapsed = (selfD._sanityElapsed or 0) + dt
         if not GatherUI.beaconPreviewMode and selfD._sanityElapsed >= 0.35 then
             selfD._sanityElapsed = 0
-            local liveGuid = Safe.String(Safe.Call(UnitGUID, "softinteract")) or (ns.GatherHighlight and ns.GatherHighlight.lastEventGuid)
-            if (not liveGuid or liveGuid == "") and ns.GatherHighlight and ns.GatherHighlight.activeNode then
+            local liveExists = Safe.Value(Safe.Call(UnitExists, "softinteract")) == true
+            local liveGuid = Safe.String(Safe.Call(UnitGUID, "softinteract"))
+            if (not liveExists and (not liveGuid or liveGuid == "")) and ns.GatherHighlight and ns.GatherHighlight.activeNode then
                 ns.GatherHighlight:RefreshSoftInteractNode()
                 return
             end

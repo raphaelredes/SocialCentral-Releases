@@ -2157,6 +2157,489 @@ function Store:GetPlayerAffinityScore(rawNameOrKey, nowTs)
     return score
 end
 
+local MAX_CHAR_INTERACTIONS = 150
+
+local function GetCharInteractionsTable()
+    if type(SocialCentralCharDB) ~= "table" then
+        return nil
+    end
+    if type(SocialCentralCharDB.interactions) ~= "table" then
+        SocialCentralCharDB.interactions = {}
+    end
+    return SocialCentralCharDB.interactions
+end
+
+local function ComputeInteractionRecordScore(rec, nowTs)
+    if type(rec) ~= "table" then return 0 end
+    local now = nowTs or time()
+    local score = 0
+    local wTotal = (tonumber(rec.wIn) or 0) + (tonumber(rec.wOut) or 0)
+    if wTotal > 0 then
+        local wAt = tonumber(rec.wAt) or tonumber(rec.lastAt) or now
+        local wAgeDays = math.max(0, (now - wAt) / 86400)
+        local wDecay = 1 / (1 + wAgeDays * 0.25)
+        score = score + math.floor((55 * math.log(1 + wTotal) * wDecay) + 0.5)
+        if (tonumber(rec.wIn) or 0) > 0 and (tonumber(rec.wOut) or 0) > 0 then
+            score = score + math.floor((25 * wDecay) + 0.5)
+        end
+    end
+    local grp = tonumber(rec.grp) or 0
+    if grp > 0 then
+        local grpAt = tonumber(rec.grpAt) or tonumber(rec.lastAt) or now
+        local grpAgeDays = math.max(0, (now - grpAt) / 86400)
+        local grpDecay = 1 / (1 + grpAgeDays * 0.30)
+        score = score + math.floor((45 * math.log(1 + grp) * grpDecay) + 0.5)
+    end
+    local soc = tonumber(rec.social) or 0
+    if soc > 0 then
+        local socAt = tonumber(rec.lastAt) or now
+        local socAgeDays = math.max(0, (now - socAt) / 86400)
+        local socDecay = 1 / (1 + socAgeDays * 0.35)
+        score = score + math.floor((20 * math.log(1 + soc) * socDecay) + 0.5)
+    end
+    local lastAt = tonumber(rec.lastAt) or 0
+    if lastAt > 0 then
+        local ageSec = math.max(0, now - lastAt)
+        if ageSec <= 86400 then
+            score = score + 45
+        elseif ageSec <= (3 * 86400) then
+            score = score + 25
+        elseif ageSec <= (7 * 86400) then
+            score = score + 12
+        end
+    end
+    return score
+end
+
+local function PruneCharInteractionsIfNeeded(tbl, nowTs)
+    if type(tbl) ~= "table" then return end
+    local count = 0
+    for _ in pairs(tbl) do
+        count = count + 1
+    end
+    if count <= (MAX_CHAR_INTERACTIONS + 15) then
+        return
+    end
+    local now = nowTs or time()
+    local rows = {}
+    for k, rec in pairs(tbl) do
+        if type(rec) ~= "table" or k:find("#", 1, true) or k:find("|K", 1, true) or k:find("|k", 1, true) or k:find("@", 1, true) then
+            tbl[k] = nil
+        else
+            rows[#rows + 1] = {
+                key = k,
+                score = ComputeInteractionRecordScore(rec, now),
+                lastAt = tonumber(rec.lastAt) or 0,
+            }
+        end
+    end
+    if #rows > MAX_CHAR_INTERACTIONS then
+        table.sort(rows, function(a, b)
+            if a.score ~= b.score then return a.score > b.score end
+            if a.lastAt ~= b.lastAt then return a.lastAt > b.lastAt end
+            return a.key < b.key
+        end)
+        for i = MAX_CHAR_INTERACTIONS + 1, #rows do
+            tbl[rows[i].key] = nil
+        end
+    end
+end
+
+function Store:RecordCharacterInteraction(rawNameOrKey, kind, opts)
+    if type(rawNameOrKey) ~= "string" or rawNameOrKey == "" then return false end
+    if ns.DemoShowcase and ns.DemoShowcase.IsActive and ns.DemoShowcase:IsActive() then return false end
+    local key = NormalizeMetaKey(rawNameOrKey)
+    if not key or #key < 2 then return false end
+    if Compat.IsMe and Compat.IsMe(rawNameOrKey) then return false end
+    local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(rawNameOrKey) or nil
+    if parsed and parsed.displayName and Compat.IsMe and Compat.IsMe(parsed.displayName) then
+        return false
+    end
+    local disp = (parsed and parsed.displayName) or rawNameOrKey
+    if type(disp) ~= "string" or disp == "" or disp:find("#", 1, true) or disp:find("|K", 1, true) or disp:find("|k", 1, true) or disp:find("@", 1, true) then
+        return false
+    end
+    if Compat.ResolveCharacterFaction and Compat.PlayerFaction then
+        local fac = Compat.ResolveCharacterFaction(disp, opts and opts.guid, opts and opts.bnetAccountID)
+        local myFac = Compat.PlayerFaction()
+        if (fac == "Alliance" or fac == "Horde") and (myFac == "Alliance" or myFac == "Horde") and fac ~= myFac then
+            return false
+        end
+    end
+    local tbl = GetCharInteractionsTable()
+    if not tbl then return false end
+    if type(SocialCentralCharDB) == "table" and SocialCentralCharDB._interactionsSeededV1 ~= true
+        and not self._seedingCharInteractions
+        and not (type(opts) == "table" and opts.fromSeed == true)
+    then
+        self:SeedCharInteractionsFromHistory()
+    end
+
+    -- Upgrade single-firstName bucket cleanly when exact FirstName Surname becomes known.
+    if parsed and parsed.surname and parsed.surname ~= "" and parsed.firstName then
+        local shortLk = parsed.firstName:lower()
+        if shortLk ~= key and type(tbl[shortLk]) == "table" then
+            local old = tbl[shortLk]
+            local dst = tbl[key]
+            if type(dst) ~= "table" then
+                tbl[key] = old
+                old.lookupKey = key
+                old.displayName = disp
+            else
+                dst.wIn = (tonumber(dst.wIn) or 0) + (tonumber(old.wIn) or 0)
+                dst.wOut = (tonumber(dst.wOut) or 0) + (tonumber(old.wOut) or 0)
+                dst.grp = (tonumber(dst.grp) or 0) + (tonumber(old.grp) or 0)
+                dst.social = (tonumber(dst.social) or 0) + (tonumber(old.social) or 0)
+                dst.count = (tonumber(dst.count) or 0) + (tonumber(old.count) or 0)
+                dst.wAt = math.max(tonumber(dst.wAt) or 0, tonumber(old.wAt) or 0)
+                dst.grpAt = math.max(tonumber(dst.grpAt) or 0, tonumber(old.grpAt) or 0)
+                dst.lastAt = math.max(tonumber(dst.lastAt) or 0, tonumber(old.lastAt) or 0)
+            end
+            tbl[shortLk] = nil
+        end
+    end
+
+    local now = (type(opts) == "table" and tonumber(opts.ts)) or time()
+    local rec = tbl[key]
+    if type(rec) ~= "table" then
+        rec = {
+            lookupKey = key,
+            displayName = disp,
+            count = 0,
+            wIn = 0,
+            wOut = 0,
+            grp = 0,
+            social = 0,
+            lastAt = 0,
+            wAt = 0,
+            grpAt = 0,
+        }
+        tbl[key] = rec
+    elseif parsed and parsed.surname and parsed.surname ~= "" then
+        rec.displayName = disp
+    end
+
+    local k = kind or "social"
+    if k == "whisper_in" then
+        rec.wIn = (tonumber(rec.wIn) or 0) + 1
+        rec.count = (tonumber(rec.count) or 0) + 1
+        if now > (tonumber(rec.wAt) or 0) then rec.wAt = now end
+    elseif k == "whisper_out" then
+        rec.wOut = (tonumber(rec.wOut) or 0) + 1
+        rec.count = (tonumber(rec.count) or 0) + 1
+        if now > (tonumber(rec.wAt) or 0) then rec.wAt = now end
+    elseif k == "group" then
+        local prevGrpAt = tonumber(rec.grpAt) or 0
+        local z = type(opts) == "table" and type(opts.zone) == "string" and opts.zone ~= "" and opts.zone or nil
+        local skipDebounce = (type(opts) == "table" and opts.noDebounce == true)
+        if not skipDebounce and prevGrpAt > 0 and (now - prevGrpAt) < 1800 and (not z or rec.lastZone == z) then
+            if now > (tonumber(rec.lastAt) or 0) then rec.lastAt = now end
+            return false
+        end
+        rec.grp = (tonumber(rec.grp) or 0) + 1
+        rec.count = (tonumber(rec.count) or 0) + 1
+        if now > prevGrpAt then rec.grpAt = now end
+        if z then rec.lastZone = z end
+    else
+        local prevSocAt = tonumber(rec.socialAt) or 0
+        if not (type(opts) == "table" and opts.noDebounce == true) and prevSocAt > 0 and (now - prevSocAt) < 300 then
+            if now > (tonumber(rec.lastAt) or 0) then rec.lastAt = now end
+            return false
+        end
+        rec.social = (tonumber(rec.social) or 0) + 1
+        rec.count = (tonumber(rec.count) or 0) + 1
+        if now > prevSocAt then rec.socialAt = now end
+    end
+    if now > (tonumber(rec.lastAt) or 0) then
+        rec.lastAt = now
+    end
+    PruneCharInteractionsIfNeeded(tbl, now)
+    return true
+end
+
+function Store:SeedCharInteractionsFromHistory(forceReseed)
+    if type(SocialCentralCharDB) ~= "table" then return false end
+    if SocialCentralCharDB._interactionsSeededV1 == true and not forceReseed then
+        return false
+    end
+    if self._seedingCharInteractions then
+        return false
+    end
+    local myCharKey = Compat.CharacterKey and Compat.CharacterKey() or nil
+    if not myCharKey or myCharKey:find("^Unknown@", 1, false) then
+        return false
+    end
+    local myAlt = self.GetCurrentAltRecord and self:GetCurrentAltRecord() or nil
+    local resolvedMe = (Compat.ResolvePlayerFullName and Compat.ResolvePlayerFullName(myAlt and myAlt.fullName)) or nil
+    local rawPlayerName = Safe.String(Safe.Call(UnitName, "player"))
+    local meFull = (resolvedMe and resolvedMe.fullName and resolvedMe.fullName ~= "") and resolvedMe.fullName or rawPlayerName
+    if not meFull or meFull == "" or meFull == "Unknown" then
+        return false
+    end
+    local meParsed = Compat.ParseCharacterName and Compat.ParseCharacterName(meFull) or nil
+    local meLk = (meParsed and meParsed.lookupKey) or meFull:lower()
+    local meFirstLow = (meParsed and meParsed.firstName and meParsed.firstName:lower()) or meLk
+
+    local samePoolAltCount, multiSameFirst = 0, false
+    local altsTbl = ns.db and ns.db.alts
+    if type(altsTbl) == "table" then
+        local curFac = Compat.PlayerFaction and Compat.PlayerFaction() or nil
+        local sameFirstCnt = 0
+        for _, alt in pairs(altsTbl) do
+            if type(alt) == "table" and (not self.AltMatchesWorldScope or self:AltMatchesWorldScope(alt, "pool")) then
+                if not curFac or not alt.faction or alt.faction == curFac then
+                    samePoolAltCount = samePoolAltCount + 1
+                    local aParsed = alt.fullName and Compat.ParseCharacterName and Compat.ParseCharacterName(alt.fullName) or nil
+                    local aFirst = aParsed and aParsed.firstName and aParsed.firstName:lower() or nil
+                    if aFirst and aFirst == meFirstLow then
+                        sameFirstCnt = sameFirstCnt + 1
+                    end
+                end
+            end
+        end
+        if sameFirstCnt > 1 then
+            multiSameFirst = true
+        end
+    end
+    local singleAltPool = (samePoolAltCount <= 1)
+
+    local function IsAttributedToCurrentChar(rawAuthor)
+        if type(rawAuthor) ~= "string" or rawAuthor == "" then return false end
+        if rawAuthor == "You" or rawAuthor == "Você" or rawAuthor == "Tú" or rawAuthor == "Tu" then
+            return singleAltPool
+        end
+        local lk, fn, _, sn = Compat.ParseCharacterFields(rawAuthor)
+        if lk and lk == meLk then
+            return true
+        end
+        if (not multiSameFirst) and (not sn or sn == "") and fn and fn:lower() == meFirstLow then
+            return true
+        end
+        return false
+    end
+
+    local scope = Compat.ScopeKey and Compat.ScopeKey() or nil
+    local histBucket = (scope and ns.db and type(ns.db.chatHistory) == "table") and ns.db.chatHistory[scope] or nil
+    local seenWhisperKeys = {}
+
+    local function IngestWhisperLines(peerTarget, lines)
+        if type(peerTarget) ~= "string" or peerTarget == "" or type(lines) ~= "table" then return end
+        if peerTarget:find("#", 1, true) or peerTarget:find("|K", 1, true) or peerTarget:find("@", 1, true) then return end
+        local pParsed = Compat.ParseCharacterName and Compat.ParseCharacterName(peerTarget) or nil
+        if not pParsed or not pParsed.lookupKey or (Compat.IsMe and Compat.IsMe(pParsed.displayName)) then return end
+        for i = 1, #lines do
+            local m = lines[i]
+            if type(m) == "table" and m.isStatusNotice ~= true then
+                local msgTs = tonumber(m.ts) or 0
+                if msgTs > 0 then
+                    if m.incoming == true then
+                        if IsAttributedToCurrentChar(m.targetChar) or (singleAltPool and (m.targetChar == nil or m.targetChar == "")) then
+                            self:RecordCharacterInteraction(pParsed.displayName, "whisper_in", { ts = msgTs, noDebounce = true, fromSeed = true })
+                        end
+                    else
+                        if IsAttributedToCurrentChar(m.sender) then
+                            self:RecordCharacterInteraction(pParsed.displayName, "whisper_out", { ts = msgTs, noDebounce = true, fromSeed = true })
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    self._seedingCharInteractions = true
+
+    if ns.Chat and type(ns.Chat.threads) == "table" then
+        for tKey, thr in pairs(ns.Chat.threads) do
+            if type(tKey) == "string" and tKey:sub(1, 2) == "w:" and type(thr) == "table" and thr.kind == "WHISPER" then
+                local targetDisp = thr.targetName or thr.title
+                if thr._hydrated ~= false and type(thr.messages) == "table" and #thr.messages > 0 then
+                    seenWhisperKeys[tKey] = true
+                    IngestWhisperLines(targetDisp, thr.messages)
+                elseif type(histBucket) == "table" and type(histBucket[tKey]) == "table" and type(histBucket[tKey].lines) == "table" then
+                    seenWhisperKeys[tKey] = true
+                    IngestWhisperLines(histBucket[tKey].targetName or targetDisp, histBucket[tKey].lines)
+                end
+            end
+        end
+    end
+    if type(histBucket) == "table" then
+        for tKey, saved in pairs(histBucket) do
+            if type(tKey) == "string" and tKey:sub(1, 2) == "w:" and not seenWhisperKeys[tKey] and type(saved) == "table" and type(saved.lines) == "table" then
+                IngestWhisperLines(saved.targetName or saved.title, saved.lines)
+            end
+        end
+    end
+
+    local dHist = ns.db and ns.db.dungeonHistory
+    if type(dHist) == "table" then
+        for i = 1, #dHist do
+            local run = dHist[i]
+            if type(run) == "table" and type(run.m) == "table" then
+                local matchesChar = (run.ck == myCharKey)
+                if not matchesChar and type(run.ch) == "string" and run.ch ~= "" then
+                    matchesChar = IsAttributedToCurrentChar(run.ch)
+                end
+                if matchesChar then
+                    local runTs = tonumber(run.en) or tonumber(run.st) or time()
+                    for j = 1, #run.m do
+                        local mem = run.m[j]
+                        local memName = type(mem) == "table" and (mem.n or mem.k) or nil
+                        if type(memName) == "string" and memName ~= "" then
+                            self:RecordCharacterInteraction(memName, "group", {
+                                ts = runTs,
+                                zone = run.z,
+                                noDebounce = true,
+                                fromSeed = true,
+                            })
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    self._seedingCharInteractions = nil
+    SocialCentralCharDB._interactionsSeededV1 = true
+    return true
+end
+
+function Store:GetCurrentCharacterInteractionRecord(rawNameOrKey)
+    local key = NormalizeMetaKey(rawNameOrKey)
+    if not key then return nil end
+    local tbl = GetCharInteractionsTable()
+    return tbl and tbl[key] or nil
+end
+
+function Store:GetCurrentCharacterInteractionScore(rawNameOrKey, nowTs)
+    local key = NormalizeMetaKey(rawNameOrKey)
+    if not key then return 0 end
+    if self:IsAccountIgnored(key) then
+        return -1000
+    end
+    local meta = self:GetResolvedSocialMeta(key)
+    if meta and meta.flag == "AVOID" then
+        return -1000
+    end
+
+    local now = nowTs or time()
+    local tbl = GetCharInteractionsTable()
+    local rec = tbl and tbl[key] or nil
+    local charScore = rec and ComputeInteractionRecordScore(rec, now) or 0
+    local bonus = 0
+    if meta then
+        if meta.favorite == true then
+            bonus = bonus + 80
+        end
+        if meta.flag == "GOOD" then
+            bonus = bonus + 50
+        end
+    end
+    local wl = self.GetWatchlistTable and self:GetWatchlistTable() or nil
+    local wlEntry = wl and wl[key] or nil
+    if type(wlEntry) == "table" and wlEntry.favorite == true and not (meta and meta.favorite == true) then
+        bonus = bonus + 80
+    end
+    return charScore + bonus
+end
+
+function Store:GetTopInteractedCharacters(limit, opts)
+    local maxOut = tonumber(limit) or 15
+    local now = (type(opts) == "table" and tonumber(opts.now)) or time()
+    local myFac = Compat.PlayerFaction and Compat.PlayerFaction() or nil
+    local tbl = GetCharInteractionsTable()
+    local cands = {}
+
+    local function ConsiderCandidate(rawName, hintName, hasDirectCharActivity)
+        local key = NormalizeMetaKey(rawName)
+        if not key or #key < 2 then return end
+        local score = self:GetCurrentCharacterInteractionScore(key, now)
+        if score <= -500 then return end
+        local existing = cands[key]
+        local charRec = tbl and tbl[key] or nil
+        local candDisp = (charRec and charRec.displayName) or hintName or rawName
+        if type(candDisp) ~= "string" or candDisp == "" or candDisp:find("#", 1, true) or candDisp:find("|K", 1, true) or candDisp:find("@", 1, true) then
+            return
+        end
+        local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(candDisp) or nil
+        local cleanDisp = (parsed and parsed.displayName) or candDisp
+        if Compat.IsMe and Compat.IsMe(cleanDisp) then return end
+        if Compat.ResolveCharacterFaction and myFac then
+            local fac = Compat.ResolveCharacterFaction(cleanDisp, nil, nil)
+            if (fac == "Alliance" or fac == "Horde") and (myFac == "Alliance" or myFac == "Horde") and fac ~= myFac then
+                return
+            end
+        end
+        local charInteractions = charRec and (tonumber(charRec.count) or 0) or 0
+        local lastAt = charRec and (tonumber(charRec.lastAt) or 0) or 0
+        if charInteractions == 0 and not hasDirectCharActivity then
+            local compTbl = self.GetRecentCompanionsTable and self:GetRecentCompanionsTable() or nil
+            local comp = compTbl and compTbl[key] or nil
+            if comp and tonumber(comp.lastSeen) then
+                lastAt = math.max(lastAt, tonumber(comp.lastSeen) or 0)
+            end
+        end
+        local totalPriority = (charInteractions > 0 and 10000 or 0) + score
+        if not existing then
+            cands[key] = {
+                lookupKey = key,
+                displayName = cleanDisp,
+                hasSurname = (parsed and parsed.surname ~= nil and parsed.surname ~= ""),
+                score = score,
+                priority = totalPriority,
+                charInteractions = charInteractions,
+                lastAt = lastAt,
+            }
+        else
+            if parsed and parsed.surname and parsed.surname ~= "" and not existing.hasSurname then
+                existing.displayName = cleanDisp
+                existing.hasSurname = true
+            end
+            if lastAt > existing.lastAt then existing.lastAt = lastAt end
+            if totalPriority > existing.priority then existing.priority = totalPriority end
+        end
+    end
+
+    if type(tbl) == "table" then
+        for lk, rec in pairs(tbl) do
+            if type(rec) == "table" then
+                ConsiderCandidate(rec.displayName or lk, rec.displayName, true)
+            end
+        end
+    end
+    if type(self.GetWatchlistTable) == "function" then
+        for wlKey, entry in pairs(self:GetWatchlistTable()) do
+            if type(entry) == "table" and not entry.isSessionBNet then
+                local disp = entry.displayName or entry.id or wlKey
+                ConsiderCandidate(entry.id or wlKey, disp, false)
+            end
+        end
+    end
+    if ns.Chat and type(ns.Chat.threads) == "table" then
+        for tKey, thr in pairs(ns.Chat.threads) do
+            if type(tKey) == "string" and tKey:sub(1, 2) == "w:" and type(thr) == "table" and thr.kind == "WHISPER" then
+                ConsiderCandidate(tKey:sub(3), thr.targetName or thr.title, false)
+            end
+        end
+    end
+
+    local sorted = {}
+    for _, item in pairs(cands) do
+        if item.priority > 0 then
+            sorted[#sorted + 1] = item
+        end
+    end
+    table.sort(sorted, function(a, b)
+        if a.priority ~= b.priority then return a.priority > b.priority end
+        if a.score ~= b.score then return a.score > b.score end
+        if a.lastAt ~= b.lastAt then return a.lastAt > b.lastAt end
+        return a.lookupKey < b.lookupKey
+    end)
+    while #sorted > maxOut do
+        table.remove(sorted)
+    end
+    return sorted
+end
+
 function Store:GetRecentCompanionsList()
     local out = {}
     for _, rec in pairs(self:GetRecentCompanionsTable()) do
