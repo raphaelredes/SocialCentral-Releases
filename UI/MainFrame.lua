@@ -3714,6 +3714,11 @@ local function OpenRowMenu(row, item, tabOverride)
                     end
                 end)
             end
+            if charKey and item.hasCharacterName ~= false and not item.isSessionBNet and ns.SocialMemoryUI and ns.SocialMemoryUI.Open then
+                root:CreateButton(L["Shared History & Trades..."], function()
+                    ns.SocialMemoryUI:Open({ playerKey = charKey, displayName = targetName })
+                end)
+            end
 
             if tab == "social" and ((item.sources and item.sources.friend) or (item.sources and item.sources.bnet and item.bnetAccountID)) then
                 local noteLbl = (item.sources and item.sources.friend) and L["Edit Blizzard Friend Note"] or L["Edit Battle.net Note"]
@@ -4520,6 +4525,9 @@ local function CreateListRow(parent, _, rowHeight)
         if self.detailBox then
             Theme:StyleButton(self.detailBox.btnBell, "default")
             Theme:StyleButton(self.detailBox.btnMeta, "default")
+            if self.detailBox.btnHist then
+                Theme:StyleButton(self.detailBox.btnHist, "default")
+            end
             Theme:StyleButton(self.detailBox.btnWatch, "default")
             Theme:StyleButton(self.detailBox.btnMore, "default")
         end
@@ -4744,8 +4752,26 @@ function UI._EnsureSocialDetailBox(row)
     end)
     box.btnMeta = btnMeta
 
+    local btnHist = Theme:CreateButton(box, 24, 22, "", "default")
+    btnHist:SetPoint("RIGHT", btnMeta, "LEFT", -4, 0)
+    Theme:ConfigureIconButton(btnHist, 24, 22, "Interface\\Icons\\INV_Misc_PocketWatch_01", {
+        size = 15,
+        texCoord = { 0.08, 0.92, 0.08, 0.92 },
+        color = { 0.45, 0.80, 1.0 },
+        title = L["Shared History & Trades"],
+        desc = L["Open your timeline of dungeons, trades, and duels with this player."],
+    })
+    btnHist:SetScript("OnClick", function()
+        local pItem = box._parentItem
+        if pItem and ns.SocialMemoryUI and ns.SocialMemoryUI.Open then
+            local key = (pItem.hasCharacterName ~= false and not pItem.isSessionBNet) and (pItem.lookupKey or pItem.displayName) or nil
+            ns.SocialMemoryUI:Open({ playerKey = key, displayName = pItem.displayName or pItem.bnetName })
+        end
+    end)
+    box.btnHist = btnHist
+
     local btnBell = Theme:CreateButton(box, 24, 22, "", "default")
-    btnBell:SetPoint("RIGHT", btnMeta, "LEFT", -4, 0)
+    btnBell:SetPoint("RIGHT", btnHist, "LEFT", -4, 0)
     Theme:ConfigureIconButton(btnBell, 24, 22, BELL_ON_TEX, {
         size = 15,
         title = L["Alerts"],
@@ -4984,6 +5010,16 @@ function UI._RenderSocialDetailRow(row, item, palette)
     box.btnMeta:ClearAllPoints()
     box.btnMeta:SetPoint("RIGHT", prevBtn, "LEFT", -4, 0)
     prevBtn = box.btnMeta
+    if box.btnHist then
+        local rowW = (row.GetWidth and row:GetWidth()) or 0
+        local showHist = canEditCharMeta and (pItem.samePool ~= false) and ns.SocialMemoryUI ~= nil and (rowW <= 0 or rowW >= 360)
+        box.btnHist:SetShown(showHist)
+        if showHist then
+            box.btnHist:ClearAllPoints()
+            box.btnHist:SetPoint("RIGHT", prevBtn, "LEFT", -4, 0)
+            prevBtn = box.btnHist
+        end
+    end
     if box.btnBell:IsShown() then
         box.btnBell:ClearAllPoints()
         box.btnBell:SetPoint("RIGHT", prevBtn, "LEFT", -4, 0)
@@ -10447,6 +10483,26 @@ local function BuildEmbeddedHostQuickButton(parent, winKey)
                     end)
                 end
             end
+            if (winKey == "O" or winKey == "I" or winKey == "J" or winKey == "C") and root.CreateCheckbox then
+                root:CreateCheckbox(L["Open this window directly on SocialCentral tab"], function()
+                    local tbl = ns.db and ns.db.settings and ns.db.settings.shortcutAutoOpenAddon
+                    return type(tbl) == "table" and tbl[winKey] == true
+                end, function()
+                    local tbl = ns.db and ns.db.settings and ns.db.settings.shortcutAutoOpenAddon
+                    local nextVal = not (type(tbl) == "table" and tbl[winKey] == true)
+                    if ns.LFGFrameTab and ns.LFGFrameTab.SetShortcutAutoOpenPreference then
+                        ns.LFGFrameTab:SetShortcutAutoOpenPreference(winKey, nextVal)
+                    elseif ns.db and ns.db.settings then
+                        local s = ns.db.settings
+                        if type(s.shortcutAutoOpenAddon) ~= "table" then s.shortcutAutoOpenAddon = {} end
+                        if type(s.shortcutPromptAnswered) ~= "table" then s.shortcutPromptAnswered = {} end
+                        s.shortcutAutoOpenAddon[winKey] = nextVal
+                        s.shortcutPromptAnswered[winKey] = true
+                        ns:Emit("SETTINGS_UPDATED")
+                        if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+                    end
+                end)
+            end
             if root.CreateDivider then root:CreateDivider() end
             local ek = embedKeys[winKey]
             if ek then
@@ -10456,12 +10512,20 @@ local function BuildEmbeddedHostQuickButton(parent, winKey)
                     end
                     if winKey == "I" and _G.LFGParentFrame then
                         UI:CloseEmbeddedIfHost(_G.LFGParentFrame)
-                    elseif winKey == "J" and (_G.CommunitiesFrame or _G.GuildFrame) then
-                        UI:CloseEmbeddedIfHost(_G.CommunitiesFrame or _G.GuildFrame)
+                        if ns.LFGFrameTab and ns.LFGFrameTab.EnsureSideTab then ns.LFGFrameTab:EnsureSideTab() end
+                    elseif winKey == "J" then
+                        for _, gh in pairs({ _G.CommunitiesFrame, _G.GuildFrame }) do
+                            if gh then UI:CloseEmbeddedIfHost(gh) end
+                        end
+                        if ns.LFGFrameTab and ns.LFGFrameTab.EnsureGuildSideTab then ns.LFGFrameTab:EnsureGuildSideTab() end
                     elseif winKey == "C" and _G.CharacterFrame then
                         UI:CloseEmbeddedIfHost(_G.CharacterFrame)
-                    elseif winKey == "O" and (_G.SocialUIFrame or _G.FriendsFrame) then
-                        UI:CloseEmbeddedIfHost(_G.SocialUIFrame or _G.FriendsFrame)
+                        if ns.LFGFrameTab and ns.LFGFrameTab.EnsureCharacterSideTab then ns.LFGFrameTab:EnsureCharacterSideTab() end
+                    elseif winKey == "O" then
+                        for _, sh in pairs({ _G.SocialUIFrame, _G.FriendsFrame }) do
+                            if sh then UI:CloseEmbeddedIfHost(sh) end
+                        end
+                        if ns.LFGFrameTab and ns.LFGFrameTab.EnsureSocialSideTab then ns.LFGFrameTab:EnsureSocialSideTab() end
                     end
                     ns:Emit("SETTINGS_UPDATED")
                     ns:Emit("SOCIAL_UPDATED")
@@ -12446,7 +12510,7 @@ local function BuildMainFrame()
                 {
                     title = L["Contact Cards & Actions"],
                     tag = "3/3 · " .. L["Social"],
-                    text = L["Click any section header to expand/collapse (saved automatically) · Left-click a friend for Quick Inspect · Right-click for Notes, Avoid/Good flags, Folders, Battle.net Watchlist & Invites."],
+                    text = L["Click any section header to expand/collapse (saved automatically) · Left-click a friend for Quick Inspect or open Shared History & Trades · Right-click for Notes, Avoid/Good flags, Folders, Watchlist & Invites."],
                     target = function() return frame and (frame.content or (scrollList and scrollList.container)) end,
                 },
             },
@@ -12852,6 +12916,11 @@ local function BuildMainFrame()
                 root:CreateButton(L["Add Battle.net Friends to Watchlist"] .. "...", function()
                     if ns.SocialPanels and ns.SocialPanels.OpenBNetWatchlistPickerModal then
                         ns.SocialPanels:OpenBNetWatchlistPickerModal()
+                    end
+                end)
+                root:CreateButton(L["Shared History & Trades..."], function()
+                    if ns.SocialMemoryUI and ns.SocialMemoryUI.Open then
+                        ns.SocialMemoryUI:Open({ tab = "all" })
                     end
                 end)
                 root:CreateButton(L["Export / Import Social Data..."], function()
@@ -13888,6 +13957,10 @@ local function IsSocialHostFrame(hostFrame)
     return hostFrame ~= nil and (hostFrame == _G.SocialUIFrame or hostFrame == _G.FriendsFrame)
 end
 
+function UI._IsGuildHostFrame(hostFrame)
+    return hostFrame ~= nil and ((_G.CommunitiesFrame and hostFrame == _G.CommunitiesFrame) or (_G.GuildFrame and hostFrame == _G.GuildFrame))
+end
+
 local function TriggerTabRefresh(tabId)
     if Theme and Theme.SetLastActiveWindow and frame and frame:IsShown() then
         Theme:SetLastActiveWindow((tabId == "chat") and "hub_chat" or "hub_other")
@@ -14635,6 +14708,16 @@ local function ElevateEmbeddedHostChrome(hostFrame, minControlLevel)
                 scSideTabs[scTab] = true
             end
         end
+        if type(ns.LFGFrameTab._socialTabsByHost) == "table" then
+            for _, scTab in pairs(ns.LFGFrameTab._socialTabsByHost) do
+                scSideTabs[scTab] = true
+            end
+        end
+        if type(ns.LFGFrameTab._guildTabsByHost) == "table" then
+            for _, scTab in pairs(ns.LFGFrameTab._guildTabsByHost) do
+                scSideTabs[scTab] = true
+            end
+        end
     end
 
     local hRight = hostFrame.GetRight and hostFrame:GetRight() or nil
@@ -14684,7 +14767,7 @@ local function ElevateEmbeddedHostChrome(hostFrame, minControlLevel)
         end
     end
     if ns.LFGFrameTab then
-        for _, scTab in pairs({ ns.LFGFrameTab.sideTab, ns.LFGFrameTab.socialTab, ns.LFGFrameTab.guildTab, ns.LFGFrameTab.charTab, ns.LFGFrameTab.mapSideTab }) do
+        for scTab in pairs(scSideTabs) do
             if scTab and scTab.GetParent and scTab:GetParent() == hostFrame then
                 SetMinFrameLevel(scTab, minControlLevel + 35)
                 if scTab.SetHitRectInsets then
@@ -15344,7 +15427,7 @@ local function HideCharacterHostSubframes(hostFrame, _)
             end
             SuppressCharHostChildrenVararg(hostFrame:GetChildren())
         end
-    elseif hostFrame == (_G.CommunitiesFrame or _G.GuildFrame) then
+    elseif UI._IsGuildHostFrame(hostFrame) then
         if hostFrame.GetChildren then
             local function SuppressCommHostChildrenVararg(...)
                 local n = select("#", ...)
@@ -15498,7 +15581,7 @@ function UI:RestoreEmbeddedHostUI(hostFrame)
         for i = #hiddenCharChildren, 1, -1 do
             hiddenCharChildren[i] = nil
         end
-    elseif hostFrame == (_G.CommunitiesFrame or _G.GuildFrame) then
+    elseif UI._IsGuildHostFrame(hostFrame) then
         local exclusivePanes = {
             hostFrame.Chat,
             hostFrame.MemberList,
@@ -15715,7 +15798,14 @@ end
 function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
     if inCombat then
-        return self:ShowHub(defaultTab or "watchlist")
+        if ns.LFGFrameTab and ns.LFGFrameTab.SyncAllEmbeddedTabStates then
+            ns.LFGFrameTab:SyncAllEmbeddedTabStates()
+        end
+        ns:Print("%s", L["Embedded SocialCentral tab unavailable during combat. Wait until combat ends or use /sc for the standalone window."])
+        return false
+    end
+    if not hostFrame then
+        return false
     end
     if not frame then
         BuildMainFrame()
@@ -15816,7 +15906,24 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
     end
 
     local targetTab = defaultTab or (allowedTabs and allowedTabs[1]) or "watchlist"
-    if not forceKeepOpen and frame:IsShown() and embeddedState.active and embeddedState.host == hostFrame and activeTab == targetTab then
+    local sameMultiHostGroup = false
+    if frame:IsShown() and embeddedState.active and embeddedState.host == hostFrame then
+        if activeTab == targetTab then
+            sameMultiHostGroup = true
+        elseif type(allowedTabs) == "table" and embeddedState.allowedSet then
+            local matchesGroup = true
+            for _, id in ipairs(allowedTabs) do
+                if embeddedState.allowedSet[id] ~= true then
+                    matchesGroup = false
+                    break
+                end
+            end
+            if matchesGroup and embeddedState.allowedSet[activeTab] == true then
+                sameMultiHostGroup = true
+            end
+        end
+    end
+    if not forceKeepOpen and sameMultiHostGroup then
         frame:Hide()
         return false
     end

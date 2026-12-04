@@ -3525,6 +3525,16 @@ function Chat:_ExtractGeneralSenderKey(rawSenderOrLink, isMeHint)
     return (lk and lk ~= "") and lk or nil
 end
 
+Chat._MONSTER_GET_GLOBALS = {
+    CHAT_MSG_MONSTER_SAY = { "CHAT_MONSTER_SAY_GET" },
+    CHAT_MSG_MONSTER_YELL = { "CHAT_MONSTER_YELL_GET" },
+    CHAT_MSG_MONSTER_EMOTE = { "CHAT_MONSTER_EMOTE_GET" },
+    CHAT_MSG_MONSTER_WHISPER = { "CHAT_MONSTER_WHISPER_GET", "CHAT_RAID_BOSS_WHISPER_GET" },
+    CHAT_MSG_MONSTER_PARTY = { "CHAT_MONSTER_PARTY_GET", "CHAT_MONSTER_SAY_GET" },
+    CHAT_MSG_RAID_BOSS_EMOTE = { "CHAT_RAID_BOSS_EMOTE_GET", "CHAT_MONSTER_EMOTE_GET" },
+    CHAT_MSG_RAID_BOSS_WHISPER = { "CHAT_RAID_BOSS_WHISPER_GET", "CHAT_MONSTER_WHISPER_GET" },
+}
+
 function Chat:_RememberWorldOnlyNotice(rawText)
     local sig = self:_NormalizeGeneralDedupText(rawText)
     if not sig then return end
@@ -3534,7 +3544,7 @@ function Chat:_RememberWorldOnlyNotice(rawText)
     self._worldOnlyDedupCount = (self._worldOnlyDedupCount or 0) + 1
     if self._worldOnlyDedupCount > 80 then
         for k, at in pairs(self._recentWorldOnlyDedup) do
-            if (nowMono - (tonumber(at) or 0)) > 6.0 then
+            if (nowMono - (tonumber(at) or 0)) > 10.0 then
                 self._recentWorldOnlyDedup[k] = nil
             end
         end
@@ -3542,13 +3552,125 @@ function Chat:_RememberWorldOnlyNotice(rawText)
     end
 end
 
+function Chat:_IsMonsterTextMatch(normLine, npcNorm, bodyNorm, altNorm)
+    if type(normLine) ~= "string" or normLine == "" then
+        return false
+    end
+    local bodyHit = (bodyNorm and #bodyNorm >= 2 and normLine:find(bodyNorm, 1, true) ~= nil)
+        or (altNorm and #altNorm >= 2 and normLine:find(altNorm, 1, true) ~= nil)
+    if not bodyHit then
+        return false
+    end
+    if not npcNorm or npcNorm == "" then
+        return normLine == bodyNorm or normLine == altNorm
+    end
+    return normLine == bodyNorm or normLine == altNorm or (normLine:find(npcNorm, 1, true) ~= nil)
+end
+
+function Chat:_RememberMonsterWorldNotice(eventName, npcName, cleanMsg, altFormattedMsg)
+    self:_RememberWorldOnlyNotice(cleanMsg)
+    if type(altFormattedMsg) == "string" and altFormattedMsg ~= "" then
+        self:_RememberWorldOnlyNotice(altFormattedMsg)
+    end
+    local npc = Safe.String(npcName)
+    if npc and npc ~= "" and type(cleanMsg) == "string" and cleanMsg ~= "" then
+        local safeNpc = npc:gsub("%%", "%%%%")
+        local globalsList = self._MONSTER_GET_GLOBALS and self._MONSTER_GET_GLOBALS[eventName]
+        if type(globalsList) == "table" then
+            for _, gName in ipairs(globalsList) do
+                local fmt = _G[gName]
+                if type(fmt) == "string" and fmt ~= "" then
+                    local prefix, nRepl = fmt:gsub("%%1?%$?s", safeNpc)
+                    if nRepl and nRepl > 0 then
+                        self:_RememberWorldOnlyNotice(prefix .. cleanMsg)
+                        self:_RememberWorldOnlyNotice(prefix .. " " .. cleanMsg)
+                    end
+                end
+            end
+        end
+        self:_RememberWorldOnlyNotice(npc .. " " .. cleanMsg)
+        self:_RememberWorldOnlyNotice(npc .. ": " .. cleanMsg)
+    end
+    local bodyNorm = self:_NormalizeGeneralDedupText(cleanMsg)
+    local altNorm = (type(altFormattedMsg) == "string" and altFormattedMsg ~= "") and self:_NormalizeGeneralDedupText(altFormattedMsg) or nil
+    local npcNorm = (npc and npc ~= "") and self:_NormalizeGeneralDedupText(npc) or nil
+    if (bodyNorm and #bodyNorm >= 2) or (altNorm and #altNorm >= 2) then
+        local list = self._recentMonsterNoticePairs
+        if not list then
+            list = {}
+            self._recentMonsterNoticePairs = list
+        end
+        local nowMono = (GetTime and GetTime()) or 0
+        list[#list + 1] = {
+            npc = npcNorm,
+            body = bodyNorm,
+            altBody = altNorm,
+            at = nowMono,
+        }
+        if #list > 24 then
+            table.remove(list, 1)
+        end
+    end
+end
+
+function Chat:_IsSavedMonsterMirrorNotice(lines, curIdx, floorIdx, noticeLine, noticeNorm)
+    if type(lines) ~= "table" or type(noticeLine) ~= "table" or noticeLine.isStatusNotice ~= true then
+        return false
+    end
+    local mk = noticeLine.msgKind
+    if mk == "MONSTER" or mk == "LOOT" or mk == "ACHIEVEMENT" then
+        return false
+    end
+    if type(noticeNorm) ~= "string" or noticeNorm == "" then
+        return false
+    end
+    local noticeTs = tonumber(noticeLine.ts) or 0
+    local lo = math.max(floorIdx or 1, curIdx - 6)
+    local hi = math.min(#lines, curIdx + 6)
+    for j = lo, hi do
+        if j ~= curIdx then
+            local cand = lines[j]
+            if type(cand) == "table" and (cand.msgKind == "MONSTER" or self:ClassifyGeneralEntry(cand) == "monster") then
+                if math.abs(noticeTs - (tonumber(cand.ts) or 0)) <= 6 then
+                    local candBody = self:_NormalizeGeneralDedupText(cand.text)
+                    local candNpc = (type(cand.sender) == "string" and cand.sender ~= "" and cand.sender ~= L["World"])
+                        and self:_NormalizeGeneralDedupText(cand.sender)
+                        or nil
+                    if self:_IsMonsterTextMatch(noticeNorm, candNpc, candBody, nil) then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
 function Chat:_WasRecentlyWorldOnlyNotice(rawText)
     local sig = self:_NormalizeGeneralDedupText(rawText)
-    if not (sig and self._recentWorldOnlyDedup) then return false end
-    local at = self._recentWorldOnlyDedup[sig]
-    if not at then return false end
+    if not sig then return false end
     local nowMono = (GetTime and GetTime()) or 0
-    return (nowMono - at) <= 4.0
+    if self._recentWorldOnlyDedup then
+        local at = self._recentWorldOnlyDedup[sig]
+        if at and (nowMono - at) <= 8.0 then
+            return true
+        end
+    end
+    local pairsList = self._recentMonsterNoticePairs
+    if type(pairsList) == "table" and #pairsList > 0 then
+        for i = #pairsList, 1, -1 do
+            local item = pairsList[i]
+            if item then
+                if (nowMono - (item.at or 0)) > 8.0 then
+                    break
+                end
+                if self:_IsMonsterTextMatch(sig, item.npc, item.body, item.altBody) then
+                    return true
+                end
+            end
+        end
+    end
+    return false
 end
 
 function Chat:_RememberGeneralDedup(rawText, senderKey)
@@ -3716,6 +3838,27 @@ function Chat:ResetGeneralFeedFilters()
         end
     end
     ns:Emit("CHAT_UPDATED")
+end
+
+function Chat:IsNpcOrNonPlayerEntry(entry)
+    if type(entry) ~= "table" then
+        return false
+    end
+    if entry.isNpc == true or entry.isStatusNotice == true or entry.isSystem == true then
+        return true
+    end
+    local mk = entry.msgKind
+    if mk == "MONSTER" or mk == "SYSTEM" or mk == "LOOT" or mk == "ACHIEVEMENT" or mk == "XP" then
+        return true
+    end
+    if self:ClassifyGeneralEntry(entry) == "monster" then
+        return true
+    end
+    local s = entry.sender
+    if s == L["World"] or s == L["System"] then
+        return true
+    end
+    return false
 end
 
 function Chat:ClassifyGeneralEntry(entryOrKind, text, customTag)
@@ -3931,7 +4074,8 @@ function Chat:RecordGeneralMessage(kind, senderDisp, text, isMe, resolvedClass, 
     if not (extraFields and extraFields.skipDedup == true) then
         self:_RememberGeneralDedup(cleanText, senderKey)
     end
-    local resolvedGeneralLvl = (not isNotice) and (
+    local isNpcSender = (extraFields and extraFields.isNpc == true) or (msgKind == "MONSTER")
+    local resolvedGeneralLvl = (not isNotice and not isNpcSender) and (
         ValidLevel(extraFields and extraFields.senderLevel)
         or (isMe and ValidLevel(Safe.Number(Safe.Call(UnitLevel, "player"))))
         or (senderDisp and senderDisp ~= L["System"] and LookupLevelFromCache(nil, (extraFields and extraFields.senderCharName) or senderDisp, extraFields and extraFields.senderGuid, nil, true))
@@ -3947,6 +4091,7 @@ function Chat:RecordGeneralMessage(kind, senderDisp, text, isMe, resolvedClass, 
         classFile = resolvedClass,
         isStatusNotice = isNotice,
         noSenderColon = noColon,
+        isNpc = isNpcSender and true or nil,
         generalTag = tagMarkup,
         msgKind = msgKind,
         channelId = extraFields and extraFields.channelId or nil,
@@ -4247,7 +4392,10 @@ function Chat:RecordGeneralOfficialFrameLine(rawMsg, r, g, b, skipEmit, allowCha
             return false, false
         end
         if not isDedicatedChan then
-            self:_RememberGeneralDedup(cleanMsgBody or msg, senderKey)
+            if self:_WasRecentlyWorldOnlyNotice(msg) then
+        return false, false
+    end
+    self:_RememberGeneralDedup(cleanMsgBody or msg, senderKey)
             self:RecordGeneralMessage("PUB_CHANNEL", L["Channel"], outText, false, nil, nil, {
                 noTag = true,
                 noSenderColon = true,
@@ -4273,6 +4421,9 @@ function Chat:RecordGeneralOfficialFrameLine(rawMsg, r, g, b, skipEmit, allowCha
         then
             return false, false
         end
+    end
+    if self:_WasRecentlyWorldOnlyNotice(msg) then
+        return false, false
     end
     self:_RememberGeneralDedup(cleanMsgBody or msg, senderKey)
     self:RecordWorldLogLine("system", L["System"], outText, r, g, b, nil, skipEmit == true)
@@ -4405,19 +4556,29 @@ function Chat:OnWorldNoticeEvent(eventName, msgRaw, authorRaw, ...)
                 isStatusNotice = true,
             })
         end
-    elseif eventName == "CHAT_MSG_RAID_BOSS_EMOTE" or eventName == "CHAT_MSG_MONSTER_SAY" or eventName == "CHAT_MSG_MONSTER_YELL" or eventName == "CHAT_MSG_MONSTER_EMOTE" then
-        local npc = (author and author ~= "") and author or L["World"]
-        self:_RememberWorldOnlyNotice(cleanMsg)
+    elseif eventName == "CHAT_MSG_RAID_BOSS_EMOTE"
+        or eventName == "CHAT_MSG_RAID_BOSS_WHISPER"
+        or eventName == "CHAT_MSG_MONSTER_SAY"
+        or eventName == "CHAT_MSG_MONSTER_YELL"
+        or eventName == "CHAT_MSG_MONSTER_EMOTE"
+        or eventName == "CHAT_MSG_MONSTER_WHISPER"
+        or eventName == "CHAT_MSG_MONSTER_PARTY"
+    then
+        local hasNpc = (author and author ~= "")
+        local npc = hasNpc and author or L["World"]
         if eventName == "CHAT_MSG_MONSTER_EMOTE" or eventName == "CHAT_MSG_RAID_BOSS_EMOTE" then
             local safeNpc = npc:gsub("%%", "%%%%")
             local formatted, replaced = cleanMsg:gsub("%%1?%$?s", safeNpc)
             if replaced and replaced > 0 then
-                self:_RememberWorldOnlyNotice(formatted)
+                self:_RememberMonsterWorldNotice(eventName, hasNpc and author or nil, cleanMsg, formatted)
                 self:RecordGeneralMessage("MONSTER", npc, formatted, false, nil, L["World"], { noSenderColon = true })
             else
-                self:RecordGeneralMessage("MONSTER", npc, npc .. " " .. cleanMsg, false, nil, L["World"], { noSenderColon = true })
+                local emoteBody = hasNpc and (author .. " " .. cleanMsg) or cleanMsg
+                self:_RememberMonsterWorldNotice(eventName, hasNpc and author or nil, cleanMsg, emoteBody)
+                self:RecordGeneralMessage("MONSTER", npc, emoteBody, false, nil, L["World"], { noSenderColon = true })
             end
         else
+            self:_RememberMonsterWorldNotice(eventName, hasNpc and author or nil, cleanMsg, nil)
             self:RecordGeneralMessage("MONSTER", npc, cleanMsg, false, nil, L["World"], { noSenderColon = false })
         end
     elseif eventName == "CHAT_MSG_EMOTE" or eventName == "CHAT_MSG_TEXT_EMOTE" then
@@ -6540,31 +6701,50 @@ function Chat:LoadSavedHistory()
             gt.unread = 0
             gt.hasMention = nil
             local startIdx = math.max(1, #genSaved.lines - genLimit + 1)
+            local droppedSavedDupes = nil
             for i = startIdx, #genSaved.lines do
                 local line = genSaved.lines[i]
                 if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
                     local normTxt = self:_NormalizeGeneralDedupText(line.text)
-                    local sKey = self:_ExtractGeneralSenderKey(line.senderCharName or line.sender, line.incoming == false)
-                    table.insert(gt.messages, {
-                        ts = tonumber(line.ts) or 0,
-                        sender = line.sender or L["System"],
-                        senderCharName = line.senderCharName,
-                        senderGuid = line.senderGuid,
-                        senderLevel = ValidLevel(line.senderLevel),
-                        text = line.text,
-                        incoming = line.incoming and true or false,
-                        classFile = line.classFile,
-                        isStatusNotice = line.isStatusNotice and true or false,
-                        noSenderColon = line.noSenderColon and true or false,
-                        generalTag = line.generalTag,
-                        msgKind = line.msgKind,
-                        channelId = line.channelId,
-                        mentionTerm = line.mentionTerm,
-                        _dedupSig = normTxt,
-                        _dedupSenderKey = sKey,
-                    })
-                    gt.lastAt = math.max(gt.lastAt or 0, tonumber(line.ts) or 0)
+                    if self:_IsSavedMonsterMirrorNotice(genSaved.lines, i, startIdx, line, normTxt) then
+                        droppedSavedDupes = true
+                    else
+                        local sKey = self:_ExtractGeneralSenderKey(line.senderCharName or line.sender, line.incoming == false)
+                        table.insert(gt.messages, {
+                            ts = tonumber(line.ts) or 0,
+                            sender = line.sender or L["System"],
+                            senderCharName = line.senderCharName,
+                            senderGuid = line.senderGuid,
+                            senderLevel = ValidLevel(line.senderLevel),
+                            text = line.text,
+                            incoming = line.incoming and true or false,
+                            classFile = line.classFile,
+                            isStatusNotice = line.isStatusNotice and true or false,
+                            noSenderColon = line.noSenderColon and true or false,
+                            generalTag = line.generalTag,
+                            msgKind = line.msgKind,
+                            channelId = line.channelId,
+                            mentionTerm = line.mentionTerm,
+                            _dedupSig = normTxt,
+                            _dedupSenderKey = sKey,
+                        })
+                        gt.lastAt = math.max(gt.lastAt or 0, tonumber(line.ts) or 0)
+                    end
                 end
+            end
+            if droppedSavedDupes then
+                local cleanedSaved = {}
+                for i = 1, startIdx - 1 do
+                    cleanedSaved[#cleanedSaved + 1] = genSaved.lines[i]
+                end
+                for i = startIdx, #genSaved.lines do
+                    local line = genSaved.lines[i]
+                    local normTxt = (type(line) == "table" and type(line.text) == "string") and self:_NormalizeGeneralDedupText(line.text) or nil
+                    if not (line and normTxt and self:_IsSavedMonsterMirrorNotice(genSaved.lines, i, startIdx, line, normTxt)) then
+                        cleanedSaved[#cleanedSaved + 1] = line
+                    end
+                end
+                genSaved.lines = cleanedSaved
             end
         end
 
@@ -19197,6 +19377,128 @@ function Chat:OnGroupCatchupPacket(payloadRaw, addonChan, senderRaw)
     return true
 end
 
+function Chat:_SuggestPlayerCommandTargets(baseInsertPrefix, argQuery, tagLabel, maxResults, emptyExact, appendSpace)
+    local cap = tonumber(maxResults) or 16
+    local qArg = self:FoldSearchText((argQuery or ""):match("^%s*(.-)%s*$") or "")
+    local seenLk = {}
+    local scoredTargets = {}
+    local exactTgt = (emptyExact == true and qArg == "") and true or false
+    local trailingSp = (appendSpace ~= false) and " " or ""
+
+    local function ConsiderCandidate(rawName, isOnline, bonusScore, subDesc, classFile)
+        if type(rawName) ~= "string" or rawName == "" or rawName:find("#", 1, true) then
+            return
+        end
+        local pChar = Compat and Compat.ParseCharacterName and Compat.ParseCharacterName(rawName)
+        local disp = (pChar and pChar.displayName) or rawName
+        local lk = (pChar and pChar.lookupKey) or disp:lower()
+        if seenLk[lk] or (Compat and Compat.IsMe and Compat.IsMe(disp)) then
+            return
+        end
+        local nameFold = self:FoldSearchText(disp)
+        local matchScore = 0
+        if qArg == "" then
+            matchScore = 100
+        elseif nameFold == qArg then
+            exactTgt = true
+            return
+        elseif nameFold:sub(1, #qArg) == qArg then
+            matchScore = 500
+        elseif nameFold:find(" " .. qArg, 1, true) then
+            matchScore = 360
+        elseif nameFold:find(qArg, 1, true) then
+            matchScore = 240
+        end
+        if matchScore <= 0 then
+            return
+        end
+        seenLk[lk] = true
+        local cr, cg, cb
+        if classFile and ns.Theme and ns.Theme.GetClassBarColor then
+            local cTbl = ns.Theme:GetClassBarColor(classFile)
+            if cTbl then cr, cg, cb = cTbl[1], cTbl[2], cTbl[3] end
+        end
+        scoredTargets[#scoredTargets + 1] = {
+            score = matchScore + (bonusScore or 0) + (isOnline and 120 or 0),
+            item = {
+                cmd = disp,
+                insert = baseInsertPrefix .. disp .. trailingSp,
+                desc = subDesc or (isOnline and L["Online"] or L["Offline"]),
+                tag = tagLabel,
+                takesArgs = false,
+                isPlayerTarget = (appendSpace ~= false),
+                targetName = disp,
+                color = (cr and { cr, cg, cb }) or { 0.94, 0.80, 0.98 },
+            },
+        }
+    end
+
+    for k, t in pairs(self.threads or {}) do
+        if type(t) == "table" and t.kind == "WHISPER" and type(k) == "string" and k:sub(1, 2) == "w:" then
+            local tgt = t.targetName or t.title
+            local isOn, resolved = self:ResolveTargetOnlineStatus({ targetName = tgt, lookupKey = t.lookupKey, bnetAccountID = t.bnetAccountID, bnetName = t.bnetName })
+            ConsiderCandidate(resolved or tgt, isOn == true, 220, isOn == true and L["Online"] or L["Recent"], t.classFile)
+        end
+    end
+
+    local socDir = ns.Store and ns.Store.socialDirectory
+    if type(socDir) == "table" then
+        for _, rec in pairs(socDir) do
+            if type(rec) == "table" and rec.name and not rec.isBNetOnly then
+                local on = rec.online == true
+                if on or qArg ~= "" then
+                    local guildLbl = rec.guild or rec.guildName
+                    local subTxt = (rec.zone and rec.zone ~= "" and on) and rec.zone
+                        or (guildLbl and guildLbl ~= "" and ("<" .. guildLbl .. ">"))
+                        or (on and L["Online"] or L["Offline"])
+                    local b = rec.favorite and 140 or 0
+                    ConsiderCandidate(rec.name, on, b, subTxt, rec.classFile)
+                end
+            end
+        end
+    end
+
+    local socLive = ns.Store and ns.Store.social
+    if type(socLive) == "table" then
+        for _, rec in pairs(socLive) do
+            if type(rec) == "table" and rec.name and not rec.isBNetOnly then
+                local on = rec.online == true
+                if on or qArg ~= "" then
+                    local guildLbl = rec.guild or rec.guildName
+                    local subTxt = (rec.zone and rec.zone ~= "" and on) and rec.zone
+                        or (guildLbl and guildLbl ~= "" and ("<" .. guildLbl .. ">"))
+                        or (on and L["Online"] or L["Offline"])
+                    local b = rec.favorite and 140 or 0
+                    ConsiderCandidate(rec.name, on, b, subTxt, rec.classFile)
+                end
+            end
+        end
+    end
+
+    local nearMap = ns.Store and ns.Store.nearby
+    if type(nearMap) == "table" and qArg ~= "" then
+        for _, rec in pairs(nearMap) do
+            if type(rec) == "table" and rec.name then
+                local guildLbl = rec.guild or rec.guildName
+                local subTxt = (rec.zone and rec.zone ~= "" and rec.zone)
+                    or (guildLbl and guildLbl ~= "" and ("<" .. guildLbl .. ">"))
+                    or L["Nearby"]
+                ConsiderCandidate(rec.name, true, 60, subTxt, rec.classFile)
+            end
+        end
+    end
+
+    table.sort(scoredTargets, function(a, b)
+        if a.score ~= b.score then return a.score > b.score end
+        return tostring(a.item.cmd) < tostring(b.item.cmd)
+    end)
+    local outT = {}
+    for i = 1, math.min(cap, #scoredTargets) do
+        outT[#outT + 1] = scoredTargets[i].item
+    end
+    return outT, tagLabel, exactTgt
+end
+
 function Chat:GetSlashSuggestions(rawText, threadKey, maxResults)
     local clean = (Safe and Safe.String and Safe.String(rawText)) or (type(rawText) == "string" and rawText) or ""
     if clean == "" or clean:match("^%s*//") or not clean:match("^%s*/") then
@@ -19209,54 +19511,108 @@ function Chat:GetSlashSuggestions(rawText, threadKey, maxResults)
         return self:FoldSearchText(s):gsub("^/", "")
     end
 
-    local scItems = {
-        { cmd = "/sc", insert = "/sc ", desc = L["SocialCentral menu & commands"], tag = "Addon", takesArgs = true, color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc hub", insert = "/sc hub", desc = L["Unified Hub (/sc hub)"], tag = "SocialCentral", color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc chat", insert = "/sc chat", desc = L["Open Conversations"], tag = "SocialCentral", color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc lfg", insert = "/sc lfg", desc = L["Looking for Group (I)"], tag = "SocialCentral", color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc clan", insert = "/sc clan", desc = L["Open Clan"], tag = "SocialCentral", color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc group", insert = "/sc group", desc = L["Open Group"], tag = "SocialCentral", color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc runs", insert = "/sc runs", desc = L["Dungeon & Raid Log"], tag = "SocialCentral", color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc radar", insert = "/sc radar", desc = L["Target Radar"], tag = "SocialCentral", color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc mentions", insert = "/sc mentions", desc = L["Mentions & Keywords Radar"], tag = "SocialCentral", color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc copychat", insert = "/sc copychat", desc = L["Copy Official Chat"], tag = "SocialCentral", color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc rolls", insert = "/sc rolls", desc = L["Open Loot Roll Results"], tag = "SocialCentral", color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc spam", insert = "/sc spam", desc = L["Filtered Chat Log"], tag = "SocialCentral", color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc bar", insert = "/sc bar", desc = L["Quick Access Bar"], tag = "SocialCentral", color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc add", insert = "/sc add ", desc = L["Add to Watchlist"], tag = "SocialCentral", takesArgs = true, color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc check", insert = "/sc check ", desc = L["Check Watchlist character"], tag = "SocialCentral", takesArgs = true, color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc ignore", insert = "/sc ignore ", desc = L["Account Ignore"], tag = "SocialCentral", takesArgs = true, color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc avoid", insert = "/sc avoid ", desc = L["Avoid List"], tag = "SocialCentral", takesArgs = true, color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc fav", insert = "/sc fav ", desc = L["Favorites"], tag = "SocialCentral", takesArgs = true, color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc recipes", insert = "/sc recipes ", desc = L["Search Alt & Guild Recipes"], tag = "SocialCentral", takesArgs = true, color = { 0.35, 0.78, 1.0 } },
-        { cmd = "/sc resetpos", insert = "/sc resetpos", desc = L["Reset Window Positions"], tag = "SocialCentral", color = { 0.35, 0.78, 1.0 } },
-    }
+    local scItems = {}
+    local catalog = ns.SLASH_COMMAND_CATALOG
+    if type(catalog) == "table" then
+        for idx, def in ipairs(catalog) do
+            if type(def) == "table" and def.cmd then
+                local modEnabled = (not def.mod)
+                    or (not Compat or not Compat.IsModuleEnabled)
+                    or Compat.IsModuleEnabled(def.mod) ~= false
+                if modEnabled then
+                    local allAliases = { def.cmd }
+                    local subAliases = {}
+                    if type(def.aliases) == "table" then
+                        for _, al in ipairs(def.aliases) do
+                            if type(al) == "string" and al ~= "" then
+                                subAliases[#subAliases + 1] = al
+                                if al:sub(1, 1) == "/" then
+                                    allAliases[#allAliases + 1] = al
+                                else
+                                    allAliases[#allAliases + 1] = "/sc " .. al
+                                end
+                            end
+                        end
+                    end
+                    scItems[#scItems + 1] = {
+                        cmd = def.cmd,
+                        sub = def.sub or "",
+                        insert = def.takesArgs and (def.cmd .. " ") or def.cmd,
+                        desc = (def.descKey and L[def.descKey]) or def.cmd,
+                        tag = def.tag or "SocialCentral",
+                        takesArgs = def.takesArgs == true,
+                        playerArgs = def.playerArgs == true,
+                        lowPriority = def.lowPriority == true,
+                        hideInScSub = def.hideInScSub == true,
+                        subAliases = subAliases,
+                        aliases = allAliases,
+                        catalogIdx = idx,
+                        color = { 0.35, 0.78, 1.0 },
+                    }
+                end
+            end
+        end
+    end
 
-    local scSubArg = clean:match("^%s*/[Ss][Cc]%s+(.*)$")
+    local scSubArg = clean:match("^%s*/[Ss][Cc]%s+(.*)$") or clean:match("^%s*/[Ss][Oo][Cc][Ii][Aa][Ll][Cc][Ee][Nn][Tt][Rr][Aa][Ll]%s+(.*)$")
     if scSubArg ~= nil then
-        local qSub = self:FoldSearchText(scSubArg)
+        local scCmdWord, scPlayerArg = scSubArg:match("^(%S+)%s+(.*)$")
+        if scCmdWord then
+            local wFold = self:FoldSearchText(scCmdWord)
+            for _, item in ipairs(scItems) do
+                if not item.hideInScSub and item.playerArgs then
+                    local hitPlayerCmd = (self:FoldSearchText(item.sub) == wFold)
+                    if not hitPlayerCmd then
+                        for _, sa in ipairs(item.subAliases or {}) do
+                            if self:FoldSearchText(sa) == wFold then
+                                hitPlayerCmd = true
+                                break
+                            end
+                        end
+                    end
+                    if hitPlayerCmd then
+                        return self:_SuggestPlayerCommandTargets("/sc " .. item.sub .. " ", scPlayerArg, item.desc, cap, true, false)
+                    end
+                end
+            end
+        end
+
+        local trimmedSub = scSubArg:match("^%s*(.-)%s*$") or ""
+        local qSub = self:FoldSearchText(trimmedSub)
         local scored = {}
         local exactSc = false
-        for i = 2, #scItems do
-            local item = scItems[i]
-            local subTok = item.cmd:sub(5)
-            local subFold = self:FoldSearchText(subTok)
-            local descFold = self:FoldSearchText(item.desc)
-            if subFold == qSub and qSub ~= "" then
-                exactSc = true
-            end
-            local sc = 0
-            if qSub == "" then
-                sc = 100 - i
-            elseif subFold:sub(1, #qSub) == qSub then
-                sc = 500 - #subTok
-            elseif subFold:find(qSub, 1, true) then
-                sc = 300 - #subTok
-            elseif descFold:find(qSub, 1, true) then
-                sc = 150
-            end
-            if sc > 0 then
-                scored[#scored + 1] = { item = item, score = sc }
+        for idx, item in ipairs(scItems) do
+            if not item.hideInScSub then
+                local subFold = self:FoldSearchText(item.sub ~= "" and item.sub or item.cmd:sub(5))
+                local descFold = self:FoldSearchText(item.desc)
+                if subFold == qSub and qSub ~= "" then
+                    exactSc = true
+                end
+                local sc = 0
+                if qSub == "" then
+                    sc = (item.lowPriority and 20 or 120) - idx
+                elseif subFold:sub(1, #qSub) == qSub then
+                    sc = 500 - #item.sub
+                elseif subFold:find(qSub, 1, true) then
+                    sc = 300 - #item.sub
+                end
+                for _, sa in ipairs(item.subAliases or {}) do
+                    local saFold = self:FoldSearchText(sa)
+                    if saFold == qSub and qSub ~= "" then
+                        exactSc = true
+                        sc = math.max(sc, 480)
+                    elseif qSub ~= "" and saFold:sub(1, #qSub) == qSub then
+                        sc = math.max(sc, 440 - #sa)
+                    elseif qSub ~= "" and saFold:find(qSub, 1, true) then
+                        sc = math.max(sc, 270 - #sa)
+                    end
+                end
+                if sc == 0 and qSub ~= "" and descFold:find(qSub, 1, true) then
+                    sc = 150
+                end
+                if sc > 0 then
+                    scored[#scored + 1] = { item = item, score = sc }
+                end
             end
         end
         table.sort(scored, function(a, b)
@@ -19264,7 +19620,8 @@ function Chat:GetSlashSuggestions(rawText, threadKey, maxResults)
             return a.item.cmd < b.item.cmd
         end)
         local out = {}
-        for i = 1, math.min(cap, #scored) do
+        local scLimit = math.max(cap, 48)
+        for i = 1, math.min(scLimit, #scored) do
             out[#out + 1] = scored[i].item
         end
         return out, "/sc", exactSc
@@ -19278,125 +19635,9 @@ function Chat:GetSlashSuggestions(rawText, threadKey, maxResults)
         local isInviteCmd = (cmdUp == "/INV" or cmdUp == "/INVITE")
         local isWhoCmd = (cmdUp == "/WHO")
         if isWhisperCmd or isInviteCmd or isWhoCmd then
-            local qArg = self:FoldSearchText(argRaw or "")
-            local baseSlash = (isWhisperCmd and "/w") or (isInviteCmd and "/inv") or "/who"
-            local seenLk = {}
-            local scoredTargets = {}
-            local exactTgt = false
-
-            local function ConsiderCandidate(rawName, isOnline, bonusScore, subDesc, classFile)
-                if type(rawName) ~= "string" or rawName == "" or rawName:find("#", 1, true) then
-                    return
-                end
-                local pChar = Compat and Compat.ParseCharacterName and Compat.ParseCharacterName(rawName)
-                local disp = (pChar and pChar.displayName) or rawName
-                local lk = (pChar and pChar.lookupKey) or disp:lower()
-                if seenLk[lk] or (Compat and Compat.IsMe and Compat.IsMe(disp)) then
-                    return
-                end
-                local nameFold = self:FoldSearchText(disp)
-                local matchScore = 0
-                if qArg == "" then
-                    matchScore = 100
-                elseif nameFold == qArg then
-                    exactTgt = true
-                    return
-                elseif nameFold:sub(1, #qArg) == qArg then
-                    matchScore = 500
-                elseif nameFold:find(" " .. qArg, 1, true) then
-                    matchScore = 360
-                elseif nameFold:find(qArg, 1, true) then
-                    matchScore = 240
-                end
-                if matchScore <= 0 then
-                    return
-                end
-                seenLk[lk] = true
-                local cr, cg, cb
-                if classFile and ns.Theme and ns.Theme.GetClassBarColor then
-                    local cTbl = ns.Theme:GetClassBarColor(classFile)
-                    if cTbl then cr, cg, cb = cTbl[1], cTbl[2], cTbl[3] end
-                end
-                scoredTargets[#scoredTargets + 1] = {
-                    score = matchScore + (bonusScore or 0) + (isOnline and 120 or 0),
-                    item = {
-                        cmd = disp,
-                        insert = baseSlash .. " " .. disp .. " ",
-                        desc = subDesc or (isOnline and L["Online"] or L["Offline"]),
-                        tag = isWhisperCmd and L["Whisper"] or (isInviteCmd and L["Invite"] or "/who"),
-                        takesArgs = false,
-                        isPlayerTarget = true,
-                        targetName = disp,
-                        color = (cr and { cr, cg, cb }) or { 0.94, 0.80, 0.98 },
-                    },
-                }
-            end
-
-            for k, t in pairs(self.threads or {}) do
-                if type(t) == "table" and t.kind == "WHISPER" and type(k) == "string" and k:sub(1, 2) == "w:" then
-                    local tgt = t.targetName or t.title
-                    local isOn, resolved = self:ResolveTargetOnlineStatus({ targetName = tgt, lookupKey = t.lookupKey, bnetAccountID = t.bnetAccountID, bnetName = t.bnetName })
-                    ConsiderCandidate(resolved or tgt, isOn == true, 220, isOn == true and L["Online"] or L["Recent"], t.classFile)
-                end
-            end
-
-            local socDir = ns.Store and ns.Store.socialDirectory
-            if type(socDir) == "table" then
-                for _, rec in pairs(socDir) do
-                    if type(rec) == "table" and rec.name and not rec.isBNetOnly then
-                        local on = rec.online == true
-                        if on or qArg ~= "" then
-                            local guildLbl = rec.guild or rec.guildName
-                            local subTxt = (rec.zone and rec.zone ~= "" and on) and rec.zone
-                                or (guildLbl and guildLbl ~= "" and ("<" .. guildLbl .. ">"))
-                                or (on and L["Online"] or L["Offline"])
-                            local b = rec.favorite and 140 or 0
-                            ConsiderCandidate(rec.name, on, b, subTxt, rec.classFile)
-                        end
-                    end
-                end
-            end
-
-            local socLive = ns.Store and ns.Store.social
-            if type(socLive) == "table" then
-                for _, rec in pairs(socLive) do
-                    if type(rec) == "table" and rec.name and not rec.isBNetOnly then
-                        local on = rec.online == true
-                        if on or qArg ~= "" then
-                            local guildLbl = rec.guild or rec.guildName
-                            local subTxt = (rec.zone and rec.zone ~= "" and on) and rec.zone
-                                or (guildLbl and guildLbl ~= "" and ("<" .. guildLbl .. ">"))
-                                or (on and L["Online"] or L["Offline"])
-                            local b = rec.favorite and 140 or 0
-                            ConsiderCandidate(rec.name, on, b, subTxt, rec.classFile)
-                        end
-                    end
-                end
-            end
-
-            local nearMap = ns.Store and ns.Store.nearby
-            if type(nearMap) == "table" and qArg ~= "" then
-                for _, rec in pairs(nearMap) do
-                    if type(rec) == "table" and rec.name then
-                        local guildLbl = rec.guild or rec.guildName
-                        local subTxt = (rec.zone and rec.zone ~= "" and rec.zone)
-                            or (guildLbl and guildLbl ~= "" and ("<" .. guildLbl .. ">"))
-                            or L["Nearby"]
-                        ConsiderCandidate(rec.name, true, 60, subTxt, rec.classFile)
-                    end
-                end
-            end
-
-            table.sort(scoredTargets, function(a, b)
-                if a.score ~= b.score then return a.score > b.score end
-                return tostring(a.item.cmd) < tostring(b.item.cmd)
-            end)
-            local outT = {}
-            for i = 1, math.min(cap, #scoredTargets) do
-                outT[#outT + 1] = scoredTargets[i].item
-            end
+            local baseSlash = (isWhisperCmd and "/w ") or (isInviteCmd and "/inv ") or "/who "
             local modeLbl = isWhisperCmd and L["Whisper"] or (isInviteCmd and L["Invite"] or "/who")
-            return outT, modeLbl, exactTgt
+            return self:_SuggestPlayerCommandTargets(baseSlash, argRaw or "", modeLbl, cap, false, true)
         end
         return {}, L["Commands"], true
     end
@@ -19490,10 +19731,10 @@ function Chat:GetSlashSuggestions(rawText, threadKey, maxResults)
             insert = scItem.insert,
             desc = scItem.desc,
             tag = scItem.tag,
-            aliases = { scItem.cmd },
+            aliases = scItem.aliases or { scItem.cmd },
             available = true,
             takesArgs = scItem.takesArgs,
-            baseWeight = (idx == 1) and 86 or (72 - idx),
+            baseWeight = (idx == 1) and 86 or (scItem.lowPriority and 40 or math.max(52, 74 - idx)),
             color = scItem.color,
         })
     end
@@ -19870,9 +20111,12 @@ function Chat:Init()
         "CHAT_MSG_ACHIEVEMENT",
         "CHAT_MSG_GUILD_ACHIEVEMENT",
         "CHAT_MSG_RAID_BOSS_EMOTE",
+        "CHAT_MSG_RAID_BOSS_WHISPER",
         "CHAT_MSG_MONSTER_SAY",
         "CHAT_MSG_MONSTER_YELL",
         "CHAT_MSG_MONSTER_EMOTE",
+        "CHAT_MSG_MONSTER_WHISPER",
+        "CHAT_MSG_MONSTER_PARTY",
         "CHAT_MSG_EMOTE",
         "CHAT_MSG_TEXT_EMOTE",
         "CHAT_MSG_CURRENCY",

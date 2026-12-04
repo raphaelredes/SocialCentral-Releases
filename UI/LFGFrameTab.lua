@@ -53,6 +53,13 @@ local LFGFrameTab = {
     mapBtn = nil,
     mapSideTab = nil,
     mapHooked = false,
+    _attachedSocialHosts = setmetatable({}, { __mode = "k" }),
+    _attachedGuildHosts = setmetatable({}, { __mode = "k" }),
+    _attachedCharHosts = setmetatable({}, { __mode = "k" }),
+    _attachedLfgHosts = setmetatable({}, { __mode = "k" }),
+    _socialTabsByHost = setmetatable({}, { __mode = "k" }),
+    _guildTabsByHost = setmetatable({}, { __mode = "k" }),
+    _hostOpenState = setmetatable({}, { __mode = "k" }),
 }
 
 ns.LFGFrameTab = LFGFrameTab
@@ -1515,6 +1522,12 @@ local function CreateRightSideTab(parent, name, lastNative, tooltipTitle, toolti
         tab.selectedTex = selectedTex
     end
 
+    local winKey = (winSettingKey == "embedLfgWindow" and "I")
+        or (winSettingKey == "embedSocialWindow" and "O")
+        or (winSettingKey == "embedGuildWindow" and "J")
+        or (winSettingKey == "embedCharacterWindow" and "C")
+        or nil
+
     tab:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     tab:SetScript("OnClick", function(selfBtn, mouseBtn)
         if mouseBtn == "RightButton" and MenuUtil and MenuUtil.CreateContextMenu then
@@ -1589,6 +1602,16 @@ local function CreateRightSideTab(parent, name, lastNative, tooltipTitle, toolti
                     end)
                     root:CreateDivider()
                 end
+                if winKey and root.CreateCheckbox then
+                    root:CreateCheckbox(L["Open this window directly on SocialCentral tab"], function()
+                        local tbl = ns.db and ns.db.settings and ns.db.settings.shortcutAutoOpenAddon
+                        return type(tbl) == "table" and tbl[winKey] == true
+                    end, function()
+                        local tbl = ns.db and ns.db.settings and ns.db.settings.shortcutAutoOpenAddon
+                        local nextVal = not (type(tbl) == "table" and tbl[winKey] == true)
+                        LFGFrameTab:SetShortcutAutoOpenPreference(winKey, nextVal)
+                    end)
+                end
                 if winSettingKey then
                     root:CreateButton(L["Disable in this window"], function()
                         if ns.db and ns.db.settings then
@@ -1601,18 +1624,27 @@ local function CreateRightSideTab(parent, name, lastNative, tooltipTitle, toolti
                                 pcall(listingTab.Click, listingTab)
                             end
                         elseif winSettingKey == "embedSocialWindow" and ns.UI and ns.UI.CloseEmbeddedIfHost then
-                            ns.UI:CloseEmbeddedIfHost(_G.SocialUIFrame or _G.FriendsFrame)
+                            ns.UI:CloseEmbeddedIfHost(parent)
+                            if LFGFrameTab.EnsureSocialSideTab then
+                                LFGFrameTab:EnsureSocialSideTab()
+                            end
                             if _G.FriendsFrameTab1 and _G.FriendsFrameTab1.Click then
                                 pcall(_G.FriendsFrameTab1.Click, _G.FriendsFrameTab1)
                             end
                         elseif winSettingKey == "embedGuildWindow" and ns.UI and ns.UI.CloseEmbeddedIfHost then
-                            ns.UI:CloseEmbeddedIfHost(_G.CommunitiesFrame or _G.GuildFrame)
+                            ns.UI:CloseEmbeddedIfHost(parent)
+                            if LFGFrameTab.EnsureGuildSideTab then
+                                LFGFrameTab:EnsureGuildSideTab()
+                            end
                         elseif winSettingKey == "embedCharacterWindow" and ns.UI and ns.UI.CloseEmbeddedIfHost then
-                            ns.UI:CloseEmbeddedIfHost(_G.CharacterFrame)
+                            ns.UI:CloseEmbeddedIfHost(parent)
                             if LFGFrameTab.charTab then
                                 LFGFrameTab.charTab:Hide()
                             end
                             ns:Emit("ALTS_UPDATED")
+                        end
+                        if LFGFrameTab.SyncAllEmbeddedTabStates then
+                            LFGFrameTab:SyncAllEmbeddedTabStates()
                         end
                         ns:Emit("SETTINGS_UPDATED")
                         ns:Emit("CLAN_UPDATED")
@@ -2208,6 +2240,7 @@ local function HookNativeHostTab(parentFrame, nt, excludeScTab, namedKeys, isLfg
                 if mouseBtn and mouseBtn ~= "LeftButton" then
                     return
                 end
+                LFGFrameTab:MarkHostUserNativeTabClick(parentFrame)
                 parentFrame._scLastNativeTab = nt
                 if parentFrame == _G.CharacterFrame and ns.UI and ns.UI.ReleaseAlphaHiddenCharacterSubframesForTabClick then
                     ns.UI:ReleaseAlphaHiddenCharacterSubframesForTabClick()
@@ -2223,6 +2256,7 @@ local function HookNativeHostTab(parentFrame, nt, excludeScTab, namedKeys, isLfg
         end
         if ctrl.HasScript and ctrl:HasScript("OnClick") then
             ctrl:HookScript("OnClick", function(clickedTab)
+                LFGFrameTab:MarkHostUserNativeTabClick(parentFrame)
                 parentFrame._scLastNativeTab = nt
                 if isLfgHost and LFGFrameTab.active then
                     LFGFrameTab:HideSubPanel(false)
@@ -4198,6 +4232,8 @@ function LFGFrameTab:ShowSubPanel(customHost)
     local lfgHost = _G.LFGParentFrame
     local useLfgHost = (not customHost) and lfgHost and lfgHost.IsShown and lfgHost:IsShown()
     if useLfgHost and IsCombatLocked() then
+        self:UpdateTabSelectionVisual()
+        self:SyncAllEmbeddedTabStates()
         ns:Print(L["Looking for Group (I)"] .. ": " .. L["Unavailable during combat."])
         return
     end
@@ -10917,12 +10953,182 @@ function LFGFrameTab:EnsureSideTab()
     end
 end
 
+function LFGFrameTab:GetSocialCandidateHosts()
+    local hosts = {}
+    local seen = {}
+    for _, f in pairs({ _G.SocialUIFrame, _G.FriendsFrame }) do
+        if f and not seen[f] then
+            seen[f] = true
+            hosts[#hosts + 1] = f
+        end
+    end
+    return hosts
+end
+
+function LFGFrameTab:GetPrimarySocialHost()
+    local hosts = self:GetSocialCandidateHosts()
+    for _, f in ipairs(hosts) do
+        if f.IsShown and f:IsShown() then
+            return f
+        end
+    end
+    return hosts[1]
+end
+
+function LFGFrameTab:GetGuildCandidateHosts()
+    local hosts = {}
+    local seen = {}
+    for _, f in pairs({ _G.CommunitiesFrame, _G.GuildFrame }) do
+        if f and not seen[f] then
+            seen[f] = true
+            hosts[#hosts + 1] = f
+        end
+    end
+    return hosts
+end
+
+function LFGFrameTab:GetPrimaryGuildHost()
+    local hosts = self:GetGuildCandidateHosts()
+    for _, f in ipairs(hosts) do
+        if f.IsShown and f:IsShown() then
+            return f
+        end
+    end
+    return hosts[1]
+end
+
+function LFGFrameTab:MarkHostOpening(parentFrame, winKey)
+    if not parentFrame then return 0 end
+    local st = self._hostOpenState[parentFrame]
+    if not st then
+        st = {}
+        self._hostOpenState[parentFrame] = st
+    end
+    local now = (GetTime and GetTime()) or 0
+    st.openSeq = (st.openSeq or 0) + 1
+    st.openGraceUntil = now + 0.10
+    st.userNativeTabAt = nil
+    st.handledOpenSeq = nil
+    st.winKey = winKey
+    return st.openSeq
+end
+
+function LFGFrameTab:MarkHostUserNativeTabClick(parentFrame)
+    if not parentFrame then return end
+    local st = self._hostOpenState[parentFrame]
+    if not st then
+        st = {}
+        self._hostOpenState[parentFrame] = st
+    end
+    st.userNativeTabAt = (GetTime and GetTime()) or 0
+    st.openGraceUntil = 0
+    if parentFrame == _G.LFGParentFrame then
+        self._suppressNativeTakeoverUntil = 0
+    end
+end
+
+function LFGFrameTab:IsHostInOpenGrace(parentFrame)
+    if not parentFrame then return false end
+    local st = self._hostOpenState[parentFrame]
+    if not st then return false end
+    local now = (GetTime and GetTime()) or 0
+    if st.userNativeTabAt and (now - st.userNativeTabAt) <= 0.35 then
+        return false
+    end
+    return (st.openGraceUntil or 0) > now
+end
+
+function LFGFrameTab:OnHostHidden(parentFrame)
+    if not parentFrame then return end
+    local st = self._hostOpenState[parentFrame]
+    if st then
+        st.openGraceUntil = 0
+        st.userNativeTabAt = nil
+        st.handledOpenSeq = nil
+    end
+end
+
+function LFGFrameTab:ScheduleShortcutOpenChecks(winKey, parentFrame, ensureTabFn, openSeq)
+    if not parentFrame or not winKey then return end
+    local seq = openSeq or ((self._hostOpenState[parentFrame] and self._hostOpenState[parentFrame].openSeq) or 0)
+    local function RunPass(isSettlePass)
+        if IsCombatLocked() or not (parentFrame and parentFrame.IsShown and parentFrame:IsShown()) then
+            return
+        end
+        local st = self._hostOpenState[parentFrame]
+        if st and seq > 0 and st.openSeq and st.openSeq ~= seq then
+            return
+        end
+        if ensureTabFn then
+            ensureTabFn()
+        end
+        if st and st.userNativeTabAt then
+            return
+        end
+        if not isSettlePass or not (st and st.handledOpenSeq == seq) then
+            self:HandleOfficialShortcutOpen(winKey, parentFrame, seq)
+            return
+        end
+        local s = ns.db and ns.db.settings
+        local autoOpen = s and type(s.shortcutAutoOpenAddon) == "table" and s.shortcutAutoOpenAddon[winKey] == true
+        if autoOpen and self:IsShortcutEligible(winKey) then
+            local alreadyActive = (winKey == "I" and self.active == true)
+                or (winKey ~= "I" and ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parentFrame))
+            if not alreadyActive then
+                self:HandleOfficialShortcutOpen(winKey, parentFrame, seq)
+            elseif winKey ~= "I" and ns.UI and ns.UI.HideEmbeddedHostSubframes then
+                ns.UI:HideEmbeddedHostSubframes(parentFrame)
+            end
+        end
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0, function() RunPass(false) end)
+        C_Timer.After(0.05, function() RunPass(true) end)
+    else
+        RunPass(false)
+    end
+end
+
+function LFGFrameTab:SetShortcutAutoOpenPreference(winKey, enabled, skipSettingsRefresh)
+    if not (winKey and ns.db and ns.db.settings) then
+        return false
+    end
+    local s = ns.db.settings
+    if type(s.shortcutAutoOpenAddon) ~= "table" then
+        s.shortcutAutoOpenAddon = { O = false, I = false, J = false, C = false }
+    end
+    if type(s.shortcutPromptAnswered) ~= "table" then
+        s.shortcutPromptAnswered = { O = false, I = false, J = false, C = false }
+    end
+    s.shortcutAutoOpenAddon[winKey] = (enabled == true)
+    s.shortcutPromptAnswered[winKey] = true
+    if type(SocialCentralDB) == "table" then
+        if type(SocialCentralDB.accountTutorials) ~= "table" then
+            SocialCentralDB.accountTutorials = {}
+        end
+        if type(SocialCentralDB.accountTutorials.shortcutPromptAnswered) ~= "table" then
+            SocialCentralDB.accountTutorials.shortcutPromptAnswered = {}
+        end
+        SocialCentralDB.accountTutorials.shortcutPromptAnswered[winKey] = true
+    end
+    if self._shortcutPromptDismissed then
+        self._shortcutPromptDismissed[winKey] = nil
+    end
+    ns:Emit("SETTINGS_UPDATED")
+    if not skipSettingsRefresh and ns.Settings and ns.Settings.Refresh then
+        ns.Settings:Refresh()
+    end
+    return true
+end
+
 function LFGFrameTab:AttachHooks()
     local parent = _G.LFGParentFrame
-    if self.hooked or not parent then return end
+    if not parent or self._attachedLfgHosts[parent] then return end
+    self._attachedLfgHosts[parent] = true
     self.hooked = true
 
     parent:HookScript("OnShow", function()
+        local openSeq = LFGFrameTab:MarkHostOpening(parent, "I")
         if LFGFrameTab.standaloneHost and LFGFrameTab.standaloneHost:IsShown() then
             LFGFrameTab.standaloneHost:Hide()
         end
@@ -10934,22 +11140,20 @@ function LFGFrameTab:AttachHooks()
                 ns.UI:RestoreEmbeddedHostUI(parent)
             end
         elseif LFGFrameTab.active and IsAnyNativeSubFrameShown() then
-            LFGFrameTab:HideSubPanel(false)
+            if LFGFrameTab:IsHostInOpenGrace(parent) then
+                HideNativeLfgSubFrames()
+                SetNativeTabsCheckedFalse()
+            else
+                LFGFrameTab:HideSubPanel(false)
+            end
         end
-        if C_Timer and C_Timer.After then
-            C_Timer.After(0, function()
-                if parent and parent:IsShown() then
-                    LFGFrameTab:EnsureSideTab()
-                    LFGFrameTab:HandleOfficialShortcutOpen("I", parent)
-                end
-            end)
-        else
+        LFGFrameTab:ScheduleShortcutOpenChecks("I", parent, function()
             LFGFrameTab:EnsureSideTab()
-            LFGFrameTab:HandleOfficialShortcutOpen("I", parent)
-        end
+        end, openSeq)
     end)
 
     parent:HookScript("OnHide", function()
+        LFGFrameTab:OnHostHidden(parent)
         LFGFrameTab:HideSubPanel(false)
         if ns.RequestIdleGcStep then
             ns:RequestIdleGcStep(250, 0.8)
@@ -10961,7 +11165,9 @@ function LFGFrameTab:AttachHooks()
         hooksecurefunc(parent, "UpdateTabs", function()
             LFGFrameTab:EnsureSideTab()
             if LFGFrameTab.active then
-                local suppress = (GetTime and GetTime() or 0) < (LFGFrameTab._suppressNativeTakeoverUntil or 0)
+                local now = (GetTime and GetTime()) or 0
+                local suppress = (now < (LFGFrameTab._suppressNativeTakeoverUntil or 0))
+                    or LFGFrameTab:IsHostInOpenGrace(parent)
                 if IsAnyNativeSubFrameShown() then
                     if suppress then
                         HideNativeLfgSubFrames()
@@ -10985,7 +11191,8 @@ function LFGFrameTab:AttachHooks()
     if _G.LFGBrowseFrame and _G.LFGBrowseFrame.HookScript and not _G.LFGBrowseFrame._scTakeoverHooked then
         _G.LFGBrowseFrame._scTakeoverHooked = true
         _G.LFGBrowseFrame:HookScript("OnShow", function()
-            if LFGFrameTab.active and (GetTime and GetTime() or 0) < (LFGFrameTab._suppressNativeTakeoverUntil or 0) then
+            local now = (GetTime and GetTime()) or 0
+            if LFGFrameTab.active and (now < (LFGFrameTab._suppressNativeTakeoverUntil or 0) or LFGFrameTab:IsHostInOpenGrace(parent)) then
                 local seq = LFGFrameTab._transitionSeq
                 if C_Timer and C_Timer.After then
                     C_Timer.After(0, function()
@@ -11047,147 +11254,242 @@ function LFGFrameTab:AttachHooks()
     end
 
     if parent.IsShown and parent:IsShown() then
+        local openSeq = self:MarkHostOpening(parent, "I")
         self:EnsureSideTab()
+        self:ScheduleShortcutOpenChecks("I", parent, function()
+            LFGFrameTab:EnsureSideTab()
+        end, openSeq)
     end
 end
 
 -- ============================================================================
 -- Official Game Window Transition #2: SocialUIFrame / FriendsFrame ('O')
 -- ============================================================================
-function LFGFrameTab:EnsureSocialSideTab()
-    local parent = _G.SocialUIFrame or _G.FriendsFrame
-    if not parent then return end
-    if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("O") then
-        if ns.UI then ns.UI:CloseEmbeddedIfHost(parent) end
-        if self.socialTab then self.socialTab:Hide() end
-        return
-    end
+function LFGFrameTab:EnsureSocialSideTab(targetParent)
+    local targets = targetParent and { targetParent } or self:GetSocialCandidateHosts()
+    if #targets == 0 then return end
+    local enabled = not (ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("O"))
+    for _, parent in ipairs(targets) do
+        local hostTab = self._socialTabsByHost[parent]
+        if not enabled then
+            if ns.UI then ns.UI:CloseEmbeddedIfHost(parent) end
+            if hostTab then hostTab:Hide() end
+        else
+            local nativeTabs = DiscoverRightSideTabs(parent, hostTab)
+            local lastNative = nativeTabs[#nativeTabs]
 
-    local nativeTabs = DiscoverRightSideTabs(parent, self.socialTab)
-    local lastNative = nativeTabs[#nativeTabs]
+            if not hostTab then
+                local tabName = (parent == _G.SocialUIFrame or not _G.SocialUIFrame)
+                    and "SocialCentralSocialSideTab"
+                    or "SocialCentralFriendsSideTab"
+                if _G[tabName] and _G[tabName] ~= hostTab then
+                    tabName = tabName .. "Alt"
+                end
+                hostTab = CreateRightSideTab(
+                    parent,
+                    tabName,
+                    lastNative,
+                    L["SocialCentral: Watchlist, Social & Nearby"],
+                    L["View Watchlist (/who), Social folders, Battle.net/Guild friends, and Nearby players right inside Blizzard's Social window."],
+                    function()
+                        local targetTab
+                        for _, cand in ipairs({ "watchlist", "social", "nearby" }) do
+                            if not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled(cand) then
+                                targetTab = cand
+                                break
+                            end
+                        end
+                        targetTab = targetTab or "social"
+                        if ns.UI then
+                            ns.UI:OpenEmbedded(parent, { "watchlist", "social", "nearby" }, targetTab)
+                        end
+                    end,
+                    "embedSocialWindow"
+                )
+                hostTab:SetScript("OnEnter", function(selfBtn)
+                    GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
+                    GameTooltip:AddLine(L["SocialCentral: Watchlist, Social & Nearby"], 0.35, 0.72, 1.0)
+                    GameTooltip:AddLine(L["View Watchlist (/who), Social folders, Battle.net/Guild friends, and Nearby players right inside Blizzard's Social window."], 0.85, 0.88, 0.92, true)
+                    if ns.Watchlist and ns.Watchlist.GetStats then
+                        local on = ns.Watchlist:GetStats()
+                        local socOnline = ns.Social and ns.Social.GetCount and ns.Social:GetCount("all") or 0
+                        GameTooltip:AddLine(" ")
+                        GameTooltip:AddDoubleLine(L["Watchlist"] .. " (" .. L["Online"] .. ")", tostring(on or 0), 0.78, 0.84, 0.92, 0.40, 0.92, 0.55)
+                        GameTooltip:AddDoubleLine(L["Social"] .. " (" .. L["Online"] .. ")", tostring(socOnline or 0), 0.78, 0.84, 0.92, 0.58, 0.88, 0.98)
+                    end
+                    GameTooltip:Show()
+                end)
+                self._socialTabsByHost[parent] = hostTab
+            end
 
-    if not self.socialTab then
-        self.socialTab = CreateRightSideTab(
-            parent,
-            "SocialCentralSocialSideTab",
-            lastNative,
-            L["SocialCentral: Watchlist, Social & Nearby"],
-            L["View Watchlist (/who), Social folders, Battle.net/Guild friends, and Nearby players right inside Blizzard's Social window."],
-            function()
-                local targetTab
-                for _, cand in ipairs({ "watchlist", "social", "nearby" }) do
-                    if not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled(cand) then
-                        targetTab = cand
-                        break
+            hostTab:ClearAllPoints()
+            if lastNative then
+                local gapY = MeasureTabGap(nativeTabs, -2, hostTab._useCommonSideTab)
+                hostTab:SetPoint("TOPLEFT", lastNative, "BOTTOMLEFT", 0, gapY)
+                for _, nt in ipairs(nativeTabs) do
+                    nt._scSocialCloseHooked = true
+                    HookNativeHostTab(parent, nt, hostTab, nil, false)
+                end
+            else
+                hostTab:SetPoint("TOPLEFT", parent, "TOPRIGHT", -2, -240)
+            end
+            for _, tabName in ipairs({
+                "FriendsFrameTab1",
+                "FriendsFrameTab2",
+                "FriendsFrameTab3",
+                "FriendsFrameTab4",
+                "FriendsTabHeaderTab1",
+                "FriendsTabHeaderTab2",
+                "FriendsTabHeaderTab3",
+            }) do
+                local nTab = _G[tabName]
+                if nTab then
+                    nTab._scSocialCloseHooked = true
+                    HookNativeHostTab(parent, nTab, hostTab, nil, false)
+                end
+            end
+            for _, tabKey in ipairs({ "Tab1", "Tab2", "Tab3", "Tab4" }) do
+                local pTab = parent[tabKey]
+                if pTab then
+                    pTab._scSocialCloseHooked = true
+                    HookNativeHostTab(parent, pTab, hostTab, nil, false)
+                end
+            end
+            if parent.ModeTabs and type(parent.ModeTabs.Tabs) == "table" then
+                for _, mTab in ipairs(parent.ModeTabs.Tabs) do
+                    if mTab then
+                        mTab._scSocialCloseHooked = true
+                        HookNativeHostTab(parent, mTab, hostTab, nil, false)
                     end
                 end
-                targetTab = targetTab or "social"
-                if ns.UI then
-                    ns.UI:OpenEmbedded(parent, { "watchlist", "social", "nearby" }, targetTab)
-                end
-            end,
-            "embedSocialWindow"
-        )
-        self.socialTab:SetScript("OnEnter", function(selfBtn)
-            GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
-            GameTooltip:AddLine(L["SocialCentral: Watchlist, Social & Nearby"], 0.35, 0.72, 1.0)
-            GameTooltip:AddLine(L["View Watchlist (/who), Social folders, Battle.net/Guild friends, and Nearby players right inside Blizzard's Social window."], 0.85, 0.88, 0.92, true)
-            if ns.Watchlist and ns.Watchlist.GetStats then
-                local on = ns.Watchlist:GetStats()
-                local socOnline = ns.Social and ns.Social.GetCount and ns.Social:GetCount("all") or 0
-                GameTooltip:AddLine(" ")
-                GameTooltip:AddDoubleLine(L["Watchlist"] .. " (" .. L["Online"] .. ")", tostring(on or 0), 0.78, 0.84, 0.92, 0.40, 0.92, 0.55)
-                GameTooltip:AddDoubleLine(L["Social"] .. " (" .. L["Online"] .. ")", tostring(socOnline or 0), 0.78, 0.84, 0.92, 0.58, 0.88, 0.98)
             end
-            GameTooltip:Show()
-        end)
-    end
-
-    self.socialTab:ClearAllPoints()
-    if lastNative then
-        local gapY = MeasureTabGap(nativeTabs, -2, self.socialTab._useCommonSideTab)
-        self.socialTab:SetPoint("TOPLEFT", lastNative, "BOTTOMLEFT", 0, gapY)
-        for _, nt in ipairs(nativeTabs) do
-            nt._scSocialCloseHooked = true
-            HookNativeHostTab(parent, nt, self.socialTab, nil, false)
-        end
-    else
-        self.socialTab:SetPoint("TOPLEFT", parent, "TOPRIGHT", -2, -240)
-    end
-    for _, tabName in ipairs({
-        "FriendsFrameTab1",
-        "FriendsFrameTab2",
-        "FriendsFrameTab3",
-        "FriendsFrameTab4",
-        "FriendsTabHeaderTab1",
-        "FriendsTabHeaderTab2",
-        "FriendsTabHeaderTab3",
-    }) do
-        local nTab = _G[tabName]
-        if nTab then
-            nTab._scSocialCloseHooked = true
-            HookNativeHostTab(parent, nTab, self.socialTab, nil, false)
+            SyncRightSideTabHitboxAndLayer(parent, hostTab, nativeTabs, 600)
+            hostTab:Show()
         end
     end
-    SyncRightSideTabHitboxAndLayer(parent, self.socialTab, nativeTabs, 600)
-    self.socialTab:Show()
+    local primaryHost = self:GetPrimarySocialHost()
+    self.socialTab = (primaryHost and self._socialTabsByHost[primaryHost]) or self.socialTab
     self:SyncAllEmbeddedTabStates()
 end
 
 function LFGFrameTab:AttachSocialUI()
-    local parent = _G.SocialUIFrame or _G.FriendsFrame
-    if self.socialHooked or not parent then return end
-    self.socialHooked = true
+    local hosts = self:GetSocialCandidateHosts()
+    if #hosts == 0 then return end
 
-    parent:HookScript("OnShow", function()
-        if not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
-            if ns.UI and ns.UI.CloseEmbeddedIfHost then
-                ns.UI:CloseEmbeddedIfHost(parent)
-            end
-        end
-        if C_Timer and C_Timer.After then
-            C_Timer.After(0, function()
-                if parent and parent:IsShown() then
-                    LFGFrameTab:EnsureSocialSideTab()
-                    LFGFrameTab:HandleOfficialShortcutOpen("O", parent)
+    for _, parent in ipairs(hosts) do
+        if not self._attachedSocialHosts[parent] then
+            self._attachedSocialHosts[parent] = true
+            self.socialHooked = true
+
+            parent:HookScript("OnShow", function()
+                local openSeq = LFGFrameTab:MarkHostOpening(parent, "O")
+                if not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
+                    if ns.UI and ns.UI.CloseEmbeddedIfHost then
+                        ns.UI:CloseEmbeddedIfHost(parent)
+                    end
                 end
+                LFGFrameTab:ScheduleShortcutOpenChecks("O", parent, function()
+                    LFGFrameTab:EnsureSocialSideTab(parent)
+                end, openSeq)
             end)
-        else
-            LFGFrameTab:EnsureSocialSideTab()
-            LFGFrameTab:HandleOfficialShortcutOpen("O", parent)
-        end
-    end)
 
-    if hooksecurefunc then
-        for _, methodName in ipairs({ "SelectTab", "SetTab", "OnTabSelected" }) do
-            if type(parent[methodName]) == "function" then
-                hooksecurefunc(parent, methodName, function()
-                    if ns.UI then ns.UI:CloseEmbeddedIfHost(parent) end
-                    if C_Timer and C_Timer.After then
-                        C_Timer.After(0, function()
-                            if parent and parent:IsShown() then
-                                LFGFrameTab:EnsureSocialSideTab()
+            parent:HookScript("OnHide", function()
+                LFGFrameTab:OnHostHidden(parent)
+            end)
+
+            if hooksecurefunc then
+                for _, methodName in ipairs({ "SelectTab", "SetTab", "OnTabSelected", "ShowTab" }) do
+                    if type(parent[methodName]) == "function" then
+                        hooksecurefunc(parent, methodName, function()
+                            if LFGFrameTab:IsHostInOpenGrace(parent) then
+                                if ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent) and ns.UI.HideEmbeddedHostSubframes then
+                                    ns.UI:HideEmbeddedHostSubframes(parent)
+                                end
+                            elseif ns.UI and ns.UI.CloseEmbeddedIfHost then
+                                ns.UI:CloseEmbeddedIfHost(parent)
+                            end
+                            if C_Timer and C_Timer.After then
+                                C_Timer.After(0, function()
+                                    if parent and parent:IsShown() then
+                                        LFGFrameTab:EnsureSocialSideTab(parent)
+                                        if ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent) and ns.UI.HideEmbeddedHostSubframes then
+                                            ns.UI:HideEmbeddedHostSubframes(parent)
+                                        end
+                                    end
+                                end)
                             end
                         end)
                     end
-                end)
-            end
-        end
-        if type(parent.ResetTabs) == "function" then
-            hooksecurefunc(parent, "ResetTabs", function()
-                if C_Timer and C_Timer.After then
-                    C_Timer.After(0, function()
-                        if parent and parent:IsShown() then
-                            LFGFrameTab:EnsureSocialSideTab()
-                        end
-                    end)
                 end
-            end)
+                for _, resetMethod in ipairs({ "ResetTabs", "UpdateTabs" }) do
+                    if type(parent[resetMethod]) == "function" then
+                        hooksecurefunc(parent, resetMethod, function()
+                            if C_Timer and C_Timer.After then
+                                C_Timer.After(0, function()
+                                    if parent and parent:IsShown() then
+                                        LFGFrameTab:EnsureSocialSideTab(parent)
+                                        if ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent) then
+                                            if ns.UI.HideEmbeddedHostSubframes then
+                                                ns.UI:HideEmbeddedHostSubframes(parent)
+                                            end
+                                            LFGFrameTab:SyncAllEmbeddedTabStates()
+                                        end
+                                    end
+                                end)
+                            end
+                        end)
+                    end
+                end
+            end
+
+            if parent.IsShown and parent:IsShown() then
+                local openSeq = self:MarkHostOpening(parent, "O")
+                self:EnsureSocialSideTab(parent)
+                self:ScheduleShortcutOpenChecks("O", parent, function()
+                    LFGFrameTab:EnsureSocialSideTab(parent)
+                end, openSeq)
+            end
+        elseif parent.IsShown and parent:IsShown() then
+            self:EnsureSocialSideTab(parent)
         end
     end
 
-    if parent.IsShown and parent:IsShown() then
-        self:EnsureSocialSideTab()
+    if hooksecurefunc and not self._globalSocialHooksAttached then
+        self._globalSocialHooksAttached = true
+        if type(_G.FriendsFrame_ShowSubFrame) == "function" then
+            hooksecurefunc("FriendsFrame_ShowSubFrame", function()
+                local host = LFGFrameTab:GetPrimarySocialHost()
+                if host and host.IsShown and host:IsShown() and not LFGFrameTab:IsHostInOpenGrace(host) then
+                    if ns.UI and ns.UI.CloseEmbeddedIfHost then
+                        ns.UI:CloseEmbeddedIfHost(host)
+                    end
+                    LFGFrameTab:EnsureSocialSideTab(host)
+                end
+            end)
+        end
+        if type(_G.PanelTemplates_SetTab) == "function" then
+            hooksecurefunc("PanelTemplates_SetTab", function(targetFrame)
+                if targetFrame and (targetFrame == _G.SocialUIFrame or targetFrame == _G.FriendsFrame) then
+                    if not LFGFrameTab:IsHostInOpenGrace(targetFrame) then
+                        if ns.UI and ns.UI.CloseEmbeddedIfHost then
+                            ns.UI:CloseEmbeddedIfHost(targetFrame)
+                        end
+                    end
+                    if targetFrame.IsShown and targetFrame:IsShown() then
+                        LFGFrameTab:EnsureSocialSideTab(targetFrame)
+                    end
+                elseif targetFrame and (targetFrame == _G.CommunitiesFrame or targetFrame == _G.GuildFrame) then
+                    if not LFGFrameTab:IsHostInOpenGrace(targetFrame) then
+                        if ns.UI and ns.UI.CloseEmbeddedIfHost then
+                            ns.UI:CloseEmbeddedIfHost(targetFrame)
+                        end
+                    end
+                    if targetFrame.IsShown and targetFrame:IsShown() then
+                        LFGFrameTab:EnsureGuildSideTab(targetFrame)
+                    end
+                end
+            end)
+        end
     end
 end
 
@@ -11207,126 +11509,166 @@ local COMMUNITIES_NATIVE_TABS = {
     "Tab4",
 }
 
-function LFGFrameTab:EnsureGuildSideTab()
-    local parent = _G.CommunitiesFrame or _G.GuildFrame
-    if not parent then return end
-    if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("J") then
-        if ns.UI then ns.UI:CloseEmbeddedIfHost(parent) end
-        if self.guildTab then self.guildTab:Hide() end
-        return
-    end
+function LFGFrameTab:EnsureGuildSideTab(targetParent)
+    local targets = targetParent and { targetParent } or self:GetGuildCandidateHosts()
+    if #targets == 0 then return end
+    local enabled = not (ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("J"))
+    for _, parent in ipairs(targets) do
+        local hostTab = self._guildTabsByHost[parent]
+        if not enabled then
+            if ns.UI then ns.UI:CloseEmbeddedIfHost(parent) end
+            if hostTab then hostTab:Hide() end
+        else
+            local nativeTabs = DiscoverRightSideTabs(
+                parent,
+                hostTab,
+                COMMUNITIES_NATIVE_TABS
+            )
+            local lastNative = nativeTabs[#nativeTabs]
 
-    local nativeTabs = DiscoverRightSideTabs(
-        parent,
-        self.guildTab,
-        COMMUNITIES_NATIVE_TABS
-    )
-    local lastNative = nativeTabs[#nativeTabs]
-
-    if not self.guildTab then
-        self.guildTab = CreateRightSideTab(
-            parent,
-            "SocialCentralGuildSideTab",
-            lastNative,
-            L["SocialCentral: Clan Hub & Diplomacy"],
-            L["Manage Clan Events, Guild Professions, Recruitment, Wall Notices, and Allied Clan Diplomacy inside the Guild window."],
-            function()
-                if ns.UI then
-                    ns.UI:OpenEmbedded(parent, { "clan" }, "clan")
+            if not hostTab then
+                local tabName = (parent == _G.CommunitiesFrame or not _G.CommunitiesFrame)
+                    and "SocialCentralGuildSideTab"
+                    or "SocialCentralLegacyGuildSideTab"
+                if _G[tabName] and _G[tabName] ~= hostTab then
+                    tabName = tabName .. "Alt"
                 end
-            end,
-            "embedGuildWindow"
-        )
-    end
+                hostTab = CreateRightSideTab(
+                    parent,
+                    tabName,
+                    lastNative,
+                    L["SocialCentral: Clan Hub & Diplomacy"],
+                    L["Manage Clan Events, Guild Professions, Recruitment, Wall Notices, and Allied Clan Diplomacy inside the Guild window."],
+                    function()
+                        if ns.UI then
+                            ns.UI:OpenEmbedded(parent, { "clan" }, "clan")
+                        end
+                    end,
+                    "embedGuildWindow"
+                )
+                self._guildTabsByHost[parent] = hostTab
+            end
 
-    self.guildTab:ClearAllPoints()
-    if lastNative then
-        local defaultGap = (self.guildTab:GetWidth() or 32) < 44 and -20 or -2
-        local gapY = MeasureTabGap(nativeTabs, defaultGap, self.guildTab._useCommonSideTab)
-        self.guildTab:SetPoint("TOPLEFT", lastNative, "BOTTOMLEFT", 0, gapY)
-        -- Hook every native tab individually as guild-only tabs can appear dynamically when switching clubs.
-        for _, nt in ipairs(nativeTabs) do
-            nt._scGuildCloseHooked = true
-            HookNativeHostTab(parent, nt, self.guildTab, COMMUNITIES_NATIVE_TABS, false)
+            hostTab:ClearAllPoints()
+            if lastNative then
+                local defaultGap = (hostTab:GetWidth() or 32) < 44 and -20 or -2
+                local gapY = MeasureTabGap(nativeTabs, defaultGap, hostTab._useCommonSideTab)
+                hostTab:SetPoint("TOPLEFT", lastNative, "BOTTOMLEFT", 0, gapY)
+                -- Hook every native tab individually as guild-only tabs can appear dynamically when switching clubs.
+                for _, nt in ipairs(nativeTabs) do
+                    nt._scGuildCloseHooked = true
+                    HookNativeHostTab(parent, nt, hostTab, COMMUNITIES_NATIVE_TABS, false)
+                end
+            else
+                hostTab:SetPoint("TOPLEFT", parent, "TOPRIGHT", 0, -240)
+            end
+            for _, key in ipairs(COMMUNITIES_NATIVE_TABS) do
+                local nt = parent[key]
+                if nt then
+                    nt._scGuildCloseHooked = true
+                    HookNativeHostTab(parent, nt, hostTab, COMMUNITIES_NATIVE_TABS, false)
+                end
+            end
+            SyncRightSideTabHitboxAndLayer(parent, hostTab, nativeTabs, 600)
+            hostTab:Show()
         end
-    else
-        self.guildTab:SetPoint("TOPLEFT", parent, "TOPRIGHT", 0, -240)
     end
-    for _, key in ipairs(COMMUNITIES_NATIVE_TABS) do
-        local nt = parent[key]
-        if nt then
-            nt._scGuildCloseHooked = true
-            HookNativeHostTab(parent, nt, self.guildTab, COMMUNITIES_NATIVE_TABS, false)
-        end
-    end
-    SyncRightSideTabHitboxAndLayer(parent, self.guildTab, nativeTabs, 600)
-    self.guildTab:Show()
+    local primaryHost = self:GetPrimaryGuildHost()
+    self.guildTab = (primaryHost and self._guildTabsByHost[primaryHost]) or self.guildTab
     self:SyncAllEmbeddedTabStates()
 end
 
 function LFGFrameTab:AttachCommunitiesUI()
-    local parent = _G.CommunitiesFrame or _G.GuildFrame
-    if self.guildHooked or not parent then return end
-    self.guildHooked = true
+    local hosts = self:GetGuildCandidateHosts()
+    if #hosts == 0 then return end
 
-    parent:HookScript("OnShow", function()
-        if not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
-            if ns.UI and ns.UI.CloseEmbeddedIfHost then
-                ns.UI:CloseEmbeddedIfHost(parent)
-            end
-            if ns.UI and ns.UI.RestoreEmbeddedHostUI then
-                ns.UI:RestoreEmbeddedHostUI(parent)
-            end
-        end
-        if C_Timer and C_Timer.After then
-            C_Timer.After(0, function()
-                if parent and parent:IsShown() then
-                    LFGFrameTab:EnsureGuildSideTab()
-                    C_Timer.After(0.03, function()
-                        if parent and parent:IsShown() then
-                            LFGFrameTab:HandleOfficialShortcutOpen("J", parent)
-                        end
-                    end)
-                end
-            end)
-        else
-            LFGFrameTab:EnsureGuildSideTab()
-            LFGFrameTab:HandleOfficialShortcutOpen("J", parent)
-        end
-    end)
+    for _, parent in ipairs(hosts) do
+        if not self._attachedGuildHosts[parent] then
+            self._attachedGuildHosts[parent] = true
+            self.guildHooked = true
 
-    if hooksecurefunc then
-        for _, methodName in ipairs({ "SetDisplayMode", "SelectTab", "SetTab", "OnTabSelected" }) do
-            if type(parent[methodName]) == "function" then
-                hooksecurefunc(parent, methodName, function()
-                    if ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent) and ns.UI.CloseEmbeddedIfHost then
+            parent:HookScript("OnShow", function()
+                local openSeq = LFGFrameTab:MarkHostOpening(parent, "J")
+                if not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
+                    if ns.UI and ns.UI.CloseEmbeddedIfHost then
                         ns.UI:CloseEmbeddedIfHost(parent)
                     end
-                    if C_Timer and C_Timer.After then
-                        C_Timer.After(0, function()
-                            if parent and parent:IsShown() then
-                                LFGFrameTab:EnsureGuildSideTab()
+                    if ns.UI and ns.UI.RestoreEmbeddedHostUI then
+                        ns.UI:RestoreEmbeddedHostUI(parent)
+                    end
+                end
+                LFGFrameTab:ScheduleShortcutOpenChecks("J", parent, function()
+                    LFGFrameTab:EnsureGuildSideTab(parent)
+                end, openSeq)
+            end)
+
+            parent:HookScript("OnHide", function()
+                LFGFrameTab:OnHostHidden(parent)
+            end)
+
+            if hooksecurefunc then
+                for _, methodName in ipairs({ "SetDisplayMode", "SelectTab", "SetTab", "OnTabSelected" }) do
+                    if type(parent[methodName]) == "function" then
+                        hooksecurefunc(parent, methodName, function()
+                            if LFGFrameTab:IsHostInOpenGrace(parent) then
+                                if ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent) and ns.UI.HideEmbeddedHostSubframes then
+                                    ns.UI:HideEmbeddedHostSubframes(parent)
+                                end
+                            elseif ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent) and ns.UI.CloseEmbeddedIfHost then
+                                ns.UI:CloseEmbeddedIfHost(parent)
+                            end
+                            if C_Timer and C_Timer.After then
+                                C_Timer.After(0, function()
+                                    if parent and parent:IsShown() then
+                                        LFGFrameTab:EnsureGuildSideTab(parent)
+                                        if ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent) and ns.UI.HideEmbeddedHostSubframes then
+                                            ns.UI:HideEmbeddedHostSubframes(parent)
+                                        end
+                                    end
+                                end)
                             end
                         end)
                     end
-                end)
-            end
-        end
-        if type(parent.OnClubSelected) == "function" then
-            hooksecurefunc(parent, "OnClubSelected", function()
-                if C_Timer and C_Timer.After then
-                    C_Timer.After(0, function()
-                        if parent and parent:IsShown() then
-                            LFGFrameTab:EnsureGuildSideTab()
+                end
+                if type(parent.OnClubSelected) == "function" then
+                    hooksecurefunc(parent, "OnClubSelected", function()
+                        if C_Timer and C_Timer.After then
+                            C_Timer.After(0, function()
+                                if parent and parent:IsShown() then
+                                    LFGFrameTab:EnsureGuildSideTab(parent)
+                                    if ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent) and ns.UI.HideEmbeddedHostSubframes then
+                                        ns.UI:HideEmbeddedHostSubframes(parent)
+                                    end
+                                end
+                            end)
                         end
                     end)
                 end
-            end)
-        end
-    end
+                for _, resetMethod in ipairs({ "ResetTabs", "UpdateTabs" }) do
+                    if type(parent[resetMethod]) == "function" then
+                        hooksecurefunc(parent, resetMethod, function()
+                            if C_Timer and C_Timer.After then
+                                C_Timer.After(0, function()
+                                    if parent and parent:IsShown() then
+                                        LFGFrameTab:EnsureGuildSideTab(parent)
+                                    end
+                                end)
+                            end
+                        end)
+                    end
+                end
+            end
 
-    if parent.IsShown and parent:IsShown() then
-        self:EnsureGuildSideTab()
+            if parent.IsShown and parent:IsShown() then
+                local openSeq = self:MarkHostOpening(parent, "J")
+                self:EnsureGuildSideTab(parent)
+                self:ScheduleShortcutOpenChecks("J", parent, function()
+                    LFGFrameTab:EnsureGuildSideTab(parent)
+                end, openSeq)
+            end
+        elseif parent.IsShown and parent:IsShown() then
+            self:EnsureGuildSideTab(parent)
+        end
     end
 end
 
@@ -11417,7 +11759,8 @@ end
 
 function LFGFrameTab:AttachCharacterUI()
     local parent = _G.CharacterFrame
-    if self.charHooked or not parent then return end
+    if not parent or self._attachedCharHosts[parent] then return end
+    self._attachedCharHosts[parent] = true
     self.charHooked = true
 
     local function QueueEnsureCharTab()
@@ -11434,6 +11777,7 @@ function LFGFrameTab:AttachCharacterUI()
     end
 
     parent:HookScript("OnShow", function()
+        local openSeq = LFGFrameTab:MarkHostOpening(parent, "C")
         if not IsCombatLocked() and not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
             if ns.UI and ns.UI.CloseEmbeddedIfHost then
                 ns.UI:CloseEmbeddedIfHost(parent)
@@ -11452,21 +11796,24 @@ function LFGFrameTab:AttachCharacterUI()
             end
             return
         end
-        if C_Timer and C_Timer.After then
-            C_Timer.After(0, function()
-                if not IsCombatLocked() and parent and parent:IsShown() then
-                    LFGFrameTab:EnsureCharacterSideTab()
-                    LFGFrameTab:HandleOfficialShortcutOpen("C", parent)
-                end
-            end)
-        else
+        LFGFrameTab:ScheduleShortcutOpenChecks("C", parent, function()
             LFGFrameTab:EnsureCharacterSideTab()
-            LFGFrameTab:HandleOfficialShortcutOpen("C", parent)
-        end
+        end, openSeq)
+    end)
+
+    parent:HookScript("OnHide", function()
+        LFGFrameTab:OnHostHidden(parent)
     end)
 
     if hooksecurefunc then
         local function OnNativeCharTabSwitch()
+            if LFGFrameTab:IsHostInOpenGrace(parent) then
+                if ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent) and ns.UI.HideEmbeddedHostSubframes then
+                    ns.UI:HideEmbeddedHostSubframes(parent)
+                end
+                QueueEnsureCharTab()
+                return
+            end
             if ns.UI and ns.UI.ReleaseAlphaHiddenCharacterSubframesForTabClick then
                 ns.UI:ReleaseAlphaHiddenCharacterSubframesForTabClick()
             end
@@ -11499,7 +11846,11 @@ function LFGFrameTab:AttachCharacterUI()
     end
 
     if parent.IsShown and parent:IsShown() then
+        local openSeq = self:MarkHostOpening(parent, "C")
         self:EnsureCharacterSideTab()
+        self:ScheduleShortcutOpenChecks("C", parent, function()
+            LFGFrameTab:EnsureCharacterSideTab()
+        end, openSeq)
     end
 end
 
@@ -11894,11 +12245,11 @@ end
 -- ============================================================================
 local function OpenSocialUIModule(targetTab, fallbackToChatFrame, forceKeepOpen)
     if targetTab ~= "chat" and targetTab ~= "rooms" then
-        local sf = _G.SocialUIFrame or _G.FriendsFrame
+        local sf = LFGFrameTab:GetPrimarySocialHost()
         local allowEmbed = not (ns.Compat and ns.Compat.IsWindowIntegrationEnabled) or ns.Compat.IsWindowIntegrationEnabled("O")
         if allowEmbed and sf and sf.IsShown and sf:IsShown() then
             LFGFrameTab:AttachSocialUI()
-            LFGFrameTab:EnsureSocialSideTab()
+            LFGFrameTab:EnsureSocialSideTab(sf)
             if ns.UI and ns.UI.OpenEmbedded then
                 ns.UI:OpenEmbedded(sf, { "watchlist", "social", "nearby" }, targetTab, forceKeepOpen ~= false)
                 return
@@ -11912,13 +12263,24 @@ end
 
 function LFGFrameTab:SyncAllEmbeddedTabStates(forceGeoSync)
     local nowT = (GetTime and GetTime()) or 0
+    local compatFn = ns.Compat and ns.Compat.IsWindowIntegrationEnabled
+    local allowI = (not compatFn) or compatFn("I")
+    local allowO = (not compatFn) or compatFn("O")
+    local allowJ = (not compatFn) or compatFn("J")
+    local allowC = (not compatFn) or compatFn("C")
     if self.sideTab then
         local lfgHost = _G.LFGParentFrame
         local shown = lfgHost and lfgHost.IsShown and lfgHost:IsShown()
-        local active = self.active == true
-        local groupEmbedActive = (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(lfgHost)) == true
+        if not allowI then
+            self.sideTab:Hide()
+            if self.nativeBridgeBar then
+                self.nativeBridgeBar:Hide()
+            end
+        end
+        local active = allowI and (self.active == true)
+        local groupEmbedActive = allowI and ((ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(lfgHost)) == true)
         local anyLfgEmbed = active or groupEmbedActive
-        if shown or active then
+        if allowI and (shown or active) then
             UpdateSideTabBadge(self.sideTab, 0, "group")
             if shown then
                 self:UpdateNativeBridgeBar()
@@ -11931,15 +12293,38 @@ function LFGFrameTab:SyncAllEmbeddedTabStates(forceGeoSync)
                 SyncHostNativeTabs(lfgHost, self.sideTab, anyLfgEmbed, { "ListingTab", "BrowsingTab", "WhoListingTab" })
             end
         end
-        if shown and self.sideTab:IsShown() and (forceGeoSync or not self.sideTab._lastGeoSyncAt or (nowT - self.sideTab._lastGeoSyncAt) >= 1.0) then
+        if allowI and shown and self.sideTab:IsShown() and (forceGeoSync or not self.sideTab._lastGeoSyncAt or (nowT - self.sideTab._lastGeoSyncAt) >= 1.0) then
             self.sideTab._lastGeoSyncAt = nowT
             SyncRightSideTabHitboxAndLayer(lfgHost, self.sideTab, DiscoverNativeSideTabs(lfgHost), 600)
         end
     end
-    if self.socialTab then
-        local socialHost = _G.SocialUIFrame or _G.FriendsFrame
+    local syncedSocial = false
+    for socialHost, sTab in pairs(self._socialTabsByHost) do
+        if socialHost and sTab then
+            syncedSocial = true
+            if not allowO then sTab:Hide() end
+            local shown = socialHost.IsShown and socialHost:IsShown()
+            local active = allowO and ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(socialHost)
+            UpdateSideTabVisual(sTab, active)
+            UpdateSideTabBadge(sTab, 0, "whisper")
+            if shown or not active then
+                local sig = (shown and "S:" or "H:") .. (active and "A" or "N")
+                if socialHost._scLastNativeTabSig ~= sig or forceGeoSync then
+                    socialHost._scLastNativeTabSig = sig
+                    SyncHostNativeTabs(socialHost, sTab, active, nil)
+                end
+            end
+            if allowO and shown and sTab:IsShown() and (forceGeoSync or not sTab._lastGeoSyncAt or (nowT - sTab._lastGeoSyncAt) >= 1.0) then
+                sTab._lastGeoSyncAt = nowT
+                SyncRightSideTabHitboxAndLayer(socialHost, sTab, DiscoverRightSideTabs(socialHost, sTab), 600)
+            end
+        end
+    end
+    if not syncedSocial and self.socialTab then
+        local socialHost = self:GetPrimarySocialHost()
+        if not allowO then self.socialTab:Hide() end
         local shown = socialHost and socialHost.IsShown and socialHost:IsShown()
-        local active = ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(socialHost)
+        local active = allowO and ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(socialHost)
         UpdateSideTabVisual(self.socialTab, active)
         UpdateSideTabBadge(self.socialTab, 0, "whisper")
         if shown or not active then
@@ -11949,16 +12334,35 @@ function LFGFrameTab:SyncAllEmbeddedTabStates(forceGeoSync)
                 SyncHostNativeTabs(socialHost, self.socialTab, active, nil)
             end
         end
-        if shown and self.socialTab:IsShown() and (forceGeoSync or not self.socialTab._lastGeoSyncAt or (nowT - self.socialTab._lastGeoSyncAt) >= 1.0) then
-            self.socialTab._lastGeoSyncAt = nowT
-            SyncRightSideTabHitboxAndLayer(socialHost, self.socialTab, DiscoverRightSideTabs(socialHost, self.socialTab), 600)
+    end
+    local syncedGuild = false
+    local guildUnread = (ns.Clan and ns.Clan.GetNotificationCount and ns.Clan:GetNotificationCount()) or 0
+    for guildHost, gTab in pairs(self._guildTabsByHost) do
+        if guildHost and gTab then
+            syncedGuild = true
+            if not allowJ then gTab:Hide() end
+            local shown = guildHost.IsShown and guildHost:IsShown()
+            local active = allowJ and ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(guildHost)
+            UpdateSideTabVisual(gTab, active)
+            UpdateSideTabBadge(gTab, active and 0 or guildUnread, "guild")
+            if shown or not active then
+                local sig = (shown and "S:" or "H:") .. (active and "A" or "N")
+                if guildHost._scLastNativeTabSig ~= sig or forceGeoSync then
+                    guildHost._scLastNativeTabSig = sig
+                    SyncHostNativeTabs(guildHost, gTab, active, COMMUNITIES_NATIVE_TABS)
+                end
+            end
+            if allowJ and shown and gTab:IsShown() and (forceGeoSync or not gTab._lastGeoSyncAt or (nowT - gTab._lastGeoSyncAt) >= 1.0) then
+                gTab._lastGeoSyncAt = nowT
+                SyncRightSideTabHitboxAndLayer(guildHost, gTab, DiscoverRightSideTabs(guildHost, gTab, COMMUNITIES_NATIVE_TABS), 600)
+            end
         end
     end
-    if self.guildTab then
-        local guildHost = _G.CommunitiesFrame or _G.GuildFrame
+    if not syncedGuild and self.guildTab then
+        local guildHost = self:GetPrimaryGuildHost()
+        if not allowJ then self.guildTab:Hide() end
         local shown = guildHost and guildHost.IsShown and guildHost:IsShown()
-        local active = ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(guildHost)
-        local guildUnread = (ns.Clan and ns.Clan.GetNotificationCount and ns.Clan:GetNotificationCount()) or 0
+        local active = allowJ and ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(guildHost)
         UpdateSideTabVisual(self.guildTab, active)
         UpdateSideTabBadge(self.guildTab, active and 0 or guildUnread, "guild")
         if shown or not active then
@@ -11968,15 +12372,12 @@ function LFGFrameTab:SyncAllEmbeddedTabStates(forceGeoSync)
                 SyncHostNativeTabs(guildHost, self.guildTab, active, COMMUNITIES_NATIVE_TABS)
             end
         end
-        if shown and self.guildTab:IsShown() and (forceGeoSync or not self.guildTab._lastGeoSyncAt or (nowT - self.guildTab._lastGeoSyncAt) >= 1.0) then
-            self.guildTab._lastGeoSyncAt = nowT
-            SyncRightSideTabHitboxAndLayer(guildHost, self.guildTab, DiscoverRightSideTabs(guildHost, self.guildTab, COMMUNITIES_NATIVE_TABS), 600)
-        end
     end
     if self.charTab then
         local charHost = _G.CharacterFrame
+        if not allowC then self.charTab:Hide() end
         local shown = charHost and charHost.IsShown and charHost:IsShown()
-        local active = ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(charHost)
+        local active = allowC and ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(charHost)
         UpdateSideTabVisual(self.charTab, active)
         if shown or not active then
             local sig = (shown and "S:" or "H:") .. (active and "A" or "N")
@@ -11985,7 +12386,7 @@ function LFGFrameTab:SyncAllEmbeddedTabStates(forceGeoSync)
                 SyncHostNativeTabs(charHost, self.charTab, active, CHARACTER_NATIVE_TABS)
             end
         end
-        if shown and self.charTab:IsShown() and (forceGeoSync or not self.charTab._lastGeoSyncAt or (nowT - self.charTab._lastGeoSyncAt) >= 1.0) then
+        if allowC and shown and self.charTab:IsShown() and (forceGeoSync or not self.charTab._lastGeoSyncAt or (nowT - self.charTab._lastGeoSyncAt) >= 1.0) then
             self.charTab._lastGeoSyncAt = nowT
             SyncRightSideTabHitboxAndLayer(charHost, self.charTab, DiscoverRightSideTabs(charHost, self.charTab, CHARACTER_NATIVE_TABS), 600)
         end
@@ -12037,6 +12438,7 @@ function LFGFrameTab:ActivateAddonTabForShortcut(winKey, hostFrame)
         if ns.Clan and ns.Clan.RequestClanSync and IsInGuild and IsInGuild() then
             ns.Clan:RequestClanSync()
         end
+        self._suppressNativeTakeoverUntil = ((GetTime and GetTime()) or 0) + 0.50
         self.viewMode = "browse"
         self:ShowSubPanel()
         return true
@@ -12052,24 +12454,21 @@ function LFGFrameTab:ActivateAddonTabForShortcut(winKey, hostFrame)
             end
         end
         if targetTab and ns.UI and ns.UI.OpenEmbedded then
-            ns.UI:OpenEmbedded(hostFrame, { "watchlist", "social", "nearby" }, targetTab, true)
-            return true
+            return ns.UI:OpenEmbedded(hostFrame, { "watchlist", "social", "nearby" }, targetTab, true) == true
         end
     elseif winKey == "J" then
         if ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(hostFrame) then
             return true
         end
         if ns.UI and ns.UI.OpenEmbedded then
-            ns.UI:OpenEmbedded(hostFrame, { "clan" }, "clan", true)
-            return true
+            return ns.UI:OpenEmbedded(hostFrame, { "clan" }, "clan", true) == true
         end
     elseif winKey == "C" then
         if ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(hostFrame) then
             return true
         end
         if ns.UI and ns.UI.OpenEmbedded then
-            ns.UI:OpenEmbedded(hostFrame, { "alts" }, "alts", true)
-            return true
+            return ns.UI:OpenEmbedded(hostFrame, { "alts" }, "alts", true) == true
         end
     end
     return false
@@ -12350,7 +12749,7 @@ function LFGFrameTab:ShowShortcutAutoOpenPrompt(winKey, hostFrame)
     if m.Raise then m:Raise() end
 end
 
-function LFGFrameTab:HandleOfficialShortcutOpen(winKey, hostFrame)
+function LFGFrameTab:HandleOfficialShortcutOpen(winKey, hostFrame, openSeq)
     if IsCombatLocked() or not (hostFrame and hostFrame.IsShown and hostFrame:IsShown()) then
         return
     end
@@ -12370,13 +12769,25 @@ function LFGFrameTab:HandleOfficialShortcutOpen(winKey, hostFrame)
         return
     end
 
+    local st = self._hostOpenState[hostFrame]
+    if st and openSeq then
+        st.handledOpenSeq = openSeq
+    end
+
     local s = ns.db and ns.db.settings
     local answered = s and type(s.shortcutPromptAnswered) == "table" and s.shortcutPromptAnswered[winKey] == true
     local autoOpen = s and type(s.shortcutAutoOpenAddon) == "table" and s.shortcutAutoOpenAddon[winKey] == true
-    if answered then
-        if autoOpen then
-            self:ActivateAddonTabForShortcut(winKey, hostFrame)
+    if autoOpen then
+        if s and not answered then
+            if type(s.shortcutPromptAnswered) ~= "table" then
+                s.shortcutPromptAnswered = { O = false, I = false, J = false, C = false }
+            end
+            s.shortcutPromptAnswered[winKey] = true
         end
+        self:ActivateAddonTabForShortcut(winKey, hostFrame)
+        return
+    end
+    if answered then
         return
     end
 
@@ -12479,10 +12890,10 @@ function LFGFrameTab:OpenOfficialModule(moduleId, forceKeepOpen)
         if mod == "diplomacy" and ns.Clan and ns.Clan.SetPreferredRightView then
             ns.Clan:SetPreferredRightView("diplomacy")
         end
-        local cf = _G.CommunitiesFrame or _G.GuildFrame
+        local cf = LFGFrameTab:GetPrimaryGuildHost()
         if cf and cf:IsShown() then
             LFGFrameTab:AttachCommunitiesUI()
-            LFGFrameTab:EnsureGuildSideTab()
+            LFGFrameTab:EnsureGuildSideTab(cf)
             if ns.UI and ns.UI.OpenEmbedded then
                 ns.UI:OpenEmbedded(cf, { "clan" }, "clan", forceKeepOpen)
                 return
@@ -12530,13 +12941,23 @@ function LFGFrameTab:Init()
     local syncEmbeddedQueued = false
     local function IsAnyEmbeddedHostShown()
         local lfgHost = _G.LFGParentFrame
-        local socialHost = _G.SocialUIFrame or _G.FriendsFrame
-        local guildHost = _G.CommunitiesFrame or _G.GuildFrame
         local charHost = _G.CharacterFrame
-        return (lfgHost and lfgHost.IsShown and lfgHost:IsShown())
-            or (socialHost and socialHost.IsShown and socialHost:IsShown())
-            or (guildHost and guildHost.IsShown and guildHost:IsShown())
+        if (lfgHost and lfgHost.IsShown and lfgHost:IsShown())
             or (charHost and charHost.IsShown and charHost:IsShown())
+        then
+            return true
+        end
+        for _, socialHost in ipairs(LFGFrameTab:GetSocialCandidateHosts()) do
+            if socialHost.IsShown and socialHost:IsShown() then
+                return true
+            end
+        end
+        for _, guildHost in ipairs(LFGFrameTab:GetGuildCandidateHosts()) do
+            if guildHost.IsShown and guildHost:IsShown() then
+                return true
+            end
+        end
+        return false
     end
     local function RunCoalescedRefresh()
         refreshQueued = false
@@ -12614,11 +13035,15 @@ function LFGFrameTab:Init()
         if _G.LFGParentFrame and _G.LFGParentFrame.IsShown and _G.LFGParentFrame:IsShown() then
             LFGFrameTab:EnsureSideTab()
         end
-        if (_G.SocialUIFrame or _G.FriendsFrame) and (_G.SocialUIFrame or _G.FriendsFrame):IsShown() then
-            LFGFrameTab:EnsureSocialSideTab()
+        for _, socialHost in ipairs(LFGFrameTab:GetSocialCandidateHosts()) do
+            if socialHost.IsShown and socialHost:IsShown() then
+                LFGFrameTab:EnsureSocialSideTab(socialHost)
+            end
         end
-        if (_G.CommunitiesFrame or _G.GuildFrame) and (_G.CommunitiesFrame or _G.GuildFrame):IsShown() then
-            LFGFrameTab:EnsureGuildSideTab()
+        for _, guildHost in ipairs(LFGFrameTab:GetGuildCandidateHosts()) do
+            if guildHost.IsShown and guildHost:IsShown() then
+                LFGFrameTab:EnsureGuildSideTab(guildHost)
+            end
         end
         if _G.CharacterFrame and _G.CharacterFrame:IsShown() then
             LFGFrameTab:EnsureCharacterSideTab()
@@ -12667,7 +13092,11 @@ function LFGFrameTab:Init()
             or loadedName == "Blizzard_Professions"
             or loadedName == "Blizzard_CraftUI"
         then
-            QueueTryAttachAll()
+            if not IsCombatLocked() then
+                TryAttachAll()
+            else
+                QueueTryAttachAll()
+            end
         end
     end)
 

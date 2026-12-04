@@ -2127,7 +2127,16 @@ function Theme:ShowHyperlinkTooltip(owner, link)
     end
     owner._scHoveredHyperlink = link
     if not GameTooltip then return false end
-    if link:find("addon:SCentral:w:", 1, true) or link:find("addon:SCentral:whisper:", 1, true) then
+    if link:find("addon:SCentral:npc:", 1, true) then
+        local npcName = link:match("addon:SCentral:npc:([^|]+)") or "?"
+        GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine("|cffffa040" .. npcName .. "|r", 1.0, 0.63, 0.25, true)
+        GameTooltip:AddLine(L["NPC / World Speaker"], 0.80, 0.85, 0.92, true)
+        GameTooltip:AddLine(L["Click: Copy Name · Shift+Click: Insert in Chat"], 0.65, 0.75, 0.86, true)
+        GameTooltip:Show()
+        return true
+    elseif link:find("addon:SCentral:w:", 1, true) or link:find("addon:SCentral:whisper:", 1, true) then
         local who = link:match("addon:SCentral:w:([^|]+)") or link:match("addon:SCentral:whisper:([^|]+)") or "?"
         local shownWho = who
         if ns.Compat and ns.Compat.IsStreamerMode and ns.Compat.IsStreamerMode() and shownWho:find("#", 1, true) and ns.Compat.MaskStreamerBNetName then

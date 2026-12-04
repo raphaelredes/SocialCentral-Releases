@@ -2689,6 +2689,35 @@ end
 
 local function MergeMissingEntries(dst, src, fieldKind)
     if type(dst) ~= "table" or type(src) ~= "table" then return end
+    if fieldKind == "tradeHistory" then
+        local seen = {}
+        for i = 1, #dst do
+            if type(dst[i]) == "table" and dst[i].id then
+                seen[dst[i].id] = true
+            end
+        end
+        local added = false
+        for i = 1, #src do
+            local tr = src[i]
+            if type(tr) == "table" and (not tr.id or not seen[tr.id]) then
+                if tr.id then seen[tr.id] = true end
+                dst[#dst + 1] = tr
+                added = true
+            end
+        end
+        if added then
+            table.sort(dst, function(a, b)
+                local ta = (type(a) == "table" and tonumber(a.ts)) or 0
+                local tb = (type(b) == "table" and tonumber(b.ts)) or 0
+                if ta ~= tb then return ta > tb end
+                return tostring(type(a) == "table" and a.id or "") > tostring(type(b) == "table" and b.id or "")
+            end)
+            while #dst > 120 do
+                table.remove(dst)
+            end
+        end
+        return
+    end
     for k, v in pairs(src) do
         if dst[k] == nil then
             dst[k] = v
@@ -2727,6 +2756,60 @@ local function MergeMissingEntries(dst, src, fieldKind)
                 if not cur.targetName and v.targetName then cur.targetName = v.targetName end
                 if not cur.guildName and v.guildName then cur.guildName = v.guildName end
                 if not cur.title and v.title then cur.title = v.title end
+            elseif fieldKind == "socialMemory" then
+                cur.runs = math.max(tonumber(cur.runs) or 0, tonumber(v.runs) or 0)
+                cur.trades = math.max(tonumber(cur.trades) or 0, tonumber(v.trades) or 0)
+                cur.duels = math.max(tonumber(cur.duels) or 0, tonumber(v.duels) or 0)
+                cur.duelsW = math.max(tonumber(cur.duelsW) or 0, tonumber(v.duelsW) or 0)
+                cur.duelsL = math.max(tonumber(cur.duelsL) or 0, tonumber(v.duelsL) or 0)
+                if (tonumber(v.fAt) or 0) > 0 and ((tonumber(cur.fAt) or 0) == 0 or v.fAt < cur.fAt) then
+                    cur.fAt = v.fAt
+                    cur.fZ = v.fZ or cur.fZ
+                    cur.fKind = v.fKind or cur.fKind
+                end
+                if (tonumber(v.lAt) or 0) > (tonumber(cur.lAt) or 0) then
+                    cur.lAt = v.lAt
+                    cur.lZ = v.lZ or cur.lZ
+                    cur.lSum = v.lSum or cur.lSum
+                end
+                if type(v.events) == "table" and #v.events > 0 then
+                    cur.events = type(cur.events) == "table" and cur.events or {}
+                    local seenEv = {}
+                    for i = 1, #cur.events do
+                        local ev = cur.events[i]
+                        if type(ev) == "table" then
+                            seenEv[tostring(ev.ts or 0) .. "|" .. tostring(ev.kind or "") .. "|" .. tostring(ev.text or "")] = true
+                        end
+                    end
+                    local addedEv = false
+                    for i = 1, #v.events do
+                        local ev = v.events[i]
+                        if type(ev) == "table" then
+                            local evSig = tostring(ev.ts or 0) .. "|" .. tostring(ev.kind or "") .. "|" .. tostring(ev.text or "")
+                            if not seenEv[evSig] then
+                                seenEv[evSig] = true
+                                cur.events[#cur.events + 1] = ev
+                                addedEv = true
+                            end
+                        end
+                    end
+                    if addedEv then
+                        table.sort(cur.events, function(a, b)
+                            local ta = (type(a) == "table" and tonumber(a.ts)) or 0
+                            local tb = (type(b) == "table" and tonumber(b.ts)) or 0
+                            if ta ~= tb then return ta > tb end
+                            return tostring(type(a) == "table" and a.text or "") < tostring(type(b) == "table" and b.text or "")
+                        end)
+                        while #cur.events > 10 do
+                            table.remove(cur.events)
+                        end
+                    end
+                end
+                for sk, sv in pairs(v) do
+                    if cur[sk] == nil or cur[sk] == "" then
+                        cur[sk] = sv
+                    end
+                end
             elseif fieldKind == "watchlist" then
                 if v.favorite == true then cur.favorite = true end
                 if v.notifyMuted == true then cur.notifyMuted = true end
@@ -2873,6 +2956,7 @@ function Store:NormalizeLegacyRealmScopes()
 
     local scopedKeys = {
         "watchlist", "socialMeta", "friendPresence", "recentCompanions",
+        "socialMemory", "tradeHistory",
         "observedAlts", "locationShareAllow", "chatHistory", "chatRooms", "addonPeers",
     }
 

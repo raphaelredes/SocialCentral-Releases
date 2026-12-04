@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.40"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.40" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.41"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.41" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -374,6 +374,9 @@ local DEFAULTS = {
         socialOfficialPopupAlerts = true, -- show warning banner on official Invite, Trade & Duel popups from Ignored/Avoid players
         clanOfficialGreenWall = true, -- mirror Alliance Guild chat into Blizzard Official Chat (ChatFrame1)
         groupReadyCheckAudit = true,  -- show missing Raid/Dungeon buff audit alert on Blizzard Ready Check
+        socialMemoryEnabled = true,   -- passively remember shared dungeons, trades, duels & first-met milestones per player
+        tradeHistoryEnabled = true,   -- automatically log completed player-to-player trades (items, enchants & gold)
+        tooltipSocialHistory = true,  -- show 1-line shared history summary in player hover tooltips
     },
     window = {
         point = nil,
@@ -403,6 +406,9 @@ local DEFAULTS = {
     },
     socialProfiles = {},           -- [scopeKey] = { [lookupKey] = { role, availability, langs, hours, bio, updatedAt } }
     recentCompanions = {},         -- [scopeKey] = { [lookupKey] = { name, classFile, level, zone, role, lastSeen } }
+    socialMemory = {},             -- [scopeKey] = { [lookupKey] = { k, n, c, fAt, fZ, fKind, lAt, lZ, lSum, runs, trades, duels, duelsW, duelsL, events } }
+    socialMemorySeededScopes = {}, -- [scopeKey] = true one-time dungeonHistory backfill flag per scope
+    tradeHistory = {},             -- [scopeKey] = { [i] = { id, ts, z, p, pk, pc, me, mc, mg, mr, g, r } }
     locationShareAllow = {},       -- [scopeKey] = { [lookupKey] = true } permanently approved live map-tracking peers (char keys only, zero BattleTag/Real ID)
     chatHistory = {},              -- [scopeKey] = { [threadKey] = { ... } }
     chatEditHistory = {},          -- bounded persistent official EditBox typed lines (never stores BattleTags/Real IDs)
@@ -503,6 +509,50 @@ function ns:PrintDisabledModuleNotice(tabId, sectionKey)
 end
 
 local boot = {}
+
+-- Single source of truth for every /sc chat shortcut (powers /sc help and chat '/' autocomplete).
+-- Keep this list updated whenever a new /sc command is added in HandleSlash (enforced by verify-compliance.py).
+ns.SLASH_COMMAND_CATALOG = {
+    { cmd = "/sc", sub = "", aliases = { "/socialcentral" }, descKey = "SocialCentral menu & commands", tag = "Addon", takesArgs = true, hideInScSub = true, helpCmd = "/sc", helpDescKey = "Settings" },
+    { cmd = "/sc hub", sub = "hub", aliases = { "window" }, descKey = "Unified Hub (/sc hub)", helpCmd = "/sc hub" },
+    { cmd = "/sc history", sub = "history", aliases = { "memory", "memoria" }, descKey = "Shared History & Trades", takesArgs = true, playerArgs = true, helpCmd = "/sc history [name]" },
+    { cmd = "/sc trades", sub = "trades", aliases = { "trade", "trocas", "troca" }, descKey = "Trade History", takesArgs = true, playerArgs = true, helpCmd = "/sc trades [query]" },
+    { cmd = "/sc chat", sub = "chat", aliases = {}, descKey = "Open Conversations", mod = "chat", helpCmd = "/sc chat" },
+    { cmd = "/sc quickreply", sub = "quickreply", aliases = { "qr" }, descKey = "Quick Reply", mod = "chat", helpCmd = "/sc qr" },
+    { cmd = "/sc lfg", sub = "lfg", aliases = {}, descKey = "Looking for Group (I)", mod = "lfg", helpCmd = "/sc lfg" },
+    { cmd = "/sc clan", sub = "clan", aliases = {}, descKey = "Open Clan", mod = "clan", helpCmd = "/sc clan" },
+    { cmd = "/sc group", sub = "group", aliases = { "instance" }, descKey = "Open Group", mod = "group", helpCmd = "/sc group" },
+    { cmd = "/sc runs", sub = "runs", aliases = { "dungeons", "masmorras", "historico" }, descKey = "Dungeon & Raid Log", mod = "group", helpCmd = "/sc runs" },
+    { cmd = "/sc social", sub = "social", aliases = {}, descKey = "Social", helpCmd = "/sc social" },
+    { cmd = "/sc watchlist", sub = "watchlist", aliases = {}, descKey = "Watchlist", mod = "watchlist", helpCmd = "/sc watchlist" },
+    { cmd = "/sc nearby", sub = "nearby", aliases = {}, descKey = "Nearby", mod = "nearby", helpCmd = "/sc nearby" },
+    { cmd = "/sc alts", sub = "alts", aliases = {}, descKey = "Alts", mod = "alts", helpCmd = "/sc alts" },
+    { cmd = "/sc rooms", sub = "rooms", aliases = {}, descKey = "Private Rooms", mod = "chat", helpCmd = "/sc rooms" },
+    { cmd = "/sc recipes", sub = "recipes", aliases = { "recipe", "crafts", "receitas", "receita" }, descKey = "Search Alt & Guild Recipes", takesArgs = true, mod = "alts", helpCmd = "/sc recipes [item]" },
+    { cmd = "/sc radar", sub = "radar", aliases = { "spotter", "targets" }, descKey = "Target Radar", mod = "radar", helpCmd = "/sc radar" },
+    { cmd = "/sc mentions", sub = "mentions", aliases = { "keywords" }, descKey = "Mentions & Keywords Radar", takesArgs = true, mod = "chat", helpCmd = "/sc mentions [config|test]" },
+    { cmd = "/sc rolls", sub = "rolls", aliases = { "rollresults", "lootresults" }, descKey = "Open Loot Roll Results", helpCmd = "/sc rolls" },
+    { cmd = "/sc roll", sub = "roll", aliases = { "lootroll", "needroll" }, descKey = "Group Loot Roll", takesArgs = true, helpCmd = "/sc roll preview [winner|prompt|clear]", helpDescKey = "Test Group Loot Roll" },
+    { cmd = "/sc copychat", sub = "copychat", aliases = { "copy" }, descKey = "Copy Official Chat", takesArgs = true, helpCmd = "/sc copychat [N]" },
+    { cmd = "/sc spam", sub = "spam", aliases = { "filtered" }, descKey = "Filtered Chat Log", mod = "chat", helpCmd = "/sc spam" },
+    { cmd = "/sc bar", sub = "bar", aliases = { "quickbar", "barra" }, descKey = "Quick Access Bar", takesArgs = true, helpCmd = "/sc bar [config|rotate]" },
+    { cmd = "/sc add", sub = "add", aliases = {}, descKey = "Add to Watchlist", takesArgs = true, playerArgs = true, mod = "watchlist", helpCmd = "/sc add <name>" },
+    { cmd = "/sc check", sub = "check", aliases = { "who" }, descKey = "Check Watchlist character", takesArgs = true, playerArgs = true, mod = "watchlist", helpCmd = "/sc check [name]" },
+    { cmd = "/sc ignore", sub = "ignore", aliases = { "block" }, descKey = "Account Ignore", takesArgs = true, playerArgs = true, helpCmd = "/sc ignore [name]" },
+    { cmd = "/sc avoid", sub = "avoid", aliases = { "evitar" }, descKey = "Avoid List", takesArgs = true, playerArgs = true, helpCmd = "/sc avoid [name]" },
+    { cmd = "/sc fav", sub = "fav", aliases = { "favorite", "favorito" }, descKey = "Favorites", takesArgs = true, playerArgs = true, helpCmd = "/sc fav [name]" },
+    { cmd = "/sc diplomacy", sub = "diplomacy", aliases = {}, descKey = "Guild Diplomacy Registry", takesArgs = true, helpCmd = "/sc diplomacy [guild]" },
+    { cmd = "/sc export", sub = "export", aliases = { "backup" }, descKey = "Export / Import Social Data", helpCmd = "/sc export | import" },
+    { cmd = "/sc import", sub = "import", aliases = {}, descKey = "Export / Import Social Data" },
+    { cmd = "/sc config", sub = "config", aliases = { "settings" }, descKey = "Settings", helpCmd = "/sc config" },
+    { cmd = "/sc update", sub = "update", aliases = { "version" }, descKey = "Update", helpCmd = "/sc update" },
+    { cmd = "/sc resetpos", sub = "resetpos", aliases = { "reset" }, descKey = "Reset Window Positions", helpCmd = "/sc resetpos" },
+    { cmd = "/sc al", sub = "al", aliases = { "alliance" }, descKey = "Alliance / Clan Chat", takesArgs = true, mod = "clan", helpCmd = "/al <msg>" },
+    { cmd = "/sc toast", sub = "toast", aliases = { "test", "notify" }, descKey = "Test Notification Toast", takesArgs = true, lowPriority = true, helpCmd = "/sc toast [invite|friend|watchlist|buff|queue|clear]" },
+    { cmd = "/sc preview", sub = "preview", aliases = { "msgpreview" }, descKey = "Test Minimap Preview", takesArgs = true, mod = "chat", lowPriority = true, helpCmd = "/sc preview [whisper|bnet|group|guild|room|queue|setup|clear]" },
+    { cmd = "/sc demo", sub = "demo", aliases = { "showcase", "cleardemo" }, descKey = "Populate or clear hypothetical demo data across all windows", takesArgs = true, lowPriority = true, helpCmd = "/sc demo [clear]" },
+    { cmd = "/sc help", sub = "help", aliases = { "?" }, descKey = "Help", helpCmd = "/sc help" },
+}
 
 local function HandleSlash(raw)
     local msg = (raw or ""):match("^%s*(.-)%s*$")
@@ -749,6 +799,17 @@ local function HandleSlash(raw)
         elseif ns.UI and ns.UI.ShowHub then
             ns.UI:ShowHub("group")
         end
+    elseif cmd == "history" or cmd == "memory" or cmd == "memoria" or cmd == "trades" or cmd == "trade" or cmd == "trocas" or cmd == "troca" then
+        if ns.SocialMemoryUI and ns.SocialMemoryUI.Open then
+            local targetArg = (type(rest) == "string" and rest ~= "") and rest or nil
+            if cmd == "trades" or cmd == "trade" or cmd == "trocas" or cmd == "troca" then
+                ns.SocialMemoryUI:Open({ tab = "trades", query = targetArg })
+            elseif targetArg then
+                ns.SocialMemoryUI:Open({ queryOrPlayer = targetArg })
+            else
+                ns.SocialMemoryUI:Open({ tab = "all" })
+            end
+        end
     elseif cmd == "quickreply" or cmd == "qr" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
             ns:PrintDisabledModuleNotice("overview", "windows")
@@ -797,39 +858,12 @@ local function HandleSlash(raw)
             return not (ns.Compat and ns.Compat.IsModuleEnabled) or ns.Compat.IsModuleEnabled(m)
         end
         ns:Print("|cff58a6ffSocialCentral|r v%s", ns.version or "0.0.0")
-        ns:Print("  |cffffd200/sc|r — %s", L["Settings"])
-        if ModOn("lfg") then ns:Print("  |cffffd200/sc lfg|r — %s", L["Looking for Group (I)"]) end
-        if ModOn("chat") then ns:Print("  |cffffd200/sc chat|r — %s", L["Open Conversations"]) end
-        if ModOn("clan") then ns:Print("  |cffffd200/al <msg>|r — %s", L["Alliance / Clan Chat"]) end
-        if ModOn("group") then
-            ns:Print("  |cffffd200/sc group|r — %s", L["Open Group"])
-            ns:Print("  |cffffd200/sc runs|r — %s", L["Dungeon & Raid Log"])
+        for _, entry in ipairs(ns.SLASH_COMMAND_CATALOG or {}) do
+            if entry.helpCmd and (not entry.mod or ModOn(entry.mod)) then
+                local lblKey = entry.helpDescKey or entry.descKey
+                ns:Print("  |cffffd200%s|r — %s", entry.helpCmd, (lblKey and L[lblKey]) or entry.cmd)
+            end
         end
-        if ModOn("clan") then ns:Print("  |cffffd200/sc clan|r — %s", L["Open Clan"]) end
-        if ModOn("alts") then ns:Print("  |cffffd200/sc recipes [item]|r — %s", L["Search Alt & Guild Recipes"]) end
-        ns:Print("  |cffffd200/sc hub|r — %s", L["Unified Hub (/sc hub)"])
-        ns:Print("  |cffffd200/sc bar [config|rotate]|r — %s", L["Quick Access Bar"])
-        if ModOn("radar") then ns:Print("  |cffffd200/sc radar|r — %s", L["Target Radar"]) end
-        ns:Print("  |cffffd200/sc toast [invite|friend|watchlist|buff|queue|clear]|r — %s", L["Test Notification Toast"])
-        if ModOn("chat") then
-            ns:Print("  |cffffd200/sc preview [whisper|bnet|group|guild|room|queue|setup|clear]|r — %s", L["Test Minimap Preview"])
-            ns:Print("  |cffffd200/sc mentions [config|test]|r — %s", L["Mentions & Keywords Radar"])
-            ns:Print("  |cffffd200/sc spam|r — %s", L["Filtered Chat Log"])
-        end
-        ns:Print("  |cffffd200/sc roll preview [winner|prompt|clear]|r — %s", L["Test Group Loot Roll"])
-        ns:Print("  |cffffd200/sc rolls|r — %s", L["Open Loot Roll Results"])
-        ns:Print("  |cffffd200/sc copychat [N]|r — %s", L["Copy Official Chat"])
-        ns:Print("  |cffffd200/sc avoid [name]|r — %s", L["Avoid List"])
-        ns:Print("  |cffffd200/sc ignore [name]|r — %s", L["Account Ignore"])
-        ns:Print("  |cffffd200/sc fav [name]|r — %s", L["Favorites"])
-        ns:Print("  |cffffd200/sc diplomacy [guild]|r — %s", L["Guild Diplomacy Registry"])
-        ns:Print("  |cffffd200/sc export|r — %s", L["Export / Import Social Data"])
-        if ModOn("watchlist") then
-            ns:Print("  |cffffd200/sc add <name>|r — %s", L["Add to Watchlist"])
-            ns:Print("  |cffffd200/sc check [name]|r — %s", L["Check Watchlist character"])
-        end
-        ns:Print("  |cffffd200/sc resetpos|r — %s", L["Reset Window Positions"])
-        ns:Print("  |cffffd200/sc demo [clear]|r — %s", L["Populate or clear hypothetical demo data across all windows"])
     else
         if ns.Settings and ns.Settings.Toggle then
             ns.Settings:Toggle()

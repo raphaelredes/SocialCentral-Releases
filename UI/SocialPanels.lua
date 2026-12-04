@@ -567,7 +567,7 @@ function SocialPanels:OpenSocialMetaModal(displayName, rawKey, contextItem)
         metaModal:Hide()
     end
 
-    Theme:PrepareTopOverlayModal(metaModal, 850)
+    Theme:PrepareTopOverlayModal(metaModal, 850, { aboveShownModals = true })
     metaModal.btnSave:SetScript("OnClick", Commit)
     metaModal.noteIn:SetScript("OnEnterPressed", Commit)
     metaModal.nativeNoteIn:SetScript("OnEnterPressed", Commit)
@@ -1811,6 +1811,12 @@ function SocialPanels:PopulatePlayerQuickMenu(root, opts)
             SocialPanels:OpenSocialMetaModal(disp, lk, { displayName = disp, lookupKey = lk })
             if type(onDone) == "function" then onDone() end
         end)
+        if opts.includeHistory ~= false and ns.SocialMemoryUI and ns.SocialMemoryUI.Open then
+            root:CreateButton(L["Shared History & Trades..."], function()
+                ns.SocialMemoryUI:Open({ playerKey = lk, displayName = disp })
+                if type(onDone) == "function" then onDone() end
+            end)
+        end
     end
 
     if opts.includeFlags ~= false and Store and Store.SetSocialFlag then
@@ -4627,6 +4633,11 @@ function SocialPanels:CreateGroupPanel(parent)
                         ns.LootRollUI:OpenResultsWindow()
                     end
                 end)
+                if ns.SocialMemoryUI and ns.SocialMemoryUI.Open then
+                    root:CreateButton(L["Shared History & Trades..."], function()
+                        ns.SocialMemoryUI:Open({ tab = "all" })
+                    end)
+                end
                 root:CreateButton(L["Reset Dungeon Instances"], function()
                     if ns.UI and ns.UI.ConfirmResetInstances then
                         ns.UI:ConfirmResetInstances()
@@ -8654,6 +8665,20 @@ function SocialPanels:CreateChatPanel(parent)
                     panel:Refresh()
                 end)
             end
+            if ns.SocialMemoryUI and ns.SocialMemoryUI.Open then
+                root:CreateButton(L["Shared History & Trades..."], function()
+                    if whoTarget or act.kind == "WHISPER" then
+                        local rawName = whoTarget or act.targetName or act.title
+                        local parsedName = rawName and Compat and Compat.ParseCharacterName and Compat.ParseCharacterName(rawName)
+                        ns.SocialMemoryUI:Open({
+                            playerKey = (parsedName and parsedName.lookupKey) or act.lookupKey or rawName,
+                            displayName = (parsedName and parsedName.displayName) or rawName,
+                        })
+                    else
+                        ns.SocialMemoryUI:Open({ tab = "all" })
+                    end
+                end)
+            end
             root:CreateDivider()
             local fontSub = root:CreateButton(L["Font Size"])
             local fontOpts = {
@@ -9049,6 +9074,28 @@ function SocialPanels:CreateChatPanel(parent)
             if ns.LootRollUI and ns.LootRollUI.OpenResultsWindow then
                 ns.LootRollUI:OpenResultsWindow((rollResultId and rollResultId ~= "") and rollResultId or nil)
             end
+        elseif link:find("addon:SCentral:npc:", 1, true) then
+            local npcName = link:match("addon:SCentral:npc:([^|]+)")
+            if npcName and npcName ~= "" then
+                if button == "LeftButton" and IsShiftKeyDown and IsShiftKeyDown() and not (IsAltKeyDown and IsAltKeyDown()) and not (IsControlKeyDown and IsControlKeyDown()) then
+                    if replyInput and replyInput.HasFocus and replyInput:HasFocus() and replyInput.Insert then
+                        local cur = (replyInput.GetText and replyInput:GetText()) or ""
+                        local ins = (cur ~= "" and cur:sub(-1) ~= " " and " " or "") .. npcName .. " "
+                        pcall(replyInput.Insert, replyInput, ins)
+                        return
+                    end
+                end
+                if MenuUtil and MenuUtil.CreateContextMenu then
+                    MenuUtil.CreateContextMenu(msgFrame, function(_, root)
+                        root:CreateTitle("|cffffa040" .. npcName .. "|r · |cff8b949e" .. L["NPC"] .. "|r")
+                        root:CreateButton(L["Copy Name"], function()
+                            if ns.UI and ns.UI.OpenCopyModal then
+                                ns.UI:OpenCopyModal(npcName, L["Copy Name"])
+                            end
+                        end)
+                    end)
+                end
+            end
         elseif link:find("addon:SCentral:w:", 1, true) then
             local who = link:match("addon:SCentral:w:([^|]+)")
             if who and who ~= "" then
@@ -9230,8 +9277,10 @@ function SocialPanels:CreateChatPanel(parent)
                     local mTsVal = tonumber(entry.ts) or 0
                     local menuTitle = (mTsVal > 0) and (titleSender .. " · " .. date("%H:%M", mTsVal)) or titleSender
                     root:CreateTitle(menuTitle)
+                    local isNpcMsg = (ns.Chat and ns.Chat.IsNpcOrNonPlayerEntry and ns.Chat:IsNpcOrNonPlayerEntry(entry)) == true
                     local senderRaw = entry.senderCharName or (entry.incoming and entry.sender) or nil
                     local canActSender = entry.incoming == true
+                        and (not isNpcMsg)
                         and type(senderRaw) == "string" and senderRaw ~= "" and senderRaw ~= "?"
                         and (not senderRaw:find("#", 1, true))
                         and (t.kind ~= "WHISPER" and t.kind ~= "BN_WHISPER")
@@ -9368,6 +9417,13 @@ function SocialPanels:CreateChatPanel(parent)
                                 else
                                     panel:Refresh(false)
                                 end
+                            end
+                        end)
+                    end
+                    if isNpcMsg and not entry.deleted and type(titleSender) == "string" and titleSender ~= "" and titleSender ~= "?" then
+                        root:CreateButton(L["Copy Name"], function()
+                            if ns.UI and ns.UI.OpenCopyModal then
+                                ns.UI:OpenCopyModal(titleSender, L["Copy Name"])
                             end
                         end)
                     end
@@ -11876,12 +11932,14 @@ function SocialPanels:CreateChatPanel(parent)
                             then
                                 shortSender = Compat.MaskStreamerBNetName(shortSender)
                             end
+                            local isNpcEntry = (ns.Chat and ns.Chat.IsNpcOrNonPlayerEntry and ns.Chat:IsNpcOrNonPlayerEntry(entry)) == true
                             local hex = (not entry.incoming and "|cffffdf85")
+                                or (isNpcEntry and "|cffffd24d")
                                 or (entry.classFile and Compat.ClassHex(entry.classFile))
                                 or "|cffd2a8ff"
                             local msgLvlTag = ""
                             local mLvl = nil
-                            if entry.incoming and not entry.isStatusNotice then
+                            if entry.incoming and not entry.isStatusNotice and not isNpcEntry then
                                 mLvl = (tonumber(entry.senderLevel) and tonumber(entry.senderLevel) > 0 and math.floor(tonumber(entry.senderLevel)))
                                     or (ns.Chat and ns.Chat.ResolvePlayerLevel and ns.Chat:ResolvePlayerLevel(nil, entry.senderCharName or entry.sender, entry.senderGuid, isDirectMsg and active.bnetAccountID or nil, true))
                                     or nil
@@ -11896,7 +11954,7 @@ function SocialPanels:CreateChatPanel(parent)
                             local cleanWho = (clickTarget and clickTarget ~= "")
                                 and tostring(clickTarget):gsub("^<[^>]+>%s*", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[|\r\n]", "")
                                 or ""
-                            local inlineWhoTag = (entry.incoming and not entry.isStatusNotice and cleanWho ~= "" and ns.Chat and ns.Chat.GetInlineWhoTag)
+                            local inlineWhoTag = (entry.incoming and not entry.isStatusNotice and not isNpcEntry and cleanWho ~= "" and ns.Chat and ns.Chat.GetInlineWhoTag)
                                 and ns.Chat:GetInlineWhoTag(cleanWho, entry.senderGuid, mLvl, active.key, isDirectMsg)
                                 or nil
                             if inlineWhoTag and inlineWhoTag ~= "" then
@@ -11904,7 +11962,11 @@ function SocialPanels:CreateChatPanel(parent)
                             end
                             local senderCore = hex .. shortSender .. "|r"
                             if entry.incoming and (not isNotes) and cleanWho ~= "" and clickTarget ~= L["System"] then
-                                senderCore = "|Haddon:SCentral:w:" .. cleanWho .. "|h" .. senderCore .. "|h"
+                                if isNpcEntry then
+                                    senderCore = "|Haddon:SCentral:npc:" .. cleanWho .. "|h" .. senderCore .. "|h"
+                                else
+                                    senderCore = "|Haddon:SCentral:w:" .. cleanWho .. "|h" .. senderCore .. "|h"
+                                end
                             end
                             local senderDisp = senderCore .. msgLvlTag
                             local genTagPart = (entry.generalTag and entry.generalTag ~= "") and (entry.generalTag .. " ") or ""

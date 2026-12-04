@@ -2601,6 +2601,10 @@ function Group:FinalizeActiveDungeonRun(reason, silent)
         table.remove(hist)
     end
 
+    if reason ~= "logout" and ns.SocialMemory and ns.SocialMemory.RecordDungeonRun then
+        ns.SocialMemory:RecordDungeonRun(rec)
+    end
+
     ns:Emit("DUNGEON_HISTORY_UPDATED")
     ns:Emit("GROUP_UPDATED")
 

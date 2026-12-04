@@ -1624,17 +1624,21 @@ local function BuildShortcutAutoOpenSection(ov, anchor, deps, refs, NotifySettin
                 return type(tbl) == "table" and tbl[winKey] == true
             end,
             function(checked)
-                local s = ns.db and ns.db.settings
-                if s then
-                    local autoTbl = EnsureShortcutTable(s, "shortcutAutoOpenAddon")
-                    local ansTbl = EnsureShortcutTable(s, "shortcutPromptAnswered")
-                    autoTbl[winKey] = (checked == true)
-                    ansTbl[winKey] = true
-                    if ns.LFGFrameTab and ns.LFGFrameTab._shortcutPromptDismissed then
-                        ns.LFGFrameTab._shortcutPromptDismissed[winKey] = nil
+                if ns.LFGFrameTab and ns.LFGFrameTab.SetShortcutAutoOpenPreference then
+                    ns.LFGFrameTab:SetShortcutAutoOpenPreference(winKey, checked == true, true)
+                else
+                    local s = ns.db and ns.db.settings
+                    if s then
+                        local autoTbl = EnsureShortcutTable(s, "shortcutAutoOpenAddon")
+                        local ansTbl = EnsureShortcutTable(s, "shortcutPromptAnswered")
+                        autoTbl[winKey] = (checked == true)
+                        ansTbl[winKey] = true
+                        if ns.LFGFrameTab and ns.LFGFrameTab._shortcutPromptDismissed then
+                            ns.LFGFrameTab._shortcutPromptDismissed[winKey] = nil
+                        end
                     end
+                    NotifySettingChanged()
                 end
-                NotifySettingChanged()
             end,
             helpTitle,
             helpWhat,
@@ -1685,6 +1689,12 @@ local function BuildShortcutAutoOpenSection(ov, anchor, deps, refs, NotifySettin
             if s then
                 s.shortcutAutoOpenAddon = { O = false, I = false, J = false, C = false }
                 s.shortcutPromptAnswered = { O = false, I = false, J = false, C = false }
+            end
+            if type(SocialCentralDB) == "table" and type(SocialCentralDB.accountTutorials) == "table" then
+                SocialCentralDB.accountTutorials.shortcutPromptAnswered = { O = false, I = false, J = false, C = false }
+            end
+            if ns._accountSettings then
+                ns._accountSettings.shortcutPromptAnswered = { O = false, I = false, J = false, C = false }
             end
             if ns.LFGFrameTab then
                 ns.LFGFrameTab._shortcutPromptDismissed = {}
@@ -2183,6 +2193,7 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
             if ns.db and ns.db.settings then ns.db.settings.streamerMode = checked end
             NotifySettingChanged("SOCIAL_UPDATED")
             ns:Emit("CHAT_UPDATED")
+            ns:Emit("SOCIAL_MEMORY_UPDATED")
         end,
         L["Help: Streamer / Privacy Mode"],
         L["Masks Battle.net Real ID / BattleTag names and hides private Whisper or Room text across Minimap Previews, Notification Toasts, Quick Reply, Conversations, Recent Notifications, and Filtered Chat Log during streams or screenshots."],
@@ -4383,6 +4394,7 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
                 end
             end
             ns:Emit("CHAT_UPDATED")
+            ns:Emit("SOCIAL_MEMORY_UPDATED")
             ns:Emit("CLAN_UPDATED")
             ns:Emit("WORLDBUFFS_UPDATED")
             NotifySettingChanged("SETTINGS_UPDATED")
@@ -5486,8 +5498,56 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
         L["Includes your saved ignore reason and personal note so you never accept a group or trade by mistake."]
     )
 
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
+        "history memory diary dungeon trade duel memoria historico diario masmorra troca"
+    )
+    local socialMemCb = CreateCheckbox(
+        gn, L["Remember shared dungeons, trades & duels per player"], popupWarnCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.socialMemoryEnabled ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.socialMemoryEnabled = checked end
+            if NotifySettingChanged then NotifySettingChanged("SOCIAL_MEMORY_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("SOCIAL_MEMORY_UPDATED") end
+        end,
+        L["Help: Shared Social History"],
+        L["Automatically tracks completed dungeons, trades, and duels with each player (capped cleanly to recent history) so you remember who you played or traded with."],
+        L["Access anytime via tooltip, right-click menus, /sc history, /sc trades, or the button below."]
+    )
+
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
+        "trade log items gold enchant troca trocas ouro encantamento"
+    )
+    local tradeHistCb = CreateCheckbox(
+        gn, L["Save completed trade log (items, enchants & gold)"], socialMemCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.tradeHistoryEnabled ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.tradeHistoryEnabled = checked end
+            if NotifySettingChanged then NotifySettingChanged("SOCIAL_MEMORY_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("SOCIAL_MEMORY_UPDATED") end
+        end,
+        L["Help: Completed Trade History"],
+        L["Records completed player-to-player trades including items given/received, slot-7 enchants, and gold."],
+        L["Right-click any trade row inside /sc trades to copy the summary or open that player's timeline."]
+    )
+
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
+        "tooltip history summary resumo historico dica"
+    )
+    local tooltipHistCb = CreateCheckbox(
+        gn, L["Show player history summary line in game tooltips"], tradeHistCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.tooltipSocialHistory ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.tooltipSocialHistory = checked end
+            if NotifySettingChanged then NotifySettingChanged() else ns:Emit("SETTINGS_UPDATED") end
+        end,
+        L["Help: Tooltip Shared History Line"],
+        L["Adds one compact summary line to player tooltips showing total shared dungeons, trades, duels, and when you first met."],
+        L["Uncheck if you prefer shorter character tooltips; your saved history remains accessible via menus and /sc history."]
+    )
+
     local rcAuditCb = CreateCheckbox(
-        gn, L["Show missing Raid/Dungeon buff audit alert on Blizzard Ready Check"], popupWarnCb, -6,
+        gn, L["Show missing Raid/Dungeon buff audit alert on Blizzard Ready Check"], tooltipHistCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.groupReadyCheckAudit ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.groupReadyCheckAudit = checked end
@@ -5918,6 +5978,35 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
         onTrigger = function() expBtn:Click() end,
     })
 
+    local histBtnRow = CreateFrame("Frame", nil, gn)
+    histBtnRow:SetPoint("TOPLEFT", expRow, "BOTTOMLEFT", 0, -6)
+    histBtnRow:SetSize(490, 26)
+    local histBtn = ns.Theme:CreateButton(histBtnRow, 260, 22, L["Open Shared History & Trades..."], "default")
+    ns.Theme:AutoFitButton(histBtn, 250, 22, 450)
+    histBtn:SetPoint("LEFT", histBtnRow, "LEFT", 4, 0)
+    histBtn:SetScript("OnClick", function()
+        if ns.SocialMemoryUI and ns.SocialMemoryUI.Open then
+            ns.SocialMemoryUI:Open({ tab = "all" })
+        end
+    end)
+    HelpBtn(
+        histBtnRow, histBtn,
+        L["Help: Shared Social History"],
+        L["Automatically tracks completed dungeons, trades, and duels with each player (capped cleanly to recent history) so you remember who you played or traded with."],
+        L["Access anytime via tooltip, right-click menus, /sc history, /sc trades, or the button below."]
+    )
+    Search.Register({
+        kind = "action",
+        title = L["Open Shared History & Trades..."],
+        actionLabel = L["Open Shared History & Trades..."],
+        widget = histBtn,
+        helpTitle = L["Help: Shared Social History"],
+        description = L["Automatically tracks completed dungeons, trades, and duels with each player (capped cleanly to recent history) so you remember who you played or traded with."],
+        howText = L["Access anytime via tooltip, right-click menus, /sc history, /sc trades, or the button below."],
+        extraKeywords = "history memory trade troca duelo masmorra diary",
+        onTrigger = function() histBtn:Click() end,
+    })
+
     AddDeps(deps.social, folderCb)
     AddDeps(deps.group, rcAuditCb)
     AddDeps(deps.watch, whoHeader, whoRow, cdHeader, cdRow)
@@ -5926,8 +6015,8 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
     AddDeps(deps.guildHistOn, guildHistHeader, guildHistRow)
     AddDeps(deps.groupHistOn, groupReconnectCb)
     AddDeps(deps.genGroupHistOn, generalHistHeader, generalHistRow)
-    AddDeps(deps.defaultBtns, expBtn)
-    return expRow
+    AddDeps(deps.defaultBtns, expBtn, histBtn)
+    return histBtnRow
 end
 
 local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
@@ -6389,6 +6478,9 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 s.socialGroupByFolder = true
                 s.socialOfficialPopupAlerts = true
                 s.groupReadyCheckAudit = true
+                s.socialMemoryEnabled = true
+                s.tradeHistoryEnabled = true
+                s.tooltipSocialHistory = true
                 s.versionCheck = true
                 s.embedOfficialChat = true
                 s.officialChatQuickButton = true
@@ -6416,6 +6508,7 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 ns.Clan:SyncOfficialLfgEvents()
             end
             ns:Emit("CHAT_UPDATED")
+            ns:Emit("SOCIAL_MEMORY_UPDATED")
             ns:Emit("CLAN_UPDATED")
             NotifySettingChanged("SETTINGS_UPDATED")
             for _, sync in ipairs(syncFns) do sync() end

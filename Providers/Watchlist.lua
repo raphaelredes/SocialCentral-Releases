@@ -2193,8 +2193,10 @@ local function AppendPlayerTooltipLines(tooltip, isLegacyHook)
     local noteMain = (not (meta and meta.mainName and meta.mainName ~= "") and dirEntry and dirEntry.guildNote and Compat.ExtractMainFromGuildNote)
         and Compat.ExtractMainFromGuildNote(dirEntry.guildNote) or nil
     local socProf = (lookupKey and ns.Clan and ns.Clan.GetPlayerSocialProfile) and ns.Clan:GetPlayerSocialProfile(lookupKey) or nil
+    local socialMemLine = (ns.SocialMemory and ns.SocialMemory.GetTooltipSummaryLine)
+        and ns.SocialMemory:GetTooltipSummaryLine(fullName) or nil
 
-    if not meta and not noteMain and not acctIgn and not wl and not comp and not isPeer and not savedPeer and not guildStance and not linkedAlts and not nativeNote and not activeLfg and not socProf then
+    if not meta and not noteMain and not acctIgn and not wl and not comp and not isPeer and not savedPeer and not guildStance and not linkedAlts and not nativeNote and not activeLfg and not socProf and not socialMemLine then
         return
     end
 
@@ -2256,6 +2258,10 @@ local function AppendPlayerTooltipLines(tooltip, isLegacyHook)
             Compat.FormatRelativeTime(comp.lastSeen, L)
         ) .. runsSuffix
         tooltip:AddLine(compText, 0.55, 0.80, 1.0, true)
+    end
+
+    if socialMemLine and socialMemLine ~= "" then
+        tooltip:AddLine(socialMemLine, 0.72, 0.88, 1.0, true)
     end
 
     if not (Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan")) then
@@ -2463,6 +2469,11 @@ local function RegisterUnitContextMenus()
                     ns.SocialPanels:OpenSocialMetaModal(parsed.displayName, parsed.lookupKey)
                 end
             end)
+            if ns.SocialMemoryUI and ns.SocialMemoryUI.Open then
+                rootDescription:CreateButton(L["Shared History & Trades..."], function()
+                    ns.SocialMemoryUI:Open({ playerKey = parsed.lookupKey, displayName = parsed.displayName })
+                end)
+            end
 
             local goodLabel = (curMeta and curMeta.flag == "GOOD") and ("|cff3fb950[x]|r " .. L["Good Partner (+)"]) or L["Good Partner (+)"]
             rootDescription:CreateButton(goodLabel, function()

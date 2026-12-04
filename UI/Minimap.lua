@@ -13732,8 +13732,10 @@ local function OpenQuickReplyMessageActionsMenu(msgFrame, idx, threadKeyArg)
         local mTsVal = tonumber(entry.ts) or 0
         local menuTitle = (mTsVal > 0) and (senderLbl .. " · " .. date("%H:%M", mTsVal)) or senderLbl
         root:CreateTitle(menuTitle)
+        local isNpcMsg = (ns.Chat and ns.Chat.IsNpcOrNonPlayerEntry and ns.Chat:IsNpcOrNonPlayerEntry(entry)) == true
         local senderRaw = entry.senderCharName or (entry.incoming and entry.sender) or nil
         local canWhisperSender = entry.incoming == true
+            and (not isNpcMsg)
             and type(senderRaw) == "string" and senderRaw ~= "" and senderRaw ~= "?"
             and (not senderRaw:find("#", 1, true))
             and (not (t and t.kind == "WHISPER" or (t and t.kind == "BN_WHISPER")))
@@ -13885,6 +13887,14 @@ local function OpenQuickReplyMessageActionsMenu(msgFrame, idx, threadKeyArg)
                 if ns.Chat:SavePersonalNote("[" .. senderLbl .. "] " .. rawPlain) then
                     QuickReply:ShowTransientStatus("|cff3fb950" .. L["Saved to Personal Notes."] .. "|r", 2.6, "saved_note")
                     QuickReply:Refresh()
+                end
+            end)
+        end
+        if isNpcMsg and not entry.deleted and type(senderLbl) == "string" and senderLbl ~= "" and senderLbl ~= "?" then
+            root:CreateButton(L["Copy Name"], function()
+                QuickReply._menuActionPicked = true
+                if ns.UI and ns.UI.OpenCopyModal then
+                    ns.UI:OpenCopyModal(senderLbl, L["Copy Name"])
                 end
             end)
         end
@@ -14172,6 +14182,21 @@ function QuickReply:TriggerThreadWhoCheck(t)
         threadKey = self.activeKey,
         fromMessageClick = false,
     })
+end
+
+local function OpenQuickReplyNpcMenu(msgFrame, npcName)
+    if not (npcName and npcName ~= "" and MenuUtil and MenuUtil.CreateContextMenu) then return end
+    QuickReply._ownMenuOpen = true
+    QuickReply._menuActionPicked = false
+    MenuUtil.CreateContextMenu(msgFrame, function(_, root)
+        root:CreateTitle("|cffffa040" .. npcName .. "|r · |cff8b949e" .. L["NPC"] .. "|r")
+        root:CreateButton(L["Copy Name"], function()
+            QuickReply._menuActionPicked = true
+            if ns.UI and ns.UI.OpenCopyModal then
+                ns.UI:OpenCopyModal(npcName, L["Copy Name"])
+            end
+        end)
+    end)
 end
 
 local function OpenQuickReplySenderMenu(msgFrame, who)
@@ -14595,6 +14620,25 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
         elseif link:find("addon:SCentral:msgact:", 1, true) then
             local idxStr, linkTKey = link:match("addon:SCentral:msgact:(%d+):?([^|]*)")
             OpenQuickReplyMessageActionsMenu(selfMsg, tonumber(idxStr), linkTKey)
+        elseif link:find("addon:SCentral:npc:", 1, true) then
+            local npcName = link:match("addon:SCentral:npc:([^|]+)")
+            if npcName and npcName ~= "" then
+                if button == "LeftButton" and IsShiftKeyDown and IsShiftKeyDown() and not (IsAltKeyDown and IsAltKeyDown()) and not (IsControlKeyDown and IsControlKeyDown()) then
+                    local typingTarget = QuickReply:IsDockedOfficialFocused()
+                        and ((_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
+                            or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
+                            or _G.ChatFrame1EditBox)
+                        or (f.inputBox and f.inputBox.HasFocus and f.inputBox:HasFocus() and f.inputBox)
+                        or nil
+                    if typingTarget and typingTarget.Insert then
+                        local cur = (typingTarget.GetText and typingTarget:GetText()) or ""
+                        local ins = (cur ~= "" and cur:sub(-1) ~= " " and " " or "") .. npcName .. " "
+                        pcall(typingTarget.Insert, typingTarget, ins)
+                        return
+                    end
+                end
+                OpenQuickReplyNpcMenu(selfMsg, npcName)
+            end
         elseif link:find("addon:SCentral:w:", 1, true) then
             local who = link:match("addon:SCentral:w:([^|]+)")
             if who and who ~= "" then
@@ -15078,6 +15122,21 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
             end)
         end
         local whoDisp = QuickReply:ResolveThreadWhoTarget(t)
+        if isPlayerThread and (t.kind == "WHISPER" or whoDisp) and ns.SocialMemoryUI and ns.SocialMemoryUI.Open then
+            root:CreateButton(L["Shared History & Trades..."], function()
+                QuickReply._menuActionPicked = true
+                local rawTarget = whoDisp or t.targetName or t.title
+                local parsed = rawTarget and ns.Compat and ns.Compat.ParseCharacterName and ns.Compat.ParseCharacterName(rawTarget)
+                local lk = (parsed and parsed.lookupKey) or t.lookupKey or rawTarget
+                local disp = (parsed and parsed.displayName) or rawTarget
+                ns.SocialMemoryUI:Open({ playerKey = lk, displayName = disp })
+            end)
+        elseif ns.SocialMemoryUI and ns.SocialMemoryUI.Open and k ~= "notes:self" then
+            root:CreateButton(L["Shared History & Trades..."], function()
+                QuickReply._menuActionPicked = true
+                ns.SocialMemoryUI:Open({ tab = "all" })
+            end)
+        end
         if whoDisp then
             root:CreateButton(L["Check Level & Zone (/who)"], function()
                 QuickReply._menuActionPicked = true
@@ -19086,7 +19145,14 @@ function QuickReply:Refresh()
                     local genTagPart = (m.generalTag and m.generalTag ~= "") and (m.generalTag .. " ") or ""
                     local senderHex = (m.classFile and ns.Compat and ns.Compat.ClassHex and ns.Compat.ClassHex(m.classFile)) or "|cffffd24d"
                     local senderLbl
-                    if m.incoming and not m.isStatusNotice then
+                    local isNpcMsg = (ns.Chat and ns.Chat.IsNpcOrNonPlayerEntry and ns.Chat:IsNpcOrNonPlayerEntry(m)) == true
+                    if m.incoming and not m.isStatusNotice and isNpcMsg then
+                        local cleanNpc = tostring(m.senderCharName or m.sender or "?"):gsub("^<[^>]+>%s*", ""):gsub("[|\r\n]", "")
+                        local coloredNpc = senderHex .. tostring(m.sender or "?") .. "|r"
+                        senderLbl = (cleanNpc ~= "" and cleanNpc ~= "?")
+                            and ("|Haddon:SCentral:npc:" .. cleanNpc .. "|h" .. coloredNpc .. "|h")
+                            or coloredNpc
+                    elseif m.incoming and not m.isStatusNotice then
                         local mLvl = (tonumber(m.senderLevel) and tonumber(m.senderLevel) > 0 and math.floor(tonumber(m.senderLevel)))
                             or (ns.Chat and ns.Chat.ResolvePlayerLevel and ns.Chat:ResolvePlayerLevel(nil, m.senderCharName or m.sender, m.senderGuid, isPlayerThread and t.bnetAccountID or nil, true))
                             or (isPlayerThread and level > 0 and level)
