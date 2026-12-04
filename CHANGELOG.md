@@ -5,6 +5,13 @@ Versioning follows Semantic Versioning (`MAJOR.MINOR.PATCH`). Ongoing developmen
 
 ## [Unreleased]
 
+## [0.2.40] - 2026-12-03
+### Added
+- **SocialCentral Borderless Overhead World Speech Bubbles (`UI/WorldChatBubbles.lua`, `UI/Theme.lua`, `Core/Init.lua`, `UI/Settings.lua`, `Locales/Locale.lua`):** Matched non-forbidden overhead character & NPC speech bubbles across cities and the open world 1:1 to SocialCentral Chat's borderless rounded bubble chrome (`Media/bubble-corner.tga`, `Media/bubble-tail.tga`, compact text-hugging sizing, 1px subtle top cushion sheen, head-aligned tail or clean bubble-only fallback, and exact self bronze / incoming slate palette per Theme at `0.78` translucency) with zero borders, zero idle CPU, automatic pooled-texture restoration on hide/instance transitions, and toggleable Settings controls (`worldChatBubblesStyled`, `worldChatBubblesClassColors`) with `[?]` guides and EN/PT/ES locales.
+
+### Fixed
+- **Group Loot Roll Multi-Item Selection, Auto-Dismiss After Vote & Official Loot-Won Suppression (`Providers/LootRoll.lua`, `UI/LootRollFrame.lua`, `UI/Minimap.lua`, `UI/QuickBar.lua`):** Fixed multi-drop Loot Roll queues so every unvoted roll stays selectable (`GetPendingQuickRollList`), hid voted rolls cleanly from the active Quick Roll window immediately upon choice while keeping live group picks tracked in **Roll Results**, hardened BoP/DE confirmation cleanup (`ConfirmPendingRoll` / `CancelPendingRoll` / `OnStartLootRoll`), and suppressed duplicate official Blizzard bottom-of-screen Loot Won alerts (`DismissOfficialLootWonAlert`) via weak-key registries when SocialCentral controls group loot rolls (`lootRollHideOfficial`).
+
 ## [0.2.39] - 2026-12-03
 ### Fixed
 - **Collectibles Highlight False Positives & Forward Accuracy (`Providers/GatherHighlight.lua`, `UI/GatherHighlight.lua`):** Fixed a major bug where non-gathering world objects (such as `"Perigo!"` / Wanted signboards, quest props, park benches, supply depots, weapon racks, vases, skeletons, barrels, crates, ladders, and unnamed objects) were mislabeled as `"Herb · Nearby in front"` whenever a gathering tracker was active. Removed blind tracking-type and generic-object fallbacks (`ClassifyNodeObject`, `RefreshSoftInteractNode`), added canonical Classic/TBC/WotLK `GameObject` Entry ID verification (`NODE_ENTRY_IDS`), replaced loose substring matching with padded whole-word/phrase EN/PT-BR/ES node whitelists and expanded prop exclusions, tightened official soft-interact detection to the forward cone (`SoftTargetInteractArc = "1"`, `SoftTargetInteractRange = "22"`), and fixed the `0.35s` visibility sanity check so cleared targets dismiss the banner and sparkles immediately.

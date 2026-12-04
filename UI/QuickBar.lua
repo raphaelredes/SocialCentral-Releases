@@ -192,7 +192,7 @@ local ACTION_CATALOG = {
         descKey = "Opens saved Group Drops & /roll results anytime.",
         icon = "Interface\\Buttons\\UI-GroupLoot-Dice-Up",
         onClick = function()
-            if IsShiftKeyDown and IsShiftKeyDown() and ns.LootRoll and ns.LootRoll.GetActiveCount and (ns.LootRoll:GetActiveCount() or 0) > 0 then
+            if IsShiftKeyDown and IsShiftKeyDown() and ns.LootRoll and ns.LootRoll.GetUnvotedCount and (ns.LootRoll:GetUnvotedCount() or 0) > 0 then
                 if ns.LootRollUI and ns.LootRollUI.ShowActiveRollCard then
                     ns.LootRollUI:ShowActiveRollCard()
                     return
@@ -803,7 +803,7 @@ local function PopulateActionSpecificMenu(root, act)
         end)
 
     elseif id == "loot_rolls" then
-        local activeRolls = (ns.LootRoll and ns.LootRoll.GetActiveCount and ns.LootRoll:GetActiveCount()) or 0
+        local activeRolls = (ns.LootRoll and ns.LootRoll.GetUnvotedCount and ns.LootRoll:GetUnvotedCount()) or 0
         if activeRolls > 0 then
             root:CreateButton(string.format("%s (%d)", L["Show Active Roll Card"], activeRolls), function()
                 if ns.LootRollUI and ns.LootRollUI.ShowActiveRollCard then
@@ -818,7 +818,7 @@ local function PopulateActionSpecificMenu(root, act)
             if SocialCentralDB and SocialCentralDB.settings then SocialCentralDB.settings.lootRollPromptAnswered = true end
             ToggleSimpleSetting("lootRollHelperEnabled", false, "LOOT_ROLL_UPDATED")
         end)
-        root:CreateCheckbox(L["Hide official WoW roll bar while active"], function()
+        root:CreateCheckbox(L["Hide official WoW roll UI while active"], function()
             return IsSettingOn("lootRollHideOfficial", true)
         end, function() ToggleSimpleSetting("lootRollHideOfficial", true, "LOOT_ROLL_UPDATED") end)
         root:CreateCheckbox(L["Play sound alert when a group drop is won"], function()

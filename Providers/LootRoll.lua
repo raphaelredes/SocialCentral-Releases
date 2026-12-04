@@ -491,32 +491,38 @@ local function BuildLootPatterns(self)
         { key = "LOOT_ROLL_ROLLED_GREED_SELF", mode = "ROLLED_SELF", choice = "GREED", order = { "roll", "link" } },
         { key = "LOOT_ROLL_ROLLED_DE_SELF", mode = "ROLLED_SELF", choice = "DE", order = { "roll", "link" } },
         { key = "LOOT_ROLL_ROLLED_DISENCHANT_SELF", mode = "ROLLED_SELF", choice = "DE", order = { "roll", "link" } },
+        { key = "LOOT_ROLL_ROLLED_TRANSMOG_SELF", mode = "ROLLED_SELF", choice = "GREED", order = { "roll", "link" } },
         { key = "LOOT_ROLL_ROLLED_NEED_ROLE_BONUS", mode = "ROLLED", choice = "NEED", order = { "roll", "link", "player" } },
         { key = "LOOT_ROLL_ROLLED_NEED", mode = "ROLLED", choice = "NEED", order = { "roll", "link", "player" } },
         { key = "LOOT_ROLL_ROLLED_GREED", mode = "ROLLED", choice = "GREED", order = { "roll", "link", "player" } },
         { key = "LOOT_ROLL_ROLLED_DE", mode = "ROLLED", choice = "DE", order = { "roll", "link", "player" } },
         { key = "LOOT_ROLL_ROLLED_DISENCHANT", mode = "ROLLED", choice = "DE", order = { "roll", "link", "player" } },
+        { key = "LOOT_ROLL_ROLLED_TRANSMOG", mode = "ROLLED", choice = "GREED", order = { "roll", "link", "player" } },
         { key = "LOOT_ROLL_YOU_WON_NO_SPAM_NEED_ROLE_BONUS", mode = "WON_SELF", choice = "NEED", isWin = true, order = { "roll", "link" } },
         { key = "LOOT_ROLL_YOU_WON_NO_SPAM_NEED", mode = "WON_SELF", choice = "NEED", isWin = true, order = { "roll", "link" } },
         { key = "LOOT_ROLL_YOU_WON_NO_SPAM_GREED", mode = "WON_SELF", choice = "GREED", isWin = true, order = { "roll", "link" } },
         { key = "LOOT_ROLL_YOU_WON_NO_SPAM_DE", mode = "WON_SELF", choice = "DE", isWin = true, order = { "roll", "link" } },
         { key = "LOOT_ROLL_YOU_WON_NO_SPAM_DISENCHANT", mode = "WON_SELF", choice = "DE", isWin = true, order = { "roll", "link" } },
+        { key = "LOOT_ROLL_YOU_WON_NO_SPAM_TRANSMOG", mode = "WON_SELF", choice = "GREED", isWin = true, order = { "roll", "link" } },
         { key = "LOOT_ROLL_WON_NO_SPAM_NEED_ROLE_BONUS", mode = "WON", choice = "NEED", isWin = true, order = { "player", "roll", "link" } },
         { key = "LOOT_ROLL_WON_NO_SPAM_NEED", mode = "WON", choice = "NEED", isWin = true, order = { "player", "roll", "link" } },
         { key = "LOOT_ROLL_WON_NO_SPAM_GREED", mode = "WON", choice = "GREED", isWin = true, order = { "player", "roll", "link" } },
         { key = "LOOT_ROLL_WON_NO_SPAM_DE", mode = "WON", choice = "DE", isWin = true, order = { "player", "roll", "link" } },
         { key = "LOOT_ROLL_WON_NO_SPAM_DISENCHANT", mode = "WON", choice = "DE", isWin = true, order = { "player", "roll", "link" } },
+        { key = "LOOT_ROLL_WON_NO_SPAM_TRANSMOG", mode = "WON", choice = "GREED", isWin = true, order = { "player", "roll", "link" } },
         { key = "LOOT_ROLL_YOU_WON", mode = "WON_SELF", choice = "WON", isWin = true, order = { "link" } },
         { key = "LOOT_ROLL_WON", mode = "WON", choice = "WON", isWin = true, order = { "player", "link" } },
         { key = "LOOT_ROLL_ALL_PASSED", mode = "ALL_PASSED", choice = "PASS", order = { "link" } },
         { key = "LOOT_ROLL_NEED_SELF", mode = "PICK_SELF", choice = "NEED", order = { "link" } },
         { key = "LOOT_ROLL_GREED_SELF", mode = "PICK_SELF", choice = "GREED", order = { "link" } },
         { key = "LOOT_ROLL_DISENCHANT_SELF", mode = "PICK_SELF", choice = "DE", order = { "link" } },
+        { key = "LOOT_ROLL_TRANSMOG_SELF", mode = "PICK_SELF", choice = "GREED", order = { "link" } },
         { key = "LOOT_ROLL_PASSED_SELF_AUTO", mode = "PICK_SELF", choice = "PASS", order = { "link" } },
         { key = "LOOT_ROLL_PASSED_SELF", mode = "PICK_SELF", choice = "PASS", order = { "link" } },
         { key = "LOOT_ROLL_NEED", mode = "PICK", choice = "NEED", order = { "player", "link" } },
         { key = "LOOT_ROLL_GREED", mode = "PICK", choice = "GREED", order = { "player", "link" } },
         { key = "LOOT_ROLL_DISENCHANT", mode = "PICK", choice = "DE", order = { "player", "link" } },
+        { key = "LOOT_ROLL_TRANSMOG", mode = "PICK", choice = "GREED", order = { "player", "link" } },
         { key = "LOOT_ROLL_PASSED_AUTO", mode = "PICK", choice = "PASS", order = { "player", "link" } },
         { key = "LOOT_ROLL_PASSED_AUTO_FEMALE", mode = "PICK", choice = "PASS", order = { "player", "link" } },
         { key = "LOOT_ROLL_PASSED", mode = "PICK", choice = "PASS", order = { "player", "link" } },
@@ -1361,6 +1367,7 @@ function LootRoll:SerializeRollRecord(rec)
         wonByMe = rec.winnerIsMe == true,
         allPassed = rec.allPassed == true,
         resolved = rec.resolved == true,
+        expired = rec.expired == true and true or nil,
         isSimulated = rec.isSimulated == true and true or nil,
         choices = choicesArr,
     }
@@ -1679,8 +1686,46 @@ function LootRoll:GetRollByID(rollID)
     return self.activeRolls[rollID] or self.recentRolls[rollID]
 end
 
+function LootRoll:IsRecentWonGroupRollItem(itemID, itemLink)
+    local targetId = tonumber(itemID) or (type(itemLink) == "string" and ExtractItemIdFromLink(itemLink)) or nil
+    local targetName = (type(itemLink) == "string" and itemLink:match("%[(.-)%]")) or nil
+    if not targetId and (not targetName or targetName == "") then
+        return false
+    end
+    local function MatchesItem(r)
+        if not r or r.isSimulated then return false end
+        if targetId and r.itemID == targetId then return true end
+        if itemLink and r.link == itemLink then return true end
+        if targetName and targetName ~= "" and r.name == targetName then return true end
+        return false
+    end
+    local function IsSelfWinCandidate(r)
+        if r.winnerIsMe == true then
+            return true
+        end
+        if not r.resolved and not r.allPassed and not r.expired and not r._cancelledWithoutChoice and r.myChoice ~= "PASS" then
+            if r.winnerName == nil then
+                return true
+            end
+        end
+        return false
+    end
+    for _, r in pairs(self.activeRolls) do
+        if MatchesItem(r) and IsSelfWinCandidate(r) then
+            return true
+        end
+    end
+    local nowWall = time()
+    for _, r in pairs(self.recentRolls) do
+        if MatchesItem(r) and (nowWall - (r.resolvedAt or r.createdAt or 0)) <= 180 and IsSelfWinCandidate(r) then
+            return true
+        end
+    end
+    return false
+end
+
 function LootRoll:IsHistoryRecordActive(rec)
-    if type(rec) ~= "table" or rec.resolved == true or not rec.rollID then
+    if type(rec) ~= "table" or rec.resolved == true or rec.expired == true or not rec.rollID then
         return false
     end
     local ar = self.activeRolls[rec.rollID]
@@ -1690,9 +1735,18 @@ function LootRoll:IsHistoryRecordActive(rec)
     return (rId ~= nil and arId == rId)
 end
 
-function LootRoll:GetActiveList()
-    local out = {}
+local function IsQuickRollPending(rec, enabled)
+    if type(rec) ~= "table" then return false end
+    if not (enabled or rec.isSimulated) then return false end
+    if rec.expired or rec.resolved or rec.allPassed or rec.myChoice or rec._cancelledWithoutChoice then
+        return false
+    end
+    return true
+end
+
+function LootRoll:PruneExpiredActiveRolls(skipHistorySync)
     local nowMono = GetTime and GetTime() or 0
+    local needsLateSync = false
     for i = #self.rollOrder, 1, -1 do
         local rId = self.rollOrder[i]
         local rec = self.activeRolls[rId]
@@ -1703,7 +1757,7 @@ function LootRoll:GetActiveList()
             else
                 remMs = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or nil
             end
-            if remMs ~= nil and remMs <= 0 and not rec.myChoice and not rec.resolved and not rec.pendingConfirm then
+            if remMs ~= nil and remMs <= 0 and not rec.myChoice and not rec.resolved and not rec.pendingConfirm and not rec._cancelledWithoutChoice then
                 -- Grace window (3.5s) in case the player voted via Blizzard's official bar and CHAT_MSG_LOOT hasn't arrived yet.
                 if not rec._zeroRemSeenAt then
                     rec._zeroRemSeenAt = nowMono
@@ -1712,15 +1766,25 @@ function LootRoll:GetActiveList()
                 end
             elseif remMs and remMs > 0 then
                 rec._zeroRemSeenAt = nil
+                local remEnd = nowMono + (remMs / 1000)
+                if not rec._expectedEndMono or remEnd > rec._expectedEndMono then
+                    rec._expectedEndMono = remEnd
+                end
+            end
+            if not skipHistorySync and not rec.isSimulated and not rec.resolved and not rec._lateSyncRequested and rec._expectedEndMono and nowMono > (rec._expectedEndMono + 1.0) then
+                rec._lateSyncRequested = true
+                needsLateSync = true
             end
             if rec.resolved == true and not rec.hideAfterAt then
                 self:EnsureResolvedHideDeadline(rec, 11.0)
             end
             local withinWait = (not rec.maxWaitAt or nowMono < rec.maxWaitAt)
             local withinHide = (not rec.hideAfterAt or nowMono < rec.hideAfterAt)
-            if not rec.expired and withinWait and withinHide then
-                out[#out + 1] = rec
-            else
+            if rec.expired or not withinWait or not withinHide then
+                if not withinWait and not rec.resolved and not rec.isSimulated then
+                    rec.expired = true
+                    self:QueueHistoryCommit(rec, true)
+                end
                 self.activeRolls[rId] = nil
                 table.remove(self.rollOrder, i)
             end
@@ -1728,53 +1792,48 @@ function LootRoll:GetActiveList()
             table.remove(self.rollOrder, i)
         end
     end
-    local l, r = 1, #out
-    while l < r do
-        out[l], out[r] = out[r], out[l]
-        l = l + 1
-        r = r - 1
+    if needsLateSync and not skipHistorySync and C_Timer and C_Timer.After then
+        C_Timer.After(0, function()
+            if self.SyncLootHistory then
+                self:SyncLootHistory()
+            end
+        end)
+    end
+end
+
+function LootRoll:GetActiveList()
+    self:PruneExpiredActiveRolls(false)
+    local out = {}
+    for i = 1, #self.rollOrder do
+        local rec = self.activeRolls[self.rollOrder[i]]
+        if rec then
+            out[#out + 1] = rec
+        end
+    end
+    return out
+end
+
+function LootRoll:GetPendingQuickRollList()
+    self:PruneExpiredActiveRolls(false)
+    local enabled = self:IsEnabled()
+    local out = {}
+    for i = 1, #self.rollOrder do
+        local rec = self.activeRolls[self.rollOrder[i]]
+        if IsQuickRollPending(rec, enabled) then
+            out[#out + 1] = rec
+        end
     end
     return out
 end
 
 function LootRoll:GetActiveCount()
+    self:PruneExpiredActiveRolls(false)
     local enabled = self:IsEnabled()
     local count = 0
-    local nowMono = GetTime and GetTime() or 0
-    for i = #self.rollOrder, 1, -1 do
-        local rId = self.rollOrder[i]
-        local rec = self.activeRolls[rId]
-        if rec then
-            local remMs
-            if rec.isSimulated then
-                remMs = math.max(0, math.floor(((rec.simExpiresAt or 0) - nowMono) * 1000))
-            else
-                remMs = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or nil
-            end
-            if remMs ~= nil and remMs <= 0 and not rec.myChoice and not rec.resolved and not rec.pendingConfirm then
-                if not rec._zeroRemSeenAt then
-                    rec._zeroRemSeenAt = nowMono
-                elseif (nowMono - rec._zeroRemSeenAt) >= 3.5 then
-                    rec.expired = true
-                end
-            elseif remMs and remMs > 0 then
-                rec._zeroRemSeenAt = nil
-            end
-            if rec.resolved == true and not rec.hideAfterAt then
-                self:EnsureResolvedHideDeadline(rec, 11.0)
-            end
-            local withinWait = (not rec.maxWaitAt or nowMono < rec.maxWaitAt)
-            local withinHide = (not rec.hideAfterAt or nowMono < rec.hideAfterAt)
-            if not rec.expired and withinWait and withinHide then
-                if enabled or rec.isSimulated then
-                    count = count + 1
-                end
-            else
-                self.activeRolls[rId] = nil
-                table.remove(self.rollOrder, i)
-            end
-        else
-            table.remove(self.rollOrder, i)
+    for i = 1, #self.rollOrder do
+        local rec = self.activeRolls[self.rollOrder[i]]
+        if rec and (enabled or rec.isSimulated) then
+            count = count + 1
         end
     end
     return count
@@ -1782,13 +1841,11 @@ end
 
 --- Returns true when any active tracked loot roll still awaits a choice from the player.
 function LootRoll:HasUnvotedActiveRoll()
-    if not self:IsEnabled() then
-        return false
-    end
+    self:PruneExpiredActiveRolls(false)
+    local enabled = self:IsEnabled()
     for i = #self.rollOrder, 1, -1 do
-        local rId = self.rollOrder[i]
-        local rec = self.activeRolls[rId]
-        if rec and not rec.expired and not rec.myChoice and not rec.resolved then
+        local rec = self.activeRolls[self.rollOrder[i]]
+        if IsQuickRollPending(rec, enabled) then
             return true
         end
     end
@@ -1796,11 +1853,12 @@ function LootRoll:HasUnvotedActiveRoll()
 end
 
 function LootRoll:GetUnvotedCount()
-    if not self:IsEnabled() then return 0 end
+    self:PruneExpiredActiveRolls(false)
+    local enabled = self:IsEnabled()
     local cnt = 0
     for i = 1, #self.rollOrder do
         local rec = self.activeRolls[self.rollOrder[i]]
-        if rec and not rec.expired and not rec.myChoice and not rec.resolved then
+        if IsQuickRollPending(rec, enabled) then
             cnt = cnt + 1
         end
     end
@@ -2213,6 +2271,7 @@ function LootRoll:GetResultsList(opts)
         merged[#merged + 1] = view
     end
 
+    self:PruneExpiredActiveRolls(true)
     for _, rId in ipairs(self.rollOrder) do
         local ar = self.activeRolls[rId]
         if ar then
@@ -2582,13 +2641,34 @@ end
 
 local function HideBlizzardLootConfirmPopups(rollID)
     if not _G.StaticPopup_Hide then return end
-    -- Only close if the active popup belongs to this rollID (avoid touching unrelated dialogs)
+    if InCombatLockdown and InCombatLockdown() then return end
+    -- Only close if the non-protected popup belongs to this rollID (avoid touching protected or unrelated dialogs).
     for idx = 1, 4 do
         local pop = _G["StaticPopup" .. idx]
-        if pop and pop.IsShown and pop:IsShown() then
-            local which = pop.which
-            if (which == "CONFIRM_LOOT_ROLL" or which == "CONFIRM_DISENCHANT_ROLL") and (not rollID or pop.data == rollID) then
-                pcall(_G.StaticPopup_Hide, which, pop.data)
+        if pop then
+            local okForb, isForb = true, false
+            if pop.IsForbidden then
+                okForb, isForb = pcall(pop.IsForbidden, pop)
+            end
+            local okProt, isProt = true, false
+            if pop.IsProtected then
+                okProt, isProt = pcall(pop.IsProtected, pop)
+            end
+            if okForb and not isForb and okProt and not isProt then
+                local okSh, shown = false, false
+                if pop.IsShown then
+                    okSh, shown = pcall(pop.IsShown, pop)
+                end
+                if okSh and shown then
+                    local which = pop.which
+                    if (which == "CONFIRM_LOOT_ROLL" or which == "CONFIRM_DISENCHANT_ROLL") and (not rollID or Safe.Number(pop.data) == rollID) then
+                        local popDataId = Safe.Number(pop.data)
+                        if popDataId and LootRoll.activeRolls[popDataId] then
+                            LootRoll.activeRolls[popDataId]._addonHidPopupAt = GetTime and GetTime() or 0
+                        end
+                        pcall(_G.StaticPopup_Hide, which, pop.data)
+                    end
+                end
             end
         end
     end
@@ -2596,14 +2676,17 @@ end
 
 function LootRoll:FinalizeLocalRollSelection(rec, rollType)
     if not rec then return end
-    local map = { [0] = "PASS", [1] = "NEED", [2] = "GREED", [3] = "DE" }
+    local map = { [0] = "PASS", [1] = "NEED", [2] = "GREED", [3] = "DE", [4] = "GREED" }
     rec.pendingConfirm = nil
+    rec._confirmingByAddon = nil
+    rec._cancelledWithoutChoice = nil
     rec.myChoice = map[rollType] or "PASS"
     rec._localMyChoice = rec.myChoice
     local me = (Compat and Compat.MyFullName and Compat.MyFullName()) or Safe.String(UnitName and UnitName("player")) or L["You"]
     local lk = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(me)) or "__self__"
     local _, myCls = UnitClass("player")
-    local myRoll = (rec.isSimulated and rec.myChoice ~= "PASS") and math.random(18, 99) or nil
+    local prevEntry = rec.choices and rec.choices[lk]
+    local myRoll = (rec.isSimulated and rec.myChoice ~= "PASS") and (prevEntry and prevEntry.roll or math.random(18, 99)) or (prevEntry and prevEntry.roll or nil)
     if myRoll then
         rec.myRoll = myRoll
     end
@@ -2613,6 +2696,7 @@ function LootRoll:FinalizeLocalRollSelection(rec, rollType)
         choice = rec.myChoice,
         _confirmedChoice = rec.myChoice,
         roll = myRoll,
+        won = prevEntry and prevEntry.won or nil,
         updatedAt = time(),
         isMe = true,
     }
@@ -2620,7 +2704,13 @@ function LootRoll:FinalizeLocalRollSelection(rec, rollType)
     if rec.isSimulated then
         rec.hideAfterAt = nowMono + 10.0
     else
-        rec.maxWaitAt = math.max(rec.maxWaitAt or 0, nowMono + (rec.durationSec or 60) + 14.0)
+        local endMono = rec._expectedEndMono or (nowMono + (rec.durationSec or 60))
+        local liveRem = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rec.rollID)) or nil
+        if liveRem and liveRem > 0 then
+            endMono = math.max(endMono, nowMono + (liveRem / 1000))
+        end
+        rec._expectedEndMono = endMono
+        rec.maxWaitAt = math.max(endMono + 14.0, nowMono + 12.0)
     end
     self:QueueHistoryCommit(rec, true)
     if rec.isSimulated and C_Timer and C_Timer.After then
@@ -2659,8 +2749,13 @@ function LootRoll:FinalizeLocalRollSelection(rec, rollType)
     elseif C_Timer and C_Timer.After then
         C_Timer.After(0.45, function() self:SyncLootHistory() end)
         C_Timer.After(1.5, function() self:SyncLootHistory() end)
+        if not rec._endSyncScheduled then
+            rec._endSyncScheduled = true
+            local delayToResolve = math.min(65.0, math.max(2.5, ((rec._expectedEndMono or nowMono) - nowMono) + 1.5))
+            C_Timer.After(delayToResolve, function() self:SyncLootHistory() end)
+        end
     end
-    ns:Emit("LOOT_ROLL_UPDATED", rec.rollID)
+    ns:Emit("LOOT_ROLL_UPDATED", rec.rollID, "CHOICE")
 end
 
 function LootRoll:OnConfirmLootRoll(rollID, rollType, confirmReason)
@@ -2669,8 +2764,9 @@ function LootRoll:OnConfirmLootRoll(rollID, rollType, confirmReason)
     if not rId or not rType then return end
     local rec = self.activeRolls[rId]
     if not rec or rec.resolved then return end
-    local map = { [0] = "PASS", [1] = "NEED", [2] = "GREED", [3] = "DE" }
+    local map = { [0] = "PASS", [1] = "NEED", [2] = "GREED", [3] = "DE", [4] = "GREED" }
     -- Roll is awaiting BoP/DE confirmation; keep buttons unlockable if player cancels!
+    rec._sawConfirmEvent = true
     rec.myChoice = nil
     rec._localMyChoice = nil
     local me = (Compat and Compat.MyFullName and Compat.MyFullName()) or Safe.String(UnitName and UnitName("player")) or ""
@@ -2684,7 +2780,17 @@ function LootRoll:OnConfirmLootRoll(rollID, rollType, confirmReason)
         confirmReason = Safe.String(confirmReason),
         at = GetTime and GetTime() or 0,
     }
-    ns:Emit("LOOT_ROLL_UPDATED", rId)
+    if self:IsEnabled() and self:IsHideOfficialEnabled() then
+        HideBlizzardLootConfirmPopups(rId)
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0, function()
+                if self:IsEnabled() and self:IsHideOfficialEnabled() then
+                    HideBlizzardLootConfirmPopups(rId)
+                end
+            end)
+        end
+    end
+    ns:Emit("LOOT_ROLL_UPDATED", rId, "CONFIRM")
 end
 
 function LootRoll:ConfirmPendingRoll(rollID)
@@ -2695,11 +2801,16 @@ function LootRoll:ConfirmPendingRoll(rollID)
     if rec.isSimulated then
         ok = true
     elseif _G.ConfirmLootRoll then
+        rec._confirmingByAddon = true
         ok = pcall(_G.ConfirmLootRoll, rollID, rType)
     end
     if ok then
         HideBlizzardLootConfirmPopups(rollID)
+        rec.pendingConfirm = nil
+        rec._confirmingByAddon = nil
         self:FinalizeLocalRollSelection(rec, rType)
+    else
+        rec._confirmingByAddon = nil
     end
     return ok
 end
@@ -2708,6 +2819,7 @@ function LootRoll:CancelPendingRoll(rollID)
     local rec = self.activeRolls[rollID]
     if not (rec and rec.pendingConfirm) then return false end
     rec.pendingConfirm = nil
+    rec._confirmingByAddon = nil
     HideBlizzardLootConfirmPopups(rollID)
     ns:Emit("LOOT_ROLL_UPDATED", rollID)
     return true
@@ -2716,29 +2828,40 @@ end
 function LootRoll:SubmitRoll(rollID, rollType)
     local rec = self.activeRolls[rollID]
     if not rec then return false end
+    rec._justSubmittedRollType = rollType
+    rec._sawConfirmEvent = nil
+    rec._syncCancelledWithRollType = nil
     local ok = false
     if rec.isSimulated then
         ok = true
     else
         local fn = _G.RollOnLoot
-        if not fn then return false end
+        if not fn then
+            rec._justSubmittedRollType = nil
+            return false
+        end
         ok = pcall(fn, rollID, rollType)
     end
+    local syncCancelType = rec._syncCancelledWithRollType
+    local sawConfirm = (rec._sawConfirmEvent == true)
+    rec._justSubmittedRollType = nil
+    rec._sawConfirmEvent = nil
+    rec._syncCancelledWithRollType = nil
     if ok then
         -- Real non-Pass rolls on BoP items trigger CONFIRM_LOOT_ROLL; wait for confirmation so canceling never locks buttons!
-        if (not rec.isSimulated) and rollType ~= 0 and (rec.bindOnPickUp == true or rec.pendingConfirm ~= nil) then
+        if (not rec.isSimulated) and rollType ~= 0 and (sawConfirm or (rec.bindOnPickUp == true and syncCancelType == nil) or rec.pendingConfirm ~= nil) then
             if not rec.pendingConfirm then
-                local map = { [0] = "PASS", [1] = "NEED", [2] = "GREED", [3] = "DE" }
+                local map = { [0] = "PASS", [1] = "NEED", [2] = "GREED", [3] = "DE", [4] = "GREED" }
                 rec.pendingConfirm = {
                     rollType = rollType,
                     choice = map[rollType] or "NEED",
                     at = GetTime and GetTime() or 0,
                 }
             end
-            ns:Emit("LOOT_ROLL_UPDATED", rollID)
+            ns:Emit("LOOT_ROLL_UPDATED", rollID, "PENDING_CONFIRM")
             return true
         end
-        self:FinalizeLocalRollSelection(rec, rollType)
+        self:FinalizeLocalRollSelection(rec, syncCancelType or rollType)
     end
     return ok
 end
@@ -2746,7 +2869,7 @@ end
 -- Explicit hardware-click batch action (never automated): Pass all remaining unvoted, or Greed all remaining non-BoP unusable/downgrade items.
 function LootRoll:SubmitBatchUnvoted(mode)
     if not self:IsEnabled() then return 0 end
-    local active = self:GetActiveList()
+    local active = self:GetPendingQuickRollList()
     local acted = 0
     for _, rec in ipairs(active) do
         if rec and not rec.myChoice and not rec.resolved and not rec.pendingConfirm then
@@ -2888,20 +3011,41 @@ function LootRoll:GetRecentBossName()
     return nil
 end
 
-function LootRoll:OnStartLootRoll(rollID, rollTime)
+local function SafeLootFlag(val)
+    return Safe.Value(val) == true
+end
+
+function LootRoll:OnStartLootRoll(rollID, rollTime, retryAttempt)
     local rId = Safe.Number(rollID)
     if not rId or not GetLootRollItemInfo then return end
     local ok, tex, name, count, quality, bop, canNeed, canGreed, canDisenchant, reasonNeed, reasonGreed, reasonDisenchant, deSkillRequired, canTransmog = pcall(GetLootRollItemInfo, rId)
     if not ok then return end
-    local cleanName = Safe.String(name)
-    if not cleanName or cleanName == "" then return end
     local link = GetLootRollItemLink and Safe.String(Safe.Call(GetLootRollItemLink, rId)) or nil
+    local cleanName = Safe.String(name)
+    if (not cleanName or cleanName == "") and link then
+        cleanName = link:match("%[(.-)%]")
+    end
+    if not cleanName or cleanName == "" then
+        local retry = tonumber(retryAttempt) or 0
+        local liveRemMs = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or Safe.Number(rollTime)
+        if retry < 2 and not self.activeRolls[rId] and liveRemMs and liveRemMs > 0 and C_Timer and C_Timer.After then
+            C_Timer.After(retry == 0 and 0.25 or 0.75, function()
+                if self.activeRolls[rId] then return end
+                local remNow = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or liveRemMs
+                if remNow and remNow > 0 then
+                    self:OnStartLootRoll(rId, remNow, retry + 1)
+                end
+            end)
+        end
+        return
+    end
     local itemID = ExtractItemIdFromLink(link)
     if itemID and CItemReqLoadFn then
         pcall(CItemReqLoadFn, itemID)
     end
     local durSec = math.max(5, math.floor((Safe.Number(rollTime) or 60000) / 1000))
     local nowWall = time()
+    local nowMono = GetTime and GetTime() or 0
     local existing = self.activeRolls[rId]
     local myFullName = (Compat and Compat.MyFullName and Compat.MyFullName()) or Safe.String(UnitName and UnitName("player")) or ""
     local _, myCls = UnitClass("player")
@@ -2930,11 +3074,11 @@ function LootRoll:OnStartLootRoll(rollID, rollTime)
     rec.name = cleanName
     rec.count = math.max(1, Safe.Number(count) or 1)
     rec.quality = Safe.Number(quality) or 1
-    rec.bindOnPickUp = (Safe.Value(bop) == true)
-    rec.canNeed = (Safe.Value(canNeed) == true)
-    rec.canGreed = (Safe.Value(canGreed) == true)
-    rec.canDisenchant = (Safe.Value(canDisenchant) == true)
-    rec.canTransmog = (Safe.Value(canTransmog) == true)
+    rec.bindOnPickUp = SafeLootFlag(bop)
+    rec.canNeed = SafeLootFlag(canNeed)
+    rec.canGreed = SafeLootFlag(canGreed)
+    rec.canDisenchant = SafeLootFlag(canDisenchant)
+    rec.canTransmog = SafeLootFlag(canTransmog)
     rec.deSkillRequired = deReqNum
     rec.reasonNeed = DecodeIneligibleReason(reasonNeed, deReqNum)
     rec.reasonGreed = DecodeIneligibleReason(reasonGreed, deReqNum)
@@ -2942,7 +3086,8 @@ function LootRoll:OnStartLootRoll(rollID, rollTime)
     rec.link = link
     rec.itemID = itemID
     rec.durationSec = durSec
-    rec.maxWaitAt = (GetTime and GetTime() or 0) + durSec + 18.0
+    rec._expectedEndMono = nowMono + durSec
+    rec.maxWaitAt = rec._expectedEndMono + 14.0
     rec.comparison = self:BuildComparison(link, itemID, cleanName, rec._compareSlotOverride)
     GenerateHistoryId(rec)
 
@@ -2957,7 +3102,7 @@ function LootRoll:OnStartLootRoll(rollID, rollTime)
     if not self:HasAnsweredPrompt() then
         ns:Emit("LOOT_ROLL_FIRST_PROMPT", rec)
     else
-        ns:Emit("LOOT_ROLL_UPDATED", rId)
+        ns:Emit("LOOT_ROLL_UPDATED", rId, "NEW")
     end
 end
 
@@ -3001,6 +3146,9 @@ function LootRoll:RecoverActiveRolls()
     end
     if recovered > 0 then
         self:SyncLootHistory()
+        if self:HasAnsweredPrompt() then
+            ns:Emit("LOOT_ROLL_UPDATED", nil, "RECOVER")
+        end
     end
     return recovered
 end
@@ -3402,18 +3550,33 @@ function LootRoll:OnCancelLootRoll(rollID)
     local rec = self.activeRolls[rId]
     if rec then
         local nowMono = GetTime and GetTime() or 0
-        if rec.pendingConfirm then
-            -- Confirmed BoP/DE roll just went through on the server!
-            local pendingType = rec.pendingConfirm.rollType
-            rec.pendingConfirm = nil
-            self:FinalizeLocalRollSelection(rec, pendingType)
+        if rec._justSubmittedRollType ~= nil then
+            -- Synchronous CANCEL_LOOT_ROLL inside RollOnLoot: if no CONFIRM_LOOT_ROLL fired, Blizzard accepted the roll immediately.
+            if not rec._sawConfirmEvent then
+                rec._syncCancelledWithRollType = rec._justSubmittedRollType
+            end
             return
-        end
-        if rec.resolved then
+        elseif rec.pendingConfirm then
+            local pendingType = rec.pendingConfirm.rollType
+            local remMs = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or nil
+            local timedOut = (not rec.isSimulated) and ((remMs ~= nil and remMs <= 0) or (rec._expectedEndMono and (nowMono + 0.5) >= rec._expectedEndMono))
+            rec.pendingConfirm = nil
+            if rec._confirmingByAddon or not timedOut then
+                -- Confirmed BoP/DE roll went through on the server!
+                rec._confirmingByAddon = nil
+                self:FinalizeLocalRollSelection(rec, pendingType)
+                return
+            end
+            -- Roll timer expired while waiting on BoP confirmation without user approval: do NOT fabricate a roll choice.
+            rec._confirmingByAddon = nil
+            rec._cancelledWithoutChoice = true
+            rec.hideAfterAt = math.max(rec.hideAfterAt or 0, nowMono + 9.0)
+        elseif rec.resolved then
             rec.hideAfterAt = math.max(rec.hideAfterAt or 0, nowMono + 8.0)
         elseif rec.myChoice then
-            -- CANCEL_LOOT_ROLL also fires right after our own vote so Blizzard hides its own roll bar; keep tracking teammates.
-            rec.maxWaitAt = math.max(rec.maxWaitAt or 0, nowMono + (rec.durationSec or 60) + 12.0)
+            -- CANCEL_LOOT_ROLL also fires right after our own vote so Blizzard hides its own roll bar; keep tracking teammates until roll end.
+            local baseEnd = math.max(rec._expectedEndMono or 0, nowMono)
+            rec.maxWaitAt = math.max(baseEnd + 14.0, nowMono + 12.0)
         else
             -- Might be a vote made directly via Blizzard's bar before CHAT_MSG_LOOT arrives; give a generous window instead of closing immediately.
             rec._cancelledWithoutChoice = true
@@ -3424,7 +3587,7 @@ function LootRoll:OnCancelLootRoll(rollID)
             C_Timer.After(1.1, function() self:SyncLootHistory() end)
             C_Timer.After(2.8, function() self:SyncLootHistory() end)
         end
-        ns:Emit("LOOT_ROLL_UPDATED", rId)
+        ns:Emit("LOOT_ROLL_UPDATED", rId, "CANCEL")
     end
 end
 
@@ -4381,6 +4544,10 @@ function LootRoll:InstallStaticPopupCancelHook()
         if which ~= "CONFIRM_LOOT_ROLL" and which ~= "CONFIRM_DISENCHANT_ROLL" then return end
         local rId = Safe.Number(dialog.data)
         if not rId then return end
+        local curRec = LootRoll.activeRolls[rId]
+        if curRec and curRec._addonHidPopupAt and GetTime and (GetTime() - curRec._addonHidPopupAt) < 0.35 then
+            return
+        end
         -- Defer slightly so CANCEL_LOOT_ROLL arrives first if the user clicked Accept; if still pendingConfirm, they clicked Cancel/Esc!
         if C_Timer and C_Timer.After then
             C_Timer.After(0.12, function()

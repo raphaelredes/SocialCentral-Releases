@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.39"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.39" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.40"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.40" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -177,6 +177,8 @@ local DEFAULTS = {
         officialChatEditHistory = true, -- preserve typed EditBox lines across reloads (never saves BattleTags)
         officialChatFastScroll = true, -- Shift+Wheel top/bottom & Ctrl+Wheel fast page scroll in official chat
         chatErrorOriginTags = true, -- append correlated [Origin: Addon] tags to leaked yellow system errors in Official Chat
+        worldChatBubblesStyled = true, -- apply SocialCentral Chat rounded bubble design & palette to overhead world speech bubbles
+        worldChatBubblesClassColors = true, -- softly tint overhead world speech bubbles by speaker class & channel accent
         embedLfgMirrorBar = true,   -- show bottom SocialCentral mirror bar on Group Finder (I) Official Tab 1
         embedMailPicker = true,     -- show Alts quick-picker & [SC] toggle inside Blizzard SendMailFrame
         embedProfessionWindow = true, -- passively catalog learned recipes & show [SC] toggle on official Profession windows

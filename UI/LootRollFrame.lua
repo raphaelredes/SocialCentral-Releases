@@ -27,10 +27,24 @@ local LootRollUI = {
 ns.LootRollUI = LootRollUI
 table.insert(ns.modules, LootRollUI)
 
--- Weak-key registries so we NEVER mutate Blizzard's official GroupLootFrame1..8 or GroupLootContainer tables (Rule #3).
+-- Weak-key registries so we NEVER mutate Blizzard's official GroupLootFrame1..8, AlertFrame, or GroupLootContainer tables (Rule #3).
 local hookedOfficialFrames = setmetatable({}, { __mode = "k" })
 local suppressedOfficialFrames = setmetatable({}, { __mode = "k" })
 local suppressedStartRollFrames = setmetatable({}, { __mode = "k" })
+local suppressedOfficialEvents = {
+    START_LOOT_ROLL = suppressedStartRollFrames,
+    LOOT_ITEM_ROLL_WON = setmetatable({}, { __mode = "k" }),
+    LOOT_HISTORY_AUTO_SHOW = setmetatable({}, { __mode = "k" }),
+    CONFIRM_LOOT_ROLL = setmetatable({}, { __mode = "k" }),
+    CONFIRM_DISENCHANT_ROLL = setmetatable({}, { __mode = "k" }),
+}
+local OFFICIAL_SUPPRESSED_EVENT_LIST = {
+    "START_LOOT_ROLL",
+    "LOOT_ITEM_ROLL_WON",
+    "LOOT_HISTORY_AUTO_SHOW",
+    "CONFIRM_LOOT_ROLL",
+    "CONFIRM_DISENCHANT_ROLL",
+}
 
 local WHITE8X8 = "Interface\\Buttons\\WHITE8X8"
 local ICON_TEX = "Interface\\AddOns\\SocialCentral\\Media\\icon.tga"
@@ -217,182 +231,18 @@ local function InsertSummaryIntoChat(summaryText)
     return false
 end
 
-local LOOT_ROLL_RESOLVED_IDLE_DELAY = 4.0
-local LOOT_ROLL_POSTVOTE_IDLE_DELAY = 6.0
-local LOOT_ROLL_FADE_DURATION = 1.2
-local LOOT_ROLL_INVISIBLE_HOLD = 3.0
-
-local function IsLootMenuOpenForFrame(f)
-    if not f then return false end
-    local m = f._openMenu
-    if m and m.IsShown then
-        local shown = Safe.Call(m.IsShown, m)
-        if shown == true then
-            return true
-        end
-        f._openMenu = nil
-    end
-    if f._menuOpened and _G.Menu and _G.Menu.GetManager then
-        local okMgr, mgr = pcall(_G.Menu.GetManager)
-        if okMgr and mgr and mgr.GetOpenMenu then
-            local okOpen, openMenu = pcall(mgr.GetOpenMenu, mgr)
-            if okOpen and openMenu then
-                return true
-            end
-        end
-        f._menuOpened = nil
-    end
-    return false
-end
-
-local function SetLootFrameClickThrough(f, passThrough)
+local function WakeLootFrame(f)
     if not f then return end
-    if passThrough then
-        if f._isClickThrough then return end
-        f._isClickThrough = true
-        local saved = {}
-        local function Walk(node)
-            if not node then return end
-            if node.IsMouseEnabled and node.EnableMouse and Safe.Call(node.IsMouseEnabled, node) == true then
-                saved[#saved + 1] = node
-                pcall(node.EnableMouse, node, false)
-            end
-            if node.GetChildren then
-                local nCh = select("#", node:GetChildren())
-                for i = 1, nCh do
-                    Walk(select(i, node:GetChildren()))
-                end
-            end
-        end
-        Walk(f)
-        f._clickThroughNodes = saved
-    else
-        if not f._isClickThrough then return end
-        f._isClickThrough = nil
-        local saved = f._clickThroughNodes
-        f._clickThroughNodes = nil
-        if type(saved) == "table" then
-            for _, node in ipairs(saved) do
-                if node and node.EnableMouse then
-                    pcall(node.EnableMouse, node, true)
-                end
-            end
-        end
-    end
-end
-
-local function WakeLootFrame(f, nowMono, extendProvider)
-    if not f then return end
-    local tNow = nowMono or (GetTime and GetTime()) or 0
-    f._idleBaseAt = tNow
-    f._fadeStartAt = nil
-    f._invisibleSince = nil
-    f._fadeActive = false
-    SetLootFrameClickThrough(f, false)
     if f.SetAlpha and (f:GetAlpha() or 1) < 0.99 then
         f:SetAlpha(1.0)
     end
-    if extendProvider and ns.LootRoll and ns.LootRoll.ExtendResolvedHideDeadline then
-        ns.LootRoll:ExtendResolvedHideDeadline(10.0)
-    end
-end
-
-local function TouchLootFrameInteraction()
-    local f = LootRollUI and LootRollUI.frame
-    if not f then return end
-    local nowMono = (GetTime and GetTime()) or 0
-    f._lastInteractAt = nowMono
-    WakeLootFrame(f, nowMono, true)
-end
-
-local function HookLootInteractiveTree(root)
-    if not root or root._scLootTreeHooked then return end
-    root._scLootTreeHooked = true
-    if root.HookScript and root.HasScript and Safe.Call(root.HasScript, root, "OnMouseDown") == true then
-        local enabled = (root == LootRollUI.frame) or (root.IsMouseEnabled and Safe.Call(root.IsMouseEnabled, root) == true)
-        if enabled and not root._scLootInteractHooked then
-            root._scLootInteractHooked = true
-            root:HookScript("OnMouseDown", TouchLootFrameInteraction)
-        end
-    end
-    if root.GetChildren then
-        local nChildren = select("#", root:GetChildren())
-        for idx = 1, nChildren do
-            local ch = select(idx, root:GetChildren())
-            if ch and not ch._scLootTreeHooked then
-                HookLootInteractiveTree(ch)
-            end
-        end
-    end
-end
-
-local function IsLootFrameInteracting(f, nowMono)
-    if not f then return false end
-    if f._scDragging == true then return true end
-    if f.IsMouseOver and Safe.Call(f.IsMouseOver, f) == true then return true end
-    if f._lastInteractAt and (nowMono - f._lastInteractAt) <= 1.2 then return true end
-    if IsLootMenuOpenForFrame(f) then return true end
-    return false
-end
-
-local function UpdateLootFrameIdleFade(f, nowMono, hasAny, hasUnvoted, allResolved)
-    if not (f and f:IsShown()) then
-        return false
-    end
-    if (not hasAny) or hasUnvoted then
-        WakeLootFrame(f, nowMono, false)
-        return false
-    end
-    if IsLootFrameInteracting(f, nowMono) then
-        WakeLootFrame(f, nowMono, true)
-        return false
-    end
-    local idleDelay = allResolved and LOOT_ROLL_RESOLVED_IDLE_DELAY or LOOT_ROLL_POSTVOTE_IDLE_DELAY
-    if not f._idleBaseAt then
-        f._idleBaseAt = nowMono
-    end
-    local idleElapsed = math.max(0, nowMono - f._idleBaseAt)
-    if idleElapsed < idleDelay then
-        f._fadeActive = false
-        f._invisibleSince = nil
-        if (f:GetAlpha() or 1) < 0.99 then
-            f:SetAlpha(1.0)
-        end
-        return false
-    end
-    local fadeElapsed = idleElapsed - idleDelay
-    if fadeElapsed < LOOT_ROLL_FADE_DURATION then
-        f._fadeActive = true
-        f._invisibleSince = nil
-        SetLootFrameClickThrough(f, false)
-        local nextAlpha = math.max(0.0, 1.0 - (fadeElapsed / LOOT_ROLL_FADE_DURATION))
-        f:SetAlpha(nextAlpha)
-        return true
-    end
-    f._fadeActive = true
-    SetLootFrameClickThrough(f, true)
-    if (f:GetAlpha() or 0) > 0.001 then
-        f:SetAlpha(0.0)
-    end
-    if not f._invisibleSince then
-        f._invisibleSince = nowMono
-    end
-    if allResolved and (nowMono - f._invisibleSince) >= LOOT_ROLL_INVISIBLE_HOLD then
-        f._invisibleSince = nil
-        f._idleBaseAt = nil
-        f._fadeActive = false
-        SetLootFrameClickThrough(f, false)
-        return "DISMISSED"
-    end
-    return true
 end
 
 local function OpenPlayerQuickRollMenu(anchor, playerName, itemLink, isMe)
     if not (anchor and playerName and playerName ~= "" and MenuUtil and MenuUtil.CreateContextMenu) then
         return
     end
-    TouchLootFrameInteraction()
-    local okM, menuObj = pcall(MenuUtil.CreateContextMenu, anchor, function(_, root)
+    pcall(MenuUtil.CreateContextMenu, anchor, function(_, root)
         root:CreateTitle(playerName)
         if not isMe then
             root:CreateButton(L["Whisper"], function()
@@ -431,12 +281,6 @@ local function OpenPlayerQuickRollMenu(anchor, playerName, itemLink, isMe)
             end
         end)
     end)
-    if LootRollUI.frame then
-        LootRollUI.frame._menuOpened = true
-        if okM then
-            LootRollUI.frame._openMenu = menuObj
-        end
-    end
 end
 
 local function ApplyIconOnlyLootButton(btn, texPath, iconSize, labelText, semanticKey)
@@ -751,7 +595,7 @@ function LootRollUI:EnsurePromptFrame()
     descFs:SetPoint("RIGHT", pFrame, "RIGHT", -14, 0)
     descFs:SetJustifyH("LEFT")
     descFs:SetWordWrap(true)
-    descFs:SetText(L["Would you like to use SocialCentral's Group Loot Roll window instead of WoW's official roll bar? While active, it removes the game's roll bar cleanly and adds gear comparison, live teammate choices, and Roll Results."])
+    descFs:SetText(L["Would you like to use SocialCentral's Group Loot Roll window instead of WoW's official roll interface? While active, each item disappears as soon as you choose, official bars and bottom victory alerts are hidden, and you get gear comparisons and Roll Results."])
     pFrame.descFs = descFs
 
     local pathHint = pFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -828,10 +672,9 @@ local function OpenLootRollQuickConfigMenu(anchorBtn)
         LootRollUI:SyncOfficialRollBarVisibility()
         LootRollUI:SyncResultsButton()
     end
-    TouchLootFrameInteraction()
-    local okM, menuObj = pcall(MenuUtil.CreateContextMenu, anchorBtn, function(_, root)
+    pcall(MenuUtil.CreateContextMenu, anchorBtn, function(_, root)
         root:CreateTitle(L["Group Loot Roll"])
-        root:CreateCheckbox(L["Hide official WoW roll bar while active"], function()
+        root:CreateCheckbox(L["Hide official WoW roll UI while active"], function()
             return not ns.db or not ns.db.settings or ns.db.settings.lootRollHideOfficial ~= false
         end, function()
             local cur = not ns.db or not ns.db.settings or ns.db.settings.lootRollHideOfficial ~= false
@@ -918,12 +761,6 @@ local function OpenLootRollQuickConfigMenu(anchorBtn)
             end
         end)
     end)
-    if LootRollUI.frame then
-        LootRollUI.frame._menuOpened = true
-        if okM then
-            LootRollUI.frame._openMenu = menuObj
-        end
-    end
 end
 
 function LootRollUI:SyncCardLockVisual()
@@ -1094,7 +931,20 @@ local function CreateStackedRollRow(parent, idx, cardFrame)
     row.timerBg = tBg
     row.timerFill = tFill
 
+    local rowBaseLvl = math.max(1, row:GetFrameLevel() or 1)
+    icoBtn._scLevelOffset = 4
+    icoBtn:SetFrameLevel(rowBaseLvl + 4)
+    for _, actionBtn in ipairs({ btnNeed, btnGreed, btnDE, btnPass, bopBtn }) do
+        actionBtn._scLevelOffset = 4
+        actionBtn:SetFrameLevel(rowBaseLvl + 4)
+        if Theme.SyncButtonLayers then
+            Theme:SyncButtonLayers(actionBtn)
+        end
+    end
+
     local clickBg = CreateFrame("Button", nil, row)
+    clickBg._scLevelOffset = 1
+    clickBg:SetFrameLevel(rowBaseLvl + 1)
     clickBg:SetPoint("TOPLEFT", icoBtn, "TOPRIGHT", 2, 0)
     clickBg:SetPoint("BOTTOMRIGHT", btnNeed, "BOTTOMLEFT", -2, 0)
     clickBg:SetScript("OnClick", function(_, btn)
@@ -1550,7 +1400,7 @@ function LootRollUI:EnsureFrame()
                 {
                     title = L["1. Roll Buttons & BoP Safety"],
                     tag = "1/4 · " .. L["Actions"],
-                    text = L["Roll Need, Greed, Disenchant, or Pass from the top action bar. After choosing, the card shrinks into a slim bar that gently fades out and closes automatically once finished unless you hover or click inside. BoP items confirm inline."],
+                    text = L["Roll Need, Greed, Disenchant, or Pass from the top action bar. Each item disappears from this quick card immediately after you choose and moves to the next pending drop (closing once done) while live tracking continues in Roll Results. BoP items confirm inline."],
                     target = function() return (f.actRow and f.actRow:IsShown() and f.actRow) or (f.itemCard and f.itemCard:IsShown() and f.itemCard) or f end,
                 },
                 {
@@ -1661,6 +1511,7 @@ function LootRollUI:EnsureFrame()
     Theme:MakeMovable(f, {
         key = "loot_roll_helper",
         handles = { hdr, f },
+        allowLockedRestore = true,
         onReset = ApplyDefaultLootRollPlacement,
         onStop = function(win)
             ApplyAdaptiveLootRollHeight(win, win:GetHeight() or 200)
@@ -1812,25 +1663,7 @@ function LootRollUI:EnsureFrame()
     local function BindRollButton(btn, rollType, reasonKey, helpTitle, helpDesc)
         btn:SetScript("OnClick", function()
             if LootRollUI.selectedRollID and ns.LootRoll then
-                local curId = LootRollUI.selectedRollID
-                ns.LootRoll:SubmitRoll(curId, rollType)
-                if C_Timer and C_Timer.After then
-                    C_Timer.After(0.30, function()
-                        if LootRollUI.selectedRollID == curId and ns.LootRoll then
-                            local curRec = ns.LootRoll:GetRollByID(curId)
-                            if curRec and curRec.pendingConfirm then return end
-                            for _, r in ipairs(ns.LootRoll:GetActiveList()) do
-                                if not r.myChoice and not r.resolved then
-                                    LootRollUI.selectedRollID = r.rollID
-                                    LootRollUI._expandedPostVoteRollID = nil
-                                    LootRollUI.compactVotesExpanded = false
-                                    LootRollUI:Refresh()
-                                    break
-                                end
-                            end
-                        end
-                    end)
-                end
+                ns.LootRoll:SubmitRoll(LootRollUI.selectedRollID, rollType)
             end
         end)
         btn:HookScript("OnEnter", function(selfBtn)
@@ -2064,43 +1897,14 @@ function LootRollUI:EnsureFrame()
 
     local function OnRollFrameUpdate(selfFrame, elapsed)
         local nowMono = GetTime and GetTime() or 0
-        local hasAny = false
-        local hasUnvoted = false
-        local allResolved = true
-        local anyDeadlineExpired = false
-        if ns.LootRoll and ns.LootRoll.activeRolls and ns.LootRoll.rollOrder then
-            for _, rId in ipairs(ns.LootRoll.rollOrder) do
-                local ar = ns.LootRoll.activeRolls[rId]
-                if ar then
-                    hasAny = true
-                    if not ar.myChoice and not ar.resolved then
-                        hasUnvoted = true
-                    end
-                    if not ar.resolved then
-                        allResolved = false
-                    end
-                    if ar.hideAfterAt and nowMono >= ar.hideAfterAt then
-                        anyDeadlineExpired = true
-                    end
-                end
-            end
-        end
-        if not hasAny then
-            allResolved = false
-        end
-
-        local fadeRes = UpdateLootFrameIdleFade(selfFrame, nowMono, hasAny, hasUnvoted, allResolved)
-        if fadeRes == "DISMISSED" then
-            if ns.LootRoll and ns.LootRoll.DismissResolvedActiveRolls then
-                ns.LootRoll:DismissResolvedActiveRolls()
-            end
-            LootRollUI:Refresh()
-            return
+        if (selfFrame:GetAlpha() or 1) < 0.99 then
+            WakeLootFrame(selfFrame)
         end
 
         if not selfFrame._nextRollCheckAt or nowMono >= selfFrame._nextRollCheckAt then
             selfFrame._nextRollCheckAt = nowMono + 0.5
-            if (not hasAny) or (anyDeadlineExpired and not IsLootFrameInteracting(selfFrame, nowMono)) then
+            local curPending = (ns.LootRoll and ns.LootRoll.GetUnvotedCount) and ns.LootRoll:GetUnvotedCount() or 0
+            if curPending == 0 or curPending ~= (selfFrame._prevActiveCount or 0) then
                 LootRollUI:Refresh()
                 return
             end
@@ -2161,7 +1965,7 @@ function LootRollUI:EnsureFrame()
         selfFrame._lastTimerState = nil
         selfFrame._lastTimerSec = nil
         selfFrame._lastTimerTxt = nil
-        WakeLootFrame(selfFrame, GetTime and GetTime() or 0, false)
+        WakeLootFrame(selfFrame)
         if Theme and Theme.HasSavedWindowPosition and Theme:HasSavedWindowPosition("loot_roll_helper") then
             Theme:RestoreWindowPosition(selfFrame, "loot_roll_helper", false, { allowLockedRestore = true })
         end
@@ -2171,20 +1975,12 @@ function LootRollUI:EnsureFrame()
     end)
     f:HookScript("OnHide", function(selfFrame)
         selfFrame:SetScript("OnUpdate", nil)
-        SetLootFrameClickThrough(selfFrame, false)
         selfFrame:SetAlpha(1.0)
-        selfFrame._idleBaseAt = nil
-        selfFrame._fadeStartAt = nil
-        selfFrame._invisibleSince = nil
-        selfFrame._fadeActive = false
-        selfFrame._lastInteractAt = nil
-        selfFrame._openMenu = nil
         selfFrame._prevResolvedCount = 0
         selfFrame._prevWinnerSig = ""
         selfFrame._prevActiveCount = 0
     end)
 
-    HookLootInteractiveTree(f)
     self.frame = f
     self:SyncCardLockVisual()
     return f
@@ -2317,7 +2113,7 @@ function LootRollUI:ShouldSuppressOfficialRollBar()
     return true
 end
 
-local OFFICIAL_CHILD_BTN_KEYS = { "NeedButton", "GreedButton", "PassButton", "DisenchantButton", "IconFrame" }
+local OFFICIAL_CHILD_BTN_KEYS = { "NeedButton", "GreedButton", "PassButton", "DisenchantButton", "TransmogButton", "IconFrame" }
 
 local function SetOfficialRollMouseState(frame, allowMouse)
     if frame.EnableMouse then
@@ -2407,52 +2203,157 @@ function LootRollUI:SyncOfficialStartLootEvent(shouldHide, inCombat)
             self._pendingOfficialLootSync = true
             return
         end
-        local candidates = {}
-        local seen = {}
-        local function AddCand(f)
-            if f and not seen[f] and not IsOwnAddonRollFrame(f) and not SafeIsFrameForbidden(f) and not SafeIsFrameProtected(f) then
-                seen[f] = true
-                candidates[#candidates + 1] = f
-            end
-        end
-        if _G.GetFramesRegisteredForEvent then
-            AddRegisteredStartRollFrames(AddCand, pcall(_G.GetFramesRegisteredForEvent, "START_LOOT_ROLL"))
-        end
-        AddCand(_G.UIParent)
-        AddCand(_G.GroupLootContainer)
         local maxFrames = math.max(8, Safe.Number(_G.NUM_GROUP_LOOT_FRAMES) or 8)
-        for i = 1, maxFrames do
-            AddCand(_G["GroupLootFrame" .. i])
-        end
-        for _, f in ipairs(candidates) do
-            if f.IsEventRegistered and f.UnregisterEvent then
-                local okEv, isReg = pcall(f.IsEventRegistered, f, "START_LOOT_ROLL")
-                if okEv and isReg then
-                    local okUnreg = pcall(f.UnregisterEvent, f, "START_LOOT_ROLL")
-                    if okUnreg then
-                        suppressedStartRollFrames[f] = true
+        for _, evName in ipairs(OFFICIAL_SUPPRESSED_EVENT_LIST) do
+            local bucket = suppressedOfficialEvents[evName]
+            if bucket then
+                local candidates = {}
+                local seen = {}
+                local function AddCand(f)
+                    if f and not seen[f] and not IsOwnAddonRollFrame(f) and not SafeIsFrameForbidden(f) and not SafeIsFrameProtected(f) then
+                        seen[f] = true
+                        candidates[#candidates + 1] = f
+                    end
+                end
+                if _G.GetFramesRegisteredForEvent then
+                    AddRegisteredStartRollFrames(AddCand, pcall(_G.GetFramesRegisteredForEvent, evName))
+                end
+                if evName == "START_LOOT_ROLL" then
+                    AddCand(_G.UIParent)
+                    AddCand(_G.GroupLootContainer)
+                    for i = 1, maxFrames do
+                        AddCand(_G["GroupLootFrame" .. i])
+                    end
+                elseif evName == "LOOT_ITEM_ROLL_WON" then
+                    AddCand(_G.AlertFrame)
+                    AddCand(_G.UIParent)
+                elseif evName == "LOOT_HISTORY_AUTO_SHOW" then
+                    AddCand(_G.GroupLootHistoryFrame)
+                    AddCand(_G.LootHistoryFrame)
+                    AddCand(_G.UIParent)
+                else
+                    AddCand(_G.UIParent)
+                end
+                for _, f in ipairs(candidates) do
+                    if f.IsEventRegistered and f.UnregisterEvent then
+                        local okEv, isReg = pcall(f.IsEventRegistered, f, evName)
+                        if okEv and isReg then
+                            local okUnreg = pcall(f.UnregisterEvent, f, evName)
+                            if okUnreg then
+                                bucket[f] = true
+                            end
+                        end
                     end
                 end
             end
         end
     else
-        if next(suppressedStartRollFrames) == nil then
+        local hasAnySuppressed = false
+        for _, evName in ipairs(OFFICIAL_SUPPRESSED_EVENT_LIST) do
+            local bucket = suppressedOfficialEvents[evName]
+            if bucket and next(bucket) ~= nil then
+                hasAnySuppressed = true
+                break
+            end
+        end
+        if not hasAnySuppressed then
             return
         end
         if inCombat then
             self._pendingOfficialLootSync = true
             return
         end
-        local toRestore = {}
-        for f in pairs(suppressedStartRollFrames) do
-            toRestore[#toRestore + 1] = f
-        end
-        for _, f in ipairs(toRestore) do
-            suppressedStartRollFrames[f] = nil
-            if f and not SafeIsFrameForbidden(f) and not SafeIsFrameProtected(f) and f.RegisterEvent then
-                pcall(f.RegisterEvent, f, "START_LOOT_ROLL")
+        for _, evName in ipairs(OFFICIAL_SUPPRESSED_EVENT_LIST) do
+            local bucket = suppressedOfficialEvents[evName]
+            if bucket and next(bucket) ~= nil then
+                local toRestore = {}
+                for f in pairs(bucket) do
+                    toRestore[#toRestore + 1] = f
+                end
+                for _, f in ipairs(toRestore) do
+                    bucket[f] = nil
+                    if f and not SafeIsFrameForbidden(f) and not SafeIsFrameProtected(f) and f.RegisterEvent then
+                        pcall(f.RegisterEvent, f, evName)
+                    end
+                end
             end
         end
+    end
+end
+
+local function IsGroupRollWonAlertFrame(alertFrame, itemLinkArg, rollTypeArg, rec)
+    if not alertFrame or SafeIsFrameForbidden(alertFrame) or SafeIsFrameProtected(alertFrame) then
+        return false
+    end
+    local link = Safe.String(itemLinkArg) or Safe.String(alertFrame.hyperlink)
+    local aItemId = nil
+    if link then
+        local idRaw = link:match("item:(%d+)")
+        if idRaw then
+            aItemId = Safe.Number(idRaw)
+        end
+    end
+    local itemTxt = nil
+    if alertFrame.ItemName and alertFrame.ItemName.GetText then
+        itemTxt = Safe.String(Safe.Call(alertFrame.ItemName.GetText, alertFrame.ItemName))
+    end
+    local targetItemId = rec and tonumber(rec.itemID) or nil
+    if not targetItemId and rec and type(rec.link) == "string" then
+        targetItemId = tonumber(rec.link:match("item:(%d+)"))
+    end
+    local targetName = rec and type(rec.name) == "string" and rec.name ~= "" and rec.name or nil
+    if not targetName and rec and type(rec.link) == "string" then
+        targetName = rec.link:match("%[(.-)%]")
+    end
+
+    if targetItemId and aItemId and aItemId == targetItemId then return true end
+    if targetName and link and link:find(targetName, 1, true) ~= nil then return true end
+    if targetName and itemTxt and itemTxt:find(targetName, 1, true) ~= nil then return true end
+    if Safe.Number(rollTypeArg) ~= nil or Safe.Number(alertFrame.rollType) ~= nil or Safe.Number(alertFrame.rollID) ~= nil then
+        return true
+    end
+    if Safe.Value(alertFrame.isRoll) == true then return true end
+    if ns.LootRoll and ns.LootRoll.IsRecentWonGroupRollItem then
+        if ns.LootRoll:IsRecentWonGroupRollItem(aItemId, link or itemTxt) then
+            return true
+        end
+    end
+    return false
+end
+
+local function RefreshOfficialAlertAnchorsSafe()
+    local af = _G.AlertFrame
+    if af and af.UpdateAnchors and not SafeIsFrameForbidden(af) and not SafeIsFrameProtected(af) then
+        pcall(af.UpdateAnchors, af)
+    end
+end
+
+function LootRollUI:DismissOfficialLootWonAlert(rec)
+    if not self:ShouldSuppressOfficialRollBar() then return end
+    local systems = { _G.LootWonAlertSystem, _G.LootAlertSystem, _G.LootUpgradeAlertSystem }
+    local hidAny = false
+    for _, sys in ipairs(systems) do
+        if type(sys) == "table" and sys.alertFramePool and sys.alertFramePool.EnumerateActive then
+            local toHide = {}
+            local okEnum = pcall(function()
+                for alertFrame in sys.alertFramePool:EnumerateActive() do
+                    if IsGroupRollWonAlertFrame(alertFrame, nil, nil, rec) then
+                        toHide[#toHide + 1] = alertFrame
+                    end
+                end
+            end)
+            if okEnum then
+                for _, af in ipairs(toHide) do
+                    if af.Hide then
+                        pcall(af.Hide, af)
+                        hidAny = true
+                    end
+                end
+            end
+        end
+    end
+    if hidAny then
+        RefreshOfficialAlertAnchorsSafe()
     end
 end
 
@@ -2489,30 +2390,73 @@ function LootRollUI:SyncOfficialRollBarVisibility()
 end
 
 function LootRollUI:InstallOfficialLootHooks()
-    if self._officialLootHooksInstalled then return end
-    self._officialLootHooksInstalled = true
-    if hooksecurefunc then
-        if type(_G.GroupLootFrame_OpenNewFrame) == "function" then
-            hooksecurefunc("GroupLootFrame_OpenNewFrame", function()
-                if LootRollUI and LootRollUI.ShouldSuppressOfficialRollBar and LootRollUI:ShouldSuppressOfficialRollBar() then
-                    LootRollUI:SyncOfficialRollBarVisibility()
-                end
-            end)
+    if not hooksecurefunc then return end
+    self._officialHookedFns = self._officialHookedFns or {}
+    local hooked = self._officialHookedFns
+    if not hooked.GroupLootFrame_OpenNewFrame and type(_G.GroupLootFrame_OpenNewFrame) == "function" then
+        hooked.GroupLootFrame_OpenNewFrame = true
+        hooksecurefunc("GroupLootFrame_OpenNewFrame", function()
+            if LootRollUI and LootRollUI.ShouldSuppressOfficialRollBar and LootRollUI:ShouldSuppressOfficialRollBar() then
+                LootRollUI:SyncOfficialRollBarVisibility()
+            end
+        end)
+    end
+    if not hooked.GroupLootContainer_AddFrame and type(_G.GroupLootContainer_AddFrame) == "function" then
+        hooked.GroupLootContainer_AddFrame = true
+        hooksecurefunc("GroupLootContainer_AddFrame", function()
+            if LootRollUI and LootRollUI.ShouldSuppressOfficialRollBar and LootRollUI:ShouldSuppressOfficialRollBar() then
+                LootRollUI:SyncOfficialRollBarVisibility()
+            end
+        end)
+    end
+    if not hooked.GroupLootFrame_OnShow and type(_G.GroupLootFrame_OnShow) == "function" then
+        hooked.GroupLootFrame_OnShow = true
+        hooksecurefunc("GroupLootFrame_OnShow", function()
+            if LootRollUI and LootRollUI.ShouldSuppressOfficialRollBar and LootRollUI:ShouldSuppressOfficialRollBar() then
+                LootRollUI:SyncOfficialRollBarVisibility()
+            end
+        end)
+    end
+    local function SuppressWonAlertFrame(alertFrame, itemLink, rollType)
+        if not (LootRollUI and LootRollUI.ShouldSuppressOfficialRollBar and LootRollUI:ShouldSuppressOfficialRollBar()) then
+            return
         end
-        if type(_G.GroupLootContainer_AddFrame) == "function" then
-            hooksecurefunc("GroupLootContainer_AddFrame", function()
-                if LootRollUI and LootRollUI.ShouldSuppressOfficialRollBar and LootRollUI:ShouldSuppressOfficialRollBar() then
-                    LootRollUI:SyncOfficialRollBarVisibility()
-                end
-            end)
+        if IsGroupRollWonAlertFrame(alertFrame, itemLink, rollType, nil) then
+            if alertFrame.Hide then
+                pcall(alertFrame.Hide, alertFrame)
+            end
+            RefreshOfficialAlertAnchorsSafe()
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0, function()
+                    if LootRollUI and LootRollUI.ShouldSuppressOfficialRollBar and LootRollUI:ShouldSuppressOfficialRollBar() then
+                        if alertFrame and not SafeIsFrameForbidden(alertFrame) and not SafeIsFrameProtected(alertFrame) and alertFrame.Hide then
+                            pcall(alertFrame.Hide, alertFrame)
+                        end
+                        RefreshOfficialAlertAnchorsSafe()
+                    end
+                end)
+            end
         end
-        if type(_G.GroupLootFrame_OnShow) == "function" then
-            hooksecurefunc("GroupLootFrame_OnShow", function()
-                if LootRollUI and LootRollUI.ShouldSuppressOfficialRollBar and LootRollUI:ShouldSuppressOfficialRollBar() then
-                    LootRollUI:SyncOfficialRollBarVisibility()
-                end
-            end)
-        end
+    end
+    if not hooked.LootWonAlertFrame_SetUp and type(_G.LootWonAlertFrame_SetUp) == "function" then
+        hooked.LootWonAlertFrame_SetUp = true
+        hooksecurefunc("LootWonAlertFrame_SetUp", function(alertFrame, itemLink, _, rollType)
+            SuppressWonAlertFrame(alertFrame, itemLink, rollType)
+        end)
+    end
+    if not hooked.LootUpgradeAlertFrame_SetUp and type(_G.LootUpgradeAlertFrame_SetUp) == "function" then
+        hooked.LootUpgradeAlertFrame_SetUp = true
+        hooksecurefunc("LootUpgradeAlertFrame_SetUp", function(alertFrame, itemLink)
+            SuppressWonAlertFrame(alertFrame, itemLink, nil)
+        end)
+    end
+    if not hooked.LootAlertSystem_ShowAlert and type(_G.LootAlertSystem) == "table" and type(_G.LootAlertSystem.ShowAlert) == "function" then
+        hooked.LootAlertSystem_ShowAlert = true
+        hooksecurefunc(_G.LootAlertSystem, "ShowAlert", function()
+            if LootRollUI and LootRollUI.ShouldSuppressOfficialRollBar and LootRollUI:ShouldSuppressOfficialRollBar() then
+                LootRollUI:DismissOfficialLootWonAlert()
+            end
+        end)
     end
 end
 
@@ -3286,9 +3230,9 @@ function LootRollUI:EnsureResultsButton()
                     root:CreateButton(L["Open Roll Results"], function()
                         LootRollUI:OpenResultsWindow()
                     end)
-                    local active = ns.LootRoll and ns.LootRoll.GetActiveList and ns.LootRoll:GetActiveList() or {}
-                    if #active > 0 then
-                        root:CreateButton(L["Show Active Roll Card"], function()
+                    local pendingRolls = ns.LootRoll and ns.LootRoll.GetUnvotedCount and ns.LootRoll:GetUnvotedCount() or 0
+                    if pendingRolls > 0 then
+                        root:CreateButton(string.format("%s (%d)", L["Show Active Roll Card"], pendingRolls), function()
                             LootRollUI:ShowActiveRollCard()
                         end)
                     end
@@ -3341,8 +3285,8 @@ function LootRollUI:EnsureResultsButton()
             return
         end
         if IsShiftKeyDown and IsShiftKeyDown() then
-            local active = ns.LootRoll and ns.LootRoll.GetActiveList and ns.LootRoll:GetActiveList() or {}
-            if #active > 0 then
+            local pendingRolls = ns.LootRoll and ns.LootRoll.GetUnvotedCount and ns.LootRoll:GetUnvotedCount() or 0
+            if pendingRolls > 0 then
                 LootRollUI:ShowActiveRollCard()
                 return
             end
@@ -4282,6 +4226,17 @@ local function BuildDropsPane(parent)
     winBox:SetHeight(42)
     pane.winBox = winBox
 
+    local rollNowBtn = Theme:CreateButton(winBox, 96, 22, L["Roll Now"], "primary")
+    Theme:AutoFitButton(rollNowBtn, 86, 16, 136)
+    rollNowBtn:SetPoint("RIGHT", winBox, "RIGHT", -8, 0)
+    rollNowBtn:SetScript("OnClick", function()
+        if pane._selectedRec and pane._selectedRec.rollID then
+            LootRollUI:ShowActiveRollCard(pane._selectedRec.rollID)
+        end
+    end)
+    rollNowBtn:Hide()
+    pane.rollNowBtn = rollNowBtn
+
     local winMain = winBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     winMain:SetPoint("TOPLEFT", winBox, "TOPLEFT", 8, -6)
     winMain:SetPoint("TOPRIGHT", winBox, "TOPRIGHT", -8, -6)
@@ -4688,7 +4643,7 @@ function LootRollUI:EnsureResultsWindow()
                 {
                     title = L["3. Roll Breakdown, Ties & Player Actions"],
                     tag = "3/4 · " .. L["Details"],
-                    text = L["Inspect every roll, MS/OS brackets, and Boss/Master Loot info. Right-click any player to whisper or ask about an item."],
+                    text = L["Inspect every roll, MS/OS brackets, and Boss/Master Loot info. Click Roll Now on an active pending drop to reopen its roll card, or right-click any player to whisper."],
                     target = function()
                         if LootRollUI.resultsSubTab == "chatroll" and chatRollsPane and chatRollsPane.detail then
                             return chatRollsPane.detail
@@ -4945,6 +4900,7 @@ function LootRollUI:ApplyResultsWindowTheme()
         if dp.sortBtn then Theme:StyleButton(dp.sortBtn, (self.resultsSortBy and self.resultsSortBy ~= "newest") and "primary" or "default") end
         if dp.qualBtn then Theme:StyleButton(dp.qualBtn, ((self.resultsQualityMin or 0) > 0) and "primary" or "default") end
         if dp.announceBtn then Theme:StyleButton(dp.announceBtn, "primary") end
+        if dp.rollNowBtn then Theme:StyleButton(dp.rollNowBtn, "primary") end
         Theme:StyleButton(dp.copyBtn, "default")
         Theme:StyleButton(dp.chatBtn, "default")
         Theme:StyleButton(dp.delBtn, "default")
@@ -5019,12 +4975,45 @@ local function RenderSelectedDropDetail(dp, sel)
             dp.winSub:SetText("|cff8b949e" .. L["No roll submitted on this character"] .. "|r")
         end
 
+        local rollEnabledOrSim = (sel.isSimulated == true) or (ns.LootRoll and ns.LootRoll.IsEnabled and ns.LootRoll:IsEnabled() == true)
+        local canRollNow = (dp.rollNowBtn ~= nil)
+            and rollEnabledOrSim
+            and (sel._isActive == true)
+            and not sel.resolved
+            and not sel.myChoice
+            and not sel.allPassed
+            and not sel.expired
+            and not sel._cancelledWithoutChoice
+        if dp.rollNowBtn then
+            dp.rollNowBtn:SetShown(canRollNow)
+            dp.winMain:ClearAllPoints()
+            dp.winMain:SetPoint("TOPLEFT", dp.winBox, "TOPLEFT", 8, -6)
+            dp.winSub:ClearAllPoints()
+            dp.winSub:SetPoint("BOTTOMLEFT", dp.winBox, "BOTTOMLEFT", 8, 6)
+            if canRollNow then
+                dp.winMain:SetPoint("RIGHT", dp.rollNowBtn, "LEFT", -8, 0)
+                dp.winSub:SetPoint("RIGHT", dp.rollNowBtn, "LEFT", -8, 0)
+            else
+                dp.winMain:SetPoint("TOPRIGHT", dp.winBox, "TOPRIGHT", -8, -6)
+                dp.winSub:SetPoint("BOTTOMRIGHT", dp.winBox, "BOTTOMRIGHT", -8, 6)
+            end
+        end
+
         dp.rollsList:SetData(sel.choices or {}, L["No individual player rolls recorded for this item."], true)
         if dp.announceBtn then dp.announceBtn:SetEnabled(true) end
         dp.copyBtn:SetEnabled(true)
         dp.chatBtn:SetEnabled(true)
         dp.delBtn:SetEnabled(true)
     else
+        if dp.rollNowBtn then
+            dp.rollNowBtn:Hide()
+            dp.winMain:ClearAllPoints()
+            dp.winMain:SetPoint("TOPLEFT", dp.winBox, "TOPLEFT", 8, -6)
+            dp.winMain:SetPoint("TOPRIGHT", dp.winBox, "TOPRIGHT", -8, -6)
+            dp.winSub:ClearAllPoints()
+            dp.winSub:SetPoint("BOTTOMLEFT", dp.winBox, "BOTTOMLEFT", 8, 6)
+            dp.winSub:SetPoint("BOTTOMRIGHT", dp.winBox, "BOTTOMRIGHT", -8, 6)
+        end
         dp.dIco._itemLink = nil
         dp.dIco._tex:SetTexture(ICON_DICE)
         dp.dIco._border:SetVertexColor(0.3, 0.3, 0.35, 0.7)
@@ -5152,6 +5141,18 @@ function LootRollUI:RefreshResultsWindow()
     if not (win and win:IsShown()) then return end
     local Theme = ns.Theme
     self:ApplyResultsWindowTheme()
+
+    local nowMono = GetTime and GetTime() or 0
+    if (not self._inResultsSync)
+        and (not self._lastResultsSyncAt or (nowMono - self._lastResultsSyncAt) >= 1.2)
+        and ns.LootRoll and ns.LootRoll.HasUnresolvedRecentRolls and ns.LootRoll.SyncLootHistory
+        and ns.LootRoll:HasUnresolvedRecentRolls()
+    then
+        self._lastResultsSyncAt = nowMono
+        self._inResultsSync = true
+        pcall(ns.LootRoll.SyncLootHistory, ns.LootRoll)
+        self._inResultsSync = nil
+    end
 
     local curScope = (self.resultsScope == "all") and "all" or "latest_run"
     local isDrops = (self.resultsSubTab ~= "chatroll")
@@ -5349,7 +5350,20 @@ end
 -- ============================================================================
 -- 7. Active Roll Card Refresh & Lifecycle
 -- ============================================================================
-function LootRollUI:ShowActiveRollCard()
+function LootRollUI:ShowActiveRollCard(preferredRollId)
+    local pending = (ns.LootRoll and ns.LootRoll.GetPendingQuickRollList) and ns.LootRoll:GetPendingQuickRollList() or {}
+    if #pending == 0 then
+        self:OpenResultsWindow(preferredRollId)
+        return
+    end
+    if preferredRollId ~= nil then
+        for _, r in ipairs(pending) do
+            if r.rollID == preferredRollId then
+                self.selectedRollID = preferredRollId
+                break
+            end
+        end
+    end
     self._userClosedActive = nil
     self:Refresh()
     if self.frame and self.frame.Raise then
@@ -5640,6 +5654,11 @@ local function RefreshStackedMode(f, active, unvotedCount)
                 sr.bopBtn:Show()
                 sr.titleFs:SetPoint("RIGHT", sr.bopBtn, "LEFT", -8, 0)
                 sr.subFs:SetPoint("RIGHT", sr.bopBtn, "LEFT", -8, 0)
+                if sr.clickBg then
+                    sr.clickBg:ClearAllPoints()
+                    sr.clickBg:SetPoint("TOPLEFT", sr.icoBtn, "TOPRIGHT", 2, 0)
+                    sr.clickBg:SetPoint("BOTTOMRIGHT", sr.bopBtn, "BOTTOMLEFT", -4, 0)
+                end
             elseif r.myChoice or r.resolved or r.allPassed then
                 sr.btnNeed:Hide()
                 sr.btnGreed:Hide()
@@ -5658,6 +5677,11 @@ local function RefreshStackedMode(f, active, unvotedCount)
                 sr.statusFs:Show()
                 sr.titleFs:SetPoint("RIGHT", sr.statusFs, "LEFT", -8, 0)
                 sr.subFs:SetPoint("RIGHT", sr.statusFs, "LEFT", -8, 0)
+                if sr.clickBg then
+                    sr.clickBg:ClearAllPoints()
+                    sr.clickBg:SetPoint("TOPLEFT", sr.icoBtn, "TOPRIGHT", 2, 0)
+                    sr.clickBg:SetPoint("BOTTOMRIGHT", sr.statusFs, "BOTTOMLEFT", -4, 0)
+                end
             else
                 sr.bopBtn:Hide()
                 sr.statusFs:Hide()
@@ -5678,6 +5702,11 @@ local function RefreshStackedMode(f, active, unvotedCount)
                 SyncIconButtonState(sr.btnPass, true)
                 sr.titleFs:SetPoint("RIGHT", sr.btnNeed, "LEFT", -8, 0)
                 sr.subFs:SetPoint("RIGHT", sr.btnNeed, "LEFT", -8, 0)
+                if sr.clickBg then
+                    sr.clickBg:ClearAllPoints()
+                    sr.clickBg:SetPoint("TOPLEFT", sr.icoBtn, "TOPRIGHT", 2, 0)
+                    sr.clickBg:SetPoint("BOTTOMRIGHT", sr.btnNeed, "BOTTOMLEFT", -2, 0)
+                end
             end
             sr:Show()
         elseif sr then
@@ -5723,7 +5752,7 @@ local function RefreshStackedMode(f, active, unvotedCount)
     ApplyAdaptiveLootRollHeight(f, 36 + stackH + drawerH, isStackedCompact and COMPACT_CARD_WIDTH or CARD_WIDTH)
 end
 
-function LootRollUI:Refresh()
+function LootRollUI:Refresh(eventArgId, eventReason)
     self:SyncResultsButton()
     if self.resultsWindow and self.resultsWindow:IsShown() then
         self:RefreshResultsWindow()
@@ -5735,7 +5764,9 @@ function LootRollUI:Refresh()
         self.promptFrame:Hide()
     end
 
-    local active = ns.LootRoll:GetActiveList()
+    local active = (ns.LootRoll and ns.LootRoll.GetPendingQuickRollList)
+        and ns.LootRoll:GetPendingQuickRollList()
+        or {}
     local hasSimActive = false
     for _, r in ipairs(active) do
         if r and r.isSimulated then
@@ -5744,6 +5775,7 @@ function LootRollUI:Refresh()
         end
     end
     if not (ns.LootRoll and ns.LootRoll.IsEnabled and ns.LootRoll:IsEnabled()) and not hasSimActive then
+        self._knownPendingRollIds = {}
         if self.frame and self.frame:IsShown() then
             self.frame:Hide()
         end
@@ -5758,11 +5790,33 @@ function LootRollUI:Refresh()
         self.compactVotesExpanded = false
         self._inCompactPostVote = false
         self._inStackedCompactToggle = false
+        self._knownPendingRollIds = {}
         if self.frame and self.frame:IsShown() then
             self.frame:Hide()
         end
         self:SyncOfficialRollBarVisibility()
         return
+    end
+    do
+        local known = self._knownPendingRollIds or {}
+        local nextKnown = {}
+        local hasNewPending = false
+        local hasPendingConfirmArg = false
+        for _, r in ipairs(active) do
+            if r and r.rollID then
+                nextKnown[r.rollID] = true
+                if not known[r.rollID] then
+                    hasNewPending = true
+                end
+                if r.pendingConfirm and (eventReason == "CONFIRM" or eventArgId == r.rollID) then
+                    hasPendingConfirmArg = true
+                end
+            end
+        end
+        self._knownPendingRollIds = nextKnown
+        if hasNewPending or hasPendingConfirmArg then
+            self._userClosedActive = nil
+        end
     end
     if self._userClosedActive then
         self:SyncOfficialRollBarVisibility()
@@ -5790,33 +5844,25 @@ function LootRollUI:Refresh()
         selectedRec = active[1]
         selectedIdx = 1
         self.selectedRollID = selectedRec.rollID
+        self._expandedPostVoteRollID = nil
+        self.compactVotesExpanded = false
     end
 
-    local unvotedCount = 0
+    local unvotedCount = #active
     local resolvedCount = 0
     local winnerParts = {}
     for _, r in ipairs(active) do
-        if not r.myChoice and not r.resolved then
-            unvotedCount = unvotedCount + 1
-        end
         if r.resolved then
             resolvedCount = resolvedCount + 1
             winnerParts[#winnerParts + 1] = tostring(r.rollID or "") .. ":" .. tostring(r.winnerName or (r.allPassed and "ALLPASS") or "1")
         end
     end
     local winnerSig = table.concat(winnerParts, ";")
-    if (not f:IsShown())
-        or unvotedCount > 0
-        or resolvedCount > (f._prevResolvedCount or 0)
-        or winnerSig ~= (f._prevWinnerSig or "")
-        or #active > (f._prevActiveCount or 0)
-    then
-        WakeLootFrame(f, GetTime and GetTime() or 0, false)
-    end
+    WakeLootFrame(f)
     f._prevResolvedCount = resolvedCount
     f._prevWinnerSig = winnerSig
     f._prevActiveCount = #active
-    if unvotedCount > 0 and #active > 1 then
+    if unvotedCount > 1 then
         f.titleFs:SetText(string.format("%s (%d)", L["Group Loot Roll"], unvotedCount))
     else
         f.titleFs:SetText(L["Group Loot Roll"])
@@ -5878,17 +5924,31 @@ function LootRollUI:Refresh()
 
         local totalActive = #active
         local paged = (totalActive > MAX_TAB_SLOTS)
-        local maxOffset = math.max(0, totalActive - MAX_TAB_SLOTS)
+        local slotsCap = paged and 4 or math.min(MAX_TAB_SLOTS, totalActive)
+        local maxOffset = math.max(0, totalActive - slotsCap)
         if not paged then
             self.tabPageOffset = 0
         else
             if selectedIdx <= (self.tabPageOffset or 0) then
                 self.tabPageOffset = selectedIdx - 1
-            elseif selectedIdx > ((self.tabPageOffset or 0) + MAX_TAB_SLOTS) then
-                self.tabPageOffset = selectedIdx - MAX_TAB_SLOTS
+            elseif selectedIdx > ((self.tabPageOffset or 0) + slotsCap) then
+                self.tabPageOffset = selectedIdx - slotsCap
             end
             self.tabPageOffset = math.max(0, math.min(maxOffset, self.tabPageOffset or 0))
         end
+
+        local rawCountW = 88
+        if f.tabsCountFs then
+            if f.tabsCountFs.GetUnboundedStringWidth then
+                rawCountW = f.tabsCountFs:GetUnboundedStringWidth() or 88
+            elseif f.tabsCountFs.GetStringWidth then
+                rawCountW = f.tabsCountFs:GetStringWidth() or 88
+            end
+        end
+        local countW = math.max(88, math.ceil(rawCountW) + 14)
+        local chromeW = paged and (8 + 18 + 4 + 4 + 18 + 6 + countW + 10) or (8 + 6 + countW + 10)
+        local availW = math.max(160, CARD_WIDTH - chromeW)
+        local tabW = math.max(40, math.min(54, math.floor((availW - (math.max(0, slotsCap - 1) * 4)) / math.max(1, slotsCap))))
 
         f.tabPrevBtn:SetShown(paged)
         f.tabNextBtn:SetShown(paged)
@@ -5896,14 +5956,15 @@ function LootRollUI:Refresh()
         f.tabNextBtn:SetEnabled((self.tabPageOffset or 0) < maxOffset)
 
         local prevTab = paged and f.tabPrevBtn or nil
-        local shownTabs = math.min(MAX_TAB_SLOTS, totalActive)
+        local tabsBaseLvl = f.tabsRow:GetFrameLevel() or 10
         for slot = 1, MAX_TAB_SLOTS do
             local rIdx = (self.tabPageOffset or 0) + slot
-            local r = (slot <= shownTabs) and active[rIdx] or nil
+            local r = (slot <= slotsCap) and active[rIdx] or nil
             local tBtn = f.rollTabBtns[slot]
             if r then
                 if not tBtn then
-                    tBtn = ns.Theme:CreateButton(f.tabsRow, 52, 21, "", "default")
+                    tBtn = ns.Theme:CreateButton(f.tabsRow, tabW, 21, "", "default")
+                    tBtn:SetHitRectInsets(0, 0, 0, 0)
                     local tLayer = tBtn._textLayer or tBtn
                     local tWash = tBtn:CreateTexture(nil, "ARTWORK", nil, -1)
                     tWash:SetPoint("TOPLEFT", tBtn, "TOPLEFT", 1, -1)
@@ -5949,21 +6010,28 @@ function LootRollUI:Refresh()
                         end
                     end)
                     tBtn:SetScript("OnLeave", HideItemHoverTooltip)
-                    HookLootInteractiveTree(tBtn)
                     f.rollTabBtns[slot] = tBtn
                 end
                 tBtn._rollId = r.rollID
                 local isSel = (r.rollID == self.selectedRollID)
-                if tBtn._lastTabThemeKey ~= pKey then
-                    tBtn._lastTabThemeKey = pKey
+                local tabStateKey = pKey .. ":" .. (isSel and "1" or "0")
+                if tBtn._lastTabThemeKey ~= tabStateKey then
+                    tBtn._lastTabThemeKey = tabStateKey
                     ns.Theme:StyleButton(tBtn, "default")
+                    if ns.Theme.SetButtonActive then
+                        ns.Theme:SetButtonActive(tBtn, isSel, "default")
+                    end
+                end
+                tBtn:SetFrameLevel(tabsBaseLvl + (isSel and 4 or 2))
+                if ns.Theme.SyncButtonLayers then
+                    ns.Theme:SyncButtonLayers(tBtn)
                 end
                 local tqr, tqg, tqb = QualityRGB(r.quality)
                 if tBtn._selWash then
-                    tBtn._selWash:SetVertexColor(tqr, tqg, tqb, isSel and 0.18 or 0.0)
+                    tBtn._selWash:SetVertexColor(tqr, tqg, tqb, isSel and 0.22 or 0.0)
                 end
                 if tBtn._qualBar then
-                    tBtn._qualBar:SetVertexColor(tqr, tqg, tqb, isSel and 1.0 or 0.35)
+                    tBtn._qualBar:SetVertexColor(tqr, tqg, tqb, isSel and 1.0 or 0.40)
                 end
                 if tBtn._tabIcoBg then
                     tBtn._tabIcoBg:SetVertexColor(tqr, tqg, tqb, 0.90)
@@ -5984,7 +6052,7 @@ function LootRollUI:Refresh()
                     tBtn._lastTabIcoTex = targetTex
                     tBtn._tabIco:SetTexture(targetTex)
                 end
-                local tabPosSig = (paged and "P:" or "S:") .. tostring(prevTab or "ROOT")
+                local tabPosSig = (paged and "P:" or "S:") .. tostring(tabW) .. ":" .. tostring(prevTab or "ROOT")
                 if tBtn._lastTabPosSig ~= tabPosSig then
                     tBtn._lastTabPosSig = tabPosSig
                     tBtn:ClearAllPoints()
@@ -5993,7 +6061,7 @@ function LootRollUI:Refresh()
                     else
                         tBtn:SetPoint("LEFT", f.tabsRow, "LEFT", 8, 0)
                     end
-                    tBtn:SetSize(paged and 46 or 50, 21)
+                    tBtn:SetSize(tabW, 21)
                 end
                 ns.Theme:SetButtonText(tBtn, string.format("#%d", rIdx))
                 tBtn:Show()
@@ -6448,6 +6516,17 @@ function LootRollUI:Refresh()
 end
 
 function LootRollUI:Init()
+    local function ScheduleSuppressWonToast(recHint)
+        if not self:ShouldSuppressOfficialRollBar() then return end
+        self:SyncOfficialRollBarVisibility()
+        self:DismissOfficialLootWonAlert(recHint)
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.03, function() self:DismissOfficialLootWonAlert(recHint) end)
+            C_Timer.After(0.15, function() self:DismissOfficialLootWonAlert(recHint) end)
+            C_Timer.After(0.45, function() self:DismissOfficialLootWonAlert(recHint) end)
+        end
+    end
+
     ns.RegisterEvent(self, "START_LOOT_ROLL", function()
         self._userClosedActive = false
         if self:ShouldSuppressOfficialRollBar() then
@@ -6455,6 +6534,18 @@ function LootRollUI:Init()
             if C_Timer and C_Timer.After then
                 C_Timer.After(0, function() self:SyncOfficialRollBarVisibility() end)
             end
+        end
+        self:Refresh()
+    end)
+    ns.RegisterEvent(self, "LOOT_ITEM_ROLL_WON", function(_, _, itemLink)
+        local safeLink = Safe.String(itemLink)
+        ScheduleSuppressWonToast(safeLink and { link = safeLink } or nil)
+    end)
+    ns.RegisterEvent(self, "SHOW_LOOT_TOAST", function(_, _, _, itemLink)
+        if not self:ShouldSuppressOfficialRollBar() then return end
+        local safeLink = Safe.String(itemLink)
+        if safeLink and ns.LootRoll and ns.LootRoll.IsRecentWonGroupRollItem and ns.LootRoll:IsRecentWonGroupRollItem(nil, safeLink) then
+            ScheduleSuppressWonToast({ link = safeLink })
         end
     end)
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
@@ -6466,20 +6557,31 @@ function LootRollUI:Init()
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
         self:SyncOfficialRollBarVisibility()
         self:SyncResultsButton()
+        self:Refresh()
     end)
     ns.RegisterEvent(self, "ZONE_CHANGED_NEW_AREA", function()
         self:SyncResultsButton()
     end)
     ns:On("LOOT_ROLL_VISIBILITY_CHANGED", function()
+        self:SyncOfficialRollBarVisibility()
         self:SyncResultsButton()
     end)
     ns:On("LOOT_ROLL_FIRST_PROMPT", function(rec)
+        if self:ShouldSuppressOfficialRollBar() then
+            self:SyncOfficialRollBarVisibility()
+        end
         self:ShowFirstRollPrompt(rec)
     end)
-    ns:On("LOOT_ROLL_UPDATED", function()
-        self:Refresh()
+    ns:On("LOOT_ROLL_UPDATED", function(rollIdArg, reasonArg)
+        if (reasonArg == "NEW" or reasonArg == "CONFIRM" or reasonArg == "RECOVER") and self:ShouldSuppressOfficialRollBar() then
+            self:SyncOfficialRollBarVisibility()
+        end
+        self:Refresh(rollIdArg, reasonArg)
     end)
     ns:On("LOOT_ROLL_WINNER", function(rec)
+        if rec and rec.winnerIsMe == true and self:ShouldSuppressOfficialRollBar() then
+            ScheduleSuppressWonToast(rec)
+        end
         if rec and rec.winnerIsMe == true and ((not ns.LootRoll) or not ns.LootRoll.IsWinnerToastEnabled or ns.LootRoll:IsWinnerToastEnabled()) then
             self:QueueEpicWinAnimation(rec)
         end
@@ -6514,4 +6616,5 @@ function LootRollUI:Init()
     end
     self:SyncOfficialRollBarVisibility()
     self:SyncResultsButton()
+    self:Refresh()
 end

@@ -5054,9 +5054,43 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         L["Keep checked to immediately see which addon is causing 'No player named...' spam or chat errors. SocialCentral's own silent presence checks remain automatically hidden."]
     )
 
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
+        "balao baloes bubble chat bubbles overhead fala personagens design tema theme transparência transparencia"
+    )
+    local worldBubblesCb = CreateCheckbox(
+        gn, L["Style overhead character speech bubbles with SocialCentral Chat design"], errOriginCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.worldChatBubblesStyled ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.worldChatBubblesStyled = checked end
+            if ns.WorldChatBubbles and ns.WorldChatBubbles.RefreshAll then
+                ns.WorldChatBubbles:RefreshAll(true)
+            end
+            if NotifySettingChanged then NotifySettingChanged("CHAT_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("CHAT_UPDATED") end
+        end,
+        L["Help: Styled Overhead Chat Bubbles"],
+        L["Applies SocialCentral Chat's exact borderless rounded bubble design and active Theme colors to overhead character speech bubbles while keeping them slightly translucent."],
+        L["Applies automatically in cities and the open world whenever you change Theme. Inside Dungeons, Raids, and PvP Battlegrounds, the game restricts addons from modifying overhead bubbles, so official bubbles appear automatically there."]
+    )
+
+    local worldBubblesClassCb = CreateCheckbox(
+        gn, L["Tint overhead speech bubble highlight with speaker's class color"], worldBubblesCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.worldChatBubblesClassColors ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.worldChatBubblesClassColors = checked end
+            if ns.WorldChatBubbles and ns.WorldChatBubbles.RefreshAll then
+                ns.WorldChatBubbles:RefreshAll(true)
+            end
+            if NotifySettingChanged then NotifySettingChanged("CHAT_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("CHAT_UPDATED") end
+        end,
+        L["Help: Overhead Bubble Class Highlight"],
+        L["Softly blends the speaker's class color into the subtle top highlight of their overhead bubble just like SocialCentral Chat, while keeping your own bubbles in the warm gold-brown self tone."],
+        L["Uncheck to keep every incoming overhead bubble in your Theme's uniform neutral top highlight."]
+    )
+
     local copyChatRow = CreateFrame("Frame", nil, gn)
     copyChatRow:SetSize(540, 26)
-    copyChatRow:SetPoint("TOPLEFT", errOriginCb, "BOTTOMLEFT", 0, -6)
+    copyChatRow:SetPoint("TOPLEFT", worldBubblesClassCb, "BOTTOMLEFT", 0, -6)
 
     local copyChatBtn = ns.Theme:CreateButton(copyChatRow, 176, 22, L["Copy Official Chat"], "default")
     ns.Theme:AutoFitButton(copyChatBtn, 150, 16, 220)
@@ -5086,6 +5120,7 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
 
     AddDeps(deps.officialChat, quickBtnCb, shortChanCb, senderTagsCb, editHistCb, fastScrollCb, modQuickActionsCb, hideOfficialGroupCb, hideOfficialGuildCb, hideOfficialWhisperCb, errOriginCb, copyChatBtn)
     AddDeps(deps.officialChatShortcutOn, chatButtonLockCb)
+    AddDeps(deps.worldBubblesOn, worldBubblesClassCb)
     AddDeps(deps.defaultBtns, copyChatBtn)
     return copyChatRow
 end
@@ -5529,13 +5564,13 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
         end)
 
         local lootRollHideOfficialCb = CreateCheckbox(
-            parent, L["Hide Blizzard's official loot roll bar while SocialCentral is active"], lootRollLayoutRow, -6,
+            parent, L["Hide Blizzard's official loot roll UI while SocialCentral is active"], lootRollLayoutRow, -6,
             function() return not ns.db or not ns.db.settings or ns.db.settings.lootRollHideOfficial ~= false end,
             function(checked)
                 SetRollSetting("lootRollHideOfficial", checked)
             end,
             L["Help: Hide Official Loot Roll Bar"],
-            L["Cleanly removes WoW's default group loot roll screen whenever SocialCentral's Group Loot Roll window is active so the two never overlap or freeze."],
+            L["Cleanly suppresses Blizzard's official roll bars, BoP roll popups, auto-shown loot window, and bottom victory alerts whenever SocialCentral controls group rolls so nothing overlaps your top epic win splash or roll card."],
             L["Requires 'Enable SocialCentral Group Loot Roll window' to be checked. Uncheck only if you want future drops to show Blizzard's official bar alongside SocialCentral."]
         )
 
@@ -6368,6 +6403,8 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 s.officialHideGuild = false
                 s.officialHideWhispers = false
                 s.chatErrorOriginTags = true
+                s.worldChatBubblesStyled = true
+                s.worldChatBubblesClassColors = true
                 s.chatAntiSpamEnabled = false
                 s.chatAntiSpamBlockFlood = true
                 s.chatAntiSpamKeywords = ""
@@ -6721,6 +6758,7 @@ local function BuildPanel()
         groupHistOn = {},
         genGroupHistOn = {},
         officialChatShortcutOn = {},
+        worldBubblesOn = {},
         defaultBtns = {},
         primaryBtns = {},
     }
@@ -7060,6 +7098,7 @@ local function BuildPanel()
             { "groupHistOn", chatModOn and (not s or s.groupChatHistorySave ~= false) },
             { "genGroupHistOn", chatModOn and ((not s or s.generalChatHistorySave ~= false) or (not s or s.groupChatHistorySave ~= false)) },
             { "officialChatShortcutOn", not s or s.officialChatShortcutButton ~= false },
+            { "worldBubblesOn", not s or s.worldChatBubblesStyled ~= false },
         }
         for _, pair in ipairs(subStates) do
             local list = deps[pair[1]]

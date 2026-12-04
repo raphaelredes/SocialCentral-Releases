@@ -11349,3 +11349,56 @@ function Theme:ShowInlineNoticeOverlay(overlay, msgText, opts)
     end
     return true
 end
+
+--- Return SC Chat's exact borderless speech-bubble fill and top sheen colors for the active theme palette.
+function Theme:GetBubbleStyleSpec(opts)
+    opts = opts or {}
+    local p = opts.palette or self:GetPalette()
+    local key = (p and p.key) or "dark"
+    local isSelf = opts.isSelf == true
+    local useClass = opts.useClassColors ~= false
+    local classFile = useClass and opts.classFile or nil
+
+    local fr, fg, fb
+    local sr, sg, sb
+    local sheenA = 0.14
+    if isSelf then
+        if key == "native" then
+            fr, fg, fb = 0.205, 0.108, 0.115
+            sr, sg, sb = 0.46, 0.26, 0.27
+        elseif key == "blizzard" then
+            fr, fg, fb = 0.190, 0.142, 0.095
+            sr, sg, sb = 0.44, 0.34, 0.22
+        else
+            fr, fg, fb = 0.195, 0.144, 0.092
+            sr, sg, sb = 0.46, 0.35, 0.22
+        end
+    else
+        if key == "dark" then
+            fr, fg, fb = 0.105, 0.128, 0.184
+            sr, sg, sb = 0.28, 0.34, 0.48
+        elseif key == "native" then
+            fr, fg, fb = 0.122, 0.130, 0.154
+            sr, sg, sb = 0.30, 0.33, 0.40
+        else
+            fr, fg, fb = 0.120, 0.128, 0.156
+            sr, sg, sb = 0.30, 0.33, 0.40
+        end
+        if classFile and classFile ~= "" then
+            local barCol = self.GetClassBarColor and self:GetClassBarColor(classFile) or nil
+            local cr, cg, cb
+            if barCol and barCol[1] then
+                cr, cg, cb = barCol[1], barCol[2] or sg, barCol[3] or sb
+            elseif ns.Compat and ns.Compat.ClassColor then
+                cr, cg, cb = ns.Compat.ClassColor(classFile)
+            end
+            if cr and cg and cb then
+                sr = (sr * 0.72) + (cr * 0.28)
+                sg = (sg * 0.72) + (cg * 0.28)
+                sb = (sb * 0.72) + (cb * 0.28)
+            end
+        end
+    end
+
+    return fr, fg, fb, sr, sg, sb, sheenA
+end

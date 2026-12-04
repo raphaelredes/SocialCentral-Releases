@@ -1012,7 +1012,7 @@ local function OpenContextMenu(anchor)
                             ns.LootRollUI:OpenResultsWindow()
                         end
                     end)
-                    local activeRolls = (ns.LootRoll and ns.LootRoll.GetActiveCount and ns.LootRoll:GetActiveCount()) or 0
+                    local activeRolls = (ns.LootRoll and ns.LootRoll.GetUnvotedCount and ns.LootRoll:GetUnvotedCount()) or 0
                     if activeRolls > 0 then
                         rollSub:CreateButton(string.format("%s (%d)", L["Show Active Roll Card"], activeRolls), function()
                             if ns.LootRollUI and ns.LootRollUI.ShowActiveRollCard then
@@ -1042,7 +1042,7 @@ local function OpenContextMenu(anchor)
                                 ns.LootRollUI:SyncResultsButton()
                             end
                         end)
-                        rollSub:CreateCheckbox(L["Hide official WoW roll bar while active"], function()
+                        rollSub:CreateCheckbox(L["Hide official WoW roll UI while active"], function()
                             return not ns.db or not ns.db.settings or ns.db.settings.lootRollHideOfficial ~= false
                         end, function()
                             local nextVal = not (not ns.db or not ns.db.settings or ns.db.settings.lootRollHideOfficial ~= false)
