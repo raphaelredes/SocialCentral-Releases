@@ -705,8 +705,17 @@ local function MeasureLabelWidth(btn)
         return 0
     end
     local prevText = btn.label:GetText() or ""
+    if prevText == "" then
+        return 0
+    end
     local fontObj = (btn.label.GetFontObject and btn.label:GetFontObject()) or GameFontHighlightSmall
-    if btn._scMeasuredText == prevText and btn._scMeasuredFont == fontObj and btn._scMeasuredW then
+    local scale = (btn.GetEffectiveScale and btn:GetEffectiveScale()) or 1
+    if btn._scMeasuredText == prevText
+        and btn._scMeasuredFont == fontObj
+        and btn._scMeasuredScale == scale
+        and btn._scMeasuredW
+        and btn._scMeasuredW > 0
+    then
         return btn._scMeasuredW
     end
     local directW = 0
@@ -715,18 +724,30 @@ local function MeasureLabelWidth(btn)
     end
     if not sharedMeasureProbe and UIParent and UIParent.CreateFontString then
         sharedMeasureProbe = UIParent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        sharedMeasureProbe:Hide()
+        sharedMeasureProbe:SetPoint("TOPLEFT", UIParent, "TOPRIGHT", 64, 64)
+        sharedMeasureProbe:SetAlpha(0)
+        sharedMeasureProbe:SetWordWrap(false)
+        if sharedMeasureProbe.SetNonSpaceWrap then
+            sharedMeasureProbe:SetNonSpaceWrap(false)
+        end
+        sharedMeasureProbe:SetWidth(0)
+        sharedMeasureProbe:Show()
     end
     local probeW = 0
     if sharedMeasureProbe then
         sharedMeasureProbe:SetFontObject(fontObj)
         sharedMeasureProbe:SetText(prevText)
-        probeW = math.ceil(sharedMeasureProbe:GetStringWidth() or 0)
+        local uW = sharedMeasureProbe.GetUnboundedStringWidth and math.ceil(sharedMeasureProbe:GetUnboundedStringWidth() or 0) or 0
+        local sW = math.ceil(sharedMeasureProbe:GetStringWidth() or 0)
+        probeW = math.max(uW, sW)
     end
     local measured = math.max(directW, probeW)
-    btn._scMeasuredText = prevText
-    btn._scMeasuredFont = fontObj
-    btn._scMeasuredW = measured
+    if measured > 0 then
+        btn._scMeasuredText = prevText
+        btn._scMeasuredFont = fontObj
+        btn._scMeasuredScale = scale
+        btn._scMeasuredW = measured
+    end
     return measured
 end
 
@@ -1301,9 +1322,11 @@ function Theme:AutoFitButton(btn, minWidth, padding, maxWidth)
     btn._scAutoFit = true
     local pal = self:GetPalette()
     local curText = btn.label:GetText() or ""
+    local curScale = (btn.GetEffectiveScale and btn:GetEffectiveScale()) or 1
     if btn._scLastAutoFitW
         and btn._scLastAutoText == curText
         and btn._scLastAutoTheme == (pal and pal.key or "dark")
+        and btn._scLastAutoScale == curScale
         and btn._scLastAutoMin == btn._scAutoMin
         and btn._scLastAutoPad == (btn._scAutoPadCustom or -1)
         and btn._scLastAutoMax == (btn._scAutoMax or -1)
@@ -1315,11 +1338,17 @@ function Theme:AutoFitButton(btn, minWidth, padding, maxWidth)
     end
     btn._scLastAutoText = curText
     btn._scLastAutoTheme = pal and pal.key or "dark"
+    btn._scLastAutoScale = curScale
     btn._scLastAutoMin = btn._scAutoMin
     btn._scLastAutoPad = btn._scAutoPadCustom or -1
     btn._scLastAutoMax = btn._scAutoMax or -1
-    local pad = btn._scAutoPadCustom or (self:IsBlizzard(pal) and 22 or 16)
+    local isBlizz = self:IsBlizzard(pal)
+    local isTab = (btn._scVariant == "tab")
     local textW = MeasureLabelWidth(btn)
+    local minSafePad = (textW <= 12) and (isBlizz and 12 or 10)
+        or (isTab and (isBlizz and 18 or 14) or (isBlizz and 20 or 16))
+    local rawPad = btn._scAutoPadCustom or (isBlizz and 22 or 16)
+    local pad = math.max(rawPad, minSafePad)
     local w = math.max(btn._scAutoMin, textW + pad)
     if btn._scAutoMax and w > btn._scAutoMax then
         w = btn._scAutoMax
@@ -1332,6 +1361,46 @@ function Theme:AutoFitButton(btn, minWidth, padding, maxWidth)
     end
     ApplyButtonColors(btn, false)
     return btn._scAutoFitW or btn:GetWidth() or w
+end
+
+--- Arrange visible buttons/chips inside container width, wrapping onto new rows cleanly without clipping labels.
+function Theme:FlowButtonGroup(container, btnList, gapX, gapY, startY)
+    if not container or not btnList or #btnList == 0 then
+        return startY or 0
+    end
+    local avail = math.floor((container:GetWidth() or 0) + 0.5)
+    if avail <= 20 then
+        avail = 320
+    end
+    local gx = gapX or 5
+    local gy = gapY or 4
+    local x, y, curRowH = 0, math.floor((startY or 0) + 0.5), 22
+    local rowUsedH = 0
+    for _, b in ipairs(btnList) do
+        if b and b:IsShown() then
+            local bw = math.floor((b._scFlowWidth or b._scAutoFitW or b:GetWidth() or 60) + 0.5)
+            local bh = math.floor((b:GetHeight() or 22) + 0.5)
+            if bh < 18 then bh = 22 end
+            local helpExtra = b._pairedHelp and (math.floor((b._pairedHelp:GetWidth() or 18) + 0.5) + 4) or 0
+            local unitW = bw + helpExtra
+            if x > 0 and (x + unitW) > avail then
+                x = 0
+                y = y - (math.max(curRowH, rowUsedH > 0 and rowUsedH or curRowH) + gy)
+                rowUsedH = 0
+            end
+            if bh > rowUsedH then rowUsedH = bh end
+            if bh > curRowH then curRowH = bh end
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", container, "TOPLEFT", x, y)
+            if b._pairedHelp then
+                b._pairedHelp:ClearAllPoints()
+                b._pairedHelp:SetPoint("LEFT", b, "RIGHT", 4, 0)
+            end
+            x = x + unitW + gx
+        end
+    end
+    local lastH = rowUsedH > 0 and rowUsedH or curRowH
+    return math.abs(y) + lastH
 end
 
 --- Clear icon-button texture/tooltip state before restoring text mode.
@@ -1679,7 +1748,12 @@ function Theme:StyleButton(btn, variant)
         end)
         btn:HookScript("OnShow", function(self)
             Theme:SyncButtonLayers(self)
-            if self._scThemeKey ~= Theme:GetPalette().key then
+            local curScale = (self.GetEffectiveScale and self:GetEffectiveScale()) or 1
+            if self._scAutoFit and ((not self._scShownMeasured) or self._scMeasuredScale ~= curScale or self._scThemeKey ~= Theme:GetPalette().key) then
+                self._scShownMeasured = true
+                self._scMeasuredText = nil
+                Theme:AutoFitButton(self)
+            elseif self._scThemeKey ~= Theme:GetPalette().key then
                 if self._scAutoFit then
                     Theme:AutoFitButton(self)
                 else
@@ -1692,8 +1766,12 @@ function Theme:StyleButton(btn, variant)
         end)
     end
     if btn._scAutoFit then
-        local pad = btn._scAutoPadCustom or (self:IsBlizzard() and 22 or 16)
+        local isBlizz = self:IsBlizzard()
+        local isTab = (btn._scVariant == "tab")
         local textW = MeasureLabelWidth(btn)
+        local minSafePad = (textW <= 12) and (isBlizz and 12 or 10)
+            or (isTab and (isBlizz and 18 or 14) or (isBlizz and 20 or 16))
+        local pad = math.max(btn._scAutoPadCustom or (isBlizz and 22 or 16), minSafePad)
         local w = math.max(btn._scAutoMin or 0, textW + pad)
         if btn._scAutoMax and w > btn._scAutoMax then
             w = btn._scAutoMax
@@ -2313,6 +2391,34 @@ function Theme:ShowHyperlinkTooltip(owner, link)
         GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
         GameTooltip:ClearLines()
         GameTooltip:AddLine(L["Delete"], 1.0, 0.42, 0.42, true)
+        GameTooltip:Show()
+        return true
+    elseif link:find("addon:SCentral:spoiler:", 1, true) then
+        GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["Spoiler"], 0.82, 0.66, 1.0, true)
+        GameTooltip:AddLine(L["Click to reveal or hide hidden text."], 0.78, 0.84, 0.92, true)
+        GameTooltip:Show()
+        return true
+    elseif link:find("addon:SCentral:chk:", 1, true) then
+        GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["Checklist"], 1.0, 0.84, 0.35, true)
+        GameTooltip:AddLine(L["Click to toggle this item."], 0.78, 0.84, 0.92, true)
+        GameTooltip:Show()
+        return true
+    elseif link:find("addon:SCentral:poll:", 1, true) then
+        GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["Poll"], 1.0, 0.84, 0.35, true)
+        GameTooltip:AddLine(L["Click to cast or change your vote."], 0.78, 0.84, 0.92, true)
+        GameTooltip:Show()
+        return true
+    elseif link:find("addon:SCentral:sched:", 1, true) then
+        GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["Scheduled Message"], 0.40, 0.78, 1.0, true)
+        GameTooltip:AddLine(L["Click to send this scheduled message now."], 0.78, 0.84, 0.92, true)
         GameTooltip:Show()
         return true
     elseif link:find("^addon:") or link:find("^player") or link:find("^BNplayer") or link:find("^channel:") then
@@ -4761,7 +4867,7 @@ local function EnsureNpcGuidePopup()
         end
     end)
 
-    m.moreInfoBtn = Theme:CreateButton(bubble, 210, 20, L["Continue reading more info >"], "default")
+    m.moreInfoBtn = Theme:CreateButton(bubble, 240, 20, L["Continue reading more info >"], "default")
     m.moreInfoBtn:SetPoint("BOTTOMLEFT", bubble, "BOTTOMLEFT", 16, 46)
     m.moreInfoBtn:Hide()
     m.moreInfoBtn:SetScript("OnClick", function(selfBtn)
@@ -4791,7 +4897,7 @@ local function EnsureNpcGuidePopup()
         if GameTooltip then GameTooltip:Hide() end
     end)
 
-    m.disableAllBtn = Theme:CreateButton(bubble, 178, 20, L["Disable all tips"], "default")
+    m.disableAllBtn = Theme:CreateButton(bubble, 208, 20, L["Disable all tips"], "default")
     m.disableAllBtn:SetPoint("BOTTOMRIGHT", bubble, "BOTTOMRIGHT", -16, 46)
     m.disableAllBtn:Hide()
     m.disableAllBtn:SetScript("OnClick", function(selfBtn)

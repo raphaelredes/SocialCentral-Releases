@@ -84,6 +84,8 @@ local KIND_RGB = {
     MENTION          = { 1.00, 0.80, 0.24 },
     FOCUS_SUMMARY    = { 0.35, 0.78, 1.00 },
     VERSION_UPDATE   = { 1.00, 0.78, 0.20 },
+    REMINDER         = { 0.98, 0.78, 0.28 },
+    SCHEDULED_DUE    = { 0.35, 0.82, 1.00 },
 }
 
 local function ResolveIconForKind(kind)
@@ -91,7 +93,7 @@ local function ResolveIconForKind(kind)
         return ICON_ONLINE
     elseif kind == "RMI" or kind == "CLAN_LFG" then
         return ICON_PARTY
-    elseif kind == "WORLDBUFF" or kind == "SCOUT" or kind == "AVOID_ALERT" or kind == "EARLY_LEAVER" or kind == "VERSION_UPDATE" then
+    elseif kind == "WORLDBUFF" or kind == "SCOUT" or kind == "AVOID_ALERT" or kind == "EARLY_LEAVER" or kind == "VERSION_UPDATE" or kind == "REMINDER" then
         return ICON_DEFAULT
     end
     return ICON_MAIL
@@ -130,6 +132,10 @@ local function GetToastTooltipHint(item)
         action = L["Click: open Radar"]
     elseif k == "VERSION_UPDATE" then
         action = L["Click: open update link"]
+    elseif k == "REMINDER" then
+        action = L["Click: view Personal Notes"]
+    elseif k == "SCHEDULED_DUE" then
+        action = L["Click: open conversation"]
     else
         action = L["Click: open conversation"]
     end
@@ -1128,6 +1134,13 @@ function Toast:EnsureFrame(index)
     acceptBtn:SetScript("OnClick", function()
         local item = f.itemData
         if not item then return end
+        if (item.kind == "REMINDER" or item.kind == "SCHEDULED_DUE") and item.schedId then
+            if ns.Chat and ns.Chat.DispatchDueScheduledMessage then
+                ns.Chat:DispatchDueScheduledMessage(item.schedId, true)
+            end
+            Toast:DismissItem(item)
+            return
+        end
         local rId = item.roomId
         if rId and rId ~= "test-room-preview" and ns.Chat and ns.Chat.AcceptRoomInvite then
             ns.Chat:AcceptRoomInvite(rId)
@@ -1146,6 +1159,13 @@ function Toast:EnsureFrame(index)
     declineBtn:RegisterForClicks("LeftButtonUp")
     declineBtn:SetScript("OnClick", function()
         local item = f.itemData
+        if item and (item.kind == "REMINDER" or item.kind == "SCHEDULED_DUE") and item.schedId then
+            if ns.Chat and ns.Chat.SnoozeScheduledMessage then
+                ns.Chat:SnoozeScheduledMessage(item.schedId, 10)
+            end
+            Toast:DismissItem(item)
+            return
+        end
         if item and item.roomId and item.roomId ~= "test-room-preview" and ns.Chat and ns.Chat.DeclineRoomInvite then
             ns.Chat:DeclineRoomInvite(item.roomId)
         end
@@ -1399,9 +1419,10 @@ local function RenderItemOnFrame(f, item, showNav)
     f.itemData = item
 
     local isInvite = (item.kind == "RMI" and item.roomId and item.roomId ~= "")
+    local isSchedAction = ((item.kind == "REMINDER" or item.kind == "SCHEDULED_DUE") and item.schedId and item.schedId ~= "")
     local isLfgAction = (item.kind == "CLAN_LFG" and (item.lfgDelistOfficial == true or (item.sender and item.sender ~= "")))
     local isAvoidAddAction = (item.actionKind == "ADD_AVOID" and item.avoidCandidateKey and item.avoidCandidateKey ~= "")
-    local hasActionRow = isInvite or isLfgAction or isAvoidAddAction
+    local hasActionRow = isInvite or isSchedAction or isLfgAction or isAvoidAddAction
     local navOffset = showNav and NAV_H or 0
     f:SetWidth(TOAST_WIDTH)
 
@@ -1589,14 +1610,14 @@ local function RenderItemOnFrame(f, item, showNav)
         f:SetSize(TOAST_WIDTH, finalH)
     end
 
-    if isInvite then
-        Theme:SetButtonText(f.acceptBtn, L["Accept"])
-        Theme:AutoFitButton(f.acceptBtn, 72, 12, 108)
+    if isInvite or isSchedAction then
+        Theme:SetButtonText(f.acceptBtn, isSchedAction and (item.kind == "REMINDER" and L["Done"] or L["Send Now"]) or L["Accept"])
+        Theme:AutoFitButton(f.acceptBtn, 72, 12, 118)
         f.acceptBtn:ClearAllPoints()
         f.acceptBtn:SetPoint("LEFT", f.actionRow, "LEFT", 0, 0)
         f.acceptBtn:Show()
-        Theme:SetButtonText(f.declineBtn, L["Decline"])
-        Theme:AutoFitButton(f.declineBtn, 72, 12, 108)
+        Theme:SetButtonText(f.declineBtn, isSchedAction and L["Snooze 10m"] or L["Decline"])
+        Theme:AutoFitButton(f.declineBtn, 72, 12, 118)
         f.declineBtn:ClearAllPoints()
         f.declineBtn:SetPoint("LEFT", f.acceptBtn, "RIGHT", 6, 0)
         f.declineBtn:Show()
@@ -2402,16 +2423,17 @@ function Toast:ShowConfirmDisablePopup(anchorToast, item)
         end)
         pop.playerBtn:Show()
         Theme:SetButtonText(pop.confirmBtn, L["Disable All"])
-        Theme:AutoFitButton(pop.confirmBtn, 84, 14, 134)
-        Theme:AutoFitButton(pop.cancelBtn, 70, 14, 108)
+        Theme:AutoFitButton(pop.confirmBtn, 84, 16, 155)
+        Theme:AutoFitButton(pop.cancelBtn, 70, 16, 145)
         local neededW = (pop.confirmBtn:GetWidth() or 92) + (pop.playerBtn:GetWidth() or 96) + (pop.cancelBtn:GetWidth() or 78) + 42
-        pop:SetWidth(math.max(296, math.min(448, neededW)))
+        pop:SetWidth(math.max(296, math.min(468, neededW)))
     else
         pop.playerBtn:Hide()
         Theme:SetButtonText(pop.confirmBtn, L["Disable"])
-        Theme:AutoFitButton(pop.confirmBtn, 96, 14, 140)
-        Theme:AutoFitButton(pop.cancelBtn, 80, 14, 110)
-        pop:SetWidth(288)
+        Theme:AutoFitButton(pop.confirmBtn, 96, 16, 160)
+        Theme:AutoFitButton(pop.cancelBtn, 80, 16, 145)
+        local neededSingleW = (pop.confirmBtn:GetWidth() or 96) + (pop.cancelBtn:GetWidth() or 80) + 42
+        pop:SetWidth(math.max(288, math.min(400, neededSingleW)))
     end
 
     pop.subLbl:SetText(("|cffffd24d%s|r\n|cffd2d9e4%s|r"):format(spec.label or "", spec.desc or ""))

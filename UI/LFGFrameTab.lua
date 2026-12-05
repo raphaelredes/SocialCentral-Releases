@@ -1248,25 +1248,63 @@ local function GetNativeLfgSubFrames()
     return subs
 end
 
+local function IsSafeUiObj(obj, allowProtected)
+    if not obj then return false end
+    if obj.IsForbidden then
+        local okF, forb = pcall(obj.IsForbidden, obj)
+        if not okF or forb then return false end
+    end
+    if not allowProtected and obj.IsProtected then
+        local okP, prot = pcall(obj.IsProtected, obj)
+        if not okP or prot then return false end
+    end
+    return true
+end
+
 local function HideNativeLfgSubFrames()
-    if _G.LFGParentFrame and ns.UI and ns.UI.HideEmbeddedHostSubframes then
+    local combatNow = IsCombatLocked()
+    if (not combatNow) and _G.LFGParentFrame and ns.UI and ns.UI.HideEmbeddedHostSubframes then
         ns.UI:HideEmbeddedHostSubframes(_G.LFGParentFrame)
     end
+    LFGFrameTab._alphaHiddenNativeLfg = LFGFrameTab._alphaHiddenNativeLfg or {}
     for _, sub in ipairs(GetNativeLfgSubFrames()) do
-        if sub and sub.Hide then
-            local canTouch = true
-            if sub.IsForbidden then
-                local okF, forb = pcall(sub.IsForbidden, sub)
-                if not okF or forb then canTouch = false end
-            end
-            if canTouch and sub.IsProtected then
-                local okP, prot = pcall(sub.IsProtected, sub)
-                if not okP or prot then canTouch = false end
-            end
-            if canTouch then
-                pcall(sub.Hide, sub)
+        if sub then
+            if combatNow then
+                if IsSafeUiObj(sub, true) and sub.SetAlpha then
+                    if LFGFrameTab._alphaHiddenNativeLfg[sub] == nil then
+                        LFGFrameTab._alphaHiddenNativeLfg[sub] = (sub.GetAlpha and sub:GetAlpha()) or 1
+                    end
+                    if (sub:GetAlpha() or 1) > 0 then
+                        pcall(sub.SetAlpha, sub, 0)
+                    end
+                end
+            elseif sub.Hide then
+                local canTouch = true
+                if sub.IsForbidden then
+                    local okF, forb = pcall(sub.IsForbidden, sub)
+                    if not okF or forb then canTouch = false end
+                end
+                if canTouch and sub.IsProtected then
+                    local okP, prot = pcall(sub.IsProtected, sub)
+                    if not okP or prot then canTouch = false end
+                end
+                if canTouch then
+                    pcall(sub.Hide, sub)
+                end
             end
         end
+    end
+end
+
+local function RestoreAlphaHiddenNativeLfgSubFrames()
+    if type(LFGFrameTab._alphaHiddenNativeLfg) ~= "table" then
+        return
+    end
+    for sub, origAlpha in pairs(LFGFrameTab._alphaHiddenNativeLfg) do
+        if sub and IsSafeUiObj(sub, true) and sub.SetAlpha then
+            pcall(sub.SetAlpha, sub, origAlpha or 1)
+        end
+        LFGFrameTab._alphaHiddenNativeLfg[sub] = nil
     end
 end
 
@@ -1536,18 +1574,10 @@ local function CreateRightSideTab(parent, name, lastNative, tooltipTitle, toolti
                 if winSettingKey == "embedLfgWindow" then
                     local canManageLfg = (not Compat.CanManageGroupListing) or Compat.CanManageGroupListing()
                     root:CreateButton(L["Browse Groups"], function()
-                        if IsCombatLocked() then
-                            ns:Print("%s", L["Unavailable during combat."])
-                            return
-                        end
                         LFGFrameTab.viewMode = "browse"
                         LFGFrameTab:ShowSubPanel()
                     end)
                     root:CreateButton(L["List Group"], function()
-                        if IsCombatLocked() then
-                            ns:Print("%s", L["Unavailable during combat."])
-                            return
-                        end
                         LFGFrameTab.viewMode = "categories"
                         LFGFrameTab:ShowSubPanel()
                     end)
@@ -1577,10 +1607,6 @@ local function CreateRightSideTab(parent, name, lastNative, tooltipTitle, toolti
                         pcall(bcBtn.SetEnabled, bcBtn, false)
                     end
                     root:CreateButton(L["Trusted Network"], function()
-                        if IsCombatLocked() then
-                            ns:Print("%s", L["Unavailable during combat."])
-                            return
-                        end
                         LFGFrameTab.viewMode = "browse"
                         LFGFrameTab.sourceFilter = "TRUSTED"
                         LFGFrameTab:ShowSubPanel()
@@ -1681,19 +1707,6 @@ local function CreateRightSideTab(parent, name, lastNative, tooltipTitle, toolti
     end)
 
     return tab
-end
-
-local function IsSafeUiObj(obj)
-    if not obj then return false end
-    if obj.IsForbidden then
-        local okF, forb = pcall(obj.IsForbidden, obj)
-        if not okF or forb then return false end
-    end
-    if obj.IsProtected then
-        local okP, prot = pcall(obj.IsProtected, obj)
-        if not okP or prot then return false end
-    end
-    return true
 end
 
 local function DiscoverRightSideTabs(parentFrame, excludeTab, namedKeys)
@@ -2179,6 +2192,9 @@ end
 
 local function SyncHostNativeTabs(parentFrame, scTab, isEmbeddedActive, namedKeys)
     if not parentFrame then return end
+    if IsCombatLocked() then
+        return
+    end
     local nativeTabs = DiscoverRightSideTabs(parentFrame, scTab, namedKeys)
     if isEmbeddedActive then
         parentFrame._scDimmedNativeTabs = parentFrame._scDimmedNativeTabs or {}
@@ -2204,6 +2220,9 @@ local function SyncHostNativeTabs(parentFrame, scTab, isEmbeddedActive, namedKey
 end
 
 local function EnsureClickedNativeTabRemainsChecked(parentFrame, clickedTab, excludeScTab, namedKeys)
+    if IsCombatLocked() then
+        return
+    end
     if not (clickedTab and IsSafeUiObj(clickedTab) and clickedTab.GetChecked and clickedTab.SetChecked) then
         return
     end
@@ -4098,6 +4117,15 @@ local function EnsureStandaloneLfgHost()
     end
 
     host:HookScript("OnHide", function()
+        if ns.UI and ns.UI._StopCombatOverlayTracker then
+            ns.UI:_StopCombatOverlayTracker(host)
+        end
+        host._combatOverlay = nil
+        host._combatLfgHost = nil
+        host._scLocked = false
+        if host.headerBar then host.headerBar:Show() end
+        if host.closeBtn then host.closeBtn:Show() end
+        RestoreAlphaHiddenNativeLfgSubFrames()
         if ns.LFG and ns.LFG.HideSideDrawer then
             ns.LFG:HideSideDrawer()
         end
@@ -4231,13 +4259,14 @@ function LFGFrameTab:ShowSubPanel(customHost)
     end
     local lfgHost = _G.LFGParentFrame
     local useLfgHost = (not customHost) and lfgHost and lfgHost.IsShown and lfgHost:IsShown()
+    local combatOverlayLfg = false
     if useLfgHost and IsCombatLocked() then
-        self:UpdateTabSelectionVisual()
-        self:SyncAllEmbeddedTabStates()
-        ns:Print(L["Looking for Group (I)"] .. ": " .. L["Unavailable during combat."])
-        return
+        local existingParent = self.subPanel and self.subPanel.GetParent and self.subPanel:GetParent() or nil
+        if existingParent ~= lfgHost then
+            combatOverlayLfg = true
+        end
     end
-    local targetHost = useLfgHost and lfgHost or (customHost or EnsureStandaloneLfgHost())
+    local targetHost = (useLfgHost and not combatOverlayLfg) and lfgHost or (customHost or EnsureStandaloneLfgHost())
     if not targetHost then return end
 
     local wasActive = (self.active == true)
@@ -4267,9 +4296,17 @@ function LFGFrameTab:ShowSubPanel(customHost)
 
     local refreshedArt = HarvestLfgListingArt(true)
 
-    if useLfgHost then
-        if self.standaloneHost and self.standaloneHost:IsShown() then
-            self.standaloneHost:Hide()
+    if useLfgHost and not combatOverlayLfg then
+        if self.standaloneHost then
+            if ns.UI and ns.UI._StopCombatOverlayTracker then
+                ns.UI:_StopCombatOverlayTracker(self.standaloneHost)
+            end
+            self.standaloneHost._combatOverlay = nil
+            self.standaloneHost._combatLfgHost = nil
+            self.standaloneHost._scLocked = false
+            if self.standaloneHost:IsShown() then
+                self.standaloneHost:Hide()
+            end
         end
         if self.subPanel:GetParent() ~= lfgHost then
             self.subPanel:SetParent(lfgHost)
@@ -4277,7 +4314,7 @@ function LFGFrameTab:ShowSubPanel(customHost)
         SyncSubPanelTemplateChrome(self.subPanel, true)
         self.subPanel:ClearAllPoints()
         self.subPanel:SetAllPoints(lfgHost)
-        local subLvl = math.max(2, ((lfgHost.GetFrameLevel and lfgHost:GetFrameLevel()) or 1) + 5)
+        local subLvl = math.max(520, ((lfgHost.GetFrameLevel and lfgHost:GetFrameLevel()) or 1) + 5)
         self.subPanel:SetFrameLevel(subLvl)
         if self.controls and self.controls.artFrame then
             self.controls.artFrame:SetFrameLevel(subLvl + 1)
@@ -4298,33 +4335,70 @@ function LFGFrameTab:ShowSubPanel(customHost)
             local wBg = p.windowBg or { 0.08, 0.075, 0.07, 1.0 }
             targetHost._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
         end
-        Theme:ApplyBackdrop(targetHost, "window", p)
-        if targetHost.headerBar and targetHost.headerBar._bg then
-            if p and p.key == "blizzard" then
-                targetHost.headerBar._bg:SetVertexColor(0.18, 0.14, 0.09, 1.0)
-            elseif p and p.key == "native" then
-                targetHost.headerBar._bg:SetVertexColor(0.13, 0.11, 0.09, 1.0)
-            else
-                targetHost.headerBar._bg:SetVertexColor(0.12, 0.13, 0.16, 1.0)
+        if combatOverlayLfg then
+            targetHost._combatOverlay = true
+            targetHost._combatLfgHost = lfgHost
+            targetHost._scLocked = true
+            Theme:ApplyBackdrop(targetHost, "none", p)
+            if targetHost.headerBar then targetHost.headerBar:Hide() end
+            if targetHost.closeBtn then targetHost.closeBtn:Hide() end
+            local hStrata = lfgHost.GetFrameStrata and lfgHost:GetFrameStrata() or "MEDIUM"
+            local overlayStrata = (hStrata == "BACKGROUND" or hStrata == "LOW" or hStrata == "MEDIUM") and "HIGH" or hStrata
+            targetHost._scCombatOverlayStrata = overlayStrata
+            targetHost:SetFrameStrata(overlayStrata)
+            targetHost:SetFrameLevel(120)
+            if targetHost.SetToplevel then
+                targetHost:SetToplevel(false)
             end
-        end
-        if targetHost.closeBtn then
-            Theme:StyleButton(targetHost.closeBtn, "default")
+            if ns.UI and ns.UI._SyncCombatOverlayRect then
+                ns.UI:_SyncCombatOverlayRect(targetHost, lfgHost, 4, 4, 21, 4)
+            end
+            HideNativeLfgSubFrames()
+            if not IsCombatLocked() then
+                SetNativeTabsCheckedFalse()
+            end
+        else
+            if ns.UI and ns.UI._StopCombatOverlayTracker then
+                ns.UI:_StopCombatOverlayTracker(targetHost)
+            end
+            targetHost._combatOverlay = nil
+            targetHost._combatLfgHost = nil
+            targetHost._scLocked = false
+            Theme:ApplyBackdrop(targetHost, "window", p)
+            if targetHost.headerBar then
+                targetHost.headerBar:Show()
+                if targetHost.headerBar._bg then
+                    if p and p.key == "blizzard" then
+                        targetHost.headerBar._bg:SetVertexColor(0.18, 0.14, 0.09, 1.0)
+                    elseif p and p.key == "native" then
+                        targetHost.headerBar._bg:SetVertexColor(0.13, 0.11, 0.09, 1.0)
+                    else
+                        targetHost.headerBar._bg:SetVertexColor(0.12, 0.13, 0.16, 1.0)
+                    end
+                end
+            end
+            if targetHost.closeBtn then
+                targetHost.closeBtn:Show()
+                Theme:StyleButton(targetHost.closeBtn, "default")
+            end
+            if targetHost == LFGFrameTab.standaloneHost then
+                targetHost:SetFrameStrata("DIALOG")
+                if targetHost.SetToplevel then
+                    targetHost:SetToplevel(true)
+                end
+            end
         end
         if self.subPanel._titleLabel then
             self.subPanel._titleLabel:Hide()
-        end
-        if targetHost == LFGFrameTab.standaloneHost then
-            targetHost:SetFrameStrata("DIALOG")
-            if targetHost.SetToplevel then
-                targetHost:SetToplevel(true)
-            end
         end
         targetHost:Show()
         if targetHost.Raise then
             targetHost:Raise()
         end
-        if C_Timer and C_Timer.After then
+        if combatOverlayLfg and ns.UI and ns.UI._AttachCombatOverlayTracker then
+            ns.UI:_AttachCombatOverlayTracker(targetHost, lfgHost, 4, 4, 21, 4)
+        end
+        if not combatOverlayLfg and C_Timer and C_Timer.After then
             C_Timer.After(0, function()
                 if targetHost and targetHost:IsShown() and targetHost.Raise then
                     targetHost:Raise()
@@ -4335,7 +4409,7 @@ function LFGFrameTab:ShowSubPanel(customHost)
             self.subPanel:SetParent(targetHost)
         end
         self.subPanel:ClearAllPoints()
-        local topHostOffset = targetHost.headerBar and -26 or -2
+        local topHostOffset = (targetHost.headerBar and targetHost.headerBar:IsShown()) and -26 or -2
         self.subPanel:SetPoint("TOPLEFT", targetHost, "TOPLEFT", 2, topHostOffset)
         self.subPanel:SetPoint("BOTTOMRIGHT", targetHost, "BOTTOMRIGHT", -2, 2)
         local subLvl = (targetHost:GetFrameLevel() or 520) + 10
@@ -4349,10 +4423,10 @@ function LFGFrameTab:ShowSubPanel(customHost)
                 Theme:SyncSubtreeLayers(self.controls.body, 10)
             end
         end
-        if targetHost.headerBar then
+        if targetHost.headerBar and targetHost.headerBar:IsShown() then
             targetHost.headerBar:SetFrameLevel(subLvl + 50)
         end
-        if targetHost.closeBtn then
+        if targetHost.closeBtn and targetHost.closeBtn:IsShown() then
             targetHost.closeBtn:SetFrameLevel(subLvl + 90)
         end
     end
@@ -4411,7 +4485,7 @@ function LFGFrameTab:ShowSubPanel(customHost)
     if self._hasSearchedThisSession and ns.Clan and ns.Clan.RequestExternalLFGCatchup then
         ns.Clan:RequestExternalLFGCatchup()
     end
-    if useLfgHost then
+    if useLfgHost and not combatOverlayLfg then
         SyncSubPanelTemplateChrome(self.subPanel, true)
         ElevateLfgParentControls()
         if C_Timer and C_Timer.After then
@@ -4422,10 +4496,28 @@ function LFGFrameTab:ShowSubPanel(customHost)
                 if not (_G.LFGParentFrame and _G.LFGParentFrame:IsShown() and LFGFrameTab.subPanel and LFGFrameTab.subPanel:IsShown()) then
                     return
                 end
+                if LFGFrameTab.subPanel:GetParent() ~= _G.LFGParentFrame then
+                    return
+                end
                 SyncSubPanelTemplateChrome(LFGFrameTab.subPanel, true)
                 HideNativeLfgSubFrames()
                 SetNativeTabsCheckedFalse()
                 ElevateLfgParentControls()
+                LFGFrameTab:UpdateViewLayout()
+                LFGFrameTab:UpdateTabSelectionVisual()
+                LFGFrameTab:SyncAllEmbeddedTabStates()
+            end)
+        end
+    elseif combatOverlayLfg then
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0, function()
+                if LFGFrameTab._transitionSeq ~= seq or not LFGFrameTab.active then
+                    return
+                end
+                if not (_G.LFGParentFrame and _G.LFGParentFrame:IsShown() and LFGFrameTab.standaloneHost and LFGFrameTab.standaloneHost:IsShown()) then
+                    return
+                end
+                HideNativeLfgSubFrames()
                 LFGFrameTab:UpdateViewLayout()
                 LFGFrameTab:UpdateTabSelectionVisual()
                 LFGFrameTab:SyncAllEmbeddedTabStates()
@@ -4474,8 +4566,16 @@ function LFGFrameTab:HideSubPanel(restoreNative)
     if self.subPanel then
         self.subPanel:Hide()
     end
-    if not restoreNative and self.standaloneHost and self.standaloneHost:IsShown() then
-        self.standaloneHost:Hide()
+    if not restoreNative and self.standaloneHost then
+        if ns.UI and ns.UI._StopCombatOverlayTracker then
+            ns.UI:_StopCombatOverlayTracker(self.standaloneHost)
+        end
+        self.standaloneHost._combatOverlay = nil
+        self.standaloneHost._combatLfgHost = nil
+        self.standaloneHost._scLocked = false
+        if self.standaloneHost:IsShown() then
+            self.standaloneHost:Hide()
+        end
     end
     self:UpdateTabSelectionVisual()
 
@@ -4484,23 +4584,26 @@ function LFGFrameTab:HideSubPanel(restoreNative)
         if ns.UI and ns.UI.RestoreEmbeddedHostUI then
             ns.UI:RestoreEmbeddedHostUI(lfgHost)
         end
-        local selectedTab = lfgHost.selectedTab or 1
-        local subs = GetNativeLfgSubFrames()
-        local shownOne = false
-        for i, sub in ipairs(subs) do
-            if sub and IsSafeUiObj(sub) and sub.SetShown then
-                local shouldShow = (i == selectedTab)
-                pcall(sub.SetShown, sub, shouldShow)
-                if shouldShow then
-                    shownOne = true
+        RestoreAlphaHiddenNativeLfgSubFrames()
+        if not IsCombatLocked() then
+            local selectedTab = lfgHost.selectedTab or 1
+            local subs = GetNativeLfgSubFrames()
+            local shownOne = false
+            for i, sub in ipairs(subs) do
+                if sub and IsSafeUiObj(sub) and sub.SetShown then
+                    local shouldShow = (i == selectedTab)
+                    pcall(sub.SetShown, sub, shouldShow)
+                    if shouldShow then
+                        shownOne = true
+                    end
                 end
             end
-        end
-        if not shownOne and _G.LFGListingFrame and IsSafeUiObj(_G.LFGListingFrame) and _G.LFGListingFrame.Show then
-            pcall(_G.LFGListingFrame.Show, _G.LFGListingFrame)
-        end
-        if (restoreNative or lfgHost:IsShown()) and lfgHost.UpdateTabs then
-            pcall(lfgHost.UpdateTabs, lfgHost)
+            if not shownOne and _G.LFGListingFrame and IsSafeUiObj(_G.LFGListingFrame) and _G.LFGListingFrame.Show then
+                pcall(_G.LFGListingFrame.Show, _G.LFGListingFrame)
+            end
+            if (restoreNative or lfgHost:IsShown()) and lfgHost.UpdateTabs then
+                pcall(lfgHost.UpdateTabs, lfgHost)
+            end
         end
     end
     self:SyncAllEmbeddedTabStates()
@@ -11052,7 +11155,9 @@ function LFGFrameTab:ScheduleShortcutOpenChecks(winKey, parentFrame, ensureTabFn
     if not parentFrame or not winKey then return end
     local seq = openSeq or ((self._hostOpenState[parentFrame] and self._hostOpenState[parentFrame].openSeq) or 0)
     local function RunPass(isSettlePass)
-        if IsCombatLocked() or not (parentFrame and parentFrame.IsShown and parentFrame:IsShown()) then
+        local combatNow = IsCombatLocked()
+        local allowCombatOverlayKey = (winKey == "O" or winKey == "J" or winKey == "C" or winKey == "I")
+        if (combatNow and not allowCombatOverlayKey) or not (parentFrame and parentFrame.IsShown and parentFrame:IsShown()) then
             return
         end
         local st = self._hostOpenState[parentFrame]
@@ -11171,7 +11276,7 @@ function LFGFrameTab:AttachHooks()
                 local now = (GetTime and GetTime()) or 0
                 local suppress = (now < (LFGFrameTab._suppressNativeTakeoverUntil or 0))
                     or LFGFrameTab:IsHostInOpenGrace(parent)
-                if IsAnyNativeSubFrameShown() then
+                if IsAnyNativeSubFrameShown() and not (LFGFrameTab.standaloneHost and LFGFrameTab.standaloneHost._combatOverlay and LFGFrameTab.standaloneHost:IsShown()) and not (LFGFrameTab._alphaHiddenNativeLfg and next(LFGFrameTab._alphaHiddenNativeLfg) ~= nil) then
                     if suppress then
                         HideNativeLfgSubFrames()
                         SetNativeTabsCheckedFalse()
@@ -12569,7 +12674,10 @@ function LFGFrameTab:IsShortcutEligible(winKey)
 end
 
 function LFGFrameTab:ActivateAddonTabForShortcut(winKey, hostFrame)
-    if IsCombatLocked() or not self:IsShortcutEligible(winKey) then
+    if not self:IsShortcutEligible(winKey) then
+        return false
+    end
+    if IsCombatLocked() and winKey ~= "O" and winKey ~= "J" and winKey ~= "C" and winKey ~= "I" then
         return false
     end
     if not (hostFrame and hostFrame.IsShown and hostFrame:IsShown()) then
@@ -12822,7 +12930,11 @@ function LFGFrameTab:ShowShortcutAutoOpenPrompt(winKey, hostFrame)
 end
 
 function LFGFrameTab:HandleOfficialShortcutOpen(winKey, hostFrame, openSeq)
-    if IsCombatLocked() or not (hostFrame and hostFrame.IsShown and hostFrame:IsShown()) then
+    if not (hostFrame and hostFrame.IsShown and hostFrame:IsShown()) then
+        return
+    end
+    local combatNow = IsCombatLocked()
+    if combatNow and winKey ~= "O" and winKey ~= "J" and winKey ~= "C" then
         return
     end
     if not self:IsShortcutEligible(winKey) then
@@ -12859,7 +12971,7 @@ function LFGFrameTab:HandleOfficialShortcutOpen(winKey, hostFrame, openSeq)
         self:ActivateAddonTabForShortcut(winKey, hostFrame)
         return
     end
-    if answered then
+    if combatNow or answered then
         return
     end
 

@@ -4097,7 +4097,7 @@ local function CreateGroupLfgSubView(panel, listCard)
             end
         end
         if hasChips and prevChip then
-            Theme:AutoFitButton(clearChipsBtn, 44, 8, 72)
+            Theme:AutoFitButton(clearChipsBtn, 44, 16, 110)
             clearChipsBtn:ClearAllPoints()
             clearChipsBtn:SetPoint("LEFT", prevChip, "RIGHT", 6, 0)
             clearChipsBtn:Show()
@@ -6843,6 +6843,1165 @@ function SocialPanels:OpenFilteredChatModal()
     if m.Raise then m:Raise() end
 end
 
+-- =====================================================================
+-- Messaging Productivity Modals (Schedule, Forward, Starred, Checklist, Poll, Folder)
+-- =====================================================================
+
+function SocialPanels:OpenScheduleMessageModal(threadKey, initialText, editRec)
+    local targetKey = (type(threadKey) == "string" and threadKey ~= "" and threadKey ~= "mentions:radar")
+        and threadKey
+        or (ns.Chat and ns.Chat.activeThreadKey)
+    if not targetKey or targetKey == "" or targetKey == "mentions:radar" then
+        targetKey = "notes:self"
+    end
+    local thr = ns.Chat and ns.Chat.threads and ns.Chat.threads[targetKey]
+    if targetKey == "notes:self" and not thr and ns.Chat and ns.Chat.EnsurePersonalNotesThread then
+        thr = ns.Chat:EnsurePersonalNotesThread()
+    end
+
+    if not SocialPanels._scheduleModal then
+        local m = CreateFrame("Frame", "SocialCentralScheduleMsgModal", UIParent, "BackdropTemplate")
+        m:Hide()
+        m:SetSize(500, 476)
+        m:SetPoint("CENTER")
+        Theme:PrepareTopOverlayModal(m, 855)
+        Theme:MakeMovable(m, { key = "modal_schedule_msg" })
+        table.insert(UISpecialFrames, "SocialCentralScheduleMsgModal")
+
+        local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", 16, -14)
+        title:SetPoint("TOPRIGHT", -64, -14)
+        title:SetJustifyH("LEFT")
+        title:SetWordWrap(false)
+        title:SetText(L["Schedule Message / Reminder"])
+        m.title = title
+
+        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
+        topClose:SetPoint("TOPRIGHT", -10, -10)
+        topClose:SetScript("OnClick", function()
+            if m.msgIn then m.msgIn:ClearFocus() end
+            if m.customMinIn then m.customMinIn:ClearFocus() end
+            m:Hide()
+        end)
+        m.topClose = topClose
+
+        m.helpBtn = AddHelp(
+            m, topClose,
+            L["Help: Scheduled Messages & Reminders"],
+            L["Schedule personal reminders (automatic notification in Personal Notes) or delayed/periodic outgoing messages (1-click Send Now prompt when due, respecting Blizzard rules)."],
+            L["Choose when to notify (delay, custom minutes, When Online, Next Login, or After Combat), set optional repeat interval, type your text, and click Schedule. Existing scheduled items appear below."],
+            "RIGHT", "LEFT", -6, 0
+        )
+
+        local targetLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        targetLbl:SetPoint("TOPLEFT", 16, -40)
+        targetLbl:SetPoint("TOPRIGHT", -16, -40)
+        targetLbl:SetJustifyH("LEFT")
+        targetLbl:SetWordWrap(false)
+        m.targetLbl = targetLbl
+
+        local msgIn = Theme:CreateEditBox(m, { height = 24, maxLetters = 240, placeholder = L["Message or reminder text..."] })
+        msgIn:SetPoint("TOPLEFT", targetLbl, "BOTTOMLEFT", 0, -6)
+        msgIn:SetPoint("TOPRIGHT", -16, -60)
+        m.msgIn = msgIn
+
+        local whenLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        whenLbl:SetPoint("TOPLEFT", msgIn, "BOTTOMLEFT", 0, -10)
+        whenLbl:SetText(L["Trigger:"])
+        m.whenLbl = whenLbl
+
+        local trigWrap = CreateFrame("Frame", nil, m)
+        trigWrap:SetPoint("TOPLEFT", whenLbl, "BOTTOMLEFT", 0, -5)
+        trigWrap:SetPoint("TOPRIGHT", m, "TOPRIGHT", -16, 0)
+        trigWrap:SetWidth(468)
+        trigWrap:SetHeight(48)
+        m.trigWrap = trigWrap
+
+        local trigDefs = {
+            { id = "5m", label = L["5m"], triggerType = "time", delay = 300 },
+            { id = "15m", label = L["15m"], triggerType = "time", delay = 900 },
+            { id = "1h", label = L["1h"], triggerType = "time", delay = 3600 },
+            { id = "3h", label = L["3h"], triggerType = "time", delay = 10800 },
+            { id = "online", label = L["When Online"], triggerType = "online" },
+            { id = "login", label = L["Next Login"], triggerType = "login" },
+            { id = "combat", label = L["After Combat"], triggerType = "out_of_combat" },
+        }
+        m.trigButtons = {}
+        local trigFlowItems = {}
+        for _, td in ipairs(trigDefs) do
+            local b = Theme:CreateButton(trigWrap, 54, 22, td.label, "default")
+            Theme:AutoFitButton(b, 44, 20, 220)
+            b._def = td
+            b:SetScript("OnClick", function()
+                m._selectedTrig = td.id
+                if td.id ~= "custom" and m.customMinIn then
+                    m.customMinIn:ClearFocus()
+                end
+                m:SyncChips()
+            end)
+            m.trigButtons[#m.trigButtons + 1] = b
+            trigFlowItems[#trigFlowItems + 1] = b
+        end
+
+        local customMinUnit = CreateFrame("Frame", nil, trigWrap)
+        customMinUnit:SetSize(102, 22)
+        customMinUnit._scFlowWidth = 102
+        local customMinIn = Theme:CreateEditBox(customMinUnit, { height = 22, maxLetters = 5, placeholder = L["Min"] })
+        customMinIn:SetWidth(66)
+        customMinIn:SetPoint("LEFT", customMinUnit, "LEFT", 0, 0)
+        customMinIn:SetScript("OnEditFocusGained", function()
+            m._selectedTrig = "custom"
+            m:SyncChips()
+        end)
+        customMinIn:HookScript("OnTextChanged", function(selfBox)
+            local txt = selfBox:GetText() or ""
+            if txt ~= "" and m._selectedTrig ~= "custom" then
+                m._selectedTrig = "custom"
+                m:SyncChips()
+            end
+        end)
+        m.customMinIn = customMinIn
+
+        local minLbl = customMinUnit:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        minLbl:SetPoint("LEFT", customMinIn, "RIGHT", 5, 0)
+        minLbl:SetText(L["min"])
+        m.minLbl = minLbl
+        local minLblW = math.ceil((minLbl.GetStringWidth and minLbl:GetStringWidth()) or 24)
+        local unitW = 66 + 5 + math.max(22, minLblW) + 4
+        customMinUnit:SetWidth(unitW)
+        customMinUnit._scFlowWidth = unitW
+        m.customMinUnit = customMinUnit
+        trigFlowItems[#trigFlowItems + 1] = customMinUnit
+        m._trigFlowItems = trigFlowItems
+
+        local repLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        repLbl:SetPoint("TOPLEFT", trigWrap, "BOTTOMLEFT", 0, -10)
+        repLbl:SetText(L["Repeat:"])
+        m.repLbl = repLbl
+
+        local repWrap = CreateFrame("Frame", nil, m)
+        repWrap:SetPoint("TOPLEFT", repLbl, "BOTTOMLEFT", 0, -5)
+        repWrap:SetPoint("TOPRIGHT", m, "TOPRIGHT", -16, 0)
+        repWrap:SetWidth(468)
+        repWrap:SetHeight(24)
+        m.repWrap = repWrap
+
+        local repDefs = {
+            { id = "none", label = L["Once"] },
+            { id = "15m", label = L["15m"] },
+            { id = "30m", label = L["30m"] },
+            { id = "60m", label = L["1h"] },
+            { id = "daily", label = L["Daily"] },
+            { id = "weekly", label = L["Weekly"] },
+        }
+        m.repButtons = {}
+        for _, rd in ipairs(repDefs) do
+            local b = Theme:CreateButton(repWrap, 52, 22, rd.label, "default")
+            Theme:AutoFitButton(b, 48, 20, 180)
+            b._repId = rd.id
+            b:SetScript("OnClick", function()
+                m._selectedRepeat = rd.id
+                m:SyncChips()
+            end)
+            m.repButtons[#m.repButtons + 1] = b
+        end
+
+        local silentCb = CreateFrame("CheckButton", nil, m, "UICheckButtonTemplate")
+        silentCb:SetSize(20, 20)
+        silentCb:SetPoint("TOPLEFT", repWrap, "BOTTOMLEFT", -2, -8)
+        local silentLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        silentLbl:SetPoint("LEFT", silentCb, "RIGHT", 4, 0)
+        silentLbl:SetText(L["Silent send (direct addon message only)"])
+        m.silentCb = silentCb
+        m.silentLbl = silentLbl
+
+        local btnSave = Theme:CreateButton(m, 118, 22, L["Schedule"], "primary")
+        Theme:AutoFitButton(btnSave, 96, 20, 190)
+        btnSave:SetPoint("RIGHT", m, "RIGHT", -16, 0)
+        btnSave:SetPoint("TOP", silentCb, "TOP", 0, 0)
+        m.btnSave = btnSave
+
+        function m:ReflowScheduleChips()
+            for _, b in ipairs(m.trigButtons) do
+                Theme:AutoFitButton(b, 44, 20, 220)
+            end
+            for _, b in ipairs(m.repButtons) do
+                Theme:AutoFitButton(b, 48, 20, 180)
+            end
+            if m.btnSave then
+                Theme:AutoFitButton(m.btnSave, 96, 20, 190)
+            end
+            if m.btnClose then
+                Theme:AutoFitButton(m.btnClose, 80, 20, 140)
+            end
+            local trigH = Theme:FlowButtonGroup(m.trigWrap, m._trigFlowItems, 5, 5, 0)
+            m.trigWrap:SetHeight(math.max(24, trigH))
+            local repH = Theme:FlowButtonGroup(m.repWrap, m.repButtons, 5, 5, 0)
+            m.repWrap:SetHeight(math.max(22, repH))
+            if m.silentLbl and m.btnSave then
+                m.silentLbl:ClearAllPoints()
+                m.silentLbl:SetPoint("LEFT", m.silentCb, "RIGHT", 4, 0)
+                m.silentLbl:SetPoint("RIGHT", m.btnSave, "LEFT", -8, 0)
+                m.silentLbl:SetJustifyH("LEFT")
+                m.silentLbl:SetWordWrap(false)
+            end
+            local wantH = math.max(476, 336 + trigH + repH)
+            if math.abs((m:GetHeight() or 0) - wantH) >= 2 then
+                m:SetHeight(wantH)
+            end
+        end
+        m:ReflowScheduleChips()
+
+        local listHdr = m:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        listHdr:SetPoint("TOPLEFT", silentCb, "BOTTOMLEFT", 2, -10)
+        listHdr:SetText(L["Active & Due Schedules:"])
+        m.listHdr = listHdr
+
+        local listWrap = CreateFrame("Frame", nil, m, "BackdropTemplate")
+        listWrap:SetPoint("TOPLEFT", listHdr, "BOTTOMLEFT", 0, -4)
+        listWrap:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -16, 40)
+        m.listWrap = listWrap
+
+        local scroll = Theme:CreateScrollList(listWrap, 40, function(rowParent, _, rh)
+            local r = CreateFrame("Button", nil, rowParent, "BackdropTemplate")
+            r:SetHeight(rh)
+            local hl = r:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints()
+            hl:SetColorTexture(1, 0.94, 0.78, 0.06)
+            r.top = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            r.top:SetPoint("TOPLEFT", 6, -4)
+            r.top:SetPoint("TOPRIGHT", -152, -4)
+            r.top:SetJustifyH("LEFT")
+            r.top:SetWordWrap(false)
+
+            r.sub = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            r.sub:SetPoint("BOTTOMLEFT", 6, 4)
+            r.sub:SetPoint("BOTTOMRIGHT", -152, 4)
+            r.sub:SetJustifyH("LEFT")
+            r.sub:SetWordWrap(false)
+
+            r.btnGo = Theme:CreateButton(r, 56, 20, L["Send"], "primary")
+            Theme:AutoFitButton(r.btnGo, 54, 18, 145)
+            r.btnGo:SetPoint("RIGHT", -56, 0)
+
+            r.btnPause = Theme:CreateButton(r, 24, 20, "||", "default")
+            r.btnPause:SetPoint("RIGHT", -30, 0)
+
+            r.btnDel = Theme:CreateButton(r, 24, 20, "X", "danger")
+            r.btnDel:SetPoint("RIGHT", -4, 0)
+
+            r.top:ClearAllPoints()
+            r.top:SetPoint("TOPLEFT", 6, -4)
+            r.top:SetPoint("TOPRIGHT", r, "TOPRIGHT", -144, -4)
+            r.sub:ClearAllPoints()
+            r.sub:SetPoint("BOTTOMLEFT", 6, 4)
+            r.sub:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -144, 4)
+
+            r:SetScript("OnClick", function()
+                local it = r._item
+                if it and m.LoadEditRecord then
+                    m:LoadEditRecord(it)
+                end
+            end)
+            r.btnGo:SetScript("OnClick", function()
+                local it = r._item
+                if not (it and ns.Chat and ns.Chat.DispatchDueScheduledMessage) then return end
+                ns.Chat:DispatchDueScheduledMessage(it.id, true)
+                m:RefreshList()
+            end)
+            r.btnPause:SetScript("OnClick", function()
+                local it = r._item
+                if not (it and ns.Chat and ns.Chat.TogglePauseScheduledMessage) then return end
+                ns.Chat:TogglePauseScheduledMessage(it.id)
+                m:RefreshList()
+            end)
+            r.btnDel:SetScript("OnClick", function()
+                local it = r._item
+                if not (it and ns.Chat and ns.Chat.CancelScheduledMessage) then return end
+                ns.Chat:CancelScheduledMessage(it.id)
+                m:RefreshList()
+            end)
+            r.btnGo:HookScript("OnEnter", function(selfBtn)
+                if not (GameTooltip and r._item) then return end
+                GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+                GameTooltip:SetText(r._item.isReminder and L["Done"] or L["Send Now"], 1, 0.85, 0.25)
+                GameTooltip:Show()
+            end)
+            r.btnGo:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+            r.btnDel:HookScript("OnEnter", function(selfBtn)
+                if not GameTooltip then return end
+                GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+                GameTooltip:SetText(L["Cancel"], 1, 0.45, 0.45)
+                GameTooltip:Show()
+            end)
+            r.btnDel:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+            return r
+        end, function(r, it, idx, pal)
+            r._item = it
+            Theme:ApplyBackdrop(r, (idx % 2 == 1) and "row" or "rowAlt", pal)
+            Theme:StyleButton(r.btnGo, (it.status == "due") and "primary" or "default")
+            Theme:StyleButton(r.btnPause, "default")
+            Theme:StyleButton(r.btnDel, "danger")
+            Theme:SetButtonText(r.btnGo, it.isReminder and L["Done"] or L["Send Now"])
+            Theme:AutoFitButton(r.btnGo, 54, 18, 145)
+            local rightClear = -math.ceil((r.btnGo:GetWidth() or 80) + 64)
+            r.top:ClearAllPoints()
+            r.top:SetPoint("TOPLEFT", 6, -4)
+            r.top:SetPoint("TOPRIGHT", r, "TOPRIGHT", rightClear, -4)
+            r.sub:ClearAllPoints()
+            r.sub:SetPoint("BOTTOMLEFT", 6, 4)
+            r.sub:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", rightClear, 4)
+            Theme:SetButtonText(r.btnPause, (it.status == "paused") and ">" or "||")
+            local stCol = (it.status == "due") and "|cff4ade80" or ((it.status == "paused") and "|cffff9b3d" or "|cff8ab4f8")
+            local stTxt = (it.status == "due") and L["DUE"] or ((it.status == "paused") and L["Paused"] or (it.triggerType == "online" and L["When Online"] or (it.triggerType == "login" and L["Next Login"] or (it.triggerType == "out_of_combat" and L["After Combat"] or ((it.dueAt and date("%H:%M", it.dueAt)) or "?")))))
+            local repTxt = (it.repeatRule and it.repeatRule ~= "none") and (" · " .. tostring(it.repeatRule)) or ""
+            r.top:SetText(stCol .. "[" .. stTxt .. repTxt .. "]|r " .. tostring(it.targetDisplay or it.threadKey or ""))
+            r.sub:SetText(tostring(it.text or ""))
+            r.sub:SetTextColor(pal.textMuted[1], pal.textMuted[2], pal.textMuted[3])
+        end)
+        scroll.container:SetAllPoints(listWrap)
+        m.scroll = scroll
+
+        function m:LoadEditRecord(editRec)
+            if type(editRec) ~= "table" then return end
+            m._targetKey = editRec.threadKey or m._targetKey
+            m._editId = editRec.id
+            m._selectedTrig = (editRec.triggerType == "online" and "online")
+                or (editRec.triggerType == "login" and "login")
+                or (editRec.triggerType == "out_of_combat" and "combat")
+                or "15m"
+            m._selectedRepeat = editRec.repeatRule or "none"
+            m.targetLbl:SetText(L["Destination:"] .. " |cffffd24d" .. tostring(editRec.targetDisplay or m._targetKey) .. "|r")
+            m.msgIn:SetText(tostring(editRec.text or ""))
+            m.silentCb:SetChecked(editRec.silent == true)
+            Theme:SetButtonText(m.btnSave, L["Save"])
+            m:SyncChips()
+            m.msgIn:SetFocus()
+        end
+
+        local errLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        errLbl:SetPoint("BOTTOMLEFT", 16, 14)
+        errLbl:SetPoint("RIGHT", -104, 0)
+        errLbl:SetJustifyH("LEFT")
+        errLbl:SetWordWrap(false)
+        m.errLbl = errLbl
+
+        local btnClose = Theme:CreateButton(m, 80, 22, L["Close"], "default")
+        Theme:AutoFitButton(btnClose, 80, 20, 140)
+        btnClose:SetPoint("BOTTOMRIGHT", -16, 10)
+        btnClose:SetScript("OnClick", function()
+            msgIn:ClearFocus()
+            customMinIn:ClearFocus()
+            m:Hide()
+        end)
+        m.btnClose = btnClose
+
+        function m:SyncChips()
+            local isNotesTarget = (m._targetKey == "notes:self")
+            local isDirectTarget = (type(m._targetKey) == "string") and (m._targetKey:sub(1, 2) == "w:" or m._targetKey:sub(1, 3) == "bn:")
+            if m._selectedTrig == "online" and not isDirectTarget then
+                m._selectedTrig = "15m"
+            end
+            for _, b in ipairs(m.trigButtons) do
+                local isOnlineBtn = (b._def.triggerType == "online")
+                b:SetEnabled((not isOnlineBtn) or isDirectTarget)
+                Theme:SetButtonActive(b, m._selectedTrig == b._def.id, "primary")
+            end
+            for _, b in ipairs(m.repButtons) do
+                Theme:SetButtonActive(b, m._selectedRepeat == b._repId, "primary")
+            end
+            m.silentCb:SetShown(not isNotesTarget)
+            m.silentLbl:SetShown(not isNotesTarget)
+            if m.ReflowScheduleChips then
+                m:ReflowScheduleChips()
+            end
+        end
+
+        function m:RefreshList()
+            local list = (ns.Chat and ns.Chat.GetScheduledMessages) and ns.Chat:GetScheduledMessages(nil, nil) or {}
+            m.scroll:SetData(list, L["No scheduled messages yet."], true)
+        end
+
+        local function SubmitSchedule()
+            m.errLbl:SetText("")
+            local txt = Compat.Trim and Compat.Trim(m.msgIn:GetText() or "") or (m.msgIn:GetText() or "")
+            if txt == "" then
+                m.errLbl:SetText("|cfff54747" .. L["Type a message first."] .. "|r")
+                return
+            end
+            local trigType = "time"
+            local delaySec = 900
+            if m._selectedTrig == "custom" then
+                local mins = tonumber(Compat.Trim and Compat.Trim(m.customMinIn:GetText() or "") or "")
+                if not mins or mins < 1 then
+                    m.errLbl:SetText("|cfff54747" .. L["Enter minutes (>= 1)."] .. "|r")
+                    return
+                end
+                delaySec = math.floor(mins * 60)
+            else
+                for _, b in ipairs(m.trigButtons) do
+                    if b._def.id == m._selectedTrig then
+                        trigType = b._def.triggerType
+                        delaySec = b._def.delay or 900
+                        break
+                    end
+                end
+            end
+            if m._editId and ns.Chat and ns.Chat.UpdateScheduledMessage then
+                ns.Chat:UpdateScheduledMessage(m._editId, txt, (trigType == "time") and (time() + delaySec) or nil, m._selectedRepeat)
+                m._editId = nil
+                Theme:SetButtonText(m.btnSave, L["Schedule"])
+            elseif ns.Chat and ns.Chat.ScheduleMessage then
+                local rec, err = ns.Chat:ScheduleMessage({
+                    threadKey = m._targetKey,
+                    text = txt,
+                    triggerType = trigType,
+                    delaySec = delaySec,
+                    repeatRule = m._selectedRepeat,
+                    silent = m.silentCb:GetChecked() == true,
+                })
+                if not rec then
+                    m.errLbl:SetText("|cfff54747" .. tostring(err or L["Could not schedule message."]) .. "|r")
+                    return
+                end
+            end
+            m.msgIn:SetText("")
+            m.errLbl:SetText("|cff4ade80" .. L["Scheduled!"] .. "|r")
+            m:RefreshList()
+        end
+
+        btnSave:SetScript("OnClick", SubmitSchedule)
+        msgIn:SetScript("OnEnterPressed", SubmitSchedule)
+        msgIn:SetScript("OnEscapePressed", function() msgIn:ClearFocus(); m:Hide() end)
+
+        ns:On("CHAT_SCHEDULED_UPDATED", function()
+            if m:IsShown() then m:RefreshList() end
+        end)
+
+        SocialPanels._scheduleModal = m
+    end
+
+    local m = SocialPanels._scheduleModal
+    m._targetKey = targetKey
+    m._editId = editRec and editRec.id or nil
+    m._selectedTrig = (editRec and editRec.triggerType == "online" and "online")
+        or (editRec and editRec.triggerType == "login" and "login")
+        or (editRec and editRec.triggerType == "out_of_combat" and "combat")
+        or "15m"
+    m._selectedRepeat = (editRec and editRec.repeatRule) or "none"
+
+    local p = Theme:GetPalette()
+    Theme:PrepareTopOverlayModal(m, 855)
+    Theme:ApplyBackdrop(m, "window", p)
+    Theme:ApplyBackdrop(m.listWrap, "surface", p)
+    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+    m.title:SetTextColor(gc[1], gc[2], gc[3])
+    Theme:StyleButton(m.topClose, "default")
+    Theme:StyleButton(m.btnClose, "default")
+    Theme:StyleButton(m.btnSave, "primary")
+    if m.ReflowScheduleChips then
+        m:ReflowScheduleChips()
+    end
+    if Theme.StyleEditBox then
+        Theme:StyleEditBox(m.msgIn)
+        Theme:StyleEditBox(m.customMinIn)
+    end
+    if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
+    if m.scroll and m.scroll.RefreshTheme then m.scroll:RefreshTheme() end
+
+    local tDisp = (thr and thr.title) or targetKey
+    if Compat.IsStreamerMode and Compat.IsStreamerMode() then
+        if thr and thr.kind == "ROOM" then
+            tDisp = L["Private Room"]
+        elseif thr and thr.kind == "BN_WHISPER" and Compat.MaskStreamerBNetName then
+            tDisp = Compat.MaskStreamerBNetName(tDisp)
+        end
+    end
+    m.targetLbl:SetText(L["Destination:"] .. " |cffffd24d" .. tostring(tDisp) .. "|r")
+    m.msgIn:SetText(tostring((editRec and editRec.text) or initialText or ""))
+    m.customMinIn:SetText("")
+    m.silentCb:SetChecked((editRec and editRec.silent == true) or false)
+    m.errLbl:SetText("")
+    m:SyncChips()
+    m:RefreshList()
+    Theme:SyncSubtreeLayers(m, 8)
+    m:Show()
+    if m.Raise then m:Raise() end
+    m.msgIn:SetFocus()
+end
+
+function SocialPanels:OpenForwardMessageModal(srcThreadKey, msgIdx)
+    if not (srcThreadKey and msgIdx and ns.Chat and ns.Chat.threads) then return end
+    local srcThr = ns.Chat.threads[srcThreadKey]
+    local entry = srcThr and srcThr.messages and srcThr.messages[msgIdx]
+    if not entry then return end
+
+    if not SocialPanels._forwardModal then
+        local m = CreateFrame("Frame", "SocialCentralForwardMsgModal", UIParent, "BackdropTemplate")
+        m:Hide()
+        m:SetSize(400, 390)
+        m:SetPoint("CENTER")
+        Theme:PrepareTopOverlayModal(m, 855)
+        Theme:MakeMovable(m, { key = "modal_forward_msg" })
+        table.insert(UISpecialFrames, "SocialCentralForwardMsgModal")
+
+        local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", 16, -14)
+        title:SetPoint("TOPRIGHT", -64, -14)
+        title:SetJustifyH("LEFT")
+        title:SetWordWrap(false)
+        title:SetText(L["Forward Message"])
+        m.title = title
+
+        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
+        topClose:SetPoint("TOPRIGHT", -10, -10)
+        topClose:SetScript("OnClick", function()
+            if m.searchIn then m.searchIn:ClearFocus() end
+            m:Hide()
+        end)
+        m.topClose = topClose
+
+        m.helpBtn = AddHelp(
+            m, topClose,
+            L["Help: Forward Message"],
+            L["Forwards any message safely into another open conversation or Personal Notes without breaking Blizzard chat rules."],
+            L["Optionally check 'Hide original sender' to send cleanly as your own text, filter conversations below, and click any destination row to forward immediately."],
+            "RIGHT", "LEFT", -6, 0
+        )
+
+        local previewLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        previewLbl:SetPoint("TOPLEFT", 16, -42)
+        previewLbl:SetPoint("TOPRIGHT", -16, -42)
+        previewLbl:SetJustifyH("LEFT")
+        previewLbl:SetWordWrap(true)
+        previewLbl:SetMaxLines(2)
+        m.previewLbl = previewLbl
+
+        local hideCb = CreateFrame("CheckButton", nil, m, "UICheckButtonTemplate")
+        hideCb:SetSize(20, 20)
+        hideCb:SetPoint("TOPLEFT", previewLbl, "BOTTOMLEFT", -2, -8)
+        local hideLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        hideLbl:SetPoint("LEFT", hideCb, "RIGHT", 4, 0)
+        hideLbl:SetText(L["Hide original sender"])
+        m.hideCb = hideCb
+
+        local searchIn = Theme:CreateEditBox(m, { height = 22, clearButton = true, placeholder = L["Filter destination conversation..."] })
+        searchIn:SetPoint("TOPLEFT", hideCb, "BOTTOMLEFT", 2, -8)
+        searchIn:SetPoint("TOPRIGHT", -16, -86)
+        m.searchIn = searchIn
+
+        local listWrap = CreateFrame("Frame", nil, m, "BackdropTemplate")
+        listWrap:SetPoint("TOPLEFT", searchIn, "BOTTOMLEFT", 0, -6)
+        listWrap:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -16, 42)
+        m.listWrap = listWrap
+
+        local scroll = Theme:CreateScrollList(listWrap, 30, function(rowParent, _, rh)
+            local r = CreateFrame("Button", nil, rowParent, "BackdropTemplate")
+            r:SetHeight(rh)
+            local hl = r:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints()
+            hl:SetColorTexture(1, 0.94, 0.78, 0.08)
+            r.name = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            r.name:SetPoint("LEFT", 8, 0)
+            r.name:SetPoint("RIGHT", -74, 0)
+            r.name:SetJustifyH("LEFT")
+            r.name:SetWordWrap(false)
+            r.tag = r:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            r.tag:SetPoint("RIGHT", -8, 0)
+            r:SetScript("OnClick", function()
+                local it = r._item
+                if not (it and ns.Chat and ns.Chat.ForwardMessage) then return end
+                local ok = ns.Chat:ForwardMessage(m._srcKey, m._msgIdx, it.key, nil, m.hideCb:GetChecked() == true, true)
+                if ok ~= false then
+                    if searchIn then searchIn:ClearFocus() end
+                    m:Hide()
+                end
+            end)
+            return r
+        end, function(r, it, idx, pal)
+            r._item = it
+            Theme:ApplyBackdrop(r, (idx % 2 == 1) and "row" or "rowAlt", pal)
+            local ttl = it.title or it.key
+            if Compat.IsStreamerMode and Compat.IsStreamerMode() then
+                if it.kind == "ROOM" then
+                    ttl = L["Private Room"]
+                elseif it.kind == "BN_WHISPER" and Compat.MaskStreamerBNetName then
+                    ttl = Compat.MaskStreamerBNetName(ttl)
+                end
+            end
+            r.name:SetText(tostring(ttl))
+            r.tag:SetText(tostring(it.kind or ""))
+            r.tag:SetTextColor(pal.textMuted[1], pal.textMuted[2], pal.textMuted[3])
+        end)
+        scroll.container:SetAllPoints(listWrap)
+        m.scroll = scroll
+
+        local function ApplyFilter()
+            local all = (ns.Chat and ns.Chat.GetThreadsList) and ns.Chat:GetThreadsList("all") or {}
+            local q = (Compat.Trim and Compat.Trim(searchIn:GetText() or "") or ""):lower()
+            local filtered = {}
+            for _, th in ipairs(all) do
+                if th.key ~= "mentions:radar" then
+                    local ttl = tostring(th.title or th.key):lower()
+                    if q == "" or ttl:find(q, 1, true) then
+                        filtered[#filtered + 1] = th
+                    end
+                end
+            end
+            m.scroll:SetData(filtered, L["No destinations found."], true)
+        end
+        m.ApplyFilter = ApplyFilter
+        searchIn:HookScript("OnTextChanged", ApplyFilter)
+        searchIn:SetScript("OnEscapePressed", function() searchIn:ClearFocus(); m:Hide() end)
+
+        local btnCancel = Theme:CreateButton(m, 84, 22, L["Cancel"], "default")
+        btnCancel:SetPoint("BOTTOMRIGHT", -16, 12)
+        btnCancel:SetScript("OnClick", function() searchIn:ClearFocus(); m:Hide() end)
+        m.btnCancel = btnCancel
+
+        SocialPanels._forwardModal = m
+    end
+
+    local m = SocialPanels._forwardModal
+    m._srcKey = srcThreadKey
+    m._msgIdx = msgIdx
+    local p = Theme:GetPalette()
+    Theme:PrepareTopOverlayModal(m, 855)
+    Theme:ApplyBackdrop(m, "window", p)
+    Theme:ApplyBackdrop(m.listWrap, "surface", p)
+    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+    m.title:SetTextColor(gc[1], gc[2], gc[3])
+    Theme:StyleButton(m.topClose, "default")
+    Theme:StyleButton(m.btnCancel, "default")
+    if Theme.StyleEditBox then Theme:StyleEditBox(m.searchIn) end
+    if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
+    if m.scroll and m.scroll.RefreshTheme then m.scroll:RefreshTheme() end
+
+    local plain = (ns.Chat.ExtractPlainTextForCompose and ns.Chat:ExtractPlainTextForCompose(entry, true)) or tostring(entry.text or "")
+    local sender = tostring(entry.sender or srcThr.title or "?")
+    if Compat.IsStreamerMode and Compat.IsStreamerMode() and (srcThr.kind == "BN_WHISPER" or srcThr.kind == "ROOM") then
+        plain = L["[Hidden in Streamer Mode]"]
+    end
+    m.previewLbl:SetText("|cff8ab4f8" .. sender .. ":|r " .. plain)
+    m.hideCb:SetChecked(false)
+    m.searchIn:SetText("")
+    m:ApplyFilter()
+    Theme:SyncSubtreeLayers(m, 8)
+    m:Show()
+    if m.Raise then m:Raise() end
+    m.searchIn:SetFocus()
+end
+
+function SocialPanels:OpenStarredMessagesModal(threadKeyFilter)
+    if not SocialPanels._starredModal then
+        local m = CreateFrame("Frame", "SocialCentralStarredMsgsModal", UIParent, "BackdropTemplate")
+        m:Hide()
+        m:SetSize(460, 410)
+        m:SetPoint("CENTER")
+        Theme:PrepareTopOverlayModal(m, 855)
+        Theme:MakeMovable(m, { key = "modal_starred_msgs" })
+        table.insert(UISpecialFrames, "SocialCentralStarredMsgsModal")
+
+        local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", 16, -14)
+        title:SetPoint("TOPRIGHT", -64, -14)
+        title:SetJustifyH("LEFT")
+        title:SetWordWrap(false)
+        title:SetText(L["Starred Messages"])
+        m.title = title
+
+        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
+        topClose:SetPoint("TOPRIGHT", -10, -10)
+        topClose:SetScript("OnClick", function()
+            if m.searchIn then m.searchIn:ClearFocus() end
+            m:Hide()
+        end)
+        m.topClose = topClose
+
+        m.helpBtn = AddHelp(
+            m, topClose,
+            L["Help: Starred Messages"],
+            L["Central bookmark list of messages you starred across all conversations on this character."],
+            L["Search by sender or text, toggle Active Chat Only vs All Chats, click Open to jump straight to that conversation, or click Unstar to remove a bookmark."],
+            "RIGHT", "LEFT", -6, 0
+        )
+
+        local searchIn = Theme:CreateEditBox(m, { height = 22, clearButton = true, placeholder = L["Search starred messages..."] })
+        searchIn:SetPoint("TOPLEFT", 16, -42)
+        searchIn:SetPoint("RIGHT", -136, 0)
+        m.searchIn = searchIn
+
+        local btnScope = Theme:CreateButton(m, 112, 22, L["All Chats"], "default")
+        Theme:AutoFitButton(btnScope, 94, 12, 130)
+        btnScope:SetPoint("LEFT", searchIn, "RIGHT", 6, 0)
+        btnScope:SetScript("OnClick", function()
+            m._onlyActive = not (m._onlyActive == true)
+            m:Refresh()
+        end)
+        m.btnScope = btnScope
+
+        local listWrap = CreateFrame("Frame", nil, m, "BackdropTemplate")
+        listWrap:SetPoint("TOPLEFT", 16, -72)
+        listWrap:SetPoint("BOTTOMRIGHT", -16, 42)
+        m.listWrap = listWrap
+
+        local scroll = Theme:CreateScrollList(listWrap, 42, function(rowParent, _, rh)
+            local r = CreateFrame("Frame", nil, rowParent, "BackdropTemplate")
+            r:SetHeight(rh)
+            r.top = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            r.top:SetPoint("TOPLEFT", 8, -4)
+            r.top:SetPoint("TOPRIGHT", -116, -4)
+            r.top:SetJustifyH("LEFT")
+            r.top:SetWordWrap(false)
+
+            r.sub = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            r.sub:SetPoint("BOTTOMLEFT", 8, 5)
+            r.sub:SetPoint("BOTTOMRIGHT", -116, 5)
+            r.sub:SetJustifyH("LEFT")
+            r.sub:SetWordWrap(false)
+
+            r.btnOpen = Theme:CreateButton(r, 56, 20, L["Open"], "primary")
+            Theme:AutoFitButton(r.btnOpen, 48, 10, 70)
+            r.btnOpen:SetPoint("RIGHT", -34, 0)
+            r.btnOpen:SetScript("OnClick", function()
+                local it = r._item
+                if not (it and ns.Chat) then return end
+                ns.Chat:SetActiveThread(it.threadKey, false)
+                m:Hide()
+                ns:Emit("CHAT_UPDATED")
+            end)
+
+            r.btnUnstar = Theme:CreateButton(r, 24, 20, "X", "danger")
+            r.btnUnstar:SetPoint("RIGHT", -6, 0)
+            r.btnUnstar:SetScript("OnClick", function()
+                local it = r._item
+                if it and ns.Chat and ns.Chat.RemoveStarredById then
+                    ns.Chat:RemoveStarredById(it.id)
+                    m:Refresh()
+                end
+            end)
+            return r
+        end, function(r, it, idx, pal)
+            r._item = it
+            Theme:ApplyBackdrop(r, (idx % 2 == 1) and "row" or "rowAlt", pal)
+            Theme:StyleButton(r.btnOpen, "primary")
+            Theme:StyleButton(r.btnUnstar, "danger")
+            local tsTxt = (tonumber(it.ts) or 0) > 0 and date("%d/%m %H:%M", it.ts) or ""
+            local thrTitle = tostring(it.threadTitle or it.threadKey or "")
+            local body = tostring(it.text or "")
+            if Compat.IsStreamerMode and Compat.IsStreamerMode() and (tostring(it.threadKey):sub(1, 3) == "bn:" or tostring(it.threadKey):sub(1, 5) == "room:") then
+                thrTitle = L["Hidden"]
+                body = L["[Hidden in Streamer Mode]"]
+            end
+            local starMark = (Compat.FavoriteStarMarkup and Compat.FavoriteStarMarkup(12)) or ""
+            r.top:SetText(starMark .. thrTitle .. " · |cff8ab4f8" .. tostring(it.sender or "?") .. "|r |cff768390" .. tsTxt .. "|r")
+            r.sub:SetText(body)
+            r.sub:SetTextColor(pal.textMuted[1], pal.textMuted[2], pal.textMuted[3])
+        end)
+        scroll.container:SetAllPoints(listWrap)
+        m.scroll = scroll
+
+        function m:Refresh()
+            local actKey = m._filterKey or (ns.Chat and ns.Chat.activeThreadKey)
+            local all = (ns.Chat and ns.Chat.GetStarredMessages) and ns.Chat:GetStarredMessages() or {}
+            local q = (Compat.Trim and Compat.Trim(m.searchIn:GetText() or "") or ""):lower()
+            local out = {}
+            for _, it in ipairs(all) do
+                local passScope = (not m._onlyActive) or (actKey and it.threadKey == actKey)
+                local hay = (tostring(it.threadTitle or "") .. " " .. tostring(it.sender or "") .. " " .. tostring(it.text or "")):lower()
+                if passScope and (q == "" or hay:find(q, 1, true)) then
+                    out[#out + 1] = it
+                end
+            end
+            Theme:SetButtonText(m.btnScope, m._onlyActive and L["Active Chat Only"] or L["All Chats"])
+            Theme:SetButtonActive(m.btnScope, m._onlyActive == true, "primary")
+            m.scroll:SetData(out, L["No starred messages yet."], true)
+        end
+
+        searchIn:HookScript("OnTextChanged", function() m:Refresh() end)
+        searchIn:SetScript("OnEscapePressed", function() searchIn:ClearFocus(); m:Hide() end)
+
+        local btnClose = Theme:CreateButton(m, 84, 22, L["Close"], "default")
+        btnClose:SetPoint("BOTTOMRIGHT", -16, 12)
+        btnClose:SetScript("OnClick", function() searchIn:ClearFocus(); m:Hide() end)
+        m.btnClose = btnClose
+
+        ns:On("CHAT_STARRED_UPDATED", function()
+            if m:IsShown() then m:Refresh() end
+        end)
+
+        SocialPanels._starredModal = m
+    end
+
+    local m = SocialPanels._starredModal
+    m._filterKey = threadKeyFilter
+    m._onlyActive = (threadKeyFilter ~= nil)
+    local p = Theme:GetPalette()
+    Theme:PrepareTopOverlayModal(m, 855)
+    Theme:ApplyBackdrop(m, "window", p)
+    Theme:ApplyBackdrop(m.listWrap, "surface", p)
+    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+    m.title:SetTextColor(gc[1], gc[2], gc[3])
+    Theme:StyleButton(m.topClose, "default")
+    Theme:StyleButton(m.btnClose, "default")
+    Theme:StyleButton(m.btnScope, "default")
+    if Theme.StyleEditBox then Theme:StyleEditBox(m.searchIn) end
+    if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
+    if m.scroll and m.scroll.RefreshTheme then m.scroll:RefreshTheme() end
+    m.searchIn:SetText("")
+    m:Refresh()
+    Theme:SyncSubtreeLayers(m, 8)
+    m:Show()
+    if m.Raise then m:Raise() end
+end
+
+function SocialPanels:OpenCreateChecklistModal(threadKey)
+    local tk = threadKey or (ns.Chat and ns.Chat.activeThreadKey) or "notes:self"
+    if not SocialPanels._checklistModal then
+        local m = CreateFrame("Frame", "SocialCentralChecklistModal", UIParent, "BackdropTemplate")
+        m:Hide()
+        m:SetSize(380, 316)
+        m:SetPoint("CENTER")
+        Theme:PrepareTopOverlayModal(m, 855)
+        Theme:MakeMovable(m, { key = "modal_checklist" })
+        table.insert(UISpecialFrames, "SocialCentralChecklistModal")
+
+        local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", 16, -14)
+        title:SetPoint("TOPRIGHT", -64, -14)
+        title:SetJustifyH("LEFT")
+        title:SetWordWrap(false)
+        title:SetText(L["Create Interactive Checklist"])
+        m.title = title
+
+        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
+        topClose:SetPoint("TOPRIGHT", -10, -10)
+        topClose:SetScript("OnClick", function() m:Hide() end)
+        m.topClose = topClose
+
+        m.helpBtn = AddHelp(
+            m, topClose,
+            L["Help: Interactive Checklists"],
+            L["Creates an interactive checklist with clickable [ ] / [x] items inside Personal Notes or a Private Addon Room."],
+            L["Enter a checklist title and up to 5 tasks below, then click Create. Everyone in a Private Room can click items to check or uncheck them live."],
+            "RIGHT", "LEFT", -6, 0
+        )
+
+        local titleIn = Theme:CreateEditBox(m, { height = 24, maxLetters = 42, placeholder = L["Checklist title..."] })
+        titleIn:SetPoint("TOPLEFT", 16, -46)
+        titleIn:SetPoint("TOPRIGHT", -16, -46)
+        m.titleIn = titleIn
+
+        m.itemInputs = {}
+        local prev = titleIn
+        for i = 1, 5 do
+            local eb = Theme:CreateEditBox(m, { height = 22, maxLetters = 48, placeholder = string.format(L["Task item %d..."], i) })
+            eb:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, (i == 1) and -12 or -6)
+            eb:SetPoint("RIGHT", m, "RIGHT", -16, 0)
+            eb:SetScript("OnEscapePressed", function() eb:ClearFocus(); m:Hide() end)
+            m.itemInputs[i] = eb
+            prev = eb
+        end
+
+        local errLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        errLbl:SetPoint("BOTTOMLEFT", 16, 46)
+        errLbl:SetPoint("TOPRIGHT", -16, -46)
+        errLbl:SetJustifyH("LEFT")
+        m.errLbl = errLbl
+
+        local btnCreate = Theme:CreateButton(m, 108, 24, L["Create"], "primary")
+        Theme:AutoFitButton(btnCreate, 90, 16, 140)
+        btnCreate:SetPoint("BOTTOMRIGHT", -16, 12)
+        m.btnCreate = btnCreate
+
+        local btnCancel = Theme:CreateButton(m, 84, 24, L["Cancel"], "default")
+        btnCancel:SetPoint("RIGHT", btnCreate, "LEFT", -8, 0)
+        btnCancel:SetScript("OnClick", function() m:Hide() end)
+        m.btnCancel = btnCancel
+
+        btnCreate:SetScript("OnClick", function()
+            local rawItems = {}
+            for i = 1, #m.itemInputs do
+                local v = Compat.Trim and Compat.Trim(m.itemInputs[i]:GetText() or "") or (m.itemInputs[i]:GetText() or "")
+                if v ~= "" then rawItems[#rawItems + 1] = v end
+            end
+            if #rawItems == 0 then
+                m.errLbl:SetText("|cfff54747" .. L["Add at least 1 checklist item."] .. "|r")
+                return
+            end
+            local tTxt = Compat.Trim and Compat.Trim(m.titleIn:GetText() or "") or L["Checklist"]
+            local ok, err = ns.Chat:CreateChecklistMessage(m._threadKey, tTxt ~= "" and tTxt or L["Checklist"], rawItems, true)
+            if not ok then
+                m.errLbl:SetText("|cfff54747" .. tostring(err or L["Could not create checklist."]) .. "|r")
+                return
+            end
+            m:Hide()
+        end)
+
+        SocialPanels._checklistModal = m
+    end
+
+    local m = SocialPanels._checklistModal
+    m._threadKey = tk
+    local p = Theme:GetPalette()
+    Theme:PrepareTopOverlayModal(m, 855)
+    Theme:ApplyBackdrop(m, "window", p)
+    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+    m.title:SetTextColor(gc[1], gc[2], gc[3])
+    Theme:StyleButton(m.topClose, "default")
+    Theme:StyleButton(m.btnCreate, "primary")
+    Theme:StyleButton(m.btnCancel, "default")
+    if Theme.StyleEditBox then
+        Theme:StyleEditBox(m.titleIn)
+        for _, eb in ipairs(m.itemInputs) do Theme:StyleEditBox(eb) end
+    end
+    if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
+    m.titleIn:SetText("")
+    for _, eb in ipairs(m.itemInputs) do eb:SetText("") end
+    m.errLbl:SetText("")
+    Theme:SyncSubtreeLayers(m, 8)
+    m:Show()
+    if m.Raise then m:Raise() end
+    m.titleIn:SetFocus()
+end
+
+function SocialPanels:OpenCreatePollModal(threadKey)
+    local tk = threadKey or (ns.Chat and ns.Chat.activeThreadKey)
+    if not tk or tostring(tk):sub(1, 5) ~= "room:" then return end
+    if not SocialPanels._pollModal then
+        local m = CreateFrame("Frame", "SocialCentralPollModal", UIParent, "BackdropTemplate")
+        m:Hide()
+        m:SetSize(380, 326)
+        m:SetPoint("CENTER")
+        Theme:PrepareTopOverlayModal(m, 855)
+        Theme:MakeMovable(m, { key = "modal_room_poll" })
+        table.insert(UISpecialFrames, "SocialCentralPollModal")
+
+        local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", 16, -14)
+        title:SetPoint("TOPRIGHT", -64, -14)
+        title:SetJustifyH("LEFT")
+        title:SetWordWrap(false)
+        title:SetText(L["Create Room Poll"])
+        m.title = title
+
+        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
+        topClose:SetPoint("TOPRIGHT", -10, -10)
+        topClose:SetScript("OnClick", function() m:Hide() end)
+        m.topClose = topClose
+
+        m.helpBtn = AddHelp(
+            m, topClose,
+            L["Help: Room Polls"],
+            L["Creates an interactive live poll inside a Private Addon Room synced across all connected members."],
+            L["Type a question and 2 to 4 choices, optionally allow multiple selections, then click Create Poll. Click any choice link in chat to cast or toggle your vote."],
+            "RIGHT", "LEFT", -6, 0
+        )
+
+        local qIn = Theme:CreateEditBox(m, { height = 24, maxLetters = 64, placeholder = L["Poll question..."] })
+        qIn:SetPoint("TOPLEFT", 16, -46)
+        qIn:SetPoint("TOPRIGHT", -16, -46)
+        m.qIn = qIn
+
+        m.optInputs = {}
+        local prev = qIn
+        for i = 1, 4 do
+            local eb = Theme:CreateEditBox(m, { height = 22, maxLetters = 32, placeholder = string.format(L["Option %d..."], i) })
+            eb:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, (i == 1) and -12 or -6)
+            eb:SetPoint("RIGHT", m, "RIGHT", -16, 0)
+            eb:SetScript("OnEscapePressed", function() eb:ClearFocus(); m:Hide() end)
+            m.optInputs[i] = eb
+            prev = eb
+        end
+
+        local multiCb = CreateFrame("CheckButton", nil, m, "UICheckButtonTemplate")
+        multiCb:SetSize(20, 20)
+        multiCb:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", -2, -8)
+        local multiLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        multiLbl:SetPoint("LEFT", multiCb, "RIGHT", 4, 0)
+        multiLbl:SetText(L["Allow multiple choices"])
+        m.multiCb = multiCb
+
+        local errLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        errLbl:SetPoint("BOTTOMLEFT", 16, 44)
+        errLbl:SetJustifyH("LEFT")
+        m.errLbl = errLbl
+
+        local btnCreate = Theme:CreateButton(m, 112, 24, L["Create Poll"], "primary")
+        Theme:AutoFitButton(btnCreate, 92, 16, 146)
+        btnCreate:SetPoint("BOTTOMRIGHT", -16, 12)
+        m.btnCreate = btnCreate
+
+        local btnCancel = Theme:CreateButton(m, 84, 24, L["Cancel"], "default")
+        btnCancel:SetPoint("RIGHT", btnCreate, "LEFT", -8, 0)
+        btnCancel:SetScript("OnClick", function() m:Hide() end)
+        m.btnCancel = btnCancel
+
+        btnCreate:SetScript("OnClick", function()
+            local qTxt = Compat.Trim and Compat.Trim(m.qIn:GetText() or "") or (m.qIn:GetText() or "")
+            local opts = {}
+            for i = 1, #m.optInputs do
+                local v = Compat.Trim and Compat.Trim(m.optInputs[i]:GetText() or "") or (m.optInputs[i]:GetText() or "")
+                if v ~= "" then opts[#opts + 1] = v end
+            end
+            if qTxt == "" or #opts < 2 then
+                m.errLbl:SetText("|cfff54747" .. L["Enter a question and at least 2 options."] .. "|r")
+                return
+            end
+            local ok, err = ns.Chat:CreateRoomPoll(m._threadKey, qTxt, opts, m.multiCb:GetChecked() == true, true)
+            if not ok then
+                m.errLbl:SetText("|cfff54747" .. tostring(err or L["Could not create poll."]) .. "|r")
+                return
+            end
+            m:Hide()
+        end)
+
+        SocialPanels._pollModal = m
+    end
+
+    local m = SocialPanels._pollModal
+    m._threadKey = tk
+    local p = Theme:GetPalette()
+    Theme:PrepareTopOverlayModal(m, 855)
+    Theme:ApplyBackdrop(m, "window", p)
+    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+    m.title:SetTextColor(gc[1], gc[2], gc[3])
+    Theme:StyleButton(m.topClose, "default")
+    Theme:StyleButton(m.btnCreate, "primary")
+    Theme:StyleButton(m.btnCancel, "default")
+    if Theme.StyleEditBox then
+        Theme:StyleEditBox(m.qIn)
+        for _, eb in ipairs(m.optInputs) do Theme:StyleEditBox(eb) end
+    end
+    if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
+    m.qIn:SetText("")
+    for _, eb in ipairs(m.optInputs) do eb:SetText("") end
+    m.multiCb:SetChecked(false)
+    m.errLbl:SetText("")
+    Theme:SyncSubtreeLayers(m, 8)
+    m:Show()
+    if m.Raise then m:Raise() end
+    m.qIn:SetFocus()
+end
+
+function SocialPanels:OpenChatFolderModal(folderObj, initialThreadKey)
+    if not SocialPanels._folderModal then
+        local m = CreateFrame("Frame", "SocialCentralChatFolderModal", UIParent, "BackdropTemplate")
+        m:Hide()
+        m:SetSize(360, 178)
+        m:SetPoint("CENTER")
+        Theme:PrepareTopOverlayModal(m, 855)
+        Theme:MakeMovable(m, { key = "modal_chat_folder" })
+        table.insert(UISpecialFrames, "SocialCentralChatFolderModal")
+
+        local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", 16, -14)
+        title:SetPoint("TOPRIGHT", -64, -14)
+        title:SetJustifyH("LEFT")
+        title:SetWordWrap(false)
+        title:SetText(L["Chat Folder"])
+        m.title = title
+
+        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
+        topClose:SetPoint("TOPRIGHT", -10, -10)
+        topClose:SetScript("OnClick", function() m:Hide() end)
+        m.topClose = topClose
+
+        m.helpBtn = AddHelp(
+            m, topClose,
+            L["Help: Custom Chat Folders"],
+            L["Organizes your conversations into custom filter folders (such as Raid Core, Mythic+, Friends, or Guild Officers)."],
+            L["Give the folder a short name (up to 6 folders). Assign or remove conversations anytime via the thread menu."],
+            "RIGHT", "LEFT", -6, 0
+        )
+
+        local nameLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        nameLbl:SetPoint("TOPLEFT", 16, -46)
+        nameLbl:SetText(L["Folder Name:"])
+        m.nameLbl = nameLbl
+
+        local nameIn = Theme:CreateEditBox(m, { height = 24, maxLetters = 24, placeholder = L["e.g. Raid Core, Friends..."] })
+        nameIn:SetPoint("TOPLEFT", nameLbl, "BOTTOMLEFT", 0, -6)
+        nameIn:SetPoint("TOPRIGHT", -16, -64)
+        m.nameIn = nameIn
+
+        local errLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        errLbl:SetPoint("TOPLEFT", nameIn, "BOTTOMLEFT", 0, -6)
+        errLbl:SetJustifyH("LEFT")
+        m.errLbl = errLbl
+
+        local btnSave = Theme:CreateButton(m, 92, 24, L["Save"], "primary")
+        btnSave:SetPoint("BOTTOMRIGHT", -16, 12)
+        m.btnSave = btnSave
+
+        local btnCancel = Theme:CreateButton(m, 80, 24, L["Cancel"], "default")
+        btnCancel:SetPoint("RIGHT", btnSave, "LEFT", -8, 0)
+        btnCancel:SetScript("OnClick", function() nameIn:ClearFocus(); m:Hide() end)
+        m.btnCancel = btnCancel
+
+        local btnDel = Theme:CreateButton(m, 82, 24, L["Delete"], "danger")
+        btnDel:SetPoint("BOTTOMLEFT", 16, 12)
+        btnDel:SetScript("OnClick", function()
+            if m._folderId and ns.Chat and ns.Chat.DeleteChatFolder then
+                ns.Chat:DeleteChatFolder(m._folderId)
+            end
+            nameIn:ClearFocus()
+            m:Hide()
+        end)
+        m.btnDel = btnDel
+
+        local function SubmitFolder()
+            local raw = Compat.Trim and Compat.Trim(nameIn:GetText() or "") or (nameIn:GetText() or "")
+            if raw == "" then
+                errLbl:SetText("|cfff54747" .. L["Enter a folder name."] .. "|r")
+                return
+            end
+            if m._folderId and ns.Chat and ns.Chat.RenameChatFolder then
+                ns.Chat:RenameChatFolder(m._folderId, raw)
+            elseif ns.Chat and ns.Chat.CreateChatFolder then
+                local rec = ns.Chat:CreateChatFolder(raw)
+                if not rec then
+                    errLbl:SetText("|cfff54747" .. L["Maximum of 6 folders reached."] .. "|r")
+                    return
+                end
+                if m._initThreadKey and ns.Chat.ToggleThreadInFolder then
+                    ns.Chat:ToggleThreadInFolder(rec.id, m._initThreadKey)
+                end
+            end
+            nameIn:ClearFocus()
+            m:Hide()
+        end
+        btnSave:SetScript("OnClick", SubmitFolder)
+        nameIn:SetScript("OnEnterPressed", SubmitFolder)
+        nameIn:SetScript("OnEscapePressed", function() nameIn:ClearFocus(); m:Hide() end)
+
+        SocialPanels._folderModal = m
+    end
+
+    local m = SocialPanels._folderModal
+    m._folderId = folderObj and folderObj.id or nil
+    m._initThreadKey = initialThreadKey
+    local p = Theme:GetPalette()
+    Theme:PrepareTopOverlayModal(m, 855)
+    Theme:ApplyBackdrop(m, "window", p)
+    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+    m.title:SetTextColor(gc[1], gc[2], gc[3])
+    m.title:SetText(m._folderId and L["Rename Chat Folder"] or L["New Chat Folder"])
+    Theme:StyleButton(m.topClose, "default")
+    Theme:StyleButton(m.btnSave, "primary")
+    Theme:StyleButton(m.btnCancel, "default")
+    Theme:StyleButton(m.btnDel, "danger")
+    m.btnDel:SetShown(m._folderId ~= nil)
+    if Theme.StyleEditBox then Theme:StyleEditBox(m.nameIn) end
+    if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
+    m.nameIn:SetText((folderObj and folderObj.name) or "")
+    m.errLbl:SetText("")
+    Theme:SyncSubtreeLayers(m, 8)
+    m:Show()
+    if m.Raise then m:Raise() end
+    m.nameIn:SetFocus()
+end
+
 local function ResolveChatFavKey(item)
     if not item or (item.kind ~= "WHISPER" and item.kind ~= "BN_WHISPER") then
         return nil
@@ -6918,6 +8077,15 @@ local function MatchesChatTypeFilter(item, filterId)
         return IsChatThreadOnline(item)
     elseif filterId == "offline" then
         return (item.kind == "WHISPER" or item.kind == "BN_WHISPER") and (not IsChatThreadOnline(item))
+    elseif filterId == "scheduled" then
+        return (item.scheduledCount or 0) > 0 or (item.dueScheduledCount or 0) > 0
+    elseif filterId == "starred" then
+        return (ns.Chat and ns.Chat.HasStarredInThread and ns.Chat:HasStarredInThread(item.key)) == true
+    elseif filterId == "archived" then
+        return item.archived == true
+    elseif type(filterId) == "string" and filterId:sub(1, 7) == "folder:" then
+        local fId = filterId:sub(8)
+        return (ns.Chat and ns.Chat.IsThreadInFolder and ns.Chat:IsThreadInFolder(fId, item.key)) == true
     end
     return true
 end
@@ -6928,7 +8096,9 @@ local function FilterChatThreadsByType(filterId, forceIncludeOffline, precompute
     local baseFilter = isDerivedFromAll and "all" or fId
     local raw = (isDerivedFromAll and type(precomputedAll) == "table") and precomputedAll
         or ((ns.Chat and ns.Chat.GetThreadsList) and ns.Chat:GetThreadsList(baseFilter) or {})
-    local hideOff = (fId ~= "offline") and (not forceIncludeOffline)
+    local hideOff = (fId ~= "offline") and (fId ~= "archived") and (fId ~= "scheduled") and (fId ~= "starred")
+        and (not (type(fId) == "string" and fId:sub(1, 7) == "folder:"))
+        and (not forceIncludeOffline)
         and (ns.db and ns.db.settings and ns.db.settings.chatShowOffline == false)
     local out = {}
     for i = 1, #raw do
@@ -7176,10 +8346,21 @@ function SocialPanels:CreateChatPanel(parent)
         { id = "rooms", label = L["Rooms"] },
         { id = "channels", label = L["Channels"] },
         { id = "mentions", label = L["Mentions"] },
+        { id = "scheduled", label = L["Scheduled"] },
+        { id = "starred", label = L["Starred"] },
+        { id = "archived", label = L["Archived"] },
     }
     local function GetFilterLabel(id)
         for _, def in ipairs(filterDefs) do
             if def.id == id then return def.label end
+        end
+        if type(id) == "string" and id:sub(1, 7) == "folder:" and ns.Chat and ns.Chat.GetChatFolders then
+            local fId = id:sub(8)
+            for _, fObj in ipairs(ns.Chat:GetChatFolders()) do
+                if fObj.id == fId then
+                    return fObj.name
+                end
+            end
         end
         return L["All"]
     end
@@ -7318,6 +8499,31 @@ function SocialPanels:CreateChatPanel(parent)
                         end)
                     end
                 end
+                if ns.Chat and ns.Chat.GetChatFolders then
+                    local folders = ns.Chat:GetChatFolders()
+                    root:CreateDivider()
+                    root:CreateTitle(L["Chat Folders"])
+                    for _, fObj in ipairs(folders) do
+                        local fFilterId = "folder:" .. fObj.id
+                        root:CreateRadio(fObj.name, function()
+                            return panel._filter == fFilterId
+                        end, function()
+                            OpenNewestUnreadForFilter(fFilterId)
+                        end)
+                    end
+                    root:CreateButton("+ " .. L["New Chat Folder..."], function()
+                        SocialPanels:OpenChatFolderModal(nil)
+                    end)
+                    if #folders > 0 then
+                        local editSub = root:CreateButton(L["Rename Chat Folder"] .. " / " .. L["Delete"])
+                        for _, fObj in ipairs(folders) do
+                            local targetFolder = fObj
+                            editSub:CreateButton(targetFolder.name, function()
+                                SocialPanels:OpenChatFolderModal(targetFolder)
+                            end)
+                        end
+                    end
+                end
                 root:CreateDivider()
                 root:CreateCheckbox(L["Show Offline"], function()
                     return not (ns.db and ns.db.settings and ns.db.settings.chatShowOffline == false)
@@ -7422,13 +8628,13 @@ function SocialPanels:CreateChatPanel(parent)
                 {
                     title = L["Conversation Type"],
                     tag = "1/4 · " .. L["Filters"],
-                    text = L["Filter All, Unread, Whispers, Guild, Group, or Private Rooms."],
+                    text = L["Filter All, Unread, Whispers, Guild, Group, Private Rooms, Scheduled, Starred, Archived, or your Custom Chat Folders."],
                     target = btnFilterMenu,
                 },
                 {
                     title = L["Conversation List"],
                     tag = "2/4 · " .. L["Threads"],
-                    text = L["Select a chat on the left, drag pinned chats to reorder, or right-click to Pin, Mute, or filter General."]
+                    text = L["Select a chat on the left, drag pinned chats to reorder, or right-click to Pin, Archive, assign Chat Folders, Schedule, Mute, or filter General."]
                         .. "\n\n" .. L["Character conversations show live Online, AFK, DND, or Offline status dots and refresh presence periodically while Conversations is open."]
                         .. "\n\n" .. L["On login, SocialCentral also prioritizes verifying the online status of the characters your current character interacts with most."],
                     target = function()
@@ -7438,8 +8644,8 @@ function SocialPanels:CreateChatPanel(parent)
                 {
                     title = L["Help: Conversations & Private Rooms"],
                     tag = "3/4 · " .. L["Messages"],
-                    text = L["Read full history with timestamps, level tags, item links, read receipts, and copy actions."]
-                        .. "\n\n" .. L["Double-click any message to quote reply, right-click to react, pin, edit, or delete (up to 15 min), and click Pinned banners at the top to cycle or jump."]
+                    text = L["Read full history with timestamps, level tags, item links, **bold**/*italic*/`code`/||spoiler|| text, interactive Checklists, Room Polls, read receipts, and copy actions."]
+                        .. "\n\n" .. L["Double-click any message to quote reply, right-click to react, Star, Forward, Schedule, pin, edit, or delete (up to 15 min), and click Pinned banners at the top to cycle or jump."]
                         .. "\n\n" .. L["Sticky bar shows the group or day at the top of the message list — click it to jump straight to the start of that block, or right-click a group bar for teammate actions."]
                         .. "\n\n" .. L["Click 'Lv.?' on unknown whispers (or Shift+Click a name unfocused) to check Level & Zone via safe /who."],
                     target = function() return panel._rightCard or panel end,
@@ -7447,7 +8653,8 @@ function SocialPanels:CreateChatPanel(parent)
                 {
                     title = L["Safe Chat Composer"],
                     tag = "4/4 · " .. L["Send"],
-                    text = L["Reply directly in Rooms or press Enter to send whispers safely, type '/' or '@' for autocomplete, or Right-Click Send (or type '/sil') for silent direct delivery."]
+                    text = L["Reply directly in Rooms or press Enter to send whispers safely, type '/' (including /schedule) or '@' for autocomplete, or Right-Click Send (or type '/sil') for silent direct delivery."]
+                        .. "\n\n" .. L["Scheduled & periodic messages trigger local Personal Notes reminders automatically or display a 1-click Send Now bar above the input box when due (never breaking Blizzard automation rules)."]
                         .. "\n\n" .. L["Your typed drafts per conversation are shared between Quick Reply and Conversations and stay saved across /reload, character logouts, and reconnects. During battle you keep full typing freedom until you send (ENTER), cancel (ESC keeping your draft), or click outside on an enemy or world area (Alt+Up/Down browses sent history)."],
                     target = function() return panel._composer or panel end,
                 },
@@ -7498,6 +8705,13 @@ function SocialPanels:CreateChatPanel(parent)
                         ns:Emit("CHAT_UPDATED")
                     end
                 end
+            end)
+            root:CreateButton(L["Scheduled Messages & Reminders..."], function()
+                SocialPanels:OpenScheduleMessageModal(activeKey)
+            end)
+            local starMenuIco = (Compat.FavoriteStarMarkup and Compat.FavoriteStarMarkup(12)) or ""
+            root:CreateButton(starMenuIco .. L["Starred Messages..."], function()
+                SocialPanels:OpenStarredMessagesModal(nil)
             end)
             root:CreateButton(L["Mentions & Keywords Radar..."], function()
                 SocialPanels:OpenMentionKeywordsModal()
@@ -8008,6 +9222,33 @@ function SocialPanels:CreateChatPanel(parent)
                             end)
                             hasMuteSection = true
                         end
+                        if key ~= "mentions:radar" and ns.Chat then
+                            root:CreateDivider()
+                            root:CreateButton(L["Schedule Message / Reminder..."], function()
+                                SocialPanels:OpenScheduleMessageModal(key)
+                            end)
+                            if ns.Chat.GetChatFolders and ns.Chat.ToggleThreadInFolder then
+                                local folderSub = root:CreateButton(L["Chat Folders"])
+                                for _, fObj in ipairs(ns.Chat:GetChatFolders()) do
+                                    local fId = fObj.id
+                                    folderSub:CreateCheckbox(fObj.name, function()
+                                        return ns.Chat:IsThreadInFolder(fId, key)
+                                    end, function()
+                                        ns.Chat:ToggleThreadInFolder(fId, key)
+                                    end)
+                                end
+                                folderSub:CreateButton("+ " .. L["New Chat Folder..."], function()
+                                    SocialPanels:OpenChatFolderModal(nil, key)
+                                end)
+                            end
+                            if key ~= "notes:self" and key ~= "ch:general" and ns.Chat.ArchiveThread then
+                                local isArch = ns.Chat.IsThreadArchived and ns.Chat:IsThreadArchived(key)
+                                root:CreateButton(isArch and L["Unarchive Conversation"] or L["Archive Conversation"], function()
+                                    ns.Chat:ArchiveThread(key, not isArch)
+                                end)
+                            end
+                            hasOrgItems = true
+                        end
                         local msgsTbl = (r._item and r._item.messages) or (ns.Chat.threads and ns.Chat.threads[key] and ns.Chat.threads[key].messages)
                         local hasMsgs = type(msgsTbl) == "table" and #msgsTbl > 0
                         local canDel = ns.Chat.CanDeleteThread and ns.Chat:CanDeleteThread(key)
@@ -8349,17 +9590,25 @@ function SocialPanels:CreateChatPanel(parent)
                 rowTitle = Compat.MaskStreamerBNetName(rowTitle)
             end
         end
+        local schedCnt = tonumber(item.scheduledCount) or 0
+        local dueCnt = tonumber(item.dueScheduledCount) or 0
+        local schedTag = (dueCnt > 0 and (" |cff4ade80[" .. L["DUE"] .. "]|r"))
+            or (schedCnt > 0 and (" |cff8ab4f8[" .. tostring(schedCnt) .. "s]|r"))
+            or ""
         r.title:SetAlpha(isOfflineDirect and 0.62 or ((isSel or hasUnread) and 1.0 or 0.90))
         r.sub:SetAlpha(isOfflineDirect and 0.58 or (hasUnread and 0.98 or 0.88))
-        r.title:SetText(favStar .. pinTag .. mentionTag .. presDot .. facIco .. hex .. rowTitle .. "|r" .. availTag .. mutedTag)
+        r.title:SetText(favStar .. pinTag .. mentionTag .. presDot .. facIco .. hex .. rowTitle .. "|r" .. availTag .. schedTag .. mutedTag)
 
         local draftTxt = (ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(item.key))
             or (panel._drafts and panel._drafts[item.key])
         local isPrivatePreview = (item.kind == "WHISPER" or item.kind == "BN_WHISPER" or item.kind == "ROOM" or item.kind == "NOTES")
         local activeSearchTxt = (threadSearch and threadSearch.GetText) and (threadSearch:GetText() or "") or ""
+        local typingLblRow = item.typingLabel or ((ns.Chat and ns.Chat.GetThreadTypingLabel) and ns.Chat:GetThreadTypingLabel(item.key) or nil)
         local subStr
         if streamerOn and isPrivatePreview then
             subStr = L["[Hidden in Streamer Mode]"]
+        elseif typingLblRow and typingLblRow ~= "" then
+            subStr = "|cff4ade80" .. tostring(typingLblRow) .. "|r"
         elseif activeSearchTxt ~= "" and item._searchPreview and item._searchPreview ~= "" then
             local mTag = (item._searchMatchCount and item._searchMatchCount > 1)
                 and (L["Match"] .. " (" .. item._searchMatchCount .. "):")
@@ -8685,6 +9934,65 @@ function SocialPanels:CreateChatPanel(parent)
                 end)
             end
             root:CreateDivider()
+            if ns.Chat and ns.Chat.ScheduleMessage then
+                root:CreateButton(L["Schedule Message..."], function()
+                    local draft = (panel._cw and panel._cw.replyInput and panel._cw.replyInput.GetText) and panel._cw.replyInput:GetText() or ""
+                    SocialPanels:OpenScheduleMessageModal(k, draft)
+                end)
+                local starActIco = (Compat.FavoriteStarMarkup and Compat.FavoriteStarMarkup(12)) or ""
+                root:CreateButton(starActIco .. L["Starred Messages..."], function()
+                    SocialPanels:OpenStarredMessagesModal(k)
+                end)
+                if act.kind == "ROOM" then
+                    root:CreateButton(L["Create Room Poll..."], function()
+                        SocialPanels:OpenCreatePollModal(k)
+                    end)
+                    root:CreateButton(L["Create Checklist..."], function()
+                        SocialPanels:OpenCreateChecklistModal(k)
+                    end)
+                end
+                if k ~= "ch:general" and k ~= "notes:self" and k ~= "mentions:radar" then
+                    if ns.Chat.GetChatFolders and ns.Chat.ToggleThreadInFolder then
+                        local fSub = root:CreateButton(L["Chat Folders"])
+                        for _, fObj in ipairs(ns.Chat:GetChatFolders()) do
+                            local fId = fObj.id
+                            fSub:CreateCheckbox(fObj.name, function()
+                                return ns.Chat:IsThreadInFolder(fId, k)
+                            end, function()
+                                ns.Chat:ToggleThreadInFolder(fId, k)
+                            end)
+                        end
+                        fSub:CreateButton("+ " .. L["New Chat Folder..."], function()
+                            SocialPanels:OpenChatFolderModal(nil, k)
+                        end)
+                    end
+                    if ns.Chat.GetThreadAutoExpire and ns.Chat.SetThreadAutoExpire then
+                        local expSub = root:CreateButton(L["Disappearing Messages"])
+                        local expDefs = {
+                            { id = nil, label = L["Off"] },
+                            { id = "24h", label = L["24 Hours"] },
+                            { id = "7d", label = L["7 Days"] },
+                            { id = "30d", label = L["30 Days"] },
+                            { id = "session", label = L["This Session Only"] },
+                        }
+                        for _, ed in ipairs(expDefs) do
+                            expSub:CreateRadio(ed.label, function()
+                                return ns.Chat:GetThreadAutoExpire(k) == ed.id
+                            end, function()
+                                ns.Chat:SetThreadAutoExpire(k, ed.id)
+                            end)
+                        end
+                    end
+                    if ns.Chat.ArchiveThread then
+                        local isArch = ns.Chat.IsThreadArchived and ns.Chat:IsThreadArchived(k)
+                        root:CreateButton(isArch and L["Unarchive Conversation"] or L["Archive Conversation"], function()
+                            ns.Chat:ArchiveThread(k, not isArch)
+                            panel:Refresh()
+                        end)
+                    end
+                end
+                root:CreateDivider()
+            end
             local fontSub = root:CreateButton(L["Font Size"])
             local fontOpts = {
                 { val = 0, label = L["Default"] },
@@ -9252,6 +10560,26 @@ function SocialPanels:CreateChatPanel(parent)
                     end
                 end)
             end
+        elseif link:find("addon:SCentral:spoiler:", 1, true) then
+            local spId = link:match("addon:SCentral:spoiler:(.+)")
+            if spId and ns.Chat and ns.Chat.RevealSpoiler then
+                ns.Chat:RevealSpoiler(spId)
+                panel._renderedMsgActiveKey = nil
+                panel:Refresh(false)
+            end
+        elseif link:find("addon:SCentral:chk:", 1, true) then
+            local tk, idxS, itemS = link:match("addon:SCentral:chk:(.+):(%d+):(%d+)")
+            if tk and idxS and itemS and ns.Chat and ns.Chat.ToggleChecklistItem then
+                ns.Chat:ToggleChecklistItem(tk, tonumber(idxS), tonumber(itemS))
+            end
+        elseif link:find("addon:SCentral:poll:", 1, true) then
+            local tk, idxS, optS = link:match("addon:SCentral:poll:(.+):(%d+):(%d+)")
+            if tk and idxS and optS and ns.Chat and ns.Chat.VoteRoomPoll then
+                ns.Chat:VoteRoomPoll(tk, tonumber(idxS), tonumber(optS))
+            end
+        elseif link:find("addon:SCentral:sched:", 1, true) then
+            local tk = link:match("addon:SCentral:sched:(.+)")
+            SocialPanels:OpenScheduleMessageModal(tk)
         elseif link:find("addon:SCentral:msgact:", 1, true) then
             local idxStr, linkTKey = link:match("addon:SCentral:msgact:(%d+):?([^|]*)")
             local idx = tonumber(idxStr)
@@ -9432,6 +10760,23 @@ function SocialPanels:CreateChatPanel(parent)
                             end
                         end)
                     end
+                    if not entry.deleted and not entry.isStatusNotice and not entry.isSystem and not entry.noSenderColon and not entry.guildEventKind and ns.Chat then
+                        if ns.Chat.IsMessageStarred and ns.Chat.ToggleStarMessage then
+                            local isStar = ns.Chat:IsMessageStarred(k, entry)
+                            local starRowIco = (Compat.FavoriteStarMarkup and Compat.FavoriteStarMarkup(12)) or ""
+                            root:CreateButton(starRowIco .. (isStar and L["Unstar Message"] or L["Star Message"]), function()
+                                ns.Chat:ToggleStarMessage(k, idx)
+                            end)
+                        end
+                        root:CreateButton(L["Forward Message..."], function()
+                            SocialPanels:OpenForwardMessageModal(k, idx)
+                        end)
+                        if ns.Chat.ScheduleMessage then
+                            root:CreateButton(L["Schedule Message..."], function()
+                                SocialPanels:OpenScheduleMessageModal(k, rawPlain)
+                            end)
+                        end
+                    end
                     if not entry.deleted then
                         root:CreateButton(L["Copy Message"], function()
                             if ns.UI and ns.UI.OpenCopyModal then
@@ -9581,7 +10926,8 @@ function SocialPanels:CreateChatPanel(parent)
             bar:Hide()
         end
         local hasReplyBanner = (panel._hasHubReplyBanner == true)
-        local sig = (hasPinned and "P" or "") .. (wantShow and "S" or "") .. (hasReplyBanner and "R" or "")
+        local hasDueBanner = (panel._hasHubDueBanner == true)
+        local sig = (hasPinned and "P" or "") .. (wantShow and "S" or "") .. (hasReplyBanner and "R" or "") .. (hasDueBanner and "D" or "")
         if panel._msgFrameTopLayoutSig ~= sig then
             panel._msgFrameTopLayoutSig = sig
             if wantShow then
@@ -9596,7 +10942,7 @@ function SocialPanels:CreateChatPanel(parent)
             end
             msgFrame:ClearAllPoints()
             msgFrame:SetPoint("TOPLEFT", 10, (hasPinned and wantShow and -82) or ((hasPinned or wantShow) and -60) or -38)
-            msgFrame:SetPoint("BOTTOMRIGHT", -16, hasReplyBanner and 60 or 40)
+            msgFrame:SetPoint("BOTTOMRIGHT", -16, 40 + (hasReplyBanner and 20 or 0) + (hasDueBanner and 24 or 0))
             UpdateChatMsgScrollbar()
         end
     end
@@ -9866,11 +11212,33 @@ function SocialPanels:CreateChatPanel(parent)
             if entry.deleted then
                 return "|cff768390" .. L["[Message deleted]"] .. "|r"
             end
+            if (not ns.db or not ns.db.settings or ns.db.settings.chatRichFormatting ~= false)
+                and ns.Chat and ns.Chat.FormatRichDisplayText
+            then
+                bodyTxt = ns.Chat:FormatRichDisplayText(bodyTxt, threadKey, msgIdx, entry)
+            end
             if ns.Chat and ns.Chat.EnrichDisplayItemIcons then
                 bodyTxt = ns.Chat:EnrichDisplayItemIcons(bodyTxt)
             end
+            if entry.checklist and ns.Chat and ns.Chat.FormatChecklistMarkup then
+                local chkStr = ns.Chat:FormatChecklistMarkup(threadKey, msgIdx, entry)
+                if chkStr and chkStr ~= "" then
+                    bodyTxt = chkStr
+                end
+            elseif entry.poll and ns.Chat and ns.Chat.FormatPollMarkup then
+                local pollStr = ns.Chat:FormatPollMarkup(threadKey, msgIdx, entry)
+                if pollStr and pollStr ~= "" then
+                    bodyTxt = pollStr
+                end
+            end
             if entry.editedAt then
                 bodyTxt = bodyTxt .. " |cff768390(" .. L["edited"] .. ")|r"
+            end
+            if ns.Chat and ns.Chat.IsMessageStarred and ns.Chat:IsMessageStarred(threadKey, entry) then
+                local starMsgMark = (Compat.FavoriteStarMarkup and Compat.FavoriteStarMarkup(11)) or ""
+                if starMsgMark ~= "" then
+                    bodyTxt = bodyTxt .. " " .. starMsgMark
+                end
             end
             if entry.replyToSender and entry.replyToSnippet then
                 local safeKey = tostring(threadKey or ""):gsub("[|%c]", "")
@@ -10033,7 +11401,7 @@ function SocialPanels:CreateChatPanel(parent)
         if useText then
             if btnSend.ico then btnSend.ico:Hide() end
             Theme:SetButtonText(btnSend, L["Send"])
-            Theme:AutoFitButton(btnSend, 52, 14, 78)
+            Theme:AutoFitButton(btnSend, 52, 16, 115)
         else
             Theme:SetButtonText(btnSend, "")
             btnSend:SetSize(28, 24)
@@ -10158,6 +11526,13 @@ function SocialPanels:CreateChatPanel(parent)
             elseif Theme.HideSlashAutocompleteIfBox then
                 Theme:HideSlashAutocompleteIfBox(selfBox, false)
             end
+        end
+        if (not panel._replyHistNav) and (not panel._suppressHubDraftSave)
+            and selfBox.HasFocus and selfBox:HasFocus()
+            and rawBoxTxt ~= "" and rawBoxTxt:sub(1, 1) ~= "/"
+            and activeKey and ns.Chat and ns.Chat.NotifyTyping
+        then
+            ns.Chat:NotifyTyping(activeKey)
         end
         local pSt = (activeKey and ns.Chat and ns.Chat.GetPeerAddonState) and ns.Chat:GetPeerAddonState(activeKey) or nil
         local isAddonPacket = activeThr and (activeThr.kind == "ROOM" or (pSt and pSt.verified == true))
@@ -10383,17 +11758,142 @@ function SocialPanels:CreateChatPanel(parent)
             ShowGroupUnavailableNotice()
         end
     end
+    do
+        local db = CreateFrame("Frame", nil, rightCard, "BackdropTemplate")
+        db:SetHeight(22)
+        db:SetPoint("BOTTOMLEFT", composer, "TOPLEFT", 0, 2)
+        db:SetPoint("BOTTOMRIGHT", composer, "TOPRIGHT", 0, 2)
+        Theme:ApplyBackdrop(db, "inset")
+        local dbAcc = db:CreateTexture(nil, "OVERLAY", nil, 1)
+        dbAcc:SetWidth(2)
+        dbAcc:SetPoint("TOPLEFT", db, "TOPLEFT", 1, -2)
+        dbAcc:SetPoint("BOTTOMLEFT", db, "BOTTOMLEFT", 1, 2)
+        dbAcc:SetTexture(WHITE8X8)
+        dbAcc:SetVertexColor(0.30, 0.88, 0.48, 0.95)
+        local dbCancel = Theme:CreateButton(db, 20, 18, "X", "danger")
+        dbCancel:SetPoint("RIGHT", db, "RIGHT", -2, 0)
+        local dbSnooze = Theme:CreateButton(db, 42, 18, "+10m", "default")
+        Theme:AutoFitButton(dbSnooze, 38, 14, 74)
+        dbSnooze:SetPoint("RIGHT", dbCancel, "LEFT", -3, 0)
+        local dbSkip = Theme:CreateButton(db, 42, 18, L["Skip"], "default")
+        Theme:AutoFitButton(dbSkip, 40, 16, 96)
+        dbSkip:SetPoint("RIGHT", dbSnooze, "LEFT", -3, 0)
+        local dbSend = Theme:CreateButton(db, 72, 18, L["Send Now"], "primary")
+        Theme:AutoFitButton(dbSend, 56, 18, 140)
+        dbSend:SetPoint("RIGHT", dbSkip, "LEFT", -3, 0)
+        local dbTxt = db:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        dbTxt:SetPoint("LEFT", db, "LEFT", 7, 0)
+        dbTxt:SetPoint("RIGHT", dbSend, "LEFT", -6, 0)
+        dbTxt:SetJustifyH("LEFT")
+        dbTxt:SetWordWrap(false)
+        db:Hide()
+        panel._dueBar = db
+        panel._dueBarSend = dbSend
+        panel._dueBarSkip = dbSkip
+        panel._dueBarSnooze = dbSnooze
+        panel._dueBarCancel = dbCancel
+        panel._dueBarTxt = dbTxt
+        dbSend:SetScript("OnClick", function()
+            if db._schedId and ns.Chat and ns.Chat.DispatchDueScheduledMessage then
+                ns.Chat:DispatchDueScheduledMessage(db._schedId, true)
+            end
+        end)
+        dbSnooze:SetScript("OnClick", function()
+            if db._schedId and ns.Chat and ns.Chat.SnoozeScheduledMessage then
+                ns.Chat:SnoozeScheduledMessage(db._schedId, 10)
+            end
+        end)
+        dbSkip:SetScript("OnClick", function()
+            if db._schedId and ns.Chat and ns.Chat.SkipScheduledCycle then
+                ns.Chat:SkipScheduledCycle(db._schedId)
+            end
+        end)
+        dbCancel:SetScript("OnClick", function()
+            if db._schedId and ns.Chat and ns.Chat.CancelScheduledMessage then
+                ns.Chat:CancelScheduledMessage(db._schedId)
+            end
+        end)
+
+        function panel._syncDueScheduleBannerUI()
+            local curKey = ns.Chat and ns.Chat.activeThreadKey
+            local dueList = (curKey and ns.Chat and ns.Chat.GetDueScheduledMessages) and ns.Chat:GetDueScheduledMessages(curKey) or {}
+            local dueRec = dueList[1]
+            if dueRec then
+                db._schedId = dueRec.id
+                Theme:ApplyBackdrop(db, "inset", Theme:GetPalette())
+                Theme:StyleButton(dbSend, "primary")
+                Theme:StyleButton(dbSnooze, "default")
+                Theme:StyleButton(dbSkip, "default")
+                Theme:StyleButton(dbCancel, "danger")
+                Theme:SetButtonText(dbSend, dueRec.isReminder and L["Done"] or L["Send Now"])
+                Theme:AutoFitButton(dbSend, 56, 18, 140)
+                local isPeriodic = (dueRec.repeatRule and dueRec.repeatRule ~= "none")
+                dbSkip:SetShown(isPeriodic)
+                dbSend:ClearAllPoints()
+                if isPeriodic then
+                    dbSend:SetPoint("RIGHT", dbSkip, "LEFT", -3, 0)
+                else
+                    dbSend:SetPoint("RIGHT", dbSnooze, "LEFT", -3, 0)
+                end
+                local tag = dueRec.isReminder and ("|cffffd24d" .. L["Reminder due:"] .. "|r ") or ("|cff4ade80" .. L["Scheduled due:"] .. "|r ")
+                dbTxt:SetText(tag .. tostring(dueRec.text or ""))
+                db:ClearAllPoints()
+                local yOff = (panel._hasHubReplyBanner == true) and 22 or 2
+                db:SetPoint("BOTTOMLEFT", composer, "TOPLEFT", 0, yOff)
+                db:SetPoint("BOTTOMRIGHT", composer, "TOPRIGHT", 0, yOff)
+                db:Show()
+                panel._hasHubDueBanner = true
+            else
+                db._schedId = nil
+                db:Hide()
+                panel._hasHubDueBanner = false
+            end
+            if panel._syncHubStickyHeader then
+                panel._syncHubStickyHeader()
+            end
+        end
+    end
+
     btnSend:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     btnSend:SetScript("OnClick", function(_, mouseButton)
-        SubmitReply(mouseButton == "RightButton")
+        if mouseButton == "RightButton" then
+            local raw = Compat.Trim and Compat.Trim(replyInput:GetText() or "") or (replyInput:GetText() or "")
+            if raw == "" then
+                local curKey = ns.Chat and ns.Chat.activeThreadKey
+                if curKey and curKey ~= "mentions:radar" then
+                    SocialPanels:OpenScheduleMessageModal(curKey, "")
+                end
+                return
+            end
+            SubmitReply(true)
+            return
+        end
+        SubmitReply(false)
     end)
     btnQuickReply:SetScript("OnClick", function(selfBtn)
         if not (MenuUtil and MenuUtil.CreateContextMenu and ns.Chat) then return end
         local key = ns.Chat.activeThreadKey
+        local actThr = key and ns.Chat.threads and ns.Chat.threads[key]
         local qrCtx = (key and ns.Chat.ResolveQuickReplyContext) and ns.Chat:ResolveQuickReplyContext(key) or "whisper"
         local list = ns.Chat.GetQuickReplies and ns.Chat:GetQuickReplies(key) or {}
         local curTxt = Compat.CleanInput(replyInput:GetText() or "")
         MenuUtil.CreateContextMenu(selfBtn, function(_, root)
+            if key and key ~= "mentions:radar" then
+                root:CreateButton(L["Schedule Message / Reminder..."], function()
+                    SocialPanels:OpenScheduleMessageModal(key, replyInput:GetText() or "")
+                end)
+                if (key == "notes:self") or (actThr and actThr.kind == "ROOM") then
+                    root:CreateButton(L["Create Checklist..."], function()
+                        SocialPanels:OpenCreateChecklistModal(key)
+                    end)
+                end
+                if actThr and actThr.kind == "ROOM" then
+                    root:CreateButton(L["Create Room Poll..."], function()
+                        SocialPanels:OpenCreatePollModal(key)
+                    end)
+                end
+                root:CreateDivider()
+            end
             local function SendHubPreset(presetRaw, presetExpanded)
                 if not key then return end
                 local okSent, sendMode = ns.Chat:SendOrOpenReply(key, presetRaw, true)
@@ -10567,6 +12067,13 @@ function SocialPanels:CreateChatPanel(parent)
         if panel._replyBanner then
             Theme:ApplyBackdrop(panel._replyBanner, "inset", p)
             if panel._replyBannerClose then Theme:StyleButton(panel._replyBannerClose, "default") end
+        end
+        if panel._dueBar then
+            Theme:ApplyBackdrop(panel._dueBar, "inset", p)
+            if panel._dueBarSend then Theme:StyleButton(panel._dueBarSend, "primary") end
+            if panel._dueBarSkip then Theme:StyleButton(panel._dueBarSkip, "default") end
+            if panel._dueBarSnooze then Theme:StyleButton(panel._dueBarSnooze, "default") end
+            if panel._dueBarCancel then Theme:StyleButton(panel._dueBarCancel, "danger") end
         end
         -- dead officialBar theme removed
         if panel.btnToggleThreads then Theme:StyleButton(panel.btnToggleThreads, "default") end
@@ -11414,6 +12921,7 @@ function SocialPanels:CreateChatPanel(parent)
             local isAltRedirectActive = (destInfo and destInfo.isAltRedirect == true) or false
 
             local nowTransient = (GetTime and GetTime()) or 0
+            local typingHdr = (ns.Chat and ns.Chat.GetThreadTypingLabel) and ns.Chat:GetThreadTypingLabel(activeKey) or nil
             if panel._hubTransientText and panel._hubTransientUntil and nowTransient < panel._hubTransientUntil then
                 SetPeerStatus(
                     panel._hubTransientIcon or "Interface\\Buttons\\UI-GuildButton-PublicNote-Up",
@@ -11423,6 +12931,14 @@ function SocialPanels:CreateChatPanel(parent)
                     panel._hubTransientText,
                     panel._hubTransientTitle or panel._hubTransientText,
                     panel._hubTransientDesc or ""
+                )
+            elseif typingHdr and typingHdr ~= "" then
+                SetPeerStatus(
+                    "Interface\\Icons\\INV_Misc_Note_01", 0.35, 0.92, 0.55,
+                    "|cff4ade80" .. typingHdr .. "|r",
+                    L["Typing Indicator"],
+                    typingHdr,
+                    { 0.08, 0.92, 0.08, 0.92 }
                 )
             elseif isNotes or isMentions then
                 cw.peerBar._scPeerStatusSig = "__HIDDEN__"
@@ -11592,6 +13108,9 @@ function SocialPanels:CreateChatPanel(parent)
             end
             if panel._syncComposerBannerUI then
                 panel._syncComposerBannerUI()
+            end
+            if panel._syncDueScheduleBannerUI then
+                panel._syncDueScheduleBannerUI()
             end
             panel._hasHubActiveThread = true
             panel._hubLineCount = lineCount
@@ -12219,7 +13738,11 @@ function SocialPanels:CreateChatPanel(parent)
             cw.btnThreadActions:Hide()
             cw.btnClearNotes:Hide()
             if panel.btnMentionCfg then panel.btnMentionCfg:Hide() end
-            cw.btnMuteThread:Hide()
+    cw.btnMuteThread:Hide()
+            if panel._dueBar then
+                panel._dueBar:Hide()
+                panel._hasHubDueBanner = false
+            end
             cw.hdrTitle:ClearAllPoints()
             if panel.btnToggleThreads and panel.btnToggleThreads:IsShown() then
                 cw.hdrTitle:SetPoint("LEFT", panel.btnToggleThreads, "RIGHT", 6, 0)
@@ -12328,6 +13851,13 @@ function SocialPanels:CreateChatPanel(parent)
     end)
 
     panel:RefreshTheme()
+    for _, ev in ipairs({ "CHAT_SCHEDULED_UPDATED", "CHAT_STARRED_UPDATED", "CHAT_FOLDERS_UPDATED", "CHAT_THREAD_TYPING" }) do
+        ns:On(ev, function()
+            if panel.IsShown and panel:IsShown() and panel.Refresh then
+                panel:Refresh(false)
+            end
+        end)
+    end
     return panel
 end
 
@@ -16355,7 +17885,7 @@ function SocialPanels:CreateAltsPanel(parent)
             local widths = {}
             local totalNeed = 0
             for idx, b in ipairs(narrowBtns) do
-                Theme:AutoFitButton(b, 44, 10, math.floor(availW * 0.42))
+                Theme:AutoFitButton(b, 44, 16, math.floor(availW * 0.42))
                 local bw = math.ceil(b:GetWidth() or 52)
                 widths[idx] = bw
                 totalNeed = totalNeed + bw
@@ -17116,6 +18646,7 @@ function SocialPanels:OpenBNetWatchlistPickerModal()
         end
 
         local hideWatchedBtn = Theme:CreateButton(pillBar, 114, 22, L["Hide watched"], "default")
+        Theme:AutoFitButton(hideWatchedBtn, 114, 20, 210)
         hideWatchedBtn:SetPoint("RIGHT", pillBar, "RIGHT", 0, 0)
         hideWatchedBtn:SetScript("OnClick", function()
             m._hideWatched = not (m._hideWatched == true)
@@ -17593,17 +19124,17 @@ function SocialPanels:OpenFolderBatchModal(initialFolder)
         m.fLbl = fLbl
 
         local deleteBtn = Theme:CreateButton(m, 64, 24, L["Delete"], "danger")
-        Theme:AutoFitButton(deleteBtn, 58, 12, 88)
+        Theme:AutoFitButton(deleteBtn, 58, 16, 120)
         deleteBtn:SetPoint("TOPRIGHT", -16, -58)
         m.deleteBtn = deleteBtn
 
         local renameBtn = Theme:CreateButton(m, 72, 24, L["Rename"], "default")
-        Theme:AutoFitButton(renameBtn, 62, 12, 94)
+        Theme:AutoFitButton(renameBtn, 62, 16, 130)
         renameBtn:SetPoint("RIGHT", deleteBtn, "LEFT", -4, 0)
         m.renameBtn = renameBtn
 
         local pickBtn = Theme:CreateButton(m, 78, 24, L["Folders"] .. " v", "default")
-        Theme:AutoFitButton(pickBtn, 68, 12, 102)
+        Theme:AutoFitButton(pickBtn, 68, 16, 135)
         pickBtn:SetPoint("RIGHT", renameBtn, "LEFT", -4, 0)
         m.pickBtn = pickBtn
 
@@ -17621,12 +19152,12 @@ function SocialPanels:OpenFolderBatchModal(initialFolder)
         m.renameRow = renameRow
 
         local renameCancelBtn = Theme:CreateButton(renameRow, 64, 22, L["Cancel"], "default")
-        Theme:AutoFitButton(renameCancelBtn, 56, 12, 84)
+        Theme:AutoFitButton(renameCancelBtn, 56, 16, 120)
         renameCancelBtn:SetPoint("RIGHT", 0, 0)
         m.renameCancelBtn = renameCancelBtn
 
         local renameOkBtn = Theme:CreateButton(renameRow, 68, 22, L["Save"], "primary")
-        Theme:AutoFitButton(renameOkBtn, 56, 12, 84)
+        Theme:AutoFitButton(renameOkBtn, 56, 16, 120)
         renameOkBtn:SetPoint("RIGHT", renameCancelBtn, "LEFT", -4, 0)
         m.renameOkBtn = renameOkBtn
 

@@ -253,19 +253,37 @@ local function SuppressWhoUiFrames()
     end
 end
 
+local wrappedChatFilters = {}
+
+local function ReturnWhoChatFilterSafe(ok, ...)
+    if not ok or select("#", ...) == 0 then
+        return false
+    end
+    return ...
+end
+
 local function AddChatFilter(fn)
+    if type(fn) ~= "function" then return end
+    local wrapped = wrappedChatFilters[fn]
+    if not wrapped then
+        wrapped = function(...)
+            return ReturnWhoChatFilterSafe(pcall(fn, ...))
+        end
+        wrappedChatFilters[fn] = wrapped
+    end
     if ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter then
-        pcall(ChatFrameUtil.AddMessageEventFilter, "CHAT_MSG_SYSTEM", fn)
+        pcall(ChatFrameUtil.AddMessageEventFilter, "CHAT_MSG_SYSTEM", wrapped)
     elseif ChatFrame_AddMessageEventFilter then
-        pcall(ChatFrame_AddMessageEventFilter, "CHAT_MSG_SYSTEM", fn)
+        pcall(ChatFrame_AddMessageEventFilter, "CHAT_MSG_SYSTEM", wrapped)
     end
 end
 
 local function RemoveChatFilter(fn)
+    local targetFn = wrappedChatFilters[fn] or fn
     if ChatFrameUtil and ChatFrameUtil.RemoveMessageEventFilter then
-        pcall(ChatFrameUtil.RemoveMessageEventFilter, "CHAT_MSG_SYSTEM", fn)
+        pcall(ChatFrameUtil.RemoveMessageEventFilter, "CHAT_MSG_SYSTEM", targetFn)
     elseif ChatFrame_RemoveMessageEventFilter then
-        pcall(ChatFrame_RemoveMessageEventFilter, "CHAT_MSG_SYSTEM", fn)
+        pcall(ChatFrame_RemoveMessageEventFilter, "CHAT_MSG_SYSTEM", targetFn)
     end
 end
 

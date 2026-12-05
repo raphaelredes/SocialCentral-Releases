@@ -3283,7 +3283,7 @@ function MinimapBtn:ShowChatModePrompt(forceShow)
     if not self._chatModePromptFrame then
         local mf = CreateFrame("Frame", "SocialCentralChatModePrompt", UIParent, "BackdropTemplate")
         mf:Hide()
-        mf:SetSize(460, 224)
+        mf:SetSize(488, 224)
         mf:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
         mf:SetClampedToScreen(true)
         Theme:PrepareTopOverlayModal(mf, 860)
@@ -3326,7 +3326,7 @@ function MinimapBtn:ShowChatModePrompt(forceShow)
 
         local leftCard = CreateFrame("Frame", nil, mf, "BackdropTemplate")
         leftCard:SetPoint("TOPLEFT", introFs, "BOTTOMLEFT", 0, -10)
-        leftCard:SetSize(210, 114)
+        leftCard:SetSize(224, 114)
         Theme:ApplyBackdrop(leftCard, "inset")
         local lDesc = leftCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         lDesc:SetPoint("TOPLEFT", 8, -8)
@@ -3335,7 +3335,7 @@ function MinimapBtn:ShowChatModePrompt(forceShow)
         lDesc:SetWordWrap(true)
         lDesc:SetText(L["Replaces Blizzard Chat with SocialCentral's unified General tab, Party/Guild tabs, Whisper drawer, and Log Viewer. Official Chat is hidden."])
         local btnAddon = Theme:CreateButton(leftCard, 192, 24, L["Use SocialCentral Chat"], "primary")
-        Theme:AutoFitButton(btnAddon, 150, 14, 196)
+        Theme:AutoFitButton(btnAddon, 150, 16, 214)
         btnAddon:SetPoint("BOTTOM", leftCard, "BOTTOM", 0, 8)
         btnAddon:SetScript("OnClick", function()
             mf:Hide()
@@ -3344,7 +3344,7 @@ function MinimapBtn:ShowChatModePrompt(forceShow)
 
         local rightCard = CreateFrame("Frame", nil, mf, "BackdropTemplate")
         rightCard:SetPoint("TOPRIGHT", introFs, "BOTTOMRIGHT", 0, -10)
-        rightCard:SetSize(210, 114)
+        rightCard:SetSize(224, 114)
         Theme:ApplyBackdrop(rightCard, "inset")
         local rDesc = rightCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         rDesc:SetPoint("TOPLEFT", 8, -8)
@@ -3353,7 +3353,7 @@ function MinimapBtn:ShowChatModePrompt(forceShow)
         rDesc:SetWordWrap(true)
         rDesc:SetText(L["Keeps standard WoW Chat and hides/disables all addon chat. Clicking the SocialCentral icon opens the Main Window directly."])
         local btnOfficial = Theme:CreateButton(rightCard, 192, 24, L["Use Official WoW Chat"], "default")
-        Theme:AutoFitButton(btnOfficial, 150, 14, 196)
+        Theme:AutoFitButton(btnOfficial, 150, 16, 214)
         btnOfficial:SetPoint("BOTTOM", rightCard, "BOTTOM", 0, 8)
         btnOfficial:SetScript("OnClick", function()
             mf:Hide()
@@ -6086,7 +6086,7 @@ function MsgPreview:ShowAnchorMover()
         end
 
         local ctrlBar = CreateFrame("Frame", nil, m, "BackdropTemplate")
-        ctrlBar:SetSize(math.max(MP_MAX_W, 336), 30)
+        ctrlBar:SetSize(math.max(MP_MAX_W, 356), 30)
         ctrlBar:SetPoint("TOP", m, "BOTTOM", 0, -4)
         ctrlBar:SetFrameLevel(m:GetFrameLevel() + 4)
         local barBg = ctrlBar:CreateTexture(nil, "BACKGROUND", nil, -8)
@@ -6108,7 +6108,7 @@ function MsgPreview:ShowAnchorMover()
 
         local doneBtn = Theme and Theme:CreateButton(ctrlBar, 74, 22, L["Done"], "primary") or CreateFrame("Button", nil, ctrlBar)
         if Theme and Theme.AutoFitButton then
-            Theme:AutoFitButton(doneBtn, 62, 10, 80)
+            Theme:AutoFitButton(doneBtn, 62, 16, 115)
         end
         doneBtn:SetPoint("LEFT", ctrlBar, "LEFT", 6, 0)
         doneBtn:SetScript("OnClick", function()
@@ -6117,7 +6117,7 @@ function MsgPreview:ShowAnchorMover()
 
         local testBtn = Theme and Theme:CreateButton(ctrlBar, 84, 22, L["Test Queue (4)"], "default") or CreateFrame("Button", nil, ctrlBar)
         if Theme and Theme.AutoFitButton then
-            Theme:AutoFitButton(testBtn, 72, 10, 118)
+            Theme:AutoFitButton(testBtn, 72, 16, 165)
         end
         testBtn:SetPoint("CENTER", ctrlBar, "CENTER", 0, 0)
         testBtn:SetScript("OnClick", function()
@@ -6127,7 +6127,7 @@ function MsgPreview:ShowAnchorMover()
 
         local resetBtn = Theme and Theme:CreateButton(ctrlBar, 60, 22, L["Reset"], "default") or CreateFrame("Button", nil, ctrlBar)
         if Theme and Theme.AutoFitButton then
-            Theme:AutoFitButton(resetBtn, 52, 8, 66)
+            Theme:AutoFitButton(resetBtn, 52, 16, 120)
         end
         resetBtn:SetPoint("RIGHT", ctrlBar, "RIGHT", -28, 0)
         resetBtn:SetScript("OnClick", function()
@@ -6611,16 +6611,17 @@ function MsgPreview:ShowConfirmMutePopup(anchorCard, item)
         end)
         pop.playerBtn:Show()
         Theme:SetButtonText(pop.confirmBtn, L["Disable All"])
-        Theme:AutoFitButton(pop.confirmBtn, 84, 14, 134)
-        Theme:AutoFitButton(pop.cancelBtn, 70, 14, 108)
+        Theme:AutoFitButton(pop.confirmBtn, 84, 16, 155)
+        Theme:AutoFitButton(pop.cancelBtn, 70, 16, 145)
         local neededW = (pop.confirmBtn:GetWidth() or 92) + (pop.playerBtn:GetWidth() or 96) + (pop.cancelBtn:GetWidth() or 78) + 42
-        pop:SetWidth(math.max(304, math.min(448, neededW)))
+        pop:SetWidth(math.max(304, math.min(468, neededW)))
     else
         pop.playerBtn:Hide()
         Theme:SetButtonText(pop.confirmBtn, L["Disable"])
-        Theme:AutoFitButton(pop.confirmBtn, 96, 14, 140)
-        Theme:AutoFitButton(pop.cancelBtn, 80, 14, 110)
-        pop:SetWidth(296)
+        Theme:AutoFitButton(pop.confirmBtn, 96, 16, 160)
+        Theme:AutoFitButton(pop.cancelBtn, 80, 16, 145)
+        local neededSingleW = (pop.confirmBtn:GetWidth() or 96) + (pop.cancelBtn:GetWidth() or 80) + 42
+        pop:SetWidth(math.max(296, math.min(400, neededSingleW)))
     end
 
     pop.subLbl:SetText(("|cffffd24d%s|r\n|cffd2d9e4%s|r"):format(spec.label or "", spec.desc or ""))
@@ -8718,6 +8719,13 @@ function QuickReply:SetCombatMousePassThrough(passThrough)
             f.btnWhispers, f.chipsPrevBtn, f.chipsNextBtn, f.stickyHeader, f.btnScrollBottom, f.btnAllQuickReplies, f.btnInlineQuickReplies, f.btnSend,
             f.msgSearchBar, f.msgSearchBox, f.msgSearchCloseBtn, f.msgScrollThumb, f.btnPinned, f.replyBanner, f.replyBannerClose,
         }
+        if f.dueBar then
+            singleTargets[#singleTargets + 1] = f.dueBar
+            singleTargets[#singleTargets + 1] = f.dueBar.btnSend
+            singleTargets[#singleTargets + 1] = f.dueBar.btnSkip
+            singleTargets[#singleTargets + 1] = f.dueBar.btnSnooze
+            singleTargets[#singleTargets + 1] = f.dueBar.btnCancel
+        end
         f._scPassThroughTargets = singleTargets
     end
     for _, obj in ipairs(singleTargets) do
@@ -13280,6 +13288,13 @@ function QuickReply:ApplyTheme()
             f.inputWrap._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], 1.0)
         end
     end
+    if f.dueBar then
+        ns.Theme:ApplyBackdrop(f.dueBar, "inset", p)
+        if f.dueBar.btnSend then ns.Theme:StyleButton(f.dueBar.btnSend, "primary") end
+        if f.dueBar.btnSkip then ns.Theme:StyleButton(f.dueBar.btnSkip, "default") end
+        if f.dueBar.btnSnooze then ns.Theme:StyleButton(f.dueBar.btnSnooze, "default") end
+        if f.dueBar.btnCancel then ns.Theme:StyleButton(f.dueBar.btnCancel, "danger") end
+    end
     if f.btnLock then
         ns.Theme:StyleButton(f.btnLock, "default")
     end
@@ -13437,7 +13452,7 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Quick Replies & Links",
         target = "input",
         badgesKey = "TOUR_INPUT_BADGES",
-        captionKey = "Type '/' for commands (or '/sil' for silent direct send) or '@' to mention players. Double-click any bubble to quote reply, right-click to react, pin, edit, or delete · Ctrl+F searches · Shift+Click links items when SC Chat is focused or selected.",
+        captionKey = "Type '/' (including /schedule) or '@' to mention, or use **bold**/*italic*/`code`/||spoiler|| formatting. Double-click any bubble to quote reply, right-click to react, Star, Forward, Schedule, pin, edit, or delete · Ctrl+F searches · Shift+Click links items when SC Chat is focused or selected.",
     },
     {
         titleKey = "Lock & Position",
@@ -13449,7 +13464,7 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Header Controls",
         target = "auto_close",
         badgesKey = "TOUR_HEADER_BADGES",
-        captionKey = "+: New Chat · Top '...' has Logs, History, Visibility & Fade · Bar below has Search, Pinned Messages (when present), Lv.? check & Thread Actions (Invite, Watchlist, Mute, Copy).",
+        captionKey = "+: New Chat · Top '...' has Logs, History, Visibility & Fade · Bar below has Search, Pinned Messages (when present), Lv.? check & Thread Actions (Schedule, Starred, Archive, Folders, Disappearing Messages, Checklists/Polls, Invite, Watchlist, Mute, Copy).",
     },
 }
 
@@ -15005,6 +15020,28 @@ local function OpenQuickReplyMessageActionsMenu(msgFrame, idx, threadKeyArg)
                 end
             end)
         end
+        if not entry.deleted and not entry.isStatusNotice and not entry.isSystem and not entry.noSenderColon and not entry.guildEventKind and ns.Chat then
+            if ns.Chat.IsMessageStarred and ns.Chat.ToggleStarMessage then
+                local isStar = ns.Chat:IsMessageStarred(k, entry)
+                local qrStarIco = (ns.Compat and ns.Compat.FavoriteStarMarkup and ns.Compat.FavoriteStarMarkup(12)) or ""
+                root:CreateButton(qrStarIco .. (isStar and L["Unstar Message"] or L["Star Message"]), function()
+                    QuickReply._menuActionPicked = true
+                    ns.Chat:ToggleStarMessage(k, idx)
+                end)
+            end
+            if ns.SocialPanels and ns.SocialPanels.OpenForwardMessageModal then
+                root:CreateButton(L["Forward Message..."], function()
+                    QuickReply._menuActionPicked = true
+                    ns.SocialPanels:OpenForwardMessageModal(k, idx)
+                end)
+            end
+            if ns.SocialPanels and ns.SocialPanels.OpenScheduleMessageModal then
+                root:CreateButton(L["Schedule Message..."], function()
+                    QuickReply._menuActionPicked = true
+                    ns.SocialPanels:OpenScheduleMessageModal(k, rawPlain)
+                end)
+            end
+        end
         if not entry.deleted then
             root:CreateButton(L["Copy Message"], function()
                 QuickReply._menuActionPicked = true
@@ -15018,6 +15055,93 @@ local function OpenQuickReplyMessageActionsMenu(msgFrame, idx, threadKeyArg)
             end)
         end
     end)
+end
+
+function QuickReply:UpdateDueBannerUI()
+    local f = self.frame
+    if not f then return end
+    local k = self.activeKey
+    local dueList = (k and ns.Chat and ns.Chat.GetDueScheduledMessages) and ns.Chat:GetDueScheduledMessages(k) or {}
+    local rec = dueList[1]
+    if rec then
+        if not f.dueBar then
+            local db = CreateFrame("Frame", nil, f, "BackdropTemplate")
+            db:SetHeight(20)
+            local acc = db:CreateTexture(nil, "OVERLAY", nil, 1)
+            acc:SetWidth(2)
+            acc:SetPoint("TOPLEFT", db, "TOPLEFT", 1, -2)
+            acc:SetPoint("BOTTOMLEFT", db, "BOTTOMLEFT", 1, 2)
+            acc:SetTexture(QR_WHITE8X8)
+            acc:SetVertexColor(0.30, 0.88, 0.48, 0.95)
+            local bCancel = ns.Theme:CreateButton(db, 18, 16, "X", "danger")
+            bCancel:SetPoint("RIGHT", db, "RIGHT", -2, 0)
+            local bSnooze = ns.Theme:CreateButton(db, 38, 16, "+10m", "default")
+            ns.Theme:AutoFitButton(bSnooze, 36, 14, 72)
+            bSnooze:SetPoint("RIGHT", bCancel, "LEFT", -2, 0)
+            local bSkip = ns.Theme:CreateButton(db, 38, 16, L["Skip"], "default")
+            ns.Theme:AutoFitButton(bSkip, 38, 16, 92)
+            bSkip:SetPoint("RIGHT", bSnooze, "LEFT", -2, 0)
+            local bSend = ns.Theme:CreateButton(db, 64, 16, L["Send Now"], "primary")
+            ns.Theme:AutoFitButton(bSend, 54, 16, 140)
+            bSend:SetPoint("RIGHT", bSkip, "LEFT", -2, 0)
+            local txt = db:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            txt:SetPoint("LEFT", db, "LEFT", 7, 0)
+            txt:SetPoint("RIGHT", bSend, "LEFT", -4, 0)
+            txt:SetJustifyH("LEFT")
+            txt:SetWordWrap(false)
+            bSend:SetScript("OnClick", function()
+                if db._schedId and ns.Chat and ns.Chat.DispatchDueScheduledMessage then
+                    ns.Chat:DispatchDueScheduledMessage(db._schedId, true)
+                end
+            end)
+            bSnooze:SetScript("OnClick", function()
+                if db._schedId and ns.Chat and ns.Chat.SnoozeScheduledMessage then
+                    ns.Chat:SnoozeScheduledMessage(db._schedId, 10)
+                end
+            end)
+            bSkip:SetScript("OnClick", function()
+                if db._schedId and ns.Chat and ns.Chat.SkipScheduledCycle then
+                    ns.Chat:SkipScheduledCycle(db._schedId)
+                end
+            end)
+            bCancel:SetScript("OnClick", function()
+                if db._schedId and ns.Chat and ns.Chat.CancelScheduledMessage then
+                    ns.Chat:CancelScheduledMessage(db._schedId)
+                end
+            end)
+            db.btnSend = bSend
+            db.btnSkip = bSkip
+            db.btnSnooze = bSnooze
+            db.btnCancel = bCancel
+            db.txt = txt
+            f.dueBar = db
+            f._scPassThroughTargets = nil
+        end
+        local db = f.dueBar
+        db._schedId = rec.id
+        ns.Theme:ApplyBackdrop(db, "inset", ns.Theme:GetPalette())
+        ns.Theme:StyleButton(db.btnSend, "primary")
+        ns.Theme:StyleButton(db.btnSnooze, "default")
+        ns.Theme:StyleButton(db.btnSkip, "default")
+        ns.Theme:StyleButton(db.btnCancel, "danger")
+        ns.Theme:SetButtonText(db.btnSend, rec.isReminder and L["Done"] or L["Send Now"])
+        ns.Theme:AutoFitButton(db.btnSend, 54, 16, 140)
+        local isPer = (rec.repeatRule and rec.repeatRule ~= "none")
+        db.btnSkip:SetShown(isPer)
+        db.btnSend:ClearAllPoints()
+        if isPer then
+            db.btnSend:SetPoint("RIGHT", db.btnSkip, "LEFT", -2, 0)
+        else
+            db.btnSend:SetPoint("RIGHT", db.btnSnooze, "LEFT", -2, 0)
+        end
+        local tag = rec.isReminder and ("|cffffd24d" .. L["Reminder due:"] .. "|r ") or ("|cff4ade80" .. L["Scheduled due:"] .. "|r ")
+        db.txt:SetText(tag .. tostring(rec.text or ""))
+        db:Show()
+    elseif f.dueBar then
+        f.dueBar._schedId = nil
+        f.dueBar:Hide()
+    end
+    self:UpdateMsgBgAnchors(f)
 end
 
 function QuickReply:UpdateReplyBannerUI()
@@ -15750,6 +15874,28 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
                     QuickReply:ShowTransientStatus("|cffffb347" .. L["Unable to locate that message in current history."] .. "|r", 2.4, "jump_miss")
                 end
             end
+        elseif link:find("addon:SCentral:spoiler:", 1, true) then
+            local spId = link:match("addon:SCentral:spoiler:(.+)")
+            if spId and ns.Chat and ns.Chat.RevealSpoiler then
+                ns.Chat:RevealSpoiler(spId)
+                QuickReply._forceMsgRebuild = true
+                QuickReply:Refresh()
+            end
+        elseif link:find("addon:SCentral:chk:", 1, true) then
+            local tk, idxS, itemS = link:match("addon:SCentral:chk:(.+):(%d+):(%d+)")
+            if tk and idxS and itemS and ns.Chat and ns.Chat.ToggleChecklistItem then
+                ns.Chat:ToggleChecklistItem(tk, tonumber(idxS), tonumber(itemS))
+            end
+        elseif link:find("addon:SCentral:poll:", 1, true) then
+            local tk, idxS, optS = link:match("addon:SCentral:poll:(.+):(%d+):(%d+)")
+            if tk and idxS and optS and ns.Chat and ns.Chat.VoteRoomPoll then
+                ns.Chat:VoteRoomPoll(tk, tonumber(idxS), tonumber(optS))
+            end
+        elseif link:find("addon:SCentral:sched:", 1, true) then
+            local tk = link:match("addon:SCentral:sched:(.+)")
+            if ns.SocialPanels and ns.SocialPanels.OpenScheduleMessageModal then
+                ns.SocialPanels:OpenScheduleMessageModal(tk)
+            end
         elseif link:find("addon:SCentral:react:", 1, true) then
             local linkTKey, idxStr, reactId = link:match("addon:SCentral:react:(.+):(%d+):([^:|]+)")
             local tk = (linkTKey and linkTKey ~= "") and linkTKey or QuickReply.activeKey
@@ -15897,11 +16043,18 @@ function QuickReply:UpdateMsgBgAnchors(f)
     local allowPings = (f._lastPingBottomAllow ~= false)
     local searchOpen = (f.msgSearchBar and f.msgSearchBar:IsShown()) == true
     local replyOpen = (f.replyBanner and f.replyBanner:IsShown()) == true
+    local dueOpen = (f.dueBar and f.dueBar:IsShown()) == true
     local baseBottom = allowPings and 54 or 33
     if f.replyBanner then
         f.replyBanner:ClearAllPoints()
         f.replyBanner:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 6, baseBottom)
         f.replyBanner:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, baseBottom)
+    end
+    if f.dueBar then
+        local dueBottom = baseBottom + (replyOpen and 20 or 0)
+        f.dueBar:ClearAllPoints()
+        f.dueBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 6, dueBottom)
+        f.dueBar:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, dueBottom)
     end
     local topRef = searchOpen and f.msgSearchBar or f.chipsBar
     f.msgBg:ClearAllPoints()
@@ -15910,7 +16063,7 @@ function QuickReply:UpdateMsgBgAnchors(f)
     else
         f.msgBg:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -96)
     end
-    f.msgBg:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, baseBottom + (replyOpen and 20 or 0))
+    f.msgBg:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, baseBottom + (replyOpen and 20 or 0) + (dueOpen and 22 or 0))
     f._scMsgBgAnchorsReady = true
 end
 
@@ -16301,6 +16454,79 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
             end
         end
         root:CreateDivider()
+        if k ~= "mentions:radar" and ns.SocialPanels and ns.SocialPanels.OpenScheduleMessageModal then
+            root:CreateButton(L["Schedule Message / Reminder..."], function()
+                QuickReply._menuActionPicked = true
+                local curTxt = (self.frame and self.frame.inputBox and self.frame.inputBox.GetText) and self.frame.inputBox:GetText() or ""
+                ns.SocialPanels:OpenScheduleMessageModal(k, curTxt)
+            end)
+        end
+        if ns.SocialPanels and ns.SocialPanels.OpenStarredMessagesModal then
+            local qrStMenuIco = (ns.Compat and ns.Compat.FavoriteStarMarkup and ns.Compat.FavoriteStarMarkup(12)) or ""
+            root:CreateButton(qrStMenuIco .. L["Starred Messages..."], function()
+                QuickReply._menuActionPicked = true
+                ns.SocialPanels:OpenStarredMessagesModal(k)
+            end)
+        end
+        if ((k == "notes:self") or (t.kind == "ROOM")) and ns.SocialPanels and ns.SocialPanels.OpenCreateChecklistModal then
+            root:CreateButton(L["Create Checklist..."], function()
+                QuickReply._menuActionPicked = true
+                ns.SocialPanels:OpenCreateChecklistModal(k)
+            end)
+        end
+        if t.kind == "ROOM" and ns.SocialPanels and ns.SocialPanels.OpenCreatePollModal then
+            root:CreateButton(L["Create Room Poll..."], function()
+                QuickReply._menuActionPicked = true
+                ns.SocialPanels:OpenCreatePollModal(k)
+            end)
+        end
+        if k ~= "notes:self" and k ~= "ch:general" and k ~= "mentions:radar" then
+            if ns.Chat.GetChatFolders and ns.Chat.ToggleThreadInFolder then
+                local fSub = root:CreateButton(L["Chat Folders"])
+                for _, fObj in ipairs(ns.Chat:GetChatFolders()) do
+                    local fId = fObj.id
+                    fSub:CreateCheckbox(fObj.name, function()
+                        return ns.Chat:IsThreadInFolder(fId, k)
+                    end, function()
+                        QuickReply._menuActionPicked = true
+                        ns.Chat:ToggleThreadInFolder(fId, k)
+                    end)
+                end
+                if ns.SocialPanels and ns.SocialPanels.OpenChatFolderModal then
+                    fSub:CreateButton("+ " .. L["New Chat Folder..."], function()
+                        QuickReply._menuActionPicked = true
+                        ns.SocialPanels:OpenChatFolderModal(nil, k)
+                    end)
+                end
+            end
+            if ns.Chat.GetThreadAutoExpire and ns.Chat.SetThreadAutoExpire then
+                local expSub = root:CreateButton(L["Disappearing Messages"])
+                local expDefs = {
+                    { id = nil, label = L["Off"] },
+                    { id = "24h", label = L["24 Hours"] },
+                    { id = "7d", label = L["7 Days"] },
+                    { id = "30d", label = L["30 Days"] },
+                    { id = "session", label = L["This Session Only"] },
+                }
+                for _, ed in ipairs(expDefs) do
+                    expSub:CreateRadio(ed.label, function()
+                        return ns.Chat:GetThreadAutoExpire(k) == ed.id
+                    end, function()
+                        QuickReply._menuActionPicked = true
+                        ns.Chat:SetThreadAutoExpire(k, ed.id)
+                    end)
+                end
+            end
+            if ns.Chat.ArchiveThread then
+                local isArch = ns.Chat.IsThreadArchived and ns.Chat:IsThreadArchived(k)
+                root:CreateButton(isArch and L["Unarchive Conversation"] or L["Archive Conversation"], function()
+                    QuickReply._menuActionPicked = true
+                    ns.Chat:ArchiveThread(k, not isArch)
+                    QuickReply:Refresh()
+                end)
+            end
+        end
+        root:CreateDivider()
         root:CreateButton((self.frame and self.frame.msgSearchBar and self.frame.msgSearchBar:IsShown()) and (L["Search"] .. " (X)") or L["Search messages..."], function()
             QuickReply._menuActionPicked = true
             QuickReply:ToggleMsgSearchBar()
@@ -16640,7 +16866,7 @@ function QuickReply:BuildInfoBarExtras(f, Theme)
     f.btnCheckWho = btnCheckWho
 
     local btnGenFilter = Theme:CreateButton(infoBar, 56, 20, L["Filters"], "default")
-    Theme:AutoFitButton(btnGenFilter, 44, 12, 76)
+    Theme:AutoFitButton(btnGenFilter, 44, 16, 104)
     btnGenFilter:SetScript("OnClick", function(selfBtn)
         QuickReply:OpenGeneralFilterMenu(selfBtn)
     end)
@@ -16658,7 +16884,7 @@ function QuickReply:BuildInfoBarExtras(f, Theme)
     f.btnGenFilter = btnGenFilter
 
     local btnGenChannel = Theme:CreateButton(infoBar, 52, 20, "/s", "default")
-    Theme:AutoFitButton(btnGenChannel, 38, 12, 82)
+    Theme:AutoFitButton(btnGenChannel, 38, 16, 98)
     btnGenChannel:SetScript("OnClick", function(selfBtn)
         QuickReply:OpenGeneralChannelMenu(selfBtn)
     end)
@@ -16730,7 +16956,7 @@ function QuickReply:LayoutInfoBarActions(f, state)
             if f.btnGenChannel._scChTxt ~= chText then
                 f.btnGenChannel._scChTxt = chText
                 ns.Theme:SetButtonText(f.btnGenChannel, chText)
-                ns.Theme:AutoFitButton(f.btnGenChannel, 38, 12, 72)
+                ns.Theme:AutoFitButton(f.btnGenChannel, 38, 16, 98)
             end
             if f.btnGenChannel.SetBackdropBorderColor and state.toneRgb then
                 f.btnGenChannel:SetBackdropBorderColor(state.toneRgb[1], state.toneRgb[2], state.toneRgb[3], 0.85)
@@ -17083,7 +17309,7 @@ function QuickReply:EnsureFrame()
     local btnHelp = Theme:CreateHelpButton(
         header,
         L["Quick Reply Guide"],
-        L["General keeps Say, Yell, Emotes & Public Channels unified; use the Channel and Filters pills to switch /s, /y, /1 or filter feeds, '+' to start a whisper, Search to filter messages, and Options to copy or customize."] .. "\n\n" .. L["Your typed drafts per conversation are shared between Quick Reply and Conversations and stay saved across /reload, character logouts, and reconnects. During battle you keep full typing freedom until you send (ENTER), cancel (ESC keeping your draft), or click outside on an enemy or world area (Alt+Up/Down browses sent history)."] .. "\n\n" .. L["Character tabs show Online, AFK, DND, or Offline indicators and refresh their presence automatically from time to time while chat is open."] .. "\n\n" .. L["On login, SocialCentral also prioritizes verifying the online status of the characters your current character interacts with most."] .. "\n\n" .. L["Sticky bar shows the group or day at the top of the message list — click it to jump straight to the start of that block, or right-click a group bar for teammate actions."] .. "\n\n" .. L["Double-click a bubble to quote reply."] .. "\n\n" .. L["Incoming messages pulse the window and tab highlights (preserving idle transparency) and auto-scroll unless you scrolled far back or jumped to another date."] .. "\n\n" .. L["Shift+Click inserts item links here only when SC Chat is focused or was your last selected window — keeping Auction House, Bag searches, and stack splits uninterrupted."],
+        L["General keeps Say, Yell, Emotes & Public Channels unified; use the Channel and Filters pills to switch /s, /y, /1 or filter feeds, '+' to start a whisper, Search to filter messages, and Options to Schedule, Star, Archive, Folder, Set Disappearing Messages, Create Checklists/Polls, copy, or customize."] .. "\n\n" .. L["Your typed drafts per conversation are shared between Quick Reply and Conversations and stay saved across /reload, character logouts, and reconnects. During battle you keep full typing freedom until you send (ENTER), cancel (ESC keeping your draft), or click outside on an enemy or world area (Alt+Up/Down browses sent history)."] .. "\n\n" .. L["Character tabs show Online, AFK, DND, or Offline indicators and refresh their presence automatically from time to time while chat is open."] .. "\n\n" .. L["On login, SocialCentral also prioritizes verifying the online status of the characters your current character interacts with most."] .. "\n\n" .. L["Sticky bar shows the group or day at the top of the message list — click it to jump straight to the start of that block, or right-click a group bar for teammate actions."] .. "\n\n" .. L["Double-click a bubble to quote reply, right-click for Star/Forward/Schedule/React, use **bold**/*italic*/`code`/||spoiler|| formatting, and click 1-click Send Now when scheduled messages are due."] .. "\n\n" .. L["Incoming messages pulse the window and tab highlights (preserving idle transparency) and auto-scroll unless you scrolled far back or jumped to another date."] .. "\n\n" .. L["Shift+Click inserts item links here only when SC Chat is focused or was your last selected window — keeping Auction House, Bag searches, and stack splits uninterrupted."],
         L["Click '?' anytime to reopen Chromie's step-by-step Quick Reply tour."],
         20
     )
@@ -18249,6 +18475,12 @@ function QuickReply:EnsureFrame()
                 QuickReply.idleCountdown = nil
                 QuickReply.lastStatusState = ""
                 QuickReply:SaveCurrentDraft()
+                if selfBox.HasFocus and selfBox:HasFocus()
+                    and txt ~= "" and txt:sub(1, 1) ~= "/"
+                    and QuickReply.activeKey and ns.Chat and ns.Chat.NotifyTyping
+                then
+                    ns.Chat:NotifyTyping(QuickReply.activeKey)
+                end
             end
         end
         if f._updateCharCounterFn then
@@ -19307,11 +19539,33 @@ function QuickReply:_EnhanceRenderedBubble(t, m, idx, threadKey, bodyTxt, p)
     if m.deleted then
         return "|cff768390" .. L["[Message deleted]"] .. "|r"
     end
+    if (not ns.db or not ns.db.settings or ns.db.settings.chatRichFormatting ~= false)
+        and ns.Chat and ns.Chat.FormatRichDisplayText
+    then
+        bodyTxt = ns.Chat:FormatRichDisplayText(bodyTxt, threadKey, idx, m)
+    end
     if ns.Chat and ns.Chat.EnrichDisplayItemIcons then
         bodyTxt = ns.Chat:EnrichDisplayItemIcons(bodyTxt)
     end
+    if m.checklist and ns.Chat and ns.Chat.FormatChecklistMarkup then
+        local chkStr = ns.Chat:FormatChecklistMarkup(threadKey, idx, m)
+        if chkStr and chkStr ~= "" then
+            bodyTxt = chkStr
+        end
+    elseif m.poll and ns.Chat and ns.Chat.FormatPollMarkup then
+        local pollStr = ns.Chat:FormatPollMarkup(threadKey, idx, m)
+        if pollStr and pollStr ~= "" then
+            bodyTxt = pollStr
+        end
+    end
     if m.editedAt then
         bodyTxt = bodyTxt .. " |cff768390(" .. L["edited"] .. ")|r"
+    end
+    if ns.Chat and ns.Chat.IsMessageStarred and ns.Chat:IsMessageStarred(threadKey, m) then
+        local qrStarMsgMark = (ns.Compat and ns.Compat.FavoriteStarMarkup and ns.Compat.FavoriteStarMarkup(11)) or ""
+        if qrStarMsgMark ~= "" then
+            bodyTxt = bodyTxt .. " " .. qrStarMsgMark
+        end
     end
     if m.replyToSender and m.replyToSnippet then
         local safeKey = tostring(threadKey or ""):gsub("[|%c]", "")
@@ -19705,6 +19959,10 @@ function QuickReply:Refresh()
         noteShown = self:TruncateUtf8(rawNote, 28)
         subParts[#subParts + 1] = "|cffffd24d" .. noteShown .. "|r"
     end
+    local typingQr = (ns.Chat and ns.Chat.GetThreadTypingLabel) and ns.Chat:GetThreadTypingLabel(self.activeKey) or nil
+    if typingQr and typingQr ~= "" then
+        subParts[#subParts + 1] = "|cff4ade80" .. typingQr .. "|r"
+    end
     local subOut = table.concat(subParts, " · ")
     if f.subText._scText ~= subOut then
         f.subText._scText = subOut
@@ -19804,6 +20062,7 @@ function QuickReply:Refresh()
             end
         end
         self:UpdateReplyBannerUI()
+        self:UpdateDueBannerUI()
         if f._syncTitleRightFn then
             f._syncTitleRightFn(f)
         else
@@ -22040,6 +22299,13 @@ function QuickReply:Init()
             RefreshIfShown(false)
         end
     end)
+    for _, ev in ipairs({ "CHAT_SCHEDULED_UPDATED", "CHAT_STARRED_UPDATED", "CHAT_FOLDERS_UPDATED", "CHAT_THREAD_TYPING" }) do
+        ns:On(ev, function()
+            if QuickReply.frame and QuickReply.frame:IsShown() then
+                RefreshIfShown(false)
+            end
+        end)
+    end
     ns:On("OTHER_ADDON_CHAT_DETECTED", function()
         QuickReply:MaybeShowOtherAddonChatIntervention()
     end)

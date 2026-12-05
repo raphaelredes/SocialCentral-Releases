@@ -14,6 +14,8 @@ local Gather = {
     pendingPrompt = nil,
     activeNode = nil,
     activeProfTracking = {},
+    learnedProfessions = { HERB = false, ORE = false, FISH = false },
+    professionsScanReady = false,
     baselineTrackingCaptured = false,
     sessionPromptSnoozed = false,
     lastSoundAt = 0,
@@ -350,6 +352,141 @@ local function ContainsPaddedToken(padded, tokens)
     return false
 end
 
+local PROF_SKILL_LINE_TO_GATHER = {
+    [182] = "HERB", -- Herbalism
+    [186] = "ORE",  -- Mining
+    [356] = "FISH", -- Fishing
+}
+
+local PROF_ICON_TO_GATHER = {
+    [136244] = "HERB",
+    [133939] = "HERB",
+    [134708] = "ORE",
+    [136025] = "ORE",
+    [136248] = "ORE",
+    [136245] = "FISH",
+    [133883] = "FISH",
+}
+
+local PROF_NAME_TO_GATHER = {
+    ["herbalism"] = "HERB",
+    ["herborismo"] = "HERB",
+    ["herboristeria"] = "HERB",
+    ["coleta de ervas"] = "HERB",
+    ["mining"] = "ORE",
+    ["mineracao"] = "ORE",
+    ["mineria"] = "ORE",
+    ["fishing"] = "FISH",
+    ["pesca"] = "FISH",
+    ["pescaria"] = "FISH",
+}
+
+local function ClassifyProfessionGatherKind(name, icon, skillLineId)
+    local slNum = skillLineId and tonumber(skillLineId) or nil
+    if slNum and PROF_SKILL_LINE_TO_GATHER[slNum] then
+        return PROF_SKILL_LINE_TO_GATHER[slNum]
+    end
+    local icoNum = icon and tonumber(icon) or nil
+    if icoNum and PROF_ICON_TO_GATHER[icoNum] then
+        return PROF_ICON_TO_GATHER[icoNum]
+    end
+    if type(icon) == "string" and icon ~= "" then
+        local icoLow = StripLatinAccents(icon)
+        if icoLow:find("trade_herbalism", 1, true) or icoLow:find("inv_misc_flower_02", 1, true) then
+            return "HERB"
+        elseif icoLow:find("trade_mining", 1, true) then
+            return "ORE"
+        elseif icoLow:find("trade_fishing", 1, true) then
+            return "FISH"
+        end
+    end
+    if type(name) == "string" and name ~= "" then
+        local norm = StripLatinAccents(name):gsub("[%p%c]+", " "):gsub("%s+", " "):gsub("^%s*(.-)%s*$", "%1")
+        if PROF_NAME_TO_GATHER[norm] then
+            return PROF_NAME_TO_GATHER[norm]
+        end
+    end
+    return nil
+end
+
+function Gather:UpdateCharacterProfessions()
+    local nextLearned = { HERB = false, ORE = false, FISH = false }
+    local scanConfirmed = false
+
+    if GetProfessions and GetProfessionInfo then
+        local okP, p1, p2, p3, p4, p5, p6 = pcall(GetProfessions)
+        if okP then
+            local slots = {
+                Safe.Value(p1),
+                Safe.Value(p2),
+                Safe.Value(p3),
+                Safe.Value(p4),
+                Safe.Value(p5),
+                Safe.Value(p6),
+            }
+            for idx = 1, 6 do
+                local pId = slots[idx]
+                if pId ~= nil then
+                    scanConfirmed = true
+                    local okInfo, pName, pIcon, pRank, _, _, _, pSkillLine = pcall(GetProfessionInfo, pId)
+                    if okInfo then
+                        local rankNum = Safe.Number(pRank)
+                        if rankNum == nil or rankNum >= 0 then
+                            local gk = ClassifyProfessionGatherKind(Safe.String(pName), Safe.Value(pIcon), Safe.Number(pSkillLine))
+                            if gk then
+                                nextLearned[gk] = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if GetNumSkillLines and GetSkillLineInfo then
+        local skillCount = Safe.Number(Safe.Call(GetNumSkillLines)) or 0
+        if skillCount > 0 then
+            scanConfirmed = true
+            for i = 1, skillCount do
+                local okS, sName, isHeader, _, sRank = pcall(GetSkillLineInfo, i)
+                if okS and Safe.Value(isHeader) ~= true then
+                    local cleanName = Safe.String(sName)
+                    local rankNum = Safe.Number(sRank) or 0
+                    if cleanName and cleanName ~= "" and rankNum > 0 then
+                        local gk = ClassifyProfessionGatherKind(cleanName, nil, nil)
+                        if gk then
+                            nextLearned[gk] = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    self.learnedProfessions = nextLearned
+    if scanConfirmed then
+        self.professionsScanReady = true
+    end
+    return nextLearned
+end
+
+function Gather:CanCharacterGatherCategory(category)
+    if not category then
+        return false
+    end
+    if category == "TREASURE" then
+        return true
+    end
+    if category ~= "HERB" and category ~= "ORE" and category ~= "FISH" then
+        return true
+    end
+    if not self.professionsScanReady then
+        self:UpdateCharacterProfessions()
+    end
+    local profs = self.learnedProfessions
+    return (type(profs) == "table" and profs[category] == true) and true or false
+end
+
 local function ExtractGameObjectEntryId(guid)
     if type(guid) ~= "string" or guid == "" then
         return nil
@@ -663,6 +800,7 @@ end
 
 function Gather:ScanProfessionTracking(promptMode)
     -- promptMode: "new_only" | "any_active" | "baseline"
+    self:UpdateCharacterProfessions()
     local count = GetTrackingCountSafe()
     local nextActive = {}
     local newlyActivated = nil
@@ -675,7 +813,7 @@ function Gather:ScanProfessionTracking(promptMode)
             if not kind and info.texture then
                 kind, fallbackIcon = ClassifyTrackingTexture(info.texture)
             end
-            if kind then
+            if kind and self:CanCharacterGatherCategory(kind) then
                 local key = StripLatinAccents(info.name)
                 if info.active then
                     local rec = {
@@ -702,7 +840,7 @@ function Gather:ScanProfessionTracking(promptMode)
         if okTex and rawTex ~= nil then
             local texVal = Safe.Value(rawTex)
             local cKind, cIcon, cLabel = ClassifyTrackingTexture(texVal)
-            if cKind then
+            if cKind and self:CanCharacterGatherCategory(cKind) then
                 local tKey = "classic:" .. cKind
                 local rec = {
                     kind = cKind,
@@ -729,7 +867,7 @@ function Gather:ScanProfessionTracking(promptMode)
             local okT, rawT = pcall(mmTrackIco.GetTexture, mmTrackIco)
             if okT and rawT ~= nil then
                 local cKind, cIcon, cLabel = ClassifyTrackingTexture(Safe.Value(rawT))
-                if cKind then
+                if cKind and self:CanCharacterGatherCategory(cKind) then
                     local tKey = "classic:" .. cKind
                     if not nextActive[tKey] then
                         local rec = {
@@ -754,6 +892,7 @@ function Gather:ScanProfessionTracking(promptMode)
     -- Fallback 3: Player aura scan for tracking spells (2383 Herbs, 2580 Minerals, 43308 Fish, 2481 Treasure)
     if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
         for spId, spMeta in pairs(TRACKING_SPELL_IDS) do
+            if self:CanCharacterGatherCategory(spMeta.kind) then
             local okA, auraData = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spId)
             if okA and type(auraData) == "table" then
                 local tKey = "classic:" .. spMeta.kind
@@ -777,6 +916,7 @@ function Gather:ScanProfessionTracking(promptMode)
                         newlyActivated = rec
                     end
                 end
+            end
             end
         end
     end
@@ -810,7 +950,7 @@ function Gather:HandleTrackingSpellCast(spellID)
     if not kind and spellName then
         kind, fallbackIcon = ClassifyTrackingName(spellName)
     end
-    if not kind then
+    if not kind or not self:CanCharacterGatherCategory(kind) then
         return
     end
     local rec = {
@@ -1082,7 +1222,7 @@ function Gather:RefreshSoftInteractNode(eventNewGuid, hintUnit, forceEmit)
     local entryId = ExtractGameObjectEntryId(guid)
     local category, icon, catLabel = ClassifyNodeObject(name, entryId)
 
-    if not category then
+    if (not category) or (not self:CanCharacterGatherCategory(category)) then
         if self.activeNode ~= nil then
             self.activeNode = nil
             ns:Emit("GATHER_NODE_CHANGED", nil)
@@ -1203,6 +1343,9 @@ function Gather:Init()
     evtFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
     evtFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
     evtFrame:RegisterEvent("MINIMAP_UPDATE_TRACKING")
+    evtFrame:RegisterEvent("SKILL_LINES_CHANGED")
+    evtFrame:RegisterEvent("CHAT_MSG_SKILL")
+    evtFrame:RegisterEvent("SPELLS_CHANGED")
     evtFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
     self._evtFrame = evtFrame
 
@@ -1228,6 +1371,7 @@ function Gather:Init()
 
     evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if event == "PLAYER_ENTERING_WORLD" then
+            Gather:UpdateCharacterProfessions()
             Gather:SyncUnitAndNodeEvents()
             Gather:SyncOfficialCVars()
             Gather.lastAnnouncedGuid = nil
@@ -1235,13 +1379,18 @@ function Gather:Init()
             Gather:RefreshSoftInteractNode()
             if C_Timer and C_Timer.After then
                 C_Timer.After(1.2, function()
+                    Gather:UpdateCharacterProfessions()
                     Gather:ScanProfessionTracking("any_active")
                     Gather:RefreshSoftInteractNode()
                 end)
             else
+                Gather:UpdateCharacterProfessions()
                 Gather:ScanProfessionTracking("any_active")
                 Gather:RefreshSoftInteractNode()
             end
+        elseif event == "SKILL_LINES_CHANGED" or event == "CHAT_MSG_SKILL" or event == "SPELLS_CHANGED" then
+            Gather:ScanProfessionTracking("baseline")
+            Gather:RefreshSoftInteractNode(nil, nil, true)
         elseif event == "ZONE_CHANGED_NEW_AREA" then
             Gather.lastAnnouncedGuid = nil
             Gather.lastEventGuid = nil

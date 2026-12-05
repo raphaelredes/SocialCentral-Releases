@@ -4345,7 +4345,7 @@ local function BuildChatRollsPane(parent)
     local roll100Btn = Theme:CreateButton(topBar, 102, 22, L["Roll 1-100"], "default")
     AttachLeadingButtonIcon(roll100Btn, ICON_DICE, 15)
     Theme:SetButtonText(roll100Btn, L["Roll 1-100"])
-    Theme:AutoFitButton(roll100Btn, 92, 30, 136)
+    Theme:AutoFitButton(roll100Btn, 92, 32, 175)
     roll100Btn:SetPoint("RIGHT", newRoundBtn, "LEFT", -6, 0)
     roll100Btn:SetScript("OnClick", function()
         if _G.RandomRoll then

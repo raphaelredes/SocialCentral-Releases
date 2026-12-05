@@ -4164,8 +4164,58 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
         L["When checked, verified 1-on-1 SocialCentral conversations share your current zone name automatically in conversation status headers."],
         L["Uncheck anytime for privacy so your zone is not broadcast in automatic 1-on-1 presence pings."]
     )
+    local chatExtLast = chatShareLocCb
+    do
+        Search.SetPendingMeta(nil, nil, nil, nil, "archive archived mute arquivar silenciar")
+        local cbArch = CreateCheckbox(
+            nf, L["Keep Archived conversations muted & archived on new messages"], chatExtLast, -6,
+            function() return not ns.db or not ns.db.settings or ns.db.settings.chatKeepArchivedMuted ~= false end,
+            function(checked) ns.db.settings.chatKeepArchivedMuted = checked; NotifySettingChanged("CHAT_UPDATED") end,
+            L["Help: Keep Archived Muted"],
+            L["Keeps archived conversations quiet and hidden inside the Archived filter even when new messages arrive."],
+            L["Uncheck if you want new incoming whispers to automatically pull an archived chat back to your main list and notify you."]
+        )
+        Search.SetPendingMeta(nil, nil, nil, nil, "typing indicator digitando escrevendo escribiendo")
+        local cbTyping = CreateCheckbox(
+            nf, L["Show subtle Typing indicator in verified 1-on-1 & Room chats"], cbArch, -6,
+            function() return not ns.db or not ns.db.settings or ns.db.settings.chatTypingIndicator ~= false end,
+            function(checked) ns.db.settings.chatTypingIndicator = checked; NotifySettingChanged("CHAT_UPDATED") end,
+            L["Help: Typing Indicator"],
+            L["Sends and displays a subtle throttled 'Typing...' indicator while composing outside combat in verified 1-on-1 chats and Private Rooms."],
+            L["Automatically pauses in combat to conserve addon bandwidth; uncheck anytime for complete stealth while typing."]
+        )
+        Search.SetPendingMeta(nil, nil, nil, nil, "rich formatting spoiler bold italic negrito italico codigo")
+        local cbRich = CreateCheckbox(
+            nf, L["Render rich text (**bold**, *italic*, `code`, ||spoiler||) in chat"], cbTyping, -6,
+            function() return not ns.db or not ns.db.settings or ns.db.settings.chatRichFormatting ~= false end,
+            function(checked) ns.db.settings.chatRichFormatting = checked; NotifySettingChanged("CHAT_UPDATED") end,
+            L["Help: Rich Chat Formatting & Spoilers"],
+            L["Renders *italic*, **bold**, ~strike~, `code`, and clickable hidden ||spoiler|| text inside SocialCentral chat windows."],
+            L["Automatically stripped to clean plain text when forwarding to official WoW whispers or guild chat. Click any hidden spoiler tag to reveal it locally."]
+        )
+        Search.SetPendingMeta(nil, nil, nil, nil, "private room history join historico sala privada")
+        local cbRoomHist = CreateCheckbox(
+            nf, L["Share recent Private Room messages automatically when friends join"], cbRich, -6,
+            function() return not ns.db or not ns.db.settings or ns.db.settings.chatRoomShareHistoryOnJoin ~= false end,
+            function(checked) ns.db.settings.chatRoomShareHistoryOnJoin = checked; NotifySettingChanged("CHAT_UPDATED") end,
+            L["Help: Private Room Recent History"],
+            L["When you host or hold recent messages in a Private Addon Room, safely shares up to 6 recent lines with newly joined friends."],
+            L["Throttled safely inside Blizzard addon limits; uncheck if you prefer newcomers to only see messages sent after they join."]
+        )
+        Search.SetPendingMeta(nil, nil, nil, nil, "schedule scheduled reminder chime sound agendamento lembrete som")
+        local cbSchedSound = CreateCheckbox(
+            nf, L["Play subtle sound chime when scheduled messages or reminders become due"], cbRoomHist, -6,
+            function() return not ns.db or not ns.db.settings or ns.db.settings.chatScheduledSound ~= false end,
+            function(checked) ns.db.settings.chatScheduledSound = checked; NotifySettingChanged("CHAT_UPDATED") end,
+            L["Help: Scheduled Alert Sound"],
+            L["Plays a soft sound cue when a scheduled message or Personal Notes reminder reaches its scheduled time, login, online, or out-of-combat trigger."],
+            L["Respects your master Chat Sound settings and Never auto-sends external whispers or channel messages without your manual click."]
+        )
+        AddDeps(deps.chat, cbArch, cbTyping, cbRich, cbRoomHist, cbSchedSound)
+        chatExtLast = cbSchedSound
+    end
     local chatHubFontLbl = CreateFieldLabel(
-        nf, L["Conversations Hub message font size:"], chatShareLocCb, -8,
+        nf, L["Conversations Hub message font size:"], chatExtLast, -8,
         L["Help: Conversations Hub Font Size"],
         L["Adjusts the message text size inside the Main Window's Conversations & Private Rooms panel."],
         L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 16pt. You can also adjust this inside the Conversations panel menu."]
@@ -4434,6 +4484,11 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
                 s.addonDirectChat = true
                 s.chatDirectOfficialSend = true
                 s.chatShareLocation = true
+                s.chatKeepArchivedMuted = true
+                s.chatTypingIndicator = true
+                s.chatRichFormatting = true
+                s.chatRoomShareHistoryOnJoin = true
+                s.chatScheduledSound = true
                 s.chatHubFontSize = 0
                 s.clanLfgAlertEnabled = true
                 s.clanLfgAlertDungeonsOnly = true
@@ -4735,7 +4790,7 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         openRadarBtn,
         -14,
         L["Help: Collectibles Highlight"],
-        L["Helps herbalists, miners, anglers, and treasure hunters spot nearby collectibles using WoW's official forward object detection and game-object icon (without touching quest or enemy outlines)."],
+        L["Helps herbalists, miners, anglers, and treasure hunters spot nearby collectibles matching your character's professions (plus chests) using WoW's official forward object detection and game-object icon (without touching quest or enemy outlines)."],
         L["Enable manually here or confirm the prompt when turning on Find Herbs / Find Minerals / Find Fish on your Minimap. If Blizzard shows a yellow Interact Key box, bind an interact key and use it twice (or uncheck Game Tutorials in WoW Options) to clear it permanently."]
     )
     if refs then

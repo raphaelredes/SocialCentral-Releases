@@ -769,7 +769,7 @@ local function EnsureSilentBackgroundWhisperFilter()
     if not silentNotFoundPat and _G.ERR_CHAT_PLAYER_NOT_FOUND_S then
         silentNotFoundPat = BuildSilentNotFoundPattern(_G.ERR_CHAT_PLAYER_NOT_FOUND_S)
     end
-    local function filterFn(_, _, msgRaw)
+    local function filterFnImpl(_, _, msgRaw)
         if next(silentWhisperTargets) == nil then return false end
         if Safe.IsSecret and Safe.IsSecret(msgRaw) then return false end
         local msg = Safe.String(msgRaw)
@@ -808,6 +808,13 @@ local function EnsureSilentBackgroundWhisperFilter()
                 end
                 return true
             end
+        end
+        return false
+    end
+    local function filterFn(...)
+        local ok, res = pcall(filterFnImpl, ...)
+        if ok and res == true then
+            return true
         end
         return false
     end

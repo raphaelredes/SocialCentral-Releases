@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.43"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.43" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.44"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.44" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -168,6 +168,11 @@ local DEFAULTS = {
         chatAntiSpamKeywords = "",  -- optional comma-separated custom blocked words for Anti-Spam Shield
         chatClickableUrls = true,   -- make Discord & web URLs clickable to open the Copy Link dialog
         chatShareLocation = true,   -- allow 1-click sharing of current zone/coordinates in verified 1-on-1 Addon chat
+        chatKeepArchivedMuted = true, -- keep archived conversations archived & quiet when new messages arrive
+        chatTypingIndicator = true, -- show subtle 'Typing...' indicator in verified 1-on-1 SC chats & Private Rooms (throttled, disabled in combat)
+        chatRichFormatting = true,  -- render *bold*, ~strike~, `code`, and ||spoiler|| formatting cleanly inside SocialCentral chat
+        chatRoomShareHistoryOnJoin = true, -- share last few Private Room messages automatically when hosting a newcomer
+        chatScheduledSound = true,  -- play subtle chime when a scheduled message or Personal Note reminder becomes due
         embedOfficialChat = true,   -- master toggle for Official Chat (ChatFrame) enhancements & quick [SC] button
         chatUiMode = nil,           -- nil (prompt once) | "addon" (SocialCentral chat replaces Official Chat) | "official" (Official WoW Chat only)
         officialChatQuickButton = true, -- show standardized quick [SC] control button beside Official Chat
@@ -429,6 +434,11 @@ local DEFAULTS = {
     chatHistory = {},              -- [scopeKey] = { [threadKey] = { ... } }
     chatEditHistory = {},          -- bounded persistent official EditBox typed lines (never stores BattleTags/Real IDs)
     chatRooms = {},                -- [scopeKey] = { [roomId] = { id, name, owner, scope, members } }
+    chatFolders = {},              -- [scopeKey] = { [i] = { id, name, threads, kinds } }
+    chatScheduled = {},            -- [scopeKey] = { [i] = { id, threadKey, text, dueAt, triggerType, repeatRule, ... } } (never stores BattleTags/Real IDs)
+    chatStarred = {},              -- [scopeKey] = { [i] = { id, threadKey, threadTitle, refId, sender, text, ts, starredAt } }
+    chatArchived = {},             -- [scopeKey] = { [threadKey] = true }
+    chatThreadTtl = {},            -- [scopeKey] = { [threadKey] = "24h" | "7d" | "30d" | "session" }
     addonPeers = {},               -- [scopeKey] = { [lookupKey] = { displayName, version, lastSeenAt } } (strictly WoW char names, zero Real ID)
     worldBuffsDrops = {},          -- [realmPool] = { [buffId] = timestamp }
     worldBuffsHistory = {},        -- [realmPool] = { [buffId] = { [hour0..23] = count } }
@@ -535,6 +545,7 @@ ns.SLASH_COMMAND_CATALOG = {
     { cmd = "/sc trades", sub = "trades", aliases = { "trade", "trocas", "troca" }, descKey = "Trade History", takesArgs = true, playerArgs = true, helpCmd = "/sc trades [query]" },
     { cmd = "/sc chat", sub = "chat", aliases = {}, descKey = "Open Conversations", mod = "chat", helpCmd = "/sc chat" },
     { cmd = "/sc quickreply", sub = "quickreply", aliases = { "qr" }, descKey = "Quick Reply", mod = "chat", helpCmd = "/sc qr" },
+    { cmd = "/sc schedule", sub = "schedule", aliases = { "agendar", "reminder", "lembrete" }, descKey = "Schedule Message or Reminder", takesArgs = true, mod = "chat", helpCmd = "/sc schedule [text]" },
     { cmd = "/sc lfg", sub = "lfg", aliases = {}, descKey = "Looking for Group (I)", mod = "lfg", helpCmd = "/sc lfg" },
     { cmd = "/sc clan", sub = "clan", aliases = {}, descKey = "Open Clan", mod = "clan", helpCmd = "/sc clan" },
     { cmd = "/sc group", sub = "group", aliases = { "instance" }, descKey = "Open Group", mod = "group", helpCmd = "/sc group" },
@@ -833,6 +844,19 @@ local function HandleSlash(raw)
         end
         if ns.QuickReply and ns.QuickReply.OpenPreviewOrLatest then
             ns.QuickReply:OpenPreviewOrLatest()
+        end
+    elseif cmd == "schedule" or cmd == "agendar" or cmd == "reminder" or cmd == "lembrete" then
+        if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
+            ns:PrintDisabledModuleNotice("overview", "windows")
+            return
+        end
+        if ns.SocialPanels and ns.SocialPanels.OpenScheduleMessageModal then
+            local tKey = (ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.activeKey)
+                or (ns.Chat and ns.Chat.activeThreadKey)
+                or "notes:self"
+            ns.SocialPanels:OpenScheduleMessageModal(tKey, (rest and rest ~= "") and rest or nil)
+        elseif ns.UI and ns.UI.ShowHub then
+            ns.UI:ShowHub("chat")
         end
     elseif cmd == "bar" or cmd == "quickbar" or cmd == "barra" then
         if ns.QuickBar then
@@ -1916,6 +1940,26 @@ if EventRegistry and EventRegistry.RegisterCallback then
             local noteId = link:match("addon:SCentral:delnote:([^|]+)")
             if noteId and noteId ~= "" and ns.Chat and ns.Chat.DeletePersonalNote then
                 ns.Chat:DeletePersonalNote(noteId)
+            end
+        elseif link:find("addon:SCentral:spoiler:", 1, true) then
+            local spId = link:match("addon:SCentral:spoiler:([^|]+)")
+            if spId and spId ~= "" and ns.Chat and ns.Chat.RevealSpoiler then
+                ns.Chat:RevealSpoiler(spId)
+            end
+        elseif link:find("addon:SCentral:chk:", 1, true) then
+            local tKey, msgIdxStr, itemIdxStr = link:match("addon:SCentral:chk:(.+):(%d+):(%d+)")
+            if tKey and msgIdxStr and itemIdxStr and ns.Chat and ns.Chat.ToggleChecklistItem then
+                ns.Chat:ToggleChecklistItem(tKey, tonumber(msgIdxStr), tonumber(itemIdxStr))
+            end
+        elseif link:find("addon:SCentral:poll:", 1, true) then
+            local tKey, msgIdxStr, optIdxStr = link:match("addon:SCentral:poll:(.+):(%d+):(%d+)")
+            if tKey and msgIdxStr and optIdxStr and ns.Chat and ns.Chat.VoteRoomPoll then
+                ns.Chat:VoteRoomPoll(tKey, tonumber(msgIdxStr), tonumber(optIdxStr))
+            end
+        elseif link:find("addon:SCentral:sched:", 1, true) then
+            local schedId = link:match("addon:SCentral:sched:([^|]+)")
+            if schedId and schedId ~= "" and ns.Chat and ns.Chat.DispatchDueScheduledMessage then
+                ns.Chat:DispatchDueScheduledMessage(schedId, true)
             end
         elseif link:find("addon:SCentral:url:", 1, true) then
             local encoded = link:match("addon:SCentral:url:([^|]+)")

@@ -1318,33 +1318,7 @@ local function OpenClanNoteModal(currentTag, currentNote)
 end
 
 local function FlowButtonGroup(container, btnList, gapX, gapY, startY)
-    if not container or not btnList or #btnList == 0 then
-        return startY or 0
-    end
-    local avail = math.floor((container:GetWidth() or 0) + 0.5)
-    if avail <= 20 then
-        avail = 320
-    end
-    local x, y, rowH = 0, math.floor((startY or 0) + 0.5), 22
-    for _, b in ipairs(btnList) do
-        if b and b:IsShown() then
-            local bw = math.floor((b._scAutoFitW or b:GetWidth() or 60) + 0.5)
-            local helpExtra = b._pairedHelp and (math.floor((b._pairedHelp:GetWidth() or 18) + 0.5) + 4) or 0
-            local unitW = bw + helpExtra
-            if x > 0 and (x + unitW) > avail then
-                x = 0
-                y = y - (rowH + (gapY or 4))
-            end
-            b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", container, "TOPLEFT", x, y)
-            if b._pairedHelp then
-                b._pairedHelp:ClearAllPoints()
-                b._pairedHelp:SetPoint("LEFT", b, "RIGHT", 4, 0)
-            end
-            x = x + unitW + (gapX or 5)
-        end
-    end
-    return math.abs(y) + rowH
+    return Theme:FlowButtonGroup(container, btnList, gapX, gapY, startY)
 end
 
 local function FlowClanCtxToolbar(container, btnList, gapX, gapY, splitRightFrom)
@@ -1671,7 +1645,7 @@ local function OpenEventModal(prefillTitle, prefillWhen, prefillCat)
             { label = L["Tomorrow"], val = L["Tomorrow 20:00"], h = 20 },
         }) do
             local tb = Theme:CreateButton(m, 50, 22, tm.label, "default")
-            Theme:AutoFitButton(tb, 44, 10, 84)
+            Theme:AutoFitButton(tb, 44, 16, 150)
             tb:SetPoint("LEFT", prevTB, "RIGHT", 4, 0)
             tb:SetScript("OnClick", function()
                 whenInput:SetText(tm.val)
@@ -9756,14 +9730,17 @@ local function ReflowTabStrip()
     local isBlizz = Theme:IsBlizzard()
     local measuredAvail = math.floor((frame.tabBar:GetWidth() or 0) + 0.5)
     local targetAvail = embeddedState.active and frame.tabBar._scTargetAvailW or nil
+    local standaloneAvail = math.floor(((frame:GetWidth() or 790) - (isBlizz and 78 or 24)) + 0.5)
     local avail
     if targetAvail and targetAvail > 0 then
         avail = (measuredAvail > 0) and math.min(measuredAvail, targetAvail) or targetAvail
+    elseif not embeddedState.active then
+        avail = math.max(measuredAvail, standaloneAvail)
     else
         avail = measuredAvail
     end
     if avail <= 0 then
-        avail = math.floor(((frame:GetWidth() or 790) - (isBlizz and 78 or 24)) + 0.5)
+        avail = standaloneAvail
     end
     local visibleTabs = {}
     local sigParts = { tostring(avail), isBlizz and "B" or "M", Theme:GetThemeName() }
@@ -9783,14 +9760,14 @@ local function ReflowTabStrip()
     local stripSig = table.concat(sigParts, "|")
     if frame.tabBar._scLastStripSig ~= stripSig then
         frame.tabBar._scLastStripSig = stripSig
-        local pad = isBlizz and 14 or 12
+        local pad = isBlizz and 18 or 16
         local gap = 3
         local minW = (avail < 260) and 38 or 46
         local widths = {}
         local function MeasureAll(p)
             local sum = 0
             for i, info in ipairs(visibleTabs) do
-                local w = math.floor((Theme:AutoFitButton(info.btn, minW, p, 220) or minW) + 0.5)
+                local w = math.floor((Theme:AutoFitButton(info.btn, minW, p, 240) or minW) + 0.5)
                 widths[i] = w
                 sum = sum + w
             end
@@ -9798,7 +9775,7 @@ local function ReflowTabStrip()
         end
         local total = MeasureAll(pad)
         if total > avail and avail > 80 then
-            pad = 10
+            pad = isBlizz and 16 or 14
             gap = 2
             total = MeasureAll(pad)
         end
@@ -11399,6 +11376,7 @@ local function ApplyTheme()
             AnchorEmbeddedTabBar(isCompact)
         else
             frame.tabBar._scTargetAvailW = nil
+            frame.tabBar._scLastStripSig = nil
             frame.tabBar:ClearAllPoints()
             if isBlizz and frame.blizzChrome then
                 frame.tabBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 66, -59)
@@ -14052,6 +14030,9 @@ local function BuildMainFrame()
         embeddedState.host = nil
         embeddedState.allowedSet = nil
         frame._scLocked = false
+        if frame.GetParent and frame:GetParent() == prevHost then
+            UI:_StopCombatOverlayTracker(frame)
+        end
         if wasEmbedded then
             if frame:IsShown() then
                 frame:Hide()
@@ -14069,6 +14050,10 @@ local function BuildMainFrame()
                     end
                 end)
             end
+        end
+        embeddedState.combatOverlay = nil
+        if frame then
+            UI:_StopCombatOverlayTracker(frame)
         end
         if ns.LFGFrameTab and ns.LFGFrameTab.SyncAllEmbeddedTabStates then
             ns.LFGFrameTab:SyncAllEmbeddedTabStates()
@@ -15852,7 +15837,9 @@ local function CloseSingleContainer(container, hostFrame)
         local activeHost = container._host
         container._embedSeq = (container._embedSeq or 0) + 1
         container._active = false
+        container._combatOverlay = nil
         container._host = nil
+        UI:_StopCombatOverlayTracker(container)
         if container:IsShown() then
             container:Hide()
         end
@@ -15877,7 +15864,9 @@ local function CloseSingleContainer(container, hostFrame)
     elseif matches and (container:IsShown() or (hostFrame and hostFrame ~= UIParent and container:GetParent() == hostFrame)) then
         container._embedSeq = (container._embedSeq or 0) + 1
         container._active = false
+        container._combatOverlay = nil
         container._host = nil
+        UI:_StopCombatOverlayTracker(container)
         if container:IsShown() then
             container:Hide()
         end
@@ -15907,6 +15896,125 @@ local function CloseSingleContainer(container, hostFrame)
     end
 end
 
+function UI:_ResolveCombatOverlayStrata(hStrata)
+    if not hStrata or hStrata == "BACKGROUND" or hStrata == "LOW" or hStrata == "MEDIUM" then
+        return "HIGH"
+    end
+    return hStrata
+end
+
+function UI:_CanCombatOverlayHost(hostFrame)
+    if not hostFrame or not IsSafeHostObj(hostFrame, true) then
+        return false
+    end
+    if not (hostFrame.IsShown and hostFrame:IsShown()) then
+        return false
+    end
+    return IsSocialHostFrame(hostFrame) or UI._IsGuildHostFrame(hostFrame) or (hostFrame == _G.CharacterFrame)
+end
+
+function UI:_SyncCombatOverlayRect(targetFrame, hostFrame, leftPad, rightPad, topPad, bottomPad)
+    if not (targetFrame and hostFrame and hostFrame.GetLeft and hostFrame.GetBottom and hostFrame.GetWidth and hostFrame.GetHeight) then
+        return false
+    end
+    local okL, rawL = pcall(hostFrame.GetLeft, hostFrame)
+    local okB, rawB = pcall(hostFrame.GetBottom, hostFrame)
+    local okW, rawW = pcall(hostFrame.GetWidth, hostFrame)
+    local okH, rawH = pcall(hostFrame.GetHeight, hostFrame)
+    local hLeft = okL and Safe.Number(rawL) or nil
+    local hBottom = okB and Safe.Number(rawB) or nil
+    local hW = okW and Safe.Number(rawW) or nil
+    local hH = okH and Safe.Number(rawH) or nil
+    if not (hLeft and hBottom and hW and hH) or hW < 50 or hH < 50 then
+        return false
+    end
+    local hScale = 1
+    if hostFrame.GetEffectiveScale then
+        local okHS, rawHS = pcall(hostFrame.GetEffectiveScale, hostFrame)
+        local numHS = okHS and Safe.Number(rawHS) or nil
+        if numHS and numHS > 0 then
+            hScale = numHS
+        end
+    end
+    local uScale = 1
+    if UIParent and UIParent.GetEffectiveScale then
+        local okUS, rawUS = pcall(UIParent.GetEffectiveScale, UIParent)
+        local numUS = okUS and Safe.Number(rawUS) or nil
+        if numUS and numUS > 0 then
+            uScale = numUS
+        end
+    end
+    local scale = hScale / uScale
+    if not scale or scale <= 0 then
+        scale = 1
+    end
+    local lp = leftPad or 0
+    local rp = rightPad or 0
+    local tp = topPad or 0
+    local bp = bottomPad or 0
+    local x = math.floor(hLeft * scale + 0.5) + lp
+    local y = math.floor(hBottom * scale + 0.5) + bp
+    local w = math.max(260, math.floor(hW * scale + 0.5) - lp - rp)
+    local h = math.max(240, math.floor(hH * scale + 0.5) - tp - bp)
+    local last = targetFrame._scCombatOverlayRect
+    if not last or last.x ~= x or last.y ~= y or last.w ~= w or last.h ~= h then
+        targetFrame._scCombatOverlayRect = { x = x, y = y, w = w, h = h }
+        targetFrame:SetSize(w, h)
+        targetFrame:ClearAllPoints()
+        targetFrame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
+    end
+    return true
+end
+
+function UI:_StopCombatOverlayTracker(targetFrame)
+    if not targetFrame then return end
+    targetFrame._scCombatOverlayHost = nil
+    targetFrame._scCombatOverlayRect = nil
+    targetFrame._scCombatOverlayStrata = nil
+    if targetFrame._scCombatOverlayWatch then
+        targetFrame._scCombatOverlayWatch:SetScript("OnUpdate", nil)
+        targetFrame._scCombatOverlayWatch:Hide()
+    end
+end
+
+function UI:_AttachCombatOverlayTracker(targetFrame, hostFrame, leftPad, rightPad, topPad, bottomPad)
+    if not (targetFrame and hostFrame) then return end
+    targetFrame._scCombatOverlayHost = hostFrame
+    if not targetFrame._scCombatOverlayWatch then
+        local w = CreateFrame("Frame", nil, UIParent)
+        w:SetSize(1, 1)
+        w:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0)
+        w:Hide()
+        targetFrame._scCombatOverlayWatch = w
+    end
+    local watch = targetFrame._scCombatOverlayWatch
+    local elapsed = 0
+    watch:Show()
+    watch:SetScript("OnUpdate", function(_, dt)
+        local h = targetFrame._scCombatOverlayHost
+        if not (h and targetFrame:IsShown()) then
+            UI:_StopCombatOverlayTracker(targetFrame)
+            return
+        end
+        if not (h.IsShown and h:IsShown()) then
+            UI:_StopCombatOverlayTracker(targetFrame)
+            UI:CloseEmbeddedIfHost(h)
+            return
+        end
+        elapsed = elapsed + (dt or 0)
+        if elapsed < 0.04 then
+            return
+        end
+        elapsed = 0
+        if targetFrame:GetParent() == UIParent then
+            if targetFrame._scCombatOverlayStrata and targetFrame.GetFrameStrata and targetFrame:GetFrameStrata() ~= targetFrame._scCombatOverlayStrata then
+                targetFrame:SetFrameStrata(targetFrame._scCombatOverlayStrata)
+            end
+            UI:_SyncCombatOverlayRect(targetFrame, h, leftPad, rightPad, topPad, bottomPad)
+        end
+    end)
+end
+
 function UI:CloseEmbeddedIfHost(hostFrame)
     local singleKey = hostFrame and ResolveSinglePanelEmbedKey(hostFrame)
     if singleKey then
@@ -15926,9 +16034,11 @@ function UI:CloseEmbeddedIfHost(hostFrame)
         local activeHost = embeddedState.host
         embeddedState._seq = (embeddedState._seq or 0) + 1
         embeddedState.active = false
+        embeddedState.combatOverlay = nil
         embeddedState.host = nil
         embeddedState.allowedSet = nil
         frame._scLocked = false
+        self:_StopCombatOverlayTracker(frame)
         if frame:IsShown() then
             frame:Hide()
         end
@@ -15942,6 +16052,7 @@ function UI:CloseEmbeddedIfHost(hostFrame)
             ns.LFGFrameTab:SyncAllEmbeddedTabStates()
         end
     elseif matchesHost and hostFrame and hostFrame ~= UIParent and frame:GetParent() == hostFrame then
+        self:_StopCombatOverlayTracker(frame)
         if frame:IsShown() then
             frame:Hide()
         end
@@ -15962,12 +16073,16 @@ end
 
 function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    local useCombatOverlay = false
     if inCombat then
-        if ns.LFGFrameTab and ns.LFGFrameTab.SyncAllEmbeddedTabStates then
-            ns.LFGFrameTab:SyncAllEmbeddedTabStates()
+        if not self:_CanCombatOverlayHost(hostFrame) then
+            if ns.LFGFrameTab and ns.LFGFrameTab.SyncAllEmbeddedTabStates then
+                ns.LFGFrameTab:SyncAllEmbeddedTabStates()
+            end
+            ns:Print("%s", L["Embedded SocialCentral tab unavailable during combat. Wait until combat ends or use /sc for the standalone window."])
+            return false
         end
-        ns:Print("%s", L["Embedded SocialCentral tab unavailable during combat. Wait until combat ends or use /sc for the standalone window."])
-        return false
+        useCombatOverlay = true
     end
     if not hostFrame then
         return false
@@ -15987,22 +16102,62 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
         container._embedSeq = (container._embedSeq or 0) + 1
         local seq = container._embedSeq
         container._active = true
+        container._combatOverlay = useCombatOverlay and true or nil
         container._host = hostFrame
 
         local hostMax = ScanEmbeddedHostContentMax(hostFrame)
-        if container:GetParent() ~= hostFrame then
-            container:SetParent(hostFrame)
-        end
+        local leftPad, rightPad, topPad, bottomPad = spec.pad[1], spec.pad[2], spec.pad[3], spec.pad[4]
         local hStrata = hostFrame.GetFrameStrata and hostFrame:GetFrameStrata() or "MEDIUM"
-        container:SetFrameStrata(hStrata)
-
         local baseHostLvl = (hostFrame.GetFrameLevel and hostFrame:GetFrameLevel()) or 1
         local lvlOff = (singleKey == "buffs") and 60 or 30
         local maxOff = (singleKey == "buffs") and 25 or 12
         local maxCap = (singleKey == "buffs") and 4500 or 2500
         local embedLvl = math.min(maxCap, math.max(spec.minEmbedLevel or 520, baseHostLvl + lvlOff, hostMax + maxOff))
-        container:SetFrameLevel(embedLvl)
-        ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+        if useCombatOverlay then
+            if container:GetParent() == hostFrame then
+                container:SetFrameStrata(hStrata)
+                container:SetFrameLevel(embedLvl)
+                container:ClearAllPoints()
+                local hw = (hostFrame.GetWidth and hostFrame:GetWidth()) or 780
+                local hh = (hostFrame.GetHeight and hostFrame:GetHeight()) or 520
+                container:SetSize(math.max(260, hw - leftPad - rightPad), math.max(240, hh - topPad - bottomPad))
+                container:SetPoint("TOPLEFT", hostFrame, "TOPLEFT", leftPad, -topPad)
+                container:SetPoint("BOTTOMRIGHT", hostFrame, "BOTTOMRIGHT", -rightPad, bottomPad)
+            else
+                if container:GetParent() ~= UIParent then
+                    -- Never reparent in combat; UIParent is already container's creation parent.
+                    return false
+                end
+                local overlayStrata = self:_ResolveCombatOverlayStrata(hStrata)
+                local overlayLvl = (overlayStrata == hStrata) and math.max(embedLvl, hostMax + maxOff) or 120
+                container._scCombatOverlayStrata = overlayStrata
+                container:SetFrameStrata(overlayStrata)
+                container:SetFrameLevel(overlayLvl)
+                if not self:_SyncCombatOverlayRect(container, hostFrame, leftPad, rightPad, topPad, bottomPad) then
+                    container._active = false
+                    container._combatOverlay = nil
+                    container._host = nil
+                    container._scCombatOverlayStrata = nil
+                    return false
+                end
+                if container.Raise then container:Raise() end
+            end
+        else
+            self:_StopCombatOverlayTracker(container)
+            if container:GetParent() ~= hostFrame then
+                container:SetParent(hostFrame)
+            end
+            container:SetFrameStrata(hStrata)
+            container:SetFrameLevel(embedLvl)
+            ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+            HideCharacterHostSubframes(hostFrame, false)
+            container:ClearAllPoints()
+            local hw = (hostFrame.GetWidth and hostFrame:GetWidth()) or 780
+            local hh = (hostFrame.GetHeight and hostFrame:GetHeight()) or 520
+            container:SetSize(math.max(260, hw - leftPad - rightPad), math.max(240, hh - topPad - bottomPad))
+            container:SetPoint("TOPLEFT", hostFrame, "TOPLEFT", leftPad, -topPad)
+            container:SetPoint("BOTTOMRIGHT", hostFrame, "BOTTOMRIGHT", -rightPad, bottomPad)
+        end
 
         if not hostFrame[spec.hideHookKey] and hostFrame.HookScript then
             hostFrame[spec.hideHookKey] = true
@@ -16010,15 +16165,6 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
                 UI:CloseEmbeddedIfHost(hostFrame)
             end)
         end
-
-        HideCharacterHostSubframes(hostFrame, false)
-        local leftPad, rightPad, topPad, bottomPad = spec.pad[1], spec.pad[2], spec.pad[3], spec.pad[4]
-        container:ClearAllPoints()
-        local hw = (hostFrame.GetWidth and hostFrame:GetWidth()) or 780
-        local hh = (hostFrame.GetHeight and hostFrame:GetHeight()) or 520
-        container:SetSize(math.max(260, hw - leftPad - rightPad), math.max(240, hh - topPad - bottomPad))
-        container:SetPoint("TOPLEFT", hostFrame, "TOPLEFT", leftPad, -topPad)
-        container:SetPoint("BOTTOMRIGHT", hostFrame, "BOTTOMRIGHT", -rightPad, bottomPad)
 
         if singleKey == "clan" and ns.Social and ns.Social.EnsureFullGuildScan then
             ns.Social:EnsureFullGuildScan()
@@ -16037,20 +16183,27 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
         TriggerTabRefresh(singleKey)
         ApplySingleEmbedTheme(singleKey, true)
         container:Show()
+        if useCombatOverlay and container:GetParent() == UIParent then
+            self:_AttachCombatOverlayTracker(container, hostFrame, leftPad, rightPad, topPad, bottomPad)
+        end
         if spec.updatePanel then
             spec.updatePanel()
         end
         if spec.reflowPanel then
             spec.reflowPanel()
         end
-        ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+        if not useCombatOverlay then
+            ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+        end
         MaybePromptThemePicker()
         MaybePromptTabTutorial(singleKey)
         if C_Timer and C_Timer.After then
             C_Timer.After(0, function()
                 if container and container._embedSeq == seq and container:IsShown() and container._active and container._host == hostFrame then
-                    HideCharacterHostSubframes(hostFrame, true)
-                    ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+                    if not container._combatOverlay then
+                        HideCharacterHostSubframes(hostFrame, true)
+                        ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+                    end
                     UI:SyncFrameSectionLayers(container)
                     if spec.reflowPanel then
                         spec.reflowPanel()
@@ -16059,8 +16212,10 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
             end)
             C_Timer.After(0.16, function()
                 if container and container._embedSeq == seq and container:IsShown() and container._active and container._host == hostFrame then
-                    HideCharacterHostSubframes(hostFrame, true)
-                    ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+                    if not container._combatOverlay then
+                        HideCharacterHostSubframes(hostFrame, true)
+                        ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+                    end
                 end
             end)
         end
@@ -16107,6 +16262,7 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
     embeddedState._seq = (embeddedState._seq or 0) + 1
     local multiSeq = embeddedState._seq
     embeddedState.active = true
+    embeddedState.combatOverlay = useCombatOverlay and true or nil
     embeddedState.host = hostFrame
     embeddedState.allowedSet = next(allowedSet) and allowedSet or nil
     frame._scLocked = true
@@ -16126,22 +16282,26 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
     frame:ClearAllPoints()
 
     local embedLvl = nil
+    local ovLeftPad, ovRightPad, ovTopPad, ovBottomPad = 6, 6, 56, 6
     if hostFrame then
         local hostMax = ScanEmbeddedHostContentMax(hostFrame)
-        if frame:GetParent() ~= hostFrame then
-            frame:SetParent(hostFrame)
-        end
         local hStrata = hostFrame.GetFrameStrata and hostFrame:GetFrameStrata() or "MEDIUM"
-        frame:SetFrameStrata(hStrata)
-
         local baseHostLvl = (hostFrame.GetFrameLevel and hostFrame:GetFrameLevel()) or 1
         if hostFrame == _G.WorldMapFrame then
             embedLvl = math.min(4500, math.max(2600, baseHostLvl + 60, hostMax + 25))
         else
             embedLvl = math.min(2500, math.max(520, baseHostLvl + 30, hostMax + 12))
         end
-        frame:SetFrameLevel(embedLvl)
-        ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+
+        if hostFrame == _G.WorldMapFrame then
+            ovLeftPad, ovRightPad, ovTopPad, ovBottomPad = 6, 6, 26, 6
+        elseif IsSocialHostFrame(hostFrame) then
+            ovLeftPad, ovRightPad, ovTopPad, ovBottomPad = 6, 6, 58, 6
+        elseif hostFrame == _G.CommunitiesFrame or hostFrame == _G.GuildFrame then
+            ovLeftPad, ovRightPad, ovTopPad, ovBottomPad = 4, 4, 21, 4
+        elseif hostFrame == _G.CharacterFrame then
+            ovLeftPad, ovRightPad, ovTopPad, ovBottomPad = 4, 4, 21, 4
+        end
 
         if not hostFrame._scEmbedHideHooked and hostFrame.HookScript then
             hostFrame._scEmbedHideHooked = true
@@ -16150,23 +16310,43 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
             end)
         end
 
-        local leftPad, rightPad, topPad, bottomPad = 6, 6, 56, 6
-        if hostFrame == _G.WorldMapFrame then
-            leftPad, rightPad, topPad, bottomPad = 6, 6, 26, 6
-        elseif IsSocialHostFrame(hostFrame) then
-            leftPad, rightPad, topPad, bottomPad = 6, 6, 58, 6
-        elseif hostFrame == _G.CommunitiesFrame or hostFrame == _G.GuildFrame then
-            leftPad, rightPad, topPad, bottomPad = 4, 4, 21, 4
-        elseif hostFrame == _G.CharacterFrame then
-            leftPad, rightPad, topPad, bottomPad = 4, 4, 21, 4
+        if useCombatOverlay and frame:GetParent() ~= hostFrame then
+            local overlayStrata = self:_ResolveCombatOverlayStrata(hStrata)
+            local overlayLvl = (overlayStrata == hStrata) and embedLvl or 120
+            frame._scCombatOverlayStrata = overlayStrata
+            frame:SetFrameStrata(overlayStrata)
+            frame:SetFrameLevel(overlayLvl)
+            SuppressSocialHostPanes(hostFrame)
+            if not self:_SyncCombatOverlayRect(frame, hostFrame, ovLeftPad, ovRightPad, ovTopPad, ovBottomPad) then
+                embeddedState.active = false
+                embeddedState.combatOverlay = nil
+                embeddedState.host = nil
+                embeddedState.allowedSet = nil
+                frame._scLocked = false
+                frame._scCombatOverlayStrata = nil
+                return false
+            end
+        else
+            self:_StopCombatOverlayTracker(frame)
+            if not useCombatOverlay and frame:GetParent() ~= hostFrame then
+                frame:SetParent(hostFrame)
+            end
+            frame:SetFrameStrata(hStrata)
+            frame:SetFrameLevel(embedLvl)
+            if not useCombatOverlay then
+                ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+                HideCharacterHostSubframes(hostFrame, false)
+            else
+                SuppressSocialHostPanes(hostFrame)
+            end
+            local hw = (hostFrame.GetWidth and hostFrame:GetWidth()) or 410
+            local hh = (hostFrame.GetHeight and hostFrame:GetHeight()) or 675
+            frame:SetSize(math.max(260, hw - ovLeftPad - ovRightPad), math.max(240, hh - ovTopPad - ovBottomPad))
+            frame:SetPoint("TOPLEFT", hostFrame, "TOPLEFT", ovLeftPad, -ovTopPad)
+            frame:SetPoint("BOTTOMRIGHT", hostFrame, "BOTTOMRIGHT", -ovRightPad, ovBottomPad)
         end
-        HideCharacterHostSubframes(hostFrame, false)
-        local hw = (hostFrame.GetWidth and hostFrame:GetWidth()) or 410
-        local hh = (hostFrame.GetHeight and hostFrame:GetHeight()) or 675
-        frame:SetSize(math.max(260, hw - leftPad - rightPad), math.max(240, hh - topPad - bottomPad))
-        frame:SetPoint("TOPLEFT", hostFrame, "TOPLEFT", leftPad, -topPad)
-        frame:SetPoint("BOTTOMRIGHT", hostFrame, "BOTTOMRIGHT", -rightPad, bottomPad)
     else
+        self:_StopCombatOverlayTracker(frame)
         RestoreStandalonePlacement()
         frame:SetPoint("CENTER")
         frame:SetFrameStrata("HIGH")
@@ -16179,6 +16359,10 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
     embeddedState._suppressingHost = true
     TriggerTabRefresh(activeTab)
     frame:Show()
+    if useCombatOverlay and hostFrame and frame:GetParent() == UIParent then
+        if frame.Raise then frame:Raise() end
+        self:_AttachCombatOverlayTracker(frame, hostFrame, ovLeftPad, ovRightPad, ovTopPad, ovBottomPad)
+    end
     UI:SyncFrameSectionLayers()
     if wasShown then
         ApplyTheme()
@@ -16200,12 +16384,16 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
     MaybePromptThemePicker()
     MaybePromptTabTutorial(activeTab)
     if hostFrame and embedLvl then
-        ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+        if not useCombatOverlay then
+            ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+        end
         if C_Timer and C_Timer.After then
             C_Timer.After(0, function()
                 if frame and embeddedState._seq == multiSeq and frame:IsShown() and embeddedState.active and embeddedState.host == hostFrame then
                     ApplyTheme()
-                    ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+                    if not embeddedState.combatOverlay then
+                        ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+                    end
                     UI:SyncFrameSectionLayers()
                     ReflowTabStrip()
                     if ReflowFilterBar then ReflowFilterBar() end
@@ -16218,8 +16406,10 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
             end)
             C_Timer.After(0.16, function()
                 if frame and embeddedState._seq == multiSeq and frame:IsShown() and embeddedState.active and embeddedState.host == hostFrame then
-                    HideCharacterHostSubframes(hostFrame, true)
-                    ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+                    if not embeddedState.combatOverlay then
+                        HideCharacterHostSubframes(hostFrame, true)
+                        ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
+                    end
                 end
             end)
         end
@@ -16235,10 +16425,11 @@ function UI:ShowHub(defaultTab)
         BuildMainFrame()
     end
     local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
-    if inCombatNow and ((embeddedState.active and embeddedState.host) or (UIParent and frame:GetParent() ~= UIParent)) then
+    if inCombatNow and (UIParent and frame:GetParent() ~= UIParent) then
         ns:Print("%s", L["Unavailable during combat."])
         return false
     end
+    self:_StopCombatOverlayTracker(frame)
     local wasEmbedded = embeddedState.active == true
     if not inCombatNow then
         if embeddedState.active and embeddedState.host then
@@ -16247,9 +16438,14 @@ function UI:ShowHub(defaultTab)
         if defaultTab and embedContainers[defaultTab] and embedContainers[defaultTab]._active then
             self:CloseEmbeddedIfHost(embedContainers[defaultTab]._host)
         end
+    elseif wasEmbedded and embeddedState.combatOverlay then
+        if embeddedState.host then
+            self:RestoreEmbeddedHostUI(embeddedState.host)
+        end
     end
     embeddedState._seq = (embeddedState._seq or 0) + 1
     embeddedState.active = false
+    embeddedState.combatOverlay = nil
     embeddedState.host = nil
     embeddedState.allowedSet = nil
     if wasEmbedded or not frame:IsShown() or frame:GetParent() ~= UIParent or frame._scLocked then
