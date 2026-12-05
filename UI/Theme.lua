@@ -4813,10 +4813,22 @@ local function EnsureNpcGuidePopup()
     bubbleDivider:SetVertexColor(0.86, 0.85, 0.81, 1.0)
     m.bubbleDivider = bubbleDivider
 
+    local function MarkGuideAcknowledged(specRef)
+        if type(specRef) ~= "table" then return end
+        if type(specRef.tutorialKey) == "string" and specRef.tutorialKey ~= "" and ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown(specRef.tutorialKey, true)
+        end
+        if type(specRef.onAcknowledge) == "function" then
+            pcall(specRef.onAcknowledge)
+        end
+    end
+
     m.skipBtn = Theme:CreateButton(bubble, 74, 22, L["Close"], "default")
     m.skipBtn:SetPoint("BOTTOMLEFT", 16, 12)
     m.skipBtn:SetScript("OnClick", function()
         local spec = m._guideSpec
+        m._guideInteracted = true
+        MarkGuideAcknowledged(spec)
         if spec and type(spec.onSkip) == "function" then
             pcall(spec.onSkip)
         end
@@ -4828,6 +4840,8 @@ local function EnsureNpcGuidePopup()
     m.skipAllBtn:Hide()
     m.skipAllBtn:SetScript("OnClick", function()
         local spec = m._guideSpec
+        m._guideInteracted = true
+        MarkGuideAcknowledged(spec)
         if spec and type(spec.onSkipAll) == "function" then
             pcall(spec.onSkipAll)
         end
@@ -4846,6 +4860,8 @@ local function EnsureNpcGuidePopup()
     m.actionBtn:Hide()
     m.actionBtn:SetScript("OnClick", function()
         local spec = m._guideSpec
+        m._guideInteracted = true
+        MarkGuideAcknowledged(spec)
         local steps = spec and spec.steps
         local st = steps and steps[m._guideStep or 1]
         local fn = (st and st.onAction) or (spec and spec.onAction)
@@ -4859,6 +4875,8 @@ local function EnsureNpcGuidePopup()
     m.midActionBtn:Hide()
     m.midActionBtn:SetScript("OnClick", function()
         local spec = m._guideSpec
+        m._guideInteracted = true
+        MarkGuideAcknowledged(spec)
         local steps = spec and spec.steps
         local st = steps and steps[m._guideStep or 1]
         local fn = (st and st.onMidAction) or (spec and spec.onMidAction)
@@ -4875,6 +4893,8 @@ local function EnsureNpcGuidePopup()
             GameTooltip:Hide()
         end
         local spec = m._guideSpec
+        m._guideInteracted = true
+        MarkGuideAcknowledged(spec)
         local steps = spec and spec.steps
         local st = steps and steps[m._guideStep or 1]
         local det = (st and type(st.detailSteps) == "table" and #st.detailSteps > 0 and st.detailSteps)
@@ -4905,6 +4925,9 @@ local function EnsureNpcGuidePopup()
             GameTooltip:Hide()
         end
         local spec = m._guideSpec
+        if spec and m._guideInteracted == true then
+            MarkGuideAcknowledged(spec)
+        end
         Theme:DismissAllTutorials(spec)
         m._suppressOnClose = true
         m:Hide()
@@ -4915,7 +4938,7 @@ local function EnsureNpcGuidePopup()
         GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
         GameTooltip:ClearLines()
         GameTooltip:AddLine(L["Disable All Chromie Tips"], 1.0, 0.85, 0.25, true)
-        GameTooltip:AddLine(L["Silences automatic Chromie tips and first-time popups across all areas without changing your addon settings.\nManual [?] help buttons remain available anytime, and you can re-enable automatic guides in Settings -> General & Tools."], 0.90, 0.93, 0.96, true)
+        GameTooltip:AddLine(L["Silences automatic Chromie tips and first-time popups across all areas without changing your addon settings.\nManual [?] help buttons remain available anytime, and you can re-enable automatic guides from the Quick Access Bar's Chromie button or Settings -> General & Tools."], 0.90, 0.93, 0.96, true)
         GameTooltip:Show()
     end)
     m.disableAllBtn:SetScript("OnLeave", function()
@@ -5184,6 +5207,7 @@ local function EnsureNpcGuidePopup()
 
     m.backBtn:SetScript("OnClick", function()
         m._combatResumeQuip = nil
+        m._guideInteracted = true
         if m._inDetailMode then
             if (m._detailStep or 1) <= 1 then
                 m._inDetailMode = false
@@ -5199,6 +5223,8 @@ local function EnsureNpcGuidePopup()
     m.nextBtn:SetScript("OnClick", function()
         m._combatResumeQuip = nil
         local spec = m._guideSpec
+        m._guideInteracted = true
+        MarkGuideAcknowledged(spec)
         if m._inDetailMode then
             local rawSt = spec and spec.steps and spec.steps[m._guideStep or 1]
             local det = (rawSt and type(rawSt.detailSteps) == "table" and #rawSt.detailSteps > 0 and rawSt.detailSteps)
@@ -5541,34 +5567,42 @@ function Theme:IsTutorialsDismissedAll()
         or (SocialCentralCharDB and SocialCentralCharDB.settings and SocialCentralCharDB.settings.tutorialDismissAll == true)
 end
 
-function Theme:DismissAllTutorials(specOrOpts)
+function Theme:SetTutorialsDismissedAll(dismissed, opts)
+    local isDismiss = (dismissed == true)
     if ns.db and ns.db.settings then
-        ns.db.settings.tutorialDismissAll = true
+        ns.db.settings.tutorialDismissAll = isDismiss
     end
     if type(ns._accountSettings) == "table" then
-        ns._accountSettings.tutorialDismissAll = true
+        ns._accountSettings.tutorialDismissAll = isDismiss
     end
     if SocialCentralDB and SocialCentralDB.settings then
-        SocialCentralDB.settings.tutorialDismissAll = true
+        SocialCentralDB.settings.tutorialDismissAll = isDismiss
     end
     if SocialCentralCharDB and SocialCentralCharDB.settings then
-        SocialCentralCharDB.settings.tutorialDismissAll = true
+        SocialCentralCharDB.settings.tutorialDismissAll = isDismiss
     end
-    self._pendingNpcInterventions = nil
-    self._pendingTutorialPrompts = nil
-    if helpPopup then
-        helpPopup._combatSuspended = false
-        helpPopup._suspendedSpec = nil
-        helpPopup._suspendedInDetail = false
-        helpPopup._suspendedDetailStep = 1
-        helpPopup._combatResumeToken = (helpPopup._combatResumeToken or 0) + 1
+    if isDismiss then
+        self._pendingNpcInterventions = nil
+        self._pendingTutorialPrompts = nil
+        if helpPopup then
+            helpPopup._combatSuspended = false
+            helpPopup._suspendedSpec = nil
+            helpPopup._suspendedInDetail = false
+            helpPopup._suspendedDetailStep = 1
+            helpPopup._combatResumeToken = (helpPopup._combatResumeToken or 0) + 1
+        end
+    else
+        if ns.GatherHighlightUI then
+            ns.GatherHighlightUI._pendingTradeoffTutorial = nil
+            ns.GatherHighlightUI._pendingInteractTipGuide = nil
+        end
     end
     if ns.Chat then
-        ns.Chat._pendingOtherAddonPrompt = nil
-        ns.Chat._pendingAntiSpamPrompt = nil
+        ns.Chat._pendingOtherAddonPrompt = isDismiss and nil or ns.Chat._pendingOtherAddonPrompt
+        ns.Chat._pendingAntiSpamPrompt = isDismiss and nil or ns.Chat._pendingAntiSpamPrompt
         ns.Chat._antiSpamPromptQueued = nil
-        ns.Chat._pendingMentionsPrompt = nil
-        ns.Chat._pendingErrorOriginPrompt = nil
+        ns.Chat._pendingMentionsPrompt = isDismiss and nil or ns.Chat._pendingMentionsPrompt
+        ns.Chat._pendingErrorOriginPrompt = isDismiss and nil or ns.Chat._pendingErrorOriginPrompt
     end
     if ns.Social then
         ns.Social._blizzardToastPromptQueued = nil
@@ -5576,16 +5610,18 @@ function Theme:DismissAllTutorials(specOrOpts)
     if ns.WorldChatBubbles then
         ns.WorldChatBubbles._promptQueuedThisSession = nil
     end
-    if type(specOrOpts) == "table" and type(specOrOpts.onDismissAll) == "function" then
-        pcall(specOrOpts.onDismissAll, specOrOpts)
+    if isDismiss and type(opts) == "table" and type(opts.onDismissAll) == "function" then
+        pcall(opts.onDismissAll, opts)
     end
-    if type(specOrOpts) == "table" and specOrOpts.silent == true and helpPopup and helpPopup:IsShown() then
+    if isDismiss and type(opts) == "table" and opts.silent == true and helpPopup and helpPopup:IsShown() then
         local activeSpec = helpPopup._guideSpec
         if activeSpec and not (activeSpec.manual == true or activeSpec.key == "help_popup") then
             self:DismissNpcGuideSilently(nil)
         elseif helpPopup.RenderCurrentStep then
             helpPopup.RenderCurrentStep()
         end
+    elseif (not isDismiss) and helpPopup and helpPopup:IsShown() and helpPopup.RenderCurrentStep then
+        helpPopup.RenderCurrentStep()
     end
     if ns.Emit then
         ns:Emit("SETTINGS_UPDATED")
@@ -5593,13 +5629,28 @@ function Theme:DismissAllTutorials(specOrOpts)
     if ns.Settings and ns.Settings.Refresh then
         ns.Settings:Refresh()
     end
-    if not (type(specOrOpts) == "table" and specOrOpts.silent == true) and ns.Print then
-        if ns.BuildSettingsLink then
-            ns:Print("%s %s", L["Chromie auto-guides off. Click [?] anytime."], ns:BuildSettingsLink("general", "guides"))
+    if ns.QuickBar and ns.QuickBar.Refresh then
+        ns.QuickBar:Refresh()
+    end
+    if not (type(opts) == "table" and opts.silent == true) and ns.Print then
+        if isDismiss then
+            if ns.BuildSettingsLink then
+                ns:Print("%s %s", L["Chromie auto-guides off. Click [?] anytime."], ns:BuildSettingsLink("general", "guides"))
+            else
+                ns:Print("%s", L["Chromie auto-guides off. Click [?] anytime."])
+            end
         else
-            ns:Print("%s", L["Chromie auto-guides off. Click [?] anytime."])
+            ns:Print("%s", L["Chromie auto-guides re-enabled. Already completed or seen tips stay saved."])
         end
     end
+end
+
+function Theme:EnableAllTutorials(opts)
+    self:SetTutorialsDismissedAll(false, opts)
+end
+
+function Theme:DismissAllTutorials(specOrOpts)
+    self:SetTutorialsDismissedAll(true, specOrOpts)
 end
 
 function Theme:MarkPromptAnswered(settingKey, guideKey)
@@ -5703,7 +5754,11 @@ function Theme:ShowNpcGuide(spec, opts)
     if type(spec) ~= "table" or type(spec.steps) ~= "table" or #spec.steps == 0 then
         return nil
     end
+    if not (spec.manual == true or spec.key == "help_popup") and self.IsTutorialsDismissedAll and self:IsTutorialsDismissedAll() then
+        return nil
+    end
     local m = EnsureNpcGuidePopup()
+    m._guideInteracted = false
     if not (opts and opts.fromCombatResume) then
         m._combatSuspended = false
         m._suspendedSpec = nil

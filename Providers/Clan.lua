@@ -230,6 +230,9 @@ function Clan:MarkLfgUiActive()
 end
 
 function Clan:HasActiveLfgWatchers()
+    if Compat.IsModuleEnabled and not Compat.IsModuleEnabled("lfg") then
+        return false
+    end
     local s = ns.db and ns.db.settings
     if not s then return false end
     if s.lfgWatchersEnabled == false then
@@ -676,7 +679,8 @@ function Clan:CheckInviteLockoutWarning(inviterName)
     if Compat.IsModuleEnabled and not Compat.IsModuleEnabled("lfg") then
         return nil
     end
-    local cleanInv = Compat.CleanInput and Compat.CleanInput(inviterName) or inviterName
+    local safeInv = Safe.String(inviterName)
+    local cleanInv = (safeInv and Compat.CleanInput) and Compat.CleanInput(safeInv) or safeInv
     if type(cleanInv) ~= "string" or cleanInv == "" then
         return nil
     end
@@ -11482,6 +11486,7 @@ local function CapturePassiveGuildProfession(rawMsg, cleanMsg, parsed)
 end
 
 local function OnGuildChatPassive(_, _, text, sender)
+    if Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan") then return end
     if Safe.IsSecret(text) or Safe.IsSecret(sender) then return end
     local rawText = Safe.String(text)
     local cleanSender = Safe.String(sender)
@@ -12869,7 +12874,8 @@ local CLAN_EXTERNAL_CHAT_EVENTS = { "CHAT_MSG_CHANNEL", "CHAT_MSG_SAY", "CHAT_MS
 
 function Clan:SyncExternalChatEvents()
     local s = ns.db and ns.db.settings
-    local wantExternal = (not s) or (s.embedLfgWindow ~= false) or (s.clanLfgAlertEnabled ~= false)
+    local modOk = (not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("clan") or Compat.IsModuleEnabled("lfg")
+    local wantExternal = modOk and ((not s) or (s.embedLfgWindow ~= false) or (s.clanLfgAlertEnabled ~= false))
     if wantExternal then
         if not self._externalChatEventsOn then
             self._externalChatEventsOn = true
@@ -13042,6 +13048,7 @@ function Clan:Init()
         end)
     end)
     ns.RegisterEvent(self, "SKILL_LINES_CHANGED", function()
+        if Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan") then return end
         Clan:AutoDetectMyProfessions(false)
     end)
     ns:On("ALTS_UPDATED", function()
@@ -13067,7 +13074,7 @@ function Clan:Init()
         if not (Compat.IsInGroup and Compat.IsInGroup()) then return false end
         local isRaid = Compat.IsInRaid and Compat.IsInRaid()
         local prefix = isRaid and "raid" or "party"
-        local count = (GetNumGroupMembers and Safe.Number(GetNumGroupMembers())) or 0
+        local count = (GetNumGroupMembers and Safe.Number(Safe.Call(GetNumGroupMembers))) or 0
         local maxIdx = isRaid and count or math.min(4, count)
         for i = 1, maxIdx do
             local u = prefix .. i

@@ -24,7 +24,7 @@ function Group:GetChannelName()
     if not Compat.IsInGroup() then
         return nil
     end
-    if LE_PARTY_CATEGORY_INSTANCE and IsInGroup and Safe.Value(IsInGroup(LE_PARTY_CATEGORY_INSTANCE)) then
+    if LE_PARTY_CATEGORY_INSTANCE and IsInGroup and Safe.Value(Safe.Call(IsInGroup, LE_PARTY_CATEGORY_INSTANCE)) then
         return "INSTANCE_CHAT"
     end
     if Compat.IsInRaid() then
@@ -54,6 +54,9 @@ end
 
 function Group:Scan()
     if ns.DemoShowcase and ns.DemoShowcase.IsActive and ns.DemoShowcase:IsActive() then return end
+    if Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group") and not Compat.IsModuleEnabled("chat") then
+        return
+    end
     local nextList = {}
     local inGroup = Compat.IsInGroup()
     if not inGroup then
@@ -156,7 +159,7 @@ function Group:Scan()
                         role = "DAMAGER"
                     end
                 end
-                local online = not UnitIsConnected or Safe.Value(UnitIsConnected(unit)) ~= false
+                local online = not UnitIsConnected or Safe.Value(Safe.Call(UnitIsConnected, unit)) ~= false
                 local unitDead = (UnitIsDeadOrGhost and Safe.Value(Safe.Call(UnitIsDeadOrGhost, unit)) == true) or false
                 local rMeta = (inRaid and raidMetaByIndex[idx]) or raidMetaByLookup[parsed.lookupKey]
                 local subgroup = (rMeta and rMeta.subgroup) or 1
@@ -197,7 +200,7 @@ function Group:Scan()
                 }
                 table.insert(nextList, item)
 
-                if not isMe then
+                if not isMe and ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("group")) then
                     local s = ns.db and ns.db.settings
                     if (not s) or (s.groupAvoidAlert ~= false) then
                         self._avoidNotified = self._avoidNotified or {}
@@ -3880,7 +3883,7 @@ function Group:SyncDungeonRunEvents()
         end)
         ns.RegisterEvent(self, "ENCOUNTER_LOOT_RECEIVED", function(_, _, _, itemID, itemLink, _, playerName)
             if Group._activeRun and Group._activeRun.started then
-                Group:OnDungeonRunLootEvent(Safe.String(itemLink), Safe.String(playerName), true, itemID)
+                Group:OnDungeonRunLootEvent(Safe.String(itemLink), Safe.String(playerName), true, Safe.Number(itemID))
             end
         end)
         ns.RegisterEvent(self, "CHAT_MSG_LOOT", function(_, _, rawMsg, looterName)

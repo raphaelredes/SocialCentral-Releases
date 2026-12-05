@@ -5412,7 +5412,9 @@ local function UpdateListRow(row, item, idx, palette)
         end
         if hasAmbig or hasObsCand then
             row._actionVariant = "primary"
-            Theme:StyleButton(row.btnAction, "primary")
+            if row.btnAction._scVariant ~= "primary" or row.btnAction._scThemeKey ~= palette.key then
+                Theme:StyleButton(row.btnAction, "primary")
+            end
             Theme:SetButtonText(row.btnAction, L["Choose"])
             Theme:SetButtonActive(row.btnAction, false, "primary")
             row.btnAction:SetEnabled(true)
@@ -5435,7 +5437,9 @@ local function UpdateListRow(row, item, idx, palette)
             local isAutoTrackedOffline = isGuildTrackedOff or isFriendTrackedOff or isGroupTrackedOff
             if not isAutoTrackedOffline then
                 row._actionVariant = "default"
-                Theme:StyleButton(row.btnAction, "default")
+                if row.btnAction._scVariant ~= "default" or row.btnAction._scThemeKey ~= palette.key then
+                    Theme:StyleButton(row.btnAction, "default")
+                end
                 row.btnAction:SetEnabled(true)
                 Theme:SetButtonActive(row.btnAction, false, "default")
                 Theme:ConfigureIconButton(row.btnAction, 24, 22, "Interface\\Buttons\\UI-RefreshButton", {
@@ -5561,7 +5565,9 @@ local function UpdateListRow(row, item, idx, palette)
             row.btnRemove:Show()
 
             row._actionVariant = "default"
-            Theme:StyleButton(row.btnAction, "default")
+            if row.btnAction._scVariant ~= "default" or row.btnAction._scThemeKey ~= palette.key then
+                Theme:StyleButton(row.btnAction, "default")
+            end
             row.btnAction:SetEnabled(true)
             Theme:SetButtonActive(row.btnAction, false, "default")
             if compactRow then

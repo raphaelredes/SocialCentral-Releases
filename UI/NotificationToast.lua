@@ -2216,6 +2216,19 @@ local function DescribeDisableTarget(item)
                 EmitDisabledFeedback(L["Mentions & Keywords Radar"], function(it) return it and it.kind == "MENTION" end)
             end,
         }
+    elseif k == "REMINDER" or k == "SCHEDULED_DUE" then
+        return {
+            label = L["Scheduled & Note Reminders"],
+            desc = L["Stop showing floating popup cards when Personal Note reminders or scheduled messages become due."],
+            disableFn = function()
+                if ns.db and ns.db.settings then
+                    ns.db.settings.chatScheduledToast = false
+                end
+                EmitDisabledFeedback(L["Scheduled & Note Reminders"], function(it)
+                    return it and (it.kind == "REMINDER" or it.kind == "SCHEDULED_DUE")
+                end)
+            end,
+        }
     elseif k == "VERSION_UPDATE" then
         return {
             label = L["Addon Update Alerts"],
@@ -2389,8 +2402,12 @@ function Toast:ShowConfirmDisablePopup(anchorToast, item)
         Theme:StyleButton(pop.confirmBtn, "primary")
         Theme:StyleButton(pop.playerBtn, "default")
         Theme:StyleButton(pop.cancelBtn, "default")
-        if pop.helpBtn and Theme and Theme.StyleButton then
-            Theme:StyleButton(pop.helpBtn, "default")
+        if pop.helpBtn then
+            if pop.helpBtn.RefreshTheme then
+                pop.helpBtn:RefreshTheme()
+            elseif Theme and Theme.StyleButton then
+                Theme:StyleButton(pop.helpBtn, "default")
+            end
         end
     end
 
@@ -2599,6 +2616,15 @@ function Toast:PushNotification(item)
             end
         elseif item.kind == "FOCUS_SUMMARY" then
             -- Focus Mode end summary appears once when Focus Mode ends.
+        elseif item.kind == "REMINDER" or item.kind == "SCHEDULED_DUE" then
+            if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat"))
+                or (s and (s.moduleChatEnabled == false or s.chatScheduledToast == false))
+            then
+                return
+            end
+            if s and s.addonMsgTaskbarFlash ~= false and (item.priority or 1) >= 2 and FlashClientIcon then
+                pcall(FlashClientIcon)
+            end
         elseif item.kind == "MENTION" then
             if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat")) or (s and (s.moduleChatEnabled == false or s.mentionAlertsEnabled == false)) then
                 return

@@ -2246,7 +2246,8 @@ local function PruneCharInteractionsIfNeeded(tbl, nowTs)
 end
 
 function Store:RecordCharacterInteraction(rawNameOrKey, kind, opts)
-    if type(rawNameOrKey) ~= "string" or rawNameOrKey == "" then return false end
+    rawNameOrKey = Safe and Safe.String and Safe.String(rawNameOrKey) or rawNameOrKey
+    if (Safe and Safe.IsSecret and Safe.IsSecret(rawNameOrKey)) or type(rawNameOrKey) ~= "string" or rawNameOrKey == "" then return false end
     if ns.DemoShowcase and ns.DemoShowcase.IsActive and ns.DemoShowcase:IsActive() then return false end
     local key = NormalizeMetaKey(rawNameOrKey)
     if not key or #key < 2 then return false end

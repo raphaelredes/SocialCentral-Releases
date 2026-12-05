@@ -1161,6 +1161,7 @@ function GatherUI:ShowGatherTutorial(force)
     end
     local guideSpec = {
         key = "gather_highlight_tour",
+        tutorialKey = "gatherHighlightTutorialShown",
         manual = (force == true),
         title = L["Quick Sparkles Button"],
         nextLabel = L["Next"],
@@ -1169,6 +1170,7 @@ function GatherUI:ShowGatherTutorial(force)
         defaultTarget = function()
             return (GatherUI.toggleBtnFrame and GatherUI.toggleBtnFrame:IsShown()) and GatherUI.toggleBtnFrame or nil
         end,
+        onAcknowledge = MarkAcked,
         onComplete = MarkAcked,
         onClose = MarkAcked,
         steps = {
@@ -1250,12 +1252,12 @@ function GatherUI:MaybePromptGatherTutorial()
             if cur and cur.gatherHighlightEnabled == true and cur.gatherHighlightQuickButton ~= false then
                 if not (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("gatherSoftDetectIntroAck")) then
                     GatherUI:SyncToggleButton()
-                    GatherUI:ShowGatherTutorial(true)
+                    GatherUI:ShowGatherTutorial(false)
                 end
             end
         end)
     else
-        self:ShowGatherTutorial(true)
+        self:ShowGatherTutorial(false)
     end
 end
 
@@ -1407,11 +1409,17 @@ function GatherUI:ShowInteractKeyTipGuide(tipFrame)
     if self._interactTipSessionShown or not (Theme and Theme.ShowNpcGuide) then
         return false
     end
+    local s = ns.db and ns.db.settings
+    if (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("gatherInteractTipExplained"))
+        or (s and s.gatherInteractTipExplained == true)
+    then
+        self._interactTipSessionShown = true
+        return false
+    end
     if IsTutorialsDismissedAll() then
         self._pendingInteractTipGuide = nil
         return false
     end
-    local s = ns.db and ns.db.settings
     if not s or s.gatherHighlightEnabled ~= true or s.gatherHighlightEnhanceRange == false then
         return false
     end
@@ -1437,11 +1445,23 @@ function GatherUI:ShowInteractKeyTipGuide(tipFrame)
         return (GatherUI.toggleBtnFrame and GatherUI.toggleBtnFrame:IsShown()) and GatherUI.toggleBtnFrame or nil
     end
 
+    local function MarkInteractTipExplained()
+        if ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown("gatherInteractTipExplained", true)
+        elseif ns.db and ns.db.settings then
+            ns.db.settings.gatherInteractTipExplained = true
+        end
+    end
+
     local guideSpec = {
         key = "gather_interact_helptip",
+        tutorialKey = "gatherInteractTipExplained",
         title = L["Blizzard's Yellow Interact Box"],
         doneLabel = L["Keep Active"],
         defaultTarget = TargetActiveTip,
+        onAcknowledge = MarkInteractTipExplained,
+        onComplete = MarkInteractTipExplained,
+        onClose = MarkInteractTipExplained,
         steps = {
             {
                 title = L["Blizzard's Yellow Interact Box"],
@@ -1449,6 +1469,7 @@ function GatherUI:ShowInteractKeyTipGuide(tipFrame)
                 text = L["WoW warning from active highlight.\nOptional: bind a key and use it 2x to never show again."],
                 actionLabel = L["Disable Highlight (1-Click)"],
                 onAction = function()
+                    MarkInteractTipExplained()
                     if Theme.HideNpcGuide then
                         Theme:HideNpcGuide("gather_interact_helptip")
                     end
@@ -1467,6 +1488,7 @@ function GatherUI:ShowInteractKeyTipGuide(tipFrame)
                 end,
                 midActionLabel = L["Set Keybind"],
                 onMidAction = function()
+                    MarkInteractTipExplained()
                     GatherUI:OpenInteractKeyOptions()
                 end,
                 target = TargetActiveTip,
@@ -1510,6 +1532,12 @@ function GatherUI:ScanActiveInteractHelpTip()
         return
     end
     local s = ns.db and ns.db.settings
+    if (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("gatherInteractTipExplained"))
+        or (s and s.gatherInteractTipExplained == true)
+    then
+        self._interactTipSessionShown = true
+        return
+    end
     if not s or s.gatherHighlightEnabled ~= true or s.gatherHighlightEnhanceRange == false then
         return
     end

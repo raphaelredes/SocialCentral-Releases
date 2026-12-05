@@ -4525,9 +4525,9 @@ function LootRollUI:EnsureResultsWindow()
     win:SetClampedToScreen(true)
     win:SetResizable(true)
     if win.SetResizeBounds then
-        win:SetResizeBounds(660, 430, 980, 740)
+        win:SetResizeBounds(720, 430, 980, 740)
     elseif win.SetMinResize and win.SetMaxResize then
-        win:SetMinResize(660, 430)
+        win:SetMinResize(720, 430)
         win:SetMaxResize(980, 740)
     end
     table.insert(UISpecialFrames, "SocialCentralLootRollResultsFrame")
@@ -4653,7 +4653,7 @@ function LootRollUI:EnsureResultsWindow()
     subTabRow:SetHeight(24)
 
     tabDropsBtn = Theme:CreateButton(subTabRow, 150, 22, L["Group Drops"], "tab")
-    Theme:AutoFitButton(tabDropsBtn, 120, 18, 196)
+    Theme:AutoFitButton(tabDropsBtn, 114, 16, 168)
     tabDropsBtn:SetPoint("LEFT", subTabRow, "LEFT", 0, 0)
     tabDropsBtn:SetScript("OnClick", function()
         LootRollUI.resultsSubTab = "drops"
@@ -4662,7 +4662,7 @@ function LootRollUI:EnsureResultsWindow()
     win.tabDropsBtn = tabDropsBtn
 
     tabChatRollBtn = Theme:CreateButton(subTabRow, 150, 22, L["Group /roll (1-100)"], "tab")
-    Theme:AutoFitButton(tabChatRollBtn, 128, 18, 200)
+    Theme:AutoFitButton(tabChatRollBtn, 124, 16, 180)
     tabChatRollBtn:SetPoint("LEFT", tabDropsBtn, "RIGHT", 6, 0)
     tabChatRollBtn:SetScript("OnClick", function()
         LootRollUI.resultsSubTab = "chatroll"
@@ -4682,7 +4682,7 @@ function LootRollUI:EnsureResultsWindow()
     win.scopeHelpBtn = scopeHelpBtn
 
     fullHistBtn = Theme:CreateButton(subTabRow, 114, 22, L["Full History"], "default")
-    Theme:AutoFitButton(fullHistBtn, 92, 16, 158)
+    Theme:AutoFitButton(fullHistBtn, 90, 14, 158)
     fullHistBtn:SetPoint("RIGHT", scopeHelpBtn, "LEFT", -4, 0)
     fullHistBtn:SetScript("OnClick", function()
         LootRollUI.resultsScope = "all"
@@ -4691,7 +4691,7 @@ function LootRollUI:EnsureResultsWindow()
     win.fullHistBtn = fullHistBtn
 
     latestRunBtn = Theme:CreateButton(subTabRow, 108, 22, L["Last Group"], "primary")
-    Theme:AutoFitButton(latestRunBtn, 86, 16, 140)
+    Theme:AutoFitButton(latestRunBtn, 84, 14, 130)
     latestRunBtn:SetPoint("RIGHT", fullHistBtn, "LEFT", -4, 0)
     latestRunBtn:SetScript("OnClick", function()
         LootRollUI.resultsScope = "latest_run"
@@ -5112,7 +5112,7 @@ function LootRollUI:RefreshResultsWindow()
         local scopeTot = isDrops and tot or totalChatSess
         local fhLabel = (scopeTot > 0) and string.format("%s (%d)", L["Full History"], scopeTot) or L["Full History"]
         Theme:SetButtonText(win.fullHistBtn, fhLabel)
-        Theme:AutoFitButton(win.fullHistBtn, 92, 16, 175)
+        Theme:AutoFitButton(win.fullHistBtn, 90, 14, 158)
     end
 
     win.dropsPane:SetShown(isDrops)

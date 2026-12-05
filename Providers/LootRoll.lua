@@ -885,11 +885,17 @@ function LootRoll:IsWinnerChatAnnounceEnabled()
 end
 
 function LootRoll:HasAnsweredPrompt()
+    if ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("lootRollPromptAnswered") then
+        return true
+    end
     return (ns.db and ns.db.settings and ns.db.settings.lootRollPromptAnswered == true) and true or false
 end
 
 function LootRoll:SetEnabledFromPrompt(enabled, hideOfficial)
     local isOn = enabled and true or false
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("lootRollPromptAnswered", true)
+    end
     if ns.db and ns.db.settings then
         ns.db.settings.lootRollPromptAnswered = true
         ns.db.settings.lootRollHelperEnabled = isOn
@@ -4567,6 +4573,9 @@ function LootRoll:Init()
     self:SyncEventRegistration()
     self:InstallStaticPopupCancelHook()
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
+        if not (LootRoll:IsEnabled() or not LootRoll:HasAnsweredPrompt()) then
+            return
+        end
         LootRoll:UpdateInstancePresence(false)
         LootRoll:RecoverActiveRolls()
         if C_Timer and C_Timer.After then
@@ -4576,7 +4585,9 @@ function LootRoll:Init()
         end
     end)
     ns.RegisterEvent(self, "ZONE_CHANGED_NEW_AREA", function()
-        LootRoll:UpdateInstancePresence(false)
+        if LootRoll:IsEnabled() then
+            LootRoll:UpdateInstancePresence(false)
+        end
     end)
     ns.RegisterEvent(self, "PLAYER_LOGOUT", function()
         LootRoll:FlushPendingHistoryCommits()
@@ -4813,6 +4824,9 @@ function LootRoll:RunPreviewSimulation(modeRaw)
     end
 
     if mode == "prompt" or mode == "first" then
+        if ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown("lootRollPromptAnswered", false)
+        end
         if ns.db and ns.db.settings then
             ns.db.settings.lootRollPromptAnswered = false
         end

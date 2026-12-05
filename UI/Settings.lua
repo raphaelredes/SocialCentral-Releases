@@ -4211,8 +4211,17 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
             L["Plays a soft sound cue when a scheduled message or Personal Notes reminder reaches its scheduled time, login, online, or out-of-combat trigger."],
             L["Respects your master Chat Sound settings and Never auto-sends external whispers or channel messages without your manual click."]
         )
-        AddDeps(deps.chat, cbArch, cbTyping, cbRich, cbRoomHist, cbSchedSound)
-        chatExtLast = cbSchedSound
+        Search.SetPendingMeta(nil, nil, nil, nil, "schedule scheduled reminder popup toast alert agendamento lembrete alerta aviso")
+        local cbSchedToast = CreateCheckbox(
+            nf, L["Show popup alert when reminders or scheduled messages become due"], cbSchedSound, -6,
+            function() return not ns.db or not ns.db.settings or ns.db.settings.chatScheduledToast ~= false end,
+            function(checked) ns.db.settings.chatScheduledToast = checked; NotifySettingChanged("SETTINGS_UPDATED") end,
+            L["Help: Reminder & Schedule Popups"],
+            L["Displays an interactive floating alert card with 1-click Done/Send Now and Snooze buttons whenever a Personal Note reminder or scheduled message reaches its trigger."],
+            L["Uncheck if you prefer silent reminders inside Personal Notes without floating popup cards."]
+        )
+        AddDeps(deps.chat, cbArch, cbTyping, cbRich, cbRoomHist, cbSchedSound, cbSchedToast)
+        chatExtLast = cbSchedToast
     end
     local chatHubFontLbl = CreateFieldLabel(
         nf, L["Conversations Hub message font size:"], chatExtLast, -8,
@@ -5033,7 +5042,7 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
     AddDeps(deps.radar, spotterAutoHudCb, spotterFadeDelayLbl, spotterFadeDelayStep, spotterDurLbl, spotterDurStep, spotterCooldownLbl, spotterCooldownStep, spotterPlateArrowCb, spotterBadgesCb, spotterTargetHighlightCb, spotterEnemyCb, spotterAllyCb, spotterWatchlistCb, spotterFriendsCb, spotterBlockedCb, spotterSameCb, spotterIgnoreGroupCb, spotterSoundCb, spotterLockCb, openRadarBtn)
 end
 
-local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
+local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettingChanged, refs)
     local offChatHeader = AddSectionHeader(
         gn,
         L["Official Chat & Quick [SC] Controls"],
@@ -5043,8 +5052,10 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         L["Controls SocialCentral enhancements directly inside Blizzard's official Chat windows (short channels, clickable sender tags, EditBox history, fast mouse wheel scroll, Copy Official Chat, and the quick [SC] control button)."],
         L["Every feature below can be toggled here or directly via the standardized [SC] button beside Blizzard's Official Chat, Mailbox, and Group Finder (I)."]
     )
-    refs.sectionTargets = refs.sectionTargets or {}
-    refs.sectionTargets.official = offChatHeader
+    if refs then
+        refs.sectionTargets = refs.sectionTargets or {}
+        refs.sectionTargets.official = offChatHeader
+    end
 
     local embOfficialChatCb = CreateCheckbox(
         gn, L["Enable Official Chat Enhancements (ChatFrame)"], offChatHeader, -6,
@@ -5316,7 +5327,7 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
     return copyChatRow
 end
 
-local function BuildChatShieldSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
+local function BuildChatShieldSettingsSection(gn, anchorTo, deps, NotifySettingChanged, refs)
     local shieldHeader = AddSectionHeader(
         gn,
         L["Chat Shield, Account Ignores & Clickable Links"],
@@ -5326,8 +5337,10 @@ local function BuildChatShieldSettingsSection(gn, anchorTo, deps, NotifySettingC
         L["Protects your chat across all characters with an unlimited Account Ignore list, optional public Anti-Spam Shield, and 1-click copyable Discord/Web links."],
         L["Every filtered message is logged transparently in the Filtered Chat Log so nothing legitimate is ever lost silently."]
     )
-    refs.sectionTargets = refs.sectionTargets or {}
-    refs.sectionTargets.shield = shieldHeader
+    if refs then
+        refs.sectionTargets = refs.sectionTargets or {}
+        refs.sectionTargets.shield = shieldHeader
+    end
 
     local hideIgnCb = CreateCheckbox(
         gn, L["Hide official WoW chat messages from Account-Ignored players"], shieldHeader, -6,
@@ -6407,7 +6420,9 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         end,
         function(checked)
             local dismiss = not checked
-            if dismiss and ns.Theme and ns.Theme.DismissAllTutorials then
+            if ns.Theme and ns.Theme.SetTutorialsDismissedAll then
+                ns.Theme:SetTutorialsDismissedAll(dismiss, { silent = true })
+            elseif dismiss and ns.Theme and ns.Theme.DismissAllTutorials then
                 ns.Theme:DismissAllTutorials({ silent = true })
             else
                 if ns.db and ns.db.settings then ns.db.settings.tutorialDismissAll = dismiss end
@@ -6422,7 +6437,7 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         end,
         L["Help: Chromie First-Time Tutorials"],
         L["Asks once when you open a SocialCentral window or tab for the first time whether you want Chromie's interactive tour."],
-        L["Uncheck (or click 'Disable all tips' on any Chromie dialog) to silence automatic first-time tips everywhere; manual [?] help buttons remain available anytime."]
+        L["Uncheck (or click 'Disable all tips' on any Chromie dialog) to silence automatic first-time tips everywhere; manual [?] help buttons remain available anytime, and you can reactivate Chromie anytime from here or the Quick Access Bar's fixed Chromie button without losing saved progress."]
     )
     refs.sectionTargets = refs.sectionTargets or {}
     refs.sectionTargets.guides = tutorialPromptsCb
@@ -6646,8 +6661,8 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         onTrigger = function() updateLinkBtn:Click() end,
     })
 
-    local officialChatAnchor = BuildOfficialChatSettingsSection(gn, updateLinkBtn, deps, NotifySettingChanged)
-    local shieldAnchor = BuildChatShieldSettingsSection(gn, officialChatAnchor, deps, NotifySettingChanged)
+    local officialChatAnchor = BuildOfficialChatSettingsSection(gn, updateLinkBtn, deps, NotifySettingChanged, refs)
+    local shieldAnchor = BuildChatShieldSettingsSection(gn, officialChatAnchor, deps, NotifySettingChanged, refs)
 
     local resetGeneralTabBtn = ns.Theme:CreateButton(gn, 190, 22, L["Restore Defaults (This Tab)"], "default")
     ns.Theme:AutoFitButton(resetGeneralTabBtn, 160, 16, 276)
@@ -7142,8 +7157,11 @@ local function BuildPanel()
         for id, pFrame in pairs(pages) do
             pFrame:SetShown(id == tabId)
         end
+        local curPalKey = (ns.Theme and ns.Theme.GetPalette and ns.Theme:GetPalette().key) or "dark"
         for _, item in ipairs(catButtons) do
-            ns.Theme:StyleButton(item.btn, "tab")
+            if item.btn._scVariant ~= "tab" or item.btn._scThemeKey ~= curPalKey then
+                ns.Theme:StyleButton(item.btn, "tab")
+            end
             ns.Theme:SetButtonActive(item.btn, item.id == tabId, "tab")
         end
         if ns.Theme and ns.Theme.ApplyBackdrop then
@@ -7312,9 +7330,12 @@ local function BuildPanel()
         end
         guildBadgeLbl:SetText(table.concat(badgeParts, "  ·  "))
 
+        local curPalKey = (ns.Theme and ns.Theme.GetPalette and ns.Theme:GetPalette().key) or "dark"
         if refs.jumpButtons then
             for _, item in ipairs(refs.jumpButtons) do
-                ns.Theme:StyleButton(item.btn, item.variant)
+                if item.btn._scVariant ~= item.variant or item.btn._scThemeKey ~= curPalKey then
+                    ns.Theme:StyleButton(item.btn, item.variant)
+                end
                 ns.Theme:SetButtonActive(item.btn, false, item.variant)
             end
         end
@@ -7353,7 +7374,9 @@ local function BuildPanel()
                 lbl = string.format("%s (%d)", item.baseLabel, offTotal)
             end
             ns.Theme:SetButtonText(item.btn, lbl)
-            ns.Theme:StyleButton(item.btn, "tab")
+            if item.btn._scVariant ~= "tab" or item.btn._scThemeKey ~= curPalKey then
+                ns.Theme:StyleButton(item.btn, "tab")
+            end
             ns.Theme:SetButtonActive(item.btn, item.id == activeCategoryTab, "tab")
         end
         if refs.ReflowSettingsTabs then
@@ -7361,19 +7384,25 @@ local function BuildPanel()
         end
 
         for _, b in ipairs(deps.defaultBtns) do
-            ns.Theme:StyleButton(b, "default")
-            ns.Theme:SetButtonActive(b, false, "default")
+            if b._scVariant ~= "default" or b._scThemeKey ~= curPalKey then
+                ns.Theme:StyleButton(b, "default")
+                ns.Theme:SetButtonActive(b, false, "default")
+            end
         end
         for _, pb in ipairs(deps.primaryBtns) do
-            ns.Theme:StyleButton(pb, "primary")
-            ns.Theme:SetButtonActive(pb, false, "primary")
+            if pb._scVariant ~= "primary" or pb._scThemeKey ~= curPalKey then
+                ns.Theme:StyleButton(pb, "primary")
+                ns.Theme:SetButtonActive(pb, false, "primary")
+            end
         end
         local activePreset = GetActivePresetMode()
         if refs.presetBtns then
             for _, pItem in ipairs(refs.presetBtns) do
                 local isAct = (activePreset == pItem.mode)
                 local var = isAct and "primary" or "default"
-                ns.Theme:StyleButton(pItem.btn, var)
+                if pItem.btn._scVariant ~= var or pItem.btn._scThemeKey ~= curPalKey then
+                    ns.Theme:StyleButton(pItem.btn, var)
+                end
                 ns.Theme:SetButtonActive(pItem.btn, isAct, var)
             end
         end

@@ -1380,8 +1380,13 @@ function Gather:Init()
             if C_Timer and C_Timer.After then
                 C_Timer.After(1.2, function()
                     Gather:UpdateCharacterProfessions()
-                    Gather:ScanProfessionTracking("any_active")
-                    Gather:RefreshSoftInteractNode()
+                    local sNow = ns.db and ns.db.settings
+                    local shouldScan = (sNow ~= nil and sNow.gatherHighlightEnabled == true)
+                        or ((not Gather.sessionPromptSnoozed) and not (sNow and sNow.gatherHighlightPromptAnswered == true))
+                    if shouldScan then
+                        Gather:ScanProfessionTracking("any_active")
+                        Gather:RefreshSoftInteractNode()
+                    end
                 end)
             else
                 Gather:UpdateCharacterProfessions()
@@ -1389,15 +1394,30 @@ function Gather:Init()
                 Gather:RefreshSoftInteractNode()
             end
         elseif event == "SKILL_LINES_CHANGED" or event == "CHAT_MSG_SKILL" or event == "SPELLS_CHANGED" then
-            Gather:ScanProfessionTracking("baseline")
-            Gather:RefreshSoftInteractNode(nil, nil, true)
+            local sNow = ns.db and ns.db.settings
+            local active = (sNow ~= nil and sNow.gatherHighlightEnabled == true)
+            if active or ((not Gather.sessionPromptSnoozed) and not (sNow and sNow.gatherHighlightPromptAnswered == true)) then
+                Gather:ScanProfessionTracking("baseline")
+            end
+            if active then
+                Gather:RefreshSoftInteractNode(nil, nil, true)
+            end
         elseif event == "ZONE_CHANGED_NEW_AREA" then
             Gather.lastAnnouncedGuid = nil
             Gather.lastEventGuid = nil
-            Gather:RefreshSoftInteractNode()
+            local sNow = ns.db and ns.db.settings
+            if sNow ~= nil and sNow.gatherHighlightEnabled == true then
+                Gather:RefreshSoftInteractNode()
+            end
         elseif event == "MINIMAP_UPDATE_TRACKING" then
-            Gather:ScanProfessionTracking("new_only")
-            Gather:RefreshSoftInteractNode()
+            local sNow = ns.db and ns.db.settings
+            local active = (sNow ~= nil and sNow.gatherHighlightEnabled == true)
+            if active or ((not Gather.sessionPromptSnoozed) and not (sNow and sNow.gatherHighlightPromptAnswered == true)) then
+                Gather:ScanProfessionTracking("new_only")
+            end
+            if active then
+                Gather:RefreshSoftInteractNode()
+            end
         elseif event == "PLAYER_SOFT_INTERACT_CHANGED" then
             local cleanGuid = Safe and Safe.String and Safe.String(arg2) or nil
             Gather.lastEventGuid = (cleanGuid and cleanGuid ~= "") and cleanGuid or nil

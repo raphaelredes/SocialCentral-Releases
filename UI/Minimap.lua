@@ -2856,17 +2856,34 @@ function MinimapBtn:ApplyExclusiveChatMode()
                             and ns.Chat and ns.Chat.SetQuickReplyDraft
                         then
                             local txt = (ns.Safe and ns.Safe.String and ns.Safe.String(selfEb:GetText())) or ""
+                            local txtTrim = (Compat and Compat.Trim and Compat.Trim(txt)) or txt:match("^%s*(.-)%s*$") or ""
+                            local preEscTrim = (Compat and Compat.Trim and Compat.Trim(selfEb._scPreEscText or "")) or (selfEb._scPreEscText or ""):match("^%s*(.-)%s*$") or ""
+                            local isEscDeactivate = (selfEb._scPreEscAt ~= nil) and ((nowT - selfEb._scPreEscAt) < 0.25) and (preEscTrim ~= "")
                             local dKey = selfEb._scDraftThreadKey
                                 or (QuickReply.ResolveDraftKeyForBlizzardEditBox and QuickReply:ResolveDraftKeyForBlizzardEditBox(selfEb))
                                 or nil
                             if dKey then
                                 selfEb._scLastLiveDraftKey = dKey
-                                if txt == "" then
-                                    if isUserInput == true and selfEb.HasFocus and selfEb:HasFocus() then
+                                if txtTrim == "" then
+                                    if (not isEscDeactivate) and selfEb._scHadLiveDraftInSession == true and (isUserInput == true or (nowT - (selfEb._scLastUserEraseAt or 0)) < 0.45 or (selfEb.HasFocus and selfEb:HasFocus() == true)) then
                                         selfEb._scLastLiveDraftBody = ""
                                         ns.Chat:SetQuickReplyDraft(dKey, "")
+                                        if selfEb._scDockedSkin then
+                                            selfEb._scDockedSkin._scSkinGenDraft = nil
+                                        end
+                                        QuickReply._refreshChipsOnDraftChange = true
                                     end
-                                elseif txt:sub(1, 1) ~= "/" then
+                                elseif txt:sub(1, 1) == "/" then
+                                    if selfEb._scHadLiveDraftInSession == true and (isUserInput == true or (nowT - (selfEb._scLastUserEraseAt or 0)) < 0.45) then
+                                        selfEb._scLastLiveDraftBody = ""
+                                        ns.Chat:SetQuickReplyDraft(dKey, "")
+                                        if selfEb._scDockedSkin then
+                                            selfEb._scDockedSkin._scSkinGenDraft = nil
+                                        end
+                                        QuickReply._refreshChipsOnDraftChange = true
+                                    end
+                                else
+                                    selfEb._scHadLiveDraftInSession = true
                                     selfEb._scLastLiveDraftBody = txt
                                     ns.Chat:SetQuickReplyDraft(dKey, txt)
                                 end
@@ -2980,6 +2997,7 @@ function MinimapBtn:ApplyExclusiveChatMode()
                             local liveCurTxt = (selfEb.GetText and ns.Safe and ns.Safe.String(selfEb:GetText())) or ""
                             if liveCurTxt ~= "" and liveCurTxt:sub(1, 1) ~= "/" then
                                 selfEb._scLastLiveDraftBody = liveCurTxt
+                                selfEb._scHadLiveDraftInSession = true
                             end
                             QuickReply._dockedOfficialInputActive = true
                             QuickReply._allowTempOfficialEditUntil = nowT + 120
@@ -3015,15 +3033,32 @@ function MinimapBtn:ApplyExclusiveChatMode()
                         QuickReply._allowTempOfficialEditUntil = nil
                     end
                     local nowT = (GetTime and GetTime()) or 0
-                    local submittedRecently = (selfEb._scSubmittedAt ~= nil) and ((nowT - selfEb._scSubmittedAt) < 0.25)
-                    local savedBody = (not submittedRecently) and selfEb._scLastLiveDraftBody or nil
+                    local submittedRecently = (selfEb._scSubmittedAt ~= nil) and ((nowT - selfEb._scSubmittedAt) < 0.6)
+                    local liveCurTxt = (selfEb.GetText and ns.Safe and ns.Safe.String(selfEb:GetText())) or ""
+                    local liveCurTrim = (Compat and Compat.Trim and Compat.Trim(liveCurTxt)) or liveCurTxt:match("^%s*(.-)%s*$") or ""
+                    local preEscTrim = (Compat and Compat.Trim and Compat.Trim(selfEb._scPreEscText or "")) or (selfEb._scPreEscText or ""):match("^%s*(.-)%s*$") or ""
+                    local escapedWithText = (selfEb._scPreEscAt ~= nil) and ((nowT - selfEb._scPreEscAt) < 0.25) and (preEscTrim ~= "")
+                    local hadLiveDraft = (selfEb._scHadLiveDraftInSession == true)
+                    local erasedBeforeBlur = hadLiveDraft and (not escapedWithText) and (liveCurTrim == "")
+                        and ((not QuickReply._hidingDockedOfficial) or (nowT - (selfEb._scLastUserEraseAt or 0)) < 0.8 or selfEb._scLastLiveDraftBody == "")
+                    local savedBody = (not submittedRecently) and (not erasedBeforeBlur) and selfEb._scLastLiveDraftBody or nil
                     local savedKey = selfEb._scDraftThreadKey or selfEb._scLastLiveDraftKey
                     selfEb._scDraftThreadKey = nil
                     selfEb._scLastLiveDraftBody = nil
                     selfEb._scLastLiveDraftKey = nil
+                    selfEb._scHadLiveDraftInSession = nil
+                    selfEb._scPreSendText = nil
+                    selfEb._scPreSendKey = nil
+                    selfEb._scPreSendAt = nil
+                    selfEb._scPreEscText = nil
+                    selfEb._scPreEscAt = nil
                     if savedKey and QuickReply._closingThreadKey ~= savedKey and ns.Chat and ns.Chat.SetQuickReplyDraft then
-                        if submittedRecently then
+                        if submittedRecently or erasedBeforeBlur then
                             ns.Chat:SetQuickReplyDraft(savedKey, "")
+                            QuickReply._refreshChipsAfterSend = true
+                            if selfEb._scDockedSkin then
+                                selfEb._scDockedSkin._scSkinGenDraft = nil
+                            end
                         elseif type(savedBody) == "string" and savedBody ~= "" and savedBody:sub(1, 1) ~= "/" then
                             ns.Chat:SetQuickReplyDraft(savedKey, savedBody)
                         end
@@ -3076,6 +3111,11 @@ function MinimapBtn:ApplyExclusiveChatMode()
                                         then
                                             QuickReply:DockOfficialEditBox(tEb, false)
                                         end
+                                        if (QuickReply._refreshChipsAfterSend or QuickReply._refreshChipsOnDraftChange) and QuickReply.frame and QuickReply.frame:IsShown() then
+                                            QuickReply._refreshChipsAfterSend = nil
+                                            QuickReply._refreshChipsOnDraftChange = nil
+                                            QuickReply:Refresh()
+                                        end
                                         if QuickReply.ApplyCombatFadeStep then
                                             QuickReply:ApplyCombatFadeStep(0.016, false)
                                         end
@@ -3106,6 +3146,11 @@ function MinimapBtn:ApplyExclusiveChatMode()
                                 if not QuickReply._ebFocusLostHideFn then
                                     QuickReply._ebFocusLostHideFn = function()
                                         QuickReply._ebFocusLostHideQueued = false
+                                        if (QuickReply._refreshChipsAfterSend or QuickReply._refreshChipsOnDraftChange) and QuickReply.frame and QuickReply.frame:IsShown() then
+                                            QuickReply._refreshChipsAfterSend = nil
+                                            QuickReply._refreshChipsOnDraftChange = nil
+                                            QuickReply:Refresh()
+                                        end
                                         if QuickReply.UpdateFocusVisuals then
                                             QuickReply:UpdateFocusVisuals()
                                         end
@@ -4734,8 +4779,13 @@ local function MpFinishStackDrag()
     if not MsgPreview.draggingStack then
         return
     end
+    local dragged = MsgPreview._dragFrame
     MsgPreview.draggingStack = false
     MsgPreview._dragFrame = nil
+    if dragged then
+        dragged._wasDragged = nil
+        dragged._scJustDraggedAt = (GetTime and GetTime()) or 0
+    end
     if type(MsgPreview.dragCenterX) == "number" and type(MsgPreview.dragCenterY) == "number" then
         MpSaveCustomCenter(MsgPreview.dragCenterX, MsgPreview.dragCenterY)
     end
@@ -5032,8 +5082,10 @@ local function MpEnsureSlotFrame(poolIdx)
     end)
 
     f:SetScript("OnClick", function(self, mouseButton)
-        if self._wasDragged then
+        local nowClick = (GetTime and GetTime()) or 0
+        if self._wasDragged or MsgPreview.draggingStack or (self._scJustDraggedAt and (nowClick - self._scJustDraggedAt) < 0.18) then
             self._wasDragged = nil
+            self._scJustDraggedAt = nil
             return
         end
         local slot = self._slot
@@ -6991,16 +7043,13 @@ function QuickReply:IsDockedOfficialFocused()
     return (eb ~= nil and eb.HasFocus and eb:HasFocus() == true) == true
 end
 
-function QuickReply:ResolveDraftKeyForBlizzardEditBox(eb)
+function QuickReply:ResolveLiveBlizzardEditBoxThreadKey(eb)
     if not eb then return nil end
-    if type(eb._scDraftThreadKey) == "string" and eb._scDraftThreadKey ~= "" then
-        return eb._scDraftThreadKey
-    end
     local cType = (eb.GetChatType and ns.Safe and ns.Safe.String(eb:GetChatType()))
         or (eb.GetAttribute and ns.Safe and ns.Safe.String(eb:GetAttribute("chatType")))
         or nil
     if not cType or cType == "" then
-        return (self.frame and self.frame:IsShown() and self.activeKey) or nil
+        return nil
     end
     if cType == "PARTY" then
         return "ch:party"
@@ -7038,6 +7087,18 @@ function QuickReply:ResolveDraftKeyForBlizzardEditBox(eb)
         end
     end
     return nil
+end
+
+function QuickReply:ResolveDraftKeyForBlizzardEditBox(eb)
+    if not eb then return nil end
+    if type(eb._scDraftThreadKey) == "string" and eb._scDraftThreadKey ~= "" then
+        return eb._scDraftThreadKey
+    end
+    local live = self:ResolveLiveBlizzardEditBoxThreadKey(eb)
+    if live then
+        return live
+    end
+    return (self.frame and self.frame:IsShown() and self.activeKey) or nil
 end
 
 function QuickReply:ResolveOfficialPrefixColor(thread, fallbackTone)
@@ -7965,6 +8026,12 @@ function QuickReply:HideTemporaryOfficialEditBox(eb)
             pcall(eb.Hide, eb)
         end
     end
+    if (not stillBlockedInCombat) and not (eb.HasFocus and eb:HasFocus() == true) then
+        eb._scDraftThreadKey = nil
+        eb._scLastLiveDraftBody = nil
+        eb._scLastLiveDraftKey = nil
+        eb._scHadLiveDraftInSession = nil
+    end
     self._hidingDockedOfficial = false
 end
 
@@ -8112,6 +8179,8 @@ function QuickReply:ActivateDockedOfficialInput(draftText, exactRawOpenLine)
         local cleanDraft = (type(draftText) == "string" and draftText ~= "") and draftText
             or ((ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft("ch:general")) or "")
         local curEb = _G.ChatFrame1EditBox
+        local curEbTxt = (curEb and curEb.GetText and ns.Safe and ns.Safe.String and ns.Safe.String(curEb:GetText())) or ""
+        local curEbTrim = (Compat and Compat.Trim and Compat.Trim(curEbTxt)) or curEbTxt:match("^%s*(.-)%s*$") or ""
         local wantType = (gTarget and gTarget.channelId and "CHANNEL")
             or (gTarget and gTarget.isYell and "YELL")
             or "SAY"
@@ -8119,6 +8188,7 @@ function QuickReply:ActivateDockedOfficialInput(draftText, exactRawOpenLine)
         local curChan = curEb and ((curEb.GetChannelTarget and curEb:GetChannelTarget()) or (curEb.GetAttribute and curEb:GetAttribute("channelTarget"))) or nil
         local curHdr = curEb and GetOfficialEditBoxHeaderText(curEb) or ""
         local alreadyMatched = (cleanDraft == "")
+            and (curEbTrim == "")
             and (curType == wantType)
             and (wantType ~= "CHANNEL" or tonumber(curChan) == tonumber(gTarget and gTarget.channelId))
             and (curHdr ~= "")
@@ -8162,12 +8232,17 @@ function QuickReply:ActivateDockedOfficialInput(draftText, exactRawOpenLine)
     if activeEb and openStr == "/" and activeEb.SetCursorPosition then
         pcall(activeEb.SetCursorPosition, activeEb, 1)
     end
-    if activeEb and (not activeEb._scDraftThreadKey or activeEb._scDraftThreadKey == "") and self:IsOfficialOnlyThread() then
+    if activeEb and self:IsOfficialOnlyThread() then
         activeEb._scDraftThreadKey = "ch:general"
+        activeEb._scLastLiveDraftKey = "ch:general"
         if activeEb.GetText then
             local initGenTxt = (ns.Safe and ns.Safe.String and ns.Safe.String(activeEb:GetText())) or ""
             if initGenTxt ~= "" and initGenTxt:sub(1, 1) ~= "/" then
                 activeEb._scLastLiveDraftBody = initGenTxt
+                activeEb._scHadLiveDraftInSession = true
+            else
+                activeEb._scLastLiveDraftBody = ""
+                activeEb._scHadLiveDraftInSession = nil
             end
         end
     end
@@ -8586,6 +8661,36 @@ function QuickReply:SaveCurrentDraft()
     end
     if self._composeState and self._composeState.mode == "edit" and self._composeState.threadKey == self.activeKey then
         ns.Chat:SetQuickReplyDraft(self.activeKey, self._composeState.prevDraft or "")
+        return
+    end
+    if self.IsOfficialOnlyThread and self:IsOfficialOnlyThread() then
+        local eb1 = self._activeDockedSkinEb or _G.ChatFrame1EditBox
+        if eb1 and ((eb1.HasFocus and eb1:HasFocus() == true) or eb1._scDockedToQr == true) then
+            local nowT = (GetTime and GetTime()) or 0
+            if (eb1._scSubmittedAt ~= nil) and ((nowT - eb1._scSubmittedAt) < 0.6) then
+                ns.Chat:SetQuickReplyDraft(self.activeKey, "")
+                return
+            end
+            local ebTxt = (eb1.GetText and ns.Safe and ns.Safe.String(eb1:GetText())) or ""
+            local ebTrim = (Compat and Compat.Trim and Compat.Trim(ebTxt)) or ebTxt:match("^%s*(.-)%s*$") or ""
+            if ebTrim == "" then
+                if (eb1.HasFocus and eb1:HasFocus() == true)
+                    or eb1._scHadLiveDraftInSession == true
+                    or (type(eb1._scLastLiveDraftBody) == "string" and eb1._scLastLiveDraftBody ~= "")
+                then
+                    eb1._scLastLiveDraftBody = ""
+                    eb1._scHadLiveDraftInSession = nil
+                    ns.Chat:SetQuickReplyDraft(self.activeKey, "")
+                    if eb1._scDockedSkin then
+                        eb1._scDockedSkin._scSkinGenDraft = nil
+                    end
+                    self._refreshChipsOnDraftChange = true
+                end
+            elseif ebTxt:sub(1, 1) ~= "/" then
+                eb1._scLastLiveDraftBody = ebTxt
+                ns.Chat:SetQuickReplyDraft(self.activeKey, ebTxt)
+            end
+        end
         return
     end
     local txt = self.frame.inputBox and self.frame.inputBox:GetText() or ""
@@ -11171,6 +11276,22 @@ function QuickReply:SyncDockGeometry()
     self:ApplyLockState()
 end
 
+function QuickReply:IsFocusObjectVisibleSafe(kbFocus)
+    if not kbFocus then
+        return false, false
+    end
+    local okForb, isForb = pcall(function()
+        return (kbFocus.IsForbidden and kbFocus:IsForbidden()) == true
+    end)
+    if (not okForb) or isForb then
+        return true, true
+    end
+    local okVis, vis = pcall(function()
+        return (not kbFocus.IsVisible) or (kbFocus:IsVisible() == true)
+    end)
+    return ((okVis and vis == true) or (not okVis)), false
+end
+
 function QuickReply:EnsureEnterTriggerButton()
     if self._enterBtn then
         return self._enterBtn
@@ -11189,7 +11310,8 @@ function QuickReply:EnsureEnterTriggerButton()
                 end
                 return
             end
-            if (not kbFocus.IsVisible) or kbFocus:IsVisible() then
+            local isVisBlocking = QuickReply:IsFocusObjectVisibleSafe(kbFocus)
+            if isVisBlocking then
                 return
             end
         end
@@ -11378,13 +11500,14 @@ function QuickReply:SyncEnterBinding()
     local kbFocus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus() or nil
     local needFocusRetry = false
     if not wantNone then
-        if kbFocus and ((not kbFocus.IsVisible) or kbFocus:IsVisible()) then
+        local kbVis, kbForb = self:IsFocusObjectVisibleSafe(kbFocus)
+        if kbFocus and kbVis then
             wantNone = true
-            if kbFocus ~= ownInput then
-                local isForbOk, isForb = pcall(function()
-                    return (kbFocus.IsForbidden and kbFocus:IsForbidden()) == true
-                end)
-                if isForbOk and not isForb and kbFocus.HookScript then
+            if kbForb then
+                needFocusRetry = true
+            elseif kbFocus ~= ownInput then
+                local okHookCheck, hasHook = pcall(function() return kbFocus.HookScript ~= nil end)
+                if okHookCheck and hasHook then
                     if not kbFocus._scEnterFocusLostHooked then
                         kbFocus._scEnterFocusLostHooked = true
                         pcall(kbFocus.HookScript, kbFocus, "OnEditFocusLost", function()
@@ -11408,10 +11531,23 @@ function QuickReply:SyncEnterBinding()
             local blizzWin = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
                 or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
                 or nil
-            if blizzWin and blizzWin.HasFocus and blizzWin:HasFocus() then
-                wantNone = true
-                if blizzWin ~= _G.ChatFrame1EditBox then
+            if blizzWin then
+                local blizzForb = false
+                if blizzWin.IsForbidden then
+                    local okBlizzForb, forbVal = pcall(blizzWin.IsForbidden, blizzWin)
+                    blizzForb = (not okBlizzForb) or (forbVal == true)
+                end
+                if blizzForb then
+                    wantNone = true
                     needFocusRetry = true
+                elseif blizzWin.HasFocus then
+                    local okHf, hf = pcall(blizzWin.HasFocus, blizzWin)
+                    if okHf and hf then
+                        wantNone = true
+                        if blizzWin ~= _G.ChatFrame1EditBox then
+                            needFocusRetry = true
+                        end
+                    end
                 end
             end
         end
@@ -12657,10 +12793,49 @@ function QuickReply:HandleBlizzardEditBoxSlashTrigger(editBox)
 end
 
 function QuickReply:HookBlizzardEditBoxForSlash(eb)
-    if not (eb and eb.HookScript) or eb._scSlashRedirectHooked then
+    if not (eb and eb.HookScript) then
+        return
+    end
+    if ns.Chat and ns.Chat.InstallOfficialEditBoxSendHooks then
+        ns.Chat:InstallOfficialEditBoxSendHooks(eb)
+    end
+    if eb._scSlashRedirectHooked then
         return
     end
     eb._scSlashRedirectHooked = true
+    eb:HookScript("OnKeyDown", function(selfEb, key)
+        local nowT = (GetTime and GetTime()) or 0
+        if key == "ENTER" or key == "NUMPADENTER" then
+            local preTxt = (ns.Safe and ns.Safe.String and ns.Safe.String(selfEb:GetText())) or ""
+            selfEb._scPreSendText = preTxt
+            selfEb._scPreSendAt = nowT
+            selfEb._scPreSendKey = selfEb._scDraftThreadKey
+                or (QuickReply.ResolveLiveBlizzardEditBoxThreadKey and QuickReply:ResolveLiveBlizzardEditBoxThreadKey(selfEb))
+                or selfEb._scLastLiveDraftKey
+                or nil
+        elseif key == "ESCAPE" then
+            local preEsc = (ns.Safe and ns.Safe.String and ns.Safe.String(selfEb:GetText())) or ""
+            selfEb._scPreEscText = preEsc
+            selfEb._scPreEscAt = nowT
+            local preEscTrim = (Compat and Compat.Trim and Compat.Trim(preEsc)) or preEsc:match("^%s*(.-)%s*$") or ""
+            if preEscTrim == "" and selfEb._scHadLiveDraftInSession == true and ns.Chat and ns.Chat.SetQuickReplyDraft then
+                local dKey = selfEb._scDraftThreadKey
+                    or (QuickReply.ResolveDraftKeyForBlizzardEditBox and QuickReply:ResolveDraftKeyForBlizzardEditBox(selfEb))
+                    or selfEb._scLastLiveDraftKey
+                    or nil
+                if dKey then
+                    selfEb._scLastLiveDraftBody = ""
+                    ns.Chat:SetQuickReplyDraft(dKey, "")
+                    if selfEb._scDockedSkin then
+                        selfEb._scDockedSkin._scSkinGenDraft = nil
+                    end
+                    QuickReply._refreshChipsOnDraftChange = true
+                end
+            end
+        elseif key == "BACKSPACE" or key == "DELETE" or ((key == "X" or key == "Z") and IsControlKeyDown and IsControlKeyDown()) then
+            selfEb._scLastUserEraseAt = nowT
+        end
+    end)
     eb:HookScript("OnShow", function()
         QuickReply:SyncEnterBinding()
     end)
@@ -13452,7 +13627,7 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Quick Replies & Links",
         target = "input",
         badgesKey = "TOUR_INPUT_BADGES",
-        captionKey = "Type '/' (including /schedule) or '@' to mention, or use **bold**/*italic*/`code`/||spoiler|| formatting. Double-click any bubble to quote reply, right-click to react, Star, Forward, Schedule, pin, edit, or delete · Ctrl+F searches · Shift+Click links items when SC Chat is focused or selected.",
+        captionKey = "Type '/' (including /schedule) or '@' to mention, or use **bold**/*italic*/`code`/||spoiler|| formatting. Double-click any bubble to quote reply, right-click to react, Star, Forward, Schedule, pin, edit, or delete · Personal Notes supports #tags, filter pills, 8-task checklists & fixed/repeating reminders · Ctrl+F searches.",
     },
     {
         titleKey = "Lock & Position",
@@ -15094,8 +15269,14 @@ function QuickReply:UpdateDueBannerUI()
                     ns.Chat:DispatchDueScheduledMessage(db._schedId, true)
                 end
             end)
-            bSnooze:SetScript("OnClick", function()
-                if db._schedId and ns.Chat and ns.Chat.SnoozeScheduledMessage then
+            bSnooze:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+            bSnooze:SetScript("OnClick", function(selfBtn, mouseBtn)
+                if not (db._schedId and ns.Chat) then return end
+                if mouseBtn == "RightButton" and ns.SocialPanels and ns.SocialPanels.OpenSnoozeMenu then
+                    ns.SocialPanels:OpenSnoozeMenu(selfBtn, db._schedId)
+                    return
+                end
+                if ns.Chat.SnoozeScheduledMessage then
                     ns.Chat:SnoozeScheduledMessage(db._schedId, 10)
                 end
             end)
@@ -15896,6 +16077,14 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
             if ns.SocialPanels and ns.SocialPanels.OpenScheduleMessageModal then
                 ns.SocialPanels:OpenScheduleMessageModal(tk)
             end
+        elseif link:find("addon:SCentral:notetag:", 1, true) then
+            local tagName = link:match("addon:SCentral:notetag:([^|]+)")
+            if ns.SocialPanels and ns.SocialPanels.SetNotesTagFilter then
+                ns.SocialPanels:SetNotesTagFilter(tagName)
+            end
+            if ns.NavigateToModule then
+                ns:NavigateToModule("chat", { threadKey = "notes:self" })
+            end
         elseif link:find("addon:SCentral:react:", 1, true) then
             local linkTKey, idxStr, reactId = link:match("addon:SCentral:react:(.+):(%d+):([^:|]+)")
             local tk = (linkTKey and linkTKey ~= "") and linkTKey or QuickReply.activeKey
@@ -16584,7 +16773,7 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
                 QuickReply:Refresh()
             end)
         end
-        if k ~= "ch:general" and k ~= "notes:self" and k ~= "mentions:radar" and ns.Chat.ToggleQuickReplyPinned then
+        if k ~= "ch:general" and k ~= "mentions:radar" and ns.Chat.ToggleQuickReplyPinned then
             root:CreateDivider()
             local isPinned = ns.Chat.IsQuickReplyPinned and ns.Chat:IsQuickReplyPinned(k) == true
             root:CreateButton(isPinned and L["Unpin from Quick Reply"] or L["Pin in Quick Reply"], function()
@@ -16592,10 +16781,12 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
                 ns.Chat:ToggleQuickReplyPinned(k)
                 QuickReply:Refresh()
             end)
-            root:CreateButton(L["Close Tab"], function()
-                QuickReply._menuActionPicked = true
-                QuickReply:RequestCloseTab(k, titleStr)
-            end)
+            if k ~= "notes:self" then
+                root:CreateButton(L["Close Tab"], function()
+                    QuickReply._menuActionPicked = true
+                    QuickReply:RequestCloseTab(k, titleStr)
+                end)
+            end
         end
         if type(t.messages) == "table" and #t.messages > 0 and ns.Chat.ClearHistory then
             root:CreateDivider()
@@ -18055,6 +18246,14 @@ function QuickReply:EnsureFrame()
         QuickReply:SyncEnterBinding()
         if C_Timer and C_Timer.After then
             C_Timer.After(0, function()
+                if (QuickReply._refreshChipsOnDraftChange or QuickReply._refreshChipsAfterSend)
+                    and QuickReply.frame and QuickReply.frame:IsShown()
+                    and not QuickReply:IsInputFocused()
+                then
+                    QuickReply._refreshChipsOnDraftChange = nil
+                    QuickReply._refreshChipsAfterSend = nil
+                    QuickReply:Refresh()
+                end
                 if QuickReply.SyncEnterBinding then
                     QuickReply:SyncEnterBinding()
                 end
@@ -18240,6 +18439,7 @@ function QuickReply:EnsureFrame()
             if blizzFocused and sendMode == "prefilled" and blizzActive then
                 blizzActive._scDraftThreadKey = QuickReply.activeKey
                 blizzActive._scLastLiveDraftBody = clean
+                blizzActive._scHadLiveDraftInSession = true
                 if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
                     blizzActive._scCombatLockedOfficialSession = true
                 end
@@ -18598,12 +18798,23 @@ function QuickReply:EnsureFrame()
         QuickReply._qrPollAccum = 0
 
         local curTxt = (not QuickReply:IsOfficialOnlyThread()) and (inputBox:GetText() or "") or ""
-        local hasDraft = curTxt ~= ""
+        local curTrim = (Compat and Compat.Trim and Compat.Trim(curTxt)) or curTxt:match("^%s*(.-)%s*$") or ""
+        local hasDraft = curTrim ~= ""
         local blizzActiveNow = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
             or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
             or QuickReply._activeDockedSkinEb
             or nil
-        local blizzFocusedNow = (blizzActiveNow and blizzActiveNow.HasFocus and blizzActiveNow:HasFocus() == true) == true
+        local blizzFocusedNow = false
+        if blizzActiveNow then
+            local okForb, isForb = true, false
+            if blizzActiveNow.IsForbidden then
+                okForb, isForb = pcall(blizzActiveNow.IsForbidden, blizzActiveNow)
+            end
+            if okForb and not isForb and blizzActiveNow.HasFocus then
+                local okHf, hf = pcall(blizzActiveNow.HasFocus, blizzActiveNow)
+                blizzFocusedNow = (okHf and hf == true) == true
+            end
+        end
         local waitingBlizzConfirm = blizzFocusedNow
             and QuickReply._dockedOfficialFallbackHint == true
             and QuickReply._allowTempOfficialEditUntil and now < QuickReply._allowTempOfficialEditUntil
@@ -20096,7 +20307,14 @@ function QuickReply:Refresh()
         actRec.title = titleStr
         actRec.kind = t.kind
         actRec.unread = 0
-        actRec.hasDraft = (f.inputBox:GetText() or "") ~= ""
+        local actDraftTxt
+        if self:IsOfficialOnlyThread(t) then
+            actDraftTxt = (ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(self.activeKey)) or ""
+        else
+            local rawBox = f.inputBox:GetText() or ""
+            actDraftTxt = (Compat and Compat.Trim and Compat.Trim(rawBox)) or rawBox:match("^%s*(.-)%s*$") or ""
+        end
+        actRec.hasDraft = (actDraftTxt ~= "")
         actRec.pinned = isActPinned
         actRec.muted = isActMuted
         actRec.isAlwaysFirst = (self.activeKey == "ch:general")
@@ -20660,20 +20878,25 @@ function QuickReply:Refresh()
                         if guildLine then
                             AddQrNotice(guildLine, { isNotice = true, accentRgb = { 0.30, 0.86, 0.45 } })
                         end
-                    elseif m.noSenderColon then
-                        AddQrNotice(tsPart .. genTagPart .. bodyTxt, {
-                            isNotice = true,
-                            accentRgb = m.isOtherAddon and { 0.95, 0.72, 0.24 } or (m.isStatusNotice and { 0.95, 0.60, 0.24 } or { 0.54, 0.66, 0.82 }),
-                            isOtherAddon = (m.isOtherAddon == true),
-                            sourceAddon = m.sourceAddon,
-                        })
-                    elseif m.isStatusNotice or m.isSystem then
-                        AddQrNotice(tsPart .. genTagPart .. senderLbl .. ": " .. bodyTxt, {
-                            isNotice = true,
-                            accentRgb = m.isOtherAddon and { 0.95, 0.72, 0.24 } or (m.isStatusNotice and { 0.95, 0.60, 0.24 } or { 0.54, 0.66, 0.82 }),
-                            isOtherAddon = (m.isOtherAddon == true),
-                            sourceAddon = m.sourceAddon,
-                        })
+                    elseif m.noSenderColon or m.isStatusNotice or m.isSystem then
+                        local noticeLine, noticeAccent = (ns.Chat and ns.Chat.FormatOfficialNoticeDisplay)
+                            and ns.Chat:FormatOfficialNoticeDisplay(m, tsPart, nil, genTagPart, bodyTxt)
+                            or nil
+                        if noticeLine then
+                            AddQrNotice(noticeLine, {
+                                isNotice = true,
+                                accentRgb = noticeAccent,
+                                isOtherAddon = (m.isOtherAddon == true),
+                                sourceAddon = m.sourceAddon,
+                            })
+                        else
+                            AddQrNotice(tsPart .. genTagPart .. delLink .. (m.noSenderColon and bodyTxt or (senderLbl .. ": " .. bodyTxt)), {
+                                isNotice = true,
+                                accentRgb = m.isOtherAddon and { 0.95, 0.72, 0.24 } or (m.isStatusNotice and { 0.95, 0.60, 0.24 } or { 0.54, 0.66, 0.82 }),
+                                isOtherAddon = (m.isOtherAddon == true),
+                                sourceAddon = m.sourceAddon,
+                            })
+                        end
                     elseif f.msgFrame._isStreamViewport and f.msgFrame.PushChatMessage then
                         local headerText = nil
                         if not isSameAuthorGroup then
@@ -21061,7 +21284,7 @@ function QuickReply:CloseActiveUnpinnedTabByCtrlW()
     local ownInput = self.frame.inputBox
     local kbFocus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus() or nil
     if kbFocus and kbFocus ~= ownInput and not (self.IsDockedOfficialFocused and self:IsDockedOfficialFocused()) then
-        if (not kbFocus.IsVisible) or kbFocus:IsVisible() then
+        if self:IsFocusObjectVisibleSafe(kbFocus) then
             return false
         end
     end
@@ -21132,10 +21355,8 @@ function QuickReply:SyncCtrlWBinding()
             wantCtrlW = false
         else
             local kbFocus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus() or nil
-            if kbFocus then
-                if (not kbFocus.IsVisible) or kbFocus:IsVisible() then
-                    wantCtrlW = false
-                end
+            if kbFocus and self:IsFocusObjectVisibleSafe(kbFocus) then
+                wantCtrlW = false
             end
             if wantCtrlW and self:HasExternalCtrlWBinding() then
                 wantCtrlW = false
@@ -21197,8 +21418,20 @@ function QuickReply:SyncQuickReplyHotkeys()
         local blizzWin = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
             or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
             or nil
-        if blizzWin and blizzWin.HasFocus and blizzWin:HasFocus() then
-            blocked = true
+        if blizzWin then
+            local bfForb = false
+            if blizzWin.IsForbidden then
+                local okBF, forbVal = pcall(blizzWin.IsForbidden, blizzWin)
+                bfForb = (not okBF) or (forbVal == true)
+            end
+            if bfForb then
+                blocked = true
+            elseif blizzWin.HasFocus then
+                local okHf, hf = pcall(blizzWin.HasFocus, blizzWin)
+                if okHf and hf then
+                    blocked = true
+                end
+            end
         end
     end
     local chatModOn = (not ns.Compat or not ns.Compat.IsModuleEnabled) or ns.Compat.IsModuleEnabled("chat")
@@ -22318,9 +22551,42 @@ function QuickReply:Init()
     ns:On("CHAT_ERROR_ORIGIN_FIRST_TAGGED", function()
         QuickReply:MaybeShowErrorOriginPrompt()
     end)
-    ns:On("CHAT_DRAFT_STATE_CHANGED", function()
-        if QuickReply.frame and QuickReply.frame:IsShown() and not QuickReply:IsInputFocused() then
+    function QuickReply:QueueDraftUiSync()
+        if not (QuickReply.frame and QuickReply.frame:IsShown()) then
+            return
+        end
+        if C_Timer and C_Timer.After then
+            if QuickReply._draftUiSyncQueued then
+                return
+            end
+            QuickReply._draftUiSyncQueued = true
+            if not QuickReply._draftUiSyncFn then
+                QuickReply._draftUiSyncFn = function()
+                    QuickReply._draftUiSyncQueued = false
+                    if QuickReply.frame and QuickReply.frame:IsShown() then
+                        if not QuickReply:IsInputFocused() or QuickReply._refreshChipsAfterSend then
+                            QuickReply._refreshChipsAfterSend = nil
+                            RefreshIfShown(false)
+                        end
+                    end
+                end
+            end
+            C_Timer.After(0, QuickReply._draftUiSyncFn)
+        elseif not QuickReply:IsInputFocused() then
+            QuickReply._refreshChipsAfterSend = nil
             RefreshIfShown(false)
+        end
+    end
+
+    ns:On("CHAT_DRAFT_STATE_CHANGED", function()
+        if QuickReply.frame and QuickReply.frame:IsShown() then
+            if not QuickReply:IsInputFocused() then
+                QuickReply._refreshChipsAfterSend = nil
+                QuickReply._refreshChipsOnDraftChange = nil
+                RefreshIfShown(false)
+            else
+                QuickReply._refreshChipsOnDraftChange = true
+            end
         end
     end)
     ns:On("CHAT_INCOMING_VISUAL", function(payload)

@@ -2813,12 +2813,13 @@ function Watchlist:Init()
     end)
 
     ns.RegisterEvent(self, "PARTY_INVITE_REQUEST", function(_, _, inviterName)
-        CheckOfficialPopupAlert(inviterName, "INVITE")
-        if Store and Store.RecordCharacterInteraction and type(inviterName) == "string" and inviterName ~= "" then
-            Store:RecordCharacterInteraction(inviterName, "social")
+        local cleanInviter = Safe.String(inviterName)
+        CheckOfficialPopupAlert(cleanInviter, "INVITE")
+        if Store and Store.RecordCharacterInteraction and cleanInviter then
+            Store:RecordCharacterInteraction(cleanInviter, "social")
         end
-        if ns.Clan and ns.Clan.CheckInviteLockoutWarning then
-            ns.Clan:CheckInviteLockoutWarning(inviterName)
+        if cleanInviter and ns.Clan and ns.Clan.CheckInviteLockoutWarning then
+            ns.Clan:CheckInviteLockoutWarning(cleanInviter)
         end
     end)
     ns.RegisterEvent(self, "PARTY_INVITE_CANCEL", HideOfficialPopupAlertBanner)

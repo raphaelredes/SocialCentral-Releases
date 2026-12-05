@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.44"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.44" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.45"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.45" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -173,6 +173,7 @@ local DEFAULTS = {
         chatRichFormatting = true,  -- render *bold*, ~strike~, `code`, and ||spoiler|| formatting cleanly inside SocialCentral chat
         chatRoomShareHistoryOnJoin = true, -- share last few Private Room messages automatically when hosting a newcomer
         chatScheduledSound = true,  -- play subtle chime when a scheduled message or Personal Note reminder becomes due
+        chatScheduledToast = true,  -- show popup toast alert when a Personal Note reminder or scheduled message becomes due
         embedOfficialChat = true,   -- master toggle for Official Chat (ChatFrame) enhancements & quick [SC] button
         chatUiMode = nil,           -- nil (prompt once) | "addon" (SocialCentral chat replaces Official Chat) | "official" (Official WoW Chat only)
         officialChatQuickButton = true, -- show standardized quick [SC] control button beside Official Chat
@@ -920,6 +921,7 @@ local ACCOUNT_TUTORIAL_KEYS = {
     "spotterPlateTutorialShown",
     "spotterRadarTutorialShown",
     "gatherHighlightTutorialShown",
+    "gatherHighlightPromptAnswered",
     "gatherInteractTipExplained",
     "gatherSparkleTradeoffShown",
     "gatherClassicSparkleNoticeAck",
@@ -942,6 +944,18 @@ local ACCOUNT_TUTORIAL_KEYS = {
     "socialMemoryPromptAnswered",
     "earlyLeaverPromptAnswered",
     "blizzardBNetToastPromptAnswered",
+    "lootRollPromptAnswered",
+    "tabPrompt_watchlist",
+    "tabPrompt_social",
+    "tabPrompt_chat",
+    "tabPrompt_clan",
+    "tabPrompt_group",
+    "tabPrompt_nearby",
+    "tabPrompt_alts",
+    "winPrompt_combatLog",
+    "winPrompt_qrConfig",
+    "winPrompt_settings",
+    "winPrompt_lfg",
     "welcomeMenuShown",
     "themeChosen",
     "dungeonLogPromptShown",
@@ -1280,6 +1294,7 @@ function ns:CopyAccountSettingsToChar()
     if ns.db then
         ns.db.settings = SocialCentralCharDB.settings
     end
+    SyncAccountWideTutorialFlags()
     SyncRuntimeProfileVisuals()
     return true
 end
@@ -1331,6 +1346,7 @@ function ns:ResetCurrentSettingsToDefaults()
             ns.db.settings = fresh
         end
     end
+    SyncAccountWideTutorialFlags()
     SyncRuntimeProfileVisuals()
     return true
 end
@@ -1941,6 +1957,12 @@ if EventRegistry and EventRegistry.RegisterCallback then
             if noteId and noteId ~= "" and ns.Chat and ns.Chat.DeletePersonalNote then
                 ns.Chat:DeletePersonalNote(noteId)
             end
+        elseif link:find("addon:SCentral:notetag:", 1, true) then
+            local tagName = link:match("addon:SCentral:notetag:([^|]+)")
+            if ns.SocialPanels and ns.SocialPanels.SetNotesTagFilter then
+                ns.SocialPanels:SetNotesTagFilter(tagName)
+            end
+            ns:NavigateToModule("chat", { threadKey = "notes:self" })
         elseif link:find("addon:SCentral:spoiler:", 1, true) then
             local spId = link:match("addon:SCentral:spoiler:([^|]+)")
             if spId and spId ~= "" and ns.Chat and ns.Chat.RevealSpoiler then

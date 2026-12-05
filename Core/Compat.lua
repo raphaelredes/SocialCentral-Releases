@@ -466,7 +466,8 @@ end
 
 -- Sanitize user-entered text: strip UI escape sequences, newlines, trim whitespace.
 function Compat.CleanInput(text)
-    if type(text) ~= "string" then return nil end
+    text = Safe.String(text)
+    if not text then return nil end
     local cleaned = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", ""):gsub("|[Ww]", "")
     cleaned = cleaned:gsub("[%c|]", " "):gsub("^%s*(.-)%s*$", "%1"):gsub("%s+", " ")
     if cleaned == "" then return nil end

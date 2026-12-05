@@ -2390,6 +2390,9 @@ function Social:Init()
             Social:InstallBlizzardToastWatcher()
             Social:SyncBlizzardToastSuppression()
         end
+        if Social._blizzardToastHooked then
+            ns.UnregisterEvent(self, "ADDON_LOADED")
+        end
     end)
 
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()

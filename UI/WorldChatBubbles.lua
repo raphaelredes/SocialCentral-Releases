@@ -110,10 +110,14 @@ local function SafeIsShown(obj)
 end
 
 local function NormalizeSpeechKey(raw)
-    if type(raw) ~= "string" or raw == "" then
+    if Safe and Safe.IsSecret and Safe.IsSecret(raw) then
         return nil
     end
-    local cleaned = raw:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", "")
+    local s = (Safe and Safe.String and Safe.String(raw)) or (type(raw) == "string" and raw or nil)
+    if type(s) ~= "string" or s == "" then
+        return nil
+    end
+    local cleaned = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", "")
     cleaned = Compat and Compat.Trim and Compat.Trim(cleaned) or cleaned:match("^%s*(.-)%s*$")
     if not cleaned or cleaned == "" then
         return nil
@@ -196,7 +200,7 @@ local function RecordChatLineForBubble(eventName, msgRaw, authorRaw, guidRaw)
     if not kind then
         return
     end
-    local msg = Safe and Safe.String and Safe.String(msgRaw) or (type(msgRaw) == "string" and msgRaw or nil)
+    local msg = Safe and Safe.String and Safe.String(msgRaw) or nil
     local key = NormalizeSpeechKey(msg)
     if not key then
         return
@@ -907,6 +911,21 @@ local function ScanActiveChatBubbles()
     end
 end
 
+local function OnWatcherUpdate(self, elapsed)
+    scanAccum = scanAccum + (elapsed or 0)
+    local nowMono = (GetTime and GetTime()) or 0
+    local inBurst = nowMono < burstUntil
+    local step = inBurst and BURST_STEP_SEC or ACTIVE_STEP_SEC
+    if scanAccum < step then
+        return
+    end
+    scanAccum = 0
+    ScanActiveChatBubbles()
+    if (not inBurst) and next(activeStyled) == nil then
+        self:SetScript("OnUpdate", nil)
+    end
+end
+
 local function EnsureWatcherOnUpdate()
     if not watchFrame then
         return
@@ -915,20 +934,7 @@ local function EnsureWatcherOnUpdate()
         return
     end
     scanAccum = 0
-    watchFrame:SetScript("OnUpdate", function(self, elapsed)
-        scanAccum = scanAccum + (elapsed or 0)
-        local nowMono = (GetTime and GetTime()) or 0
-        local inBurst = nowMono < burstUntil
-        local step = inBurst and BURST_STEP_SEC or ACTIVE_STEP_SEC
-        if scanAccum < step then
-            return
-        end
-        scanAccum = 0
-        ScanActiveChatBubbles()
-        if (not inBurst) and next(activeStyled) == nil then
-            self:SetScript("OnUpdate", nil)
-        end
-    end)
+    watchFrame:SetScript("OnUpdate", OnWatcherUpdate)
 end
 
 local function TriggerBurstScan(duration)

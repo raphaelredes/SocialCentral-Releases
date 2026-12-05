@@ -24,6 +24,8 @@ local WHITE8X8 = "Interface\\Buttons\\WHITE8X8"
 local ICON_TEX = "Interface\\AddOns\\SocialCentral\\Media\\icon.tga"
 local GLOW_TEX = "Interface\\AddOns\\SocialCentral\\Media\\toast-glow"
 local DOT_TEX = "Interface\\AddOns\\SocialCentral\\Media\\dot"
+local ICON_CHROMIE = "Interface\\Icons\\INV_Misc_PocketWatch_02"
+local CHROMIE_SEP_PAD = 9
 
 local COL_QUICK_REPLY = { 0.32, 0.72, 1.0 }
 local COL_GATHER = { 0.28, 0.94, 0.48 }
@@ -33,6 +35,8 @@ local COL_DND = { 1.0, 0.56, 0.20 }
 local COL_WHO = { 0.45, 0.78, 1.0 }
 local COL_CONV = { 0.96, 0.76, 0.24 }
 local COL_PRIVACY = { 0.74, 0.50, 1.0 }
+local COL_CHROMIE = { 0.98, 0.78, 0.24 }
+local COL_CHROMIE_OFF = { 1.0, 0.62, 0.20 }
 local COL_BORDER_FALLBACK = { 0.28, 0.30, 0.35, 1.0 }
 local COL_SHEEN_BLIZZ = { 0.96, 0.78, 0.32, 0.65 }
 local COL_SHEEN_DARK = { 0.35, 0.76, 1.0, 0.55 }
@@ -325,6 +329,52 @@ local ACTION_CATALOG = {
         end,
     },
     {
+        id = "notes",
+        nameKey = "Personal Notes",
+        descKey = "Opens your saved Personal Notes, Checklists, and Reminders directly.",
+        icon = "Interface\\Buttons\\UI-GuildButton-PublicNote-Up",
+        onClick = function()
+            local chatModOn = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
+            if not chatModOn then
+                ns:Print("%s", L["Conversations / Chat module is disabled in Settings."])
+                OpenSettingsSafe("overview")
+                return
+            end
+            if ns.NavigateToModule then
+                ns:NavigateToModule("chat", { threadKey = "notes:self" })
+            elseif ns.UI and ns.UI.ShowHub then
+                ns.UI:ShowHub("chat")
+            end
+        end,
+        getState = function()
+            local due = (ns.Chat and ns.Chat.GetScheduledCountForThread) and select(2, ns.Chat:GetScheduledCountForThread("notes:self")) or 0
+            return false, due or 0, COL_WHO
+        end,
+    },
+    {
+        id = "reminder",
+        nameKey = "New Reminder",
+        descKey = "Opens the Fixed & Periodic Reminder scheduler for Personal Notes.",
+        icon = "Interface\\Icons\\INV_Misc_PocketWatch_02",
+        onClick = function()
+            local chatModOn = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
+            if not chatModOn then
+                ns:Print("%s", L["Conversations / Chat module is disabled in Settings."])
+                OpenSettingsSafe("overview")
+                return
+            end
+            if ns.SocialPanels and ns.SocialPanels.OpenScheduleMessageModal then
+                ns.SocialPanels:OpenScheduleMessageModal("notes:self")
+            elseif ns.NavigateToModule then
+                ns:NavigateToModule("chat", { threadKey = "notes:self" })
+            end
+        end,
+        getState = function()
+            local due = (ns.Chat and ns.Chat.GetTotalDueScheduledCount) and (ns.Chat:GetTotalDueScheduledCount() or 0) or 0
+            return false, due, COL_WHO
+        end,
+    },
+    {
         id = "copy_chat",
         nameKey = "Copy Official Chat",
         descKey = "Opens recent Official Chat lines ready to copy with Ctrl+C.",
@@ -552,6 +602,30 @@ function QuickBar:ApplyPreset(presetId)
     return false
 end
 
+local function IsChromieAutoGuidesEnabled()
+    if ns.Theme and ns.Theme.IsTutorialsDismissedAll then
+        return not ns.Theme:IsTutorialsDismissedAll()
+    end
+    local s = (ns.db and ns.db.settings) or (SocialCentralDB and SocialCentralDB.settings)
+    return not (s and s.tutorialDismissAll == true)
+end
+
+local function SetChromieAutoGuidesEnabled(enable)
+    local wantOn = (enable == true)
+    if ns.Theme and ns.Theme.SetTutorialsDismissedAll then
+        ns.Theme:SetTutorialsDismissedAll(not wantOn, { silent = false })
+        return
+    end
+    local dismiss = not wantOn
+    if ns.db and ns.db.settings then ns.db.settings.tutorialDismissAll = dismiss end
+    if type(ns._accountSettings) == "table" then ns._accountSettings.tutorialDismissAll = dismiss end
+    if SocialCentralDB and SocialCentralDB.settings then SocialCentralDB.settings.tutorialDismissAll = dismiss end
+    if SocialCentralCharDB and SocialCentralCharDB.settings then SocialCentralCharDB.settings.tutorialDismissAll = dismiss end
+    ns:Emit("SETTINGS_UPDATED")
+    if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+    QuickBar:Refresh()
+end
+
 local function PopulateBarControlsMenu(menuRoot)
     menuRoot:CreateButton(L["Customize Buttons (5-10)..."], function()
         QuickBar:OpenCustomizeModal()
@@ -606,6 +680,9 @@ local function PopulateBarControlsMenu(menuRoot)
         end
     end)
     menuRoot:CreateDivider()
+    menuRoot:CreateCheckbox(L["Show Chromie first-time tutorial prompts automatically"], IsChromieAutoGuidesEnabled, function()
+        SetChromieAutoGuidesEnabled(not IsChromieAutoGuidesEnabled())
+    end)
     menuRoot:CreateButton(L["Open Settings"], function()
         OpenSettingsSafe("overview", "quickbar")
     end)
@@ -1059,11 +1136,48 @@ local function RenderQuickBarButtonTooltip(selfBtn)
     GameTooltip:Show()
 end
 
-local function EnsureActionButton(bar, idx)
-    local existing = QuickBar.buttons[idx]
-    if existing then
-        return existing
+local function RenderChromieButtonTooltip(selfBtn)
+    if not GameTooltip then return end
+    local orient = QuickBar:GetOrientation()
+    GameTooltip:SetOwner(selfBtn, orient == "vertical" and "ANCHOR_RIGHT" or "ANCHOR_BOTTOM")
+    GameTooltip:ClearLines()
+    local isOn = IsChromieAutoGuidesEnabled()
+    if isOn then
+        GameTooltip:AddDoubleLine(L["Chromie Auto-Tips"], "|cff2ecc71" .. L["ON"] .. "|r", 1, 0.90, 0.35, 1, 1, 1)
+        GameTooltip:AddLine(L["Chromie automatically offers first-time guides for features you haven't completed yet (never repeating finished tours)."], 0.88, 0.92, 0.96, true)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(L["Left-click: Pause all Chromie auto-tips\nRight-click: Chromie & bar options"], 0.62, 0.74, 0.88, true)
+    else
+        GameTooltip:AddDoubleLine(L["Chromie Auto-Tips"], "|cffff9b3d" .. L["OFF"] .. "|r", 1, 0.90, 0.35, 1, 1, 1)
+        GameTooltip:AddLine(L["Automatic Chromie tips are paused everywhere. Click to reactivate Chromie anytime — guides you already completed or proceeded through stay saved."], 0.88, 0.92, 0.96, true)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(L["Left-click: Reactivate Chromie auto-tips\nRight-click: Chromie & bar options"], 0.62, 0.74, 0.88, true)
     end
+    GameTooltip:Show()
+end
+
+local function OpenChromieButtonMenu(anchor)
+    if not (MenuUtil and MenuUtil.CreateContextMenu and anchor) then
+        OpenSettingsSafe("general", "guides")
+        return
+    end
+    MenuUtil.CreateContextMenu(anchor, function(_, root)
+        root:CreateTitle(L["Chromie Auto-Tips"])
+        root:CreateCheckbox(L["Show Chromie first-time tutorial prompts automatically"], IsChromieAutoGuidesEnabled, function()
+            SetChromieAutoGuidesEnabled(not IsChromieAutoGuidesEnabled())
+        end)
+        root:CreateButton(L["Open Guide Settings"], function()
+            OpenSettingsSafe("general", "guides")
+        end)
+        root:CreateDivider()
+        local barSub = root:CreateButton(L["Quick Access Bar"])
+        if barSub and barSub.CreateButton then
+            PopulateBarControlsMenu(barSub)
+        end
+    end)
+end
+
+local function CreateQuickBarSlotButton(bar)
     local Theme = ns.Theme
     local btn = CreateFrame("Button", nil, bar, "BackdropTemplate")
     btn:SetSize(BTN_SIZE, BTN_SIZE)
@@ -1192,6 +1306,111 @@ local function EnsureActionButton(bar, idx)
         end
     end)
 
+    return btn
+end
+
+local function ApplySlotButtonVisualState(btn, p, isActive, isToggleBtn, badgeCnt, col, pulseWhenOff, offBadgeText)
+    local r, g, b = (col and col[1]) or 0.35, (col and col[2]) or 0.85, (col and col[3]) or 0.55
+    btn._scHoverCol = col or COL_CONV
+    if isActive then
+        if btn.ico.SetDesaturated then btn.ico:SetDesaturated(false) end
+        btn.ico:SetAlpha(1.0)
+        if btn.offVeil then btn.offVeil:Hide() end
+        if btn.activeWash then
+            btn.activeWash:SetVertexColor(r, g, b, 0.24)
+            btn.activeWash:Show()
+        end
+        for _, edge in ipairs(btn._activeRings or {}) do
+            edge:SetVertexColor(r, g, b, 0.98)
+            edge:Show()
+        end
+        if pulseWhenOff then
+            if btn._auraPulseAg and btn._auraPulseAg:IsPlaying() then
+                btn._auraPulseAg:Stop()
+            end
+            btn.aura:Hide()
+        else
+            btn.aura:SetVertexColor(r, g, b, 0.68)
+            btn.aura:Show()
+            if btn._auraPulseAg and not btn._auraPulseAg:IsPlaying() then
+                btn._auraPulseAg:Play()
+            end
+        end
+        btn.activeDot:SetVertexColor(r, g, b, 1.0)
+        btn.activeDot:Show()
+        btn._scRestBorder = col or COL_CONV
+        if btn.SetBackdropBorderColor then
+            btn:SetBackdropBorderColor(r, g, b, 1.0)
+        end
+    else
+        if btn.activeWash then btn.activeWash:Hide() end
+        if pulseWhenOff then
+            local offCol = COL_CHROMIE_OFF
+            for _, edge in ipairs(btn._activeRings or {}) do
+                edge:SetVertexColor(offCol[1], offCol[2], offCol[3], 0.85)
+                edge:Show()
+            end
+            btn.aura:SetVertexColor(offCol[1], offCol[2], offCol[3], 0.55)
+            btn.aura:Show()
+            if btn._auraPulseAg and not btn._auraPulseAg:IsPlaying() then
+                btn._auraPulseAg:Play()
+            end
+            btn._scRestBorder = offCol
+            if btn.SetBackdropBorderColor then
+                btn:SetBackdropBorderColor(offCol[1], offCol[2], offCol[3], 0.95)
+            end
+        else
+            if btn._auraPulseAg and btn._auraPulseAg:IsPlaying() then
+                btn._auraPulseAg:Stop()
+            end
+            btn.aura:Hide()
+            for _, edge in ipairs(btn._activeRings or {}) do
+                edge:Hide()
+            end
+            local bc = (p and p.border) or COL_BORDER_FALLBACK
+            btn._scRestBorder = bc
+            if btn.SetBackdropBorderColor then
+                btn:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4] or 1.0)
+            end
+        end
+        if isToggleBtn then
+            if btn.ico.SetDesaturated then btn.ico:SetDesaturated(true) end
+            btn.ico:SetAlpha(0.45)
+            if btn.offVeil then btn.offVeil:Show() end
+            if pulseWhenOff then
+                btn.activeDot:SetVertexColor(1.0, 0.52, 0.16, 0.95)
+            else
+                btn.activeDot:SetVertexColor(0.40, 0.43, 0.48, 0.78)
+            end
+            btn.activeDot:Show()
+        else
+            if btn.ico.SetDesaturated then btn.ico:SetDesaturated(false) end
+            btn.ico:SetAlpha(1.0)
+            if btn.offVeil then btn.offVeil:Hide() end
+            btn.activeDot:Hide()
+        end
+    end
+    local effBadge = ((not isActive) and offBadgeText) or badgeCnt
+    if type(effBadge) == "string" and effBadge ~= "" then
+        btn.countFs:SetText(effBadge)
+        btn.countFs:SetTextColor(1.0, 0.78, 0.30)
+        btn.countFs:Show()
+    elseif type(effBadge) == "number" and effBadge > 0 then
+        btn.countFs:SetText(effBadge > 99 and "99+" or tostring(effBadge))
+        btn.countFs:SetTextColor(1.0, 0.90, 0.32)
+        btn.countFs:Show()
+    else
+        btn.countFs:Hide()
+    end
+end
+
+local function EnsureActionButton(bar, idx)
+    local existing = QuickBar.buttons[idx]
+    if existing then
+        return existing
+    end
+    local btn = CreateQuickBarSlotButton(bar)
+
     btn:SetScript("OnClick", function(selfBtn, mouseBtn)
         if bar._scJustDraggedAt and GetTime and (GetTime() - bar._scJustDraggedAt) < 0.25 then
             return
@@ -1313,6 +1532,51 @@ function QuickBar:EnsureBarFrame()
     end)
     win.gripBtn = gripBtn
 
+    local chromieSep = win:CreateTexture(nil, "ARTWORK", nil, 1)
+    chromieSep:SetTexture(WHITE8X8)
+    chromieSep:SetVertexColor(0.45, 0.48, 0.56, 0.45)
+    win.chromieSep = chromieSep
+
+    local chromieBtn = CreateQuickBarSlotButton(win)
+    chromieBtn.ico:SetTexture(ICON_CHROMIE)
+    if Theme.ResolveIconTexCoord then
+        local tc = Theme:ResolveIconTexCoord(ICON_CHROMIE)
+        if tc then
+            chromieBtn.ico:SetTexCoord(tc[1], tc[2], tc[3], tc[4])
+        end
+    end
+    chromieBtn:SetScript("OnClick", function(selfBtn, mouseBtn)
+        if win._scJustDraggedAt and GetTime and (GetTime() - win._scJustDraggedAt) < 0.25 then
+            return
+        end
+        if mouseBtn == "RightButton" then
+            OpenChromieButtonMenu(selfBtn)
+            return
+        end
+        SetChromieAutoGuidesEnabled(not IsChromieAutoGuidesEnabled())
+        if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(selfBtn) then
+            RenderChromieButtonTooltip(selfBtn)
+        end
+    end)
+    chromieBtn:SetScript("OnEnter", function(selfBtn)
+        if selfBtn.SetBackdropBorderColor then
+            local ac = selfBtn._scHoverCol or COL_CHROMIE
+            selfBtn:SetBackdropBorderColor(ac[1], ac[2], ac[3], 1.0)
+        end
+        RenderChromieButtonTooltip(selfBtn)
+    end)
+    chromieBtn:SetScript("OnLeave", function(selfBtn)
+        if selfBtn and selfBtn.ico then
+            selfBtn.ico:SetPoint("CENTER", selfBtn, "CENTER", 0, 0)
+        end
+        if selfBtn and selfBtn.SetBackdropBorderColor and selfBtn._scRestBorder then
+            local bc = selfBtn._scRestBorder
+            selfBtn:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4] or 1.0)
+        end
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    win.chromieBtn = chromieBtn
+
     local s = GetSettingsTable()
     win._scLocked = (s and s.quickBarLocked == true) and true or false
     Theme:MakeMovable(win, {
@@ -1370,13 +1634,14 @@ function QuickBar:Refresh()
     end
 
     local spanButtons = (count * BTN_SIZE) + (math.max(0, count - 1) * BTN_GAP)
+    local fixedEndSpan = CHROMIE_SEP_PAD + BTN_SIZE
     local layoutSig = (isVert and "V:" or "H:") .. table.concat(ids, ",")
     local layoutChanged = (win._lastLayoutSig ~= layoutSig)
     if layoutChanged then
         win._lastLayoutSig = layoutSig
         if isVert then
             local totalW = PAD + BTN_SIZE + PAD
-            local totalH = PAD + GRIP_THICK + 4 + spanButtons + PAD
+            local totalH = PAD + GRIP_THICK + 4 + spanButtons + fixedEndSpan + PAD
             win:SetSize(totalW, totalH)
             win.gripBtn:ClearAllPoints()
             win.gripBtn:SetSize(BTN_SIZE, GRIP_THICK)
@@ -1387,8 +1652,19 @@ function QuickBar:Refresh()
                 d:ClearAllPoints()
                 d:SetPoint("CENTER", win.gripBtn, "CENTER", (col - 1) * 5, (row == 0) and 3 or -3)
             end
+            if win.chromieSep then
+                local sepOffset = PAD + GRIP_THICK + 4 + spanButtons + 4
+                win.chromieSep:ClearAllPoints()
+                win.chromieSep:SetSize(BTN_SIZE - 6, 1)
+                win.chromieSep:SetPoint("TOP", win, "TOP", 0, -sepOffset)
+            end
+            if win.chromieBtn then
+                local cOffset = PAD + GRIP_THICK + 4 + spanButtons + CHROMIE_SEP_PAD
+                win.chromieBtn:ClearAllPoints()
+                win.chromieBtn:SetPoint("TOP", win, "TOP", 0, -cOffset)
+            end
         else
-            local totalW = PAD + GRIP_THICK + 4 + spanButtons + PAD
+            local totalW = PAD + GRIP_THICK + 4 + spanButtons + fixedEndSpan + PAD
             local totalH = PAD + BTN_SIZE + PAD
             win:SetSize(totalW, totalH)
             win.gripBtn:ClearAllPoints()
@@ -1400,7 +1676,24 @@ function QuickBar:Refresh()
                 d:ClearAllPoints()
                 d:SetPoint("CENTER", win.gripBtn, "CENTER", (col == 0) and -3 or 3, (1 - row) * 5)
             end
+            if win.chromieSep then
+                local sepOffset = PAD + GRIP_THICK + 4 + spanButtons + 4
+                win.chromieSep:ClearAllPoints()
+                win.chromieSep:SetSize(1, BTN_SIZE - 6)
+                win.chromieSep:SetPoint("LEFT", win, "LEFT", sepOffset, 0)
+            end
+            if win.chromieBtn then
+                local cOffset = PAD + GRIP_THICK + 4 + spanButtons + CHROMIE_SEP_PAD
+                win.chromieBtn:ClearAllPoints()
+                win.chromieBtn:SetPoint("LEFT", win, "LEFT", cOffset, 0)
+            end
         end
+    end
+
+    if win.chromieSep and win._lastSepPalKey ~= palKey then
+        local sepCol = (p and p.border) or COL_BORDER_FALLBACK
+        win.chromieSep:SetVertexColor(sepCol[1], sepCol[2], sepCol[3], 0.55)
+        win._lastSepPalKey = palKey
     end
 
     for idx, actId in ipairs(ids) do
@@ -1444,75 +1737,34 @@ function QuickBar:Refresh()
             col = clr
         end
         local isToggleBtn = (act.isToggle == true)
-        local r, g, b = (col and col[1]) or 0.35, (col and col[2]) or 0.85, (col and col[3]) or 0.55
-        btn._scHoverCol = col or COL_CONV
         local visSig = palKey .. ":" .. actId .. ":" .. (isActive and "1" or "0") .. ":" .. (isToggleBtn and "T" or "A") .. ":" .. tostring(badgeCnt or 0)
         if btn._scVisSig ~= visSig then
             btn._scVisSig = visSig
-            if isActive then
-                if btn.ico.SetDesaturated then btn.ico:SetDesaturated(false) end
-                btn.ico:SetAlpha(1.0)
-                if btn.offVeil then btn.offVeil:Hide() end
-                if btn.activeWash then
-                    btn.activeWash:SetVertexColor(r, g, b, 0.24)
-                    btn.activeWash:Show()
-                end
-                for _, edge in ipairs(btn._activeRings or {}) do
-                    edge:SetVertexColor(r, g, b, 0.98)
-                    edge:Show()
-                end
-                btn.aura:SetVertexColor(r, g, b, 0.68)
-                btn.aura:Show()
-                if btn._auraPulseAg and not btn._auraPulseAg:IsPlaying() then
-                    btn._auraPulseAg:Play()
-                end
-                btn.activeDot:SetVertexColor(r, g, b, 1.0)
-                btn.activeDot:Show()
-                btn._scRestBorder = col or COL_CONV
-                if btn.SetBackdropBorderColor then
-                    btn:SetBackdropBorderColor(r, g, b, 1.0)
-                end
-            else
-                if btn._auraPulseAg and btn._auraPulseAg:IsPlaying() then
-                    btn._auraPulseAg:Stop()
-                end
-                btn.aura:Hide()
-                if btn.activeWash then btn.activeWash:Hide() end
-                for _, edge in ipairs(btn._activeRings or {}) do
-                    edge:Hide()
-                end
-                if isToggleBtn then
-                    if btn.ico.SetDesaturated then btn.ico:SetDesaturated(true) end
-                    btn.ico:SetAlpha(0.42)
-                    if btn.offVeil then btn.offVeil:Show() end
-                    btn.activeDot:SetVertexColor(0.40, 0.43, 0.48, 0.78)
-                    btn.activeDot:Show()
-                else
-                    if btn.ico.SetDesaturated then btn.ico:SetDesaturated(false) end
-                    btn.ico:SetAlpha(1.0)
-                    if btn.offVeil then btn.offVeil:Hide() end
-                    btn.activeDot:Hide()
-                end
-                local bc = (p and p.border) or COL_BORDER_FALLBACK
-                btn._scRestBorder = bc
-                if btn.SetBackdropBorderColor then
-                    btn:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4] or 1.0)
-                end
-            end
-            if type(badgeCnt) == "string" and badgeCnt ~= "" then
-                btn.countFs:SetText(badgeCnt)
-                btn.countFs:SetTextColor(1.0, 0.78, 0.30)
-                btn.countFs:Show()
-            elseif type(badgeCnt) == "number" and badgeCnt > 0 then
-                btn.countFs:SetText(badgeCnt > 99 and "99+" or tostring(badgeCnt))
-                btn.countFs:SetTextColor(1.0, 0.90, 0.32)
-                btn.countFs:Show()
-            else
-                btn.countFs:Hide()
-            end
+            ApplySlotButtonVisualState(btn, p, isActive, isToggleBtn, badgeCnt, col, false, nil)
         end
         if not btn:IsShown() then
             btn:Show()
+        end
+    end
+
+    if win.chromieBtn then
+        local cb = win.chromieBtn
+        if cb._lastPalKey ~= palKey then
+            Theme:ApplyBackdrop(cb, "surface", p)
+            if cb._solidBg then
+                local sBgCol = (p and p.surfaceBg) or { 0.12, 0.13, 0.16, 1.0 }
+                cb._solidBg:SetVertexColor(sBgCol[1], sBgCol[2], sBgCol[3], 1.0)
+            end
+            cb._lastPalKey = palKey
+        end
+        local chromieOn = IsChromieAutoGuidesEnabled()
+        local cSig = palKey .. ":" .. (chromieOn and "1" or "0")
+        if cb._scVisSig ~= cSig then
+            cb._scVisSig = cSig
+            ApplySlotButtonVisualState(cb, p, chromieOn, true, 0, chromieOn and COL_CHROMIE or COL_CHROMIE_OFF, true, L["QuickBarOffTag"])
+        end
+        if not cb:IsShown() then
+            cb:Show()
         end
     end
 
@@ -1585,8 +1837,8 @@ function QuickBar:EnsureCustomizeModal()
     local helpBtn = Theme:CreateHelpButton(
         hdr,
         L["Help: Quick Access Bar"],
-        L["Lets you pick 5 to 10 1-click buttons and arrange the Quick Access Bar horizontally or vertically anywhere on screen."],
-        L["Check or uncheck buttons below (5 minimum, 10 maximum), use the Up/Down arrows to reorder, and switch Horizontal/Vertical anytime."],
+        L["Lets you pick 5 to 10 1-click buttons and arrange the Quick Access Bar horizontally or vertically anywhere on screen, alongside a fixed Chromie Auto-Tips button that stays pinned on the bar."],
+        L["Check or uncheck buttons below (5 minimum, 10 maximum), use the Up/Down arrows to reorder, and switch Horizontal/Vertical anytime. Click the fixed Chromie hourglass at the end of the bar anytime to re-enable or pause Chromie auto-tips while keeping your finished guides saved."],
         16,
         { target = m }
     )
@@ -1626,6 +1878,9 @@ function QuickBar:EnsureCustomizeModal()
     lockCb:SetPoint("LEFT", vertBtn, "RIGHT", 12, 0)
     local lockLbl = ctrlBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     lockLbl:SetPoint("LEFT", lockCb, "RIGHT", 3, 0)
+    lockLbl:SetPoint("RIGHT", ctrlBar, "RIGHT", -8, 0)
+    lockLbl:SetJustifyH("LEFT")
+    lockLbl:SetWordWrap(false)
     lockLbl:SetText(L["Lock bar position"])
     lockCb:SetScript("OnClick", function(selfCb)
         local nxt = selfCb:GetChecked() == true
@@ -1644,15 +1899,18 @@ function QuickBar:EnsureCustomizeModal()
     presetRow:SetPoint("TOPRIGHT", ctrlBar, "BOTTOMRIGHT", 0, -6)
     presetRow:SetHeight(24)
     m.presetBtns = {}
+    local gapPre = 6
+    local availPreW = 516 - ((#QUICK_PRESETS - 1) * gapPre)
+    local perPreMaxW = math.floor(availPreW / math.max(1, #QUICK_PRESETS))
     local prevPreBtn = nil
     for _, pre in ipairs(QUICK_PRESETS) do
         local pid = pre.id
         local pBtn = Theme:CreateButton(presetRow, 140, 22, L[pre.labelKey] or pre.labelKey, "default")
-        Theme:AutoFitButton(pBtn, 118, 12, 166)
+        Theme:AutoFitButton(pBtn, 110, 12, perPreMaxW)
         if not prevPreBtn then
             pBtn:SetPoint("LEFT", presetRow, "LEFT", 0, 0)
         else
-            pBtn:SetPoint("LEFT", prevPreBtn, "RIGHT", 6, 0)
+            pBtn:SetPoint("LEFT", prevPreBtn, "RIGHT", gapPre, 0)
         end
         pBtn:SetScript("OnClick", function()
             m._limitHint = nil
@@ -1917,19 +2175,21 @@ function QuickBar:ShowIntroTutorial(force)
     end
     local guideSpec = {
         key = "quick_bar_intro",
+        tutorialKey = "quickBarIntroAck",
         manual = (force == true),
         title = L["Quick Access Bar"],
         doneLabel = L["Got it!"],
         defaultTarget = function()
             return (QuickBar.frame and QuickBar.frame:IsShown()) and QuickBar.frame or nil
         end,
+        onAcknowledge = MarkAcked,
         onComplete = MarkAcked,
         onClose = MarkAcked,
         steps = {
             {
                 title = L["Quick Access Bar"],
                 tag = "|cff58a6ff" .. L["5-10 Custom Shortcuts"] .. "|r",
-                text = L["1-click shortcuts. Drag to move · Right-click ANY icon for its own options (like DND timer), or rotate & pick 5-10 buttons."],
+                text = L["1-click shortcuts. Drag to move · Right-click ANY icon for its own options (like DND timer), or rotate & pick 5-10 buttons.\nThe fixed Chromie hourglass at the end stays pinned so you can always re-enable or pause Chromie auto-tips in 1 click."],
                 actionLabel = L["Customize Buttons (5-10)..."],
                 onAction = function()
                     MarkAcked()
@@ -1951,11 +2211,11 @@ function QuickBar:ShowIntroTutorial(force)
                 end,
             },
             {
-                title = L["Rotate, Lock & Pick 5-10 Buttons"],
+                title = L["Rotate, Lock & Fixed Chromie Button"],
                 tag = "|cff15803d" .. L["Custom Bar Layout"] .. "|r",
-                text = L["Click 'Customize Buttons (5-10)...' or right-click the bar frame to rotate between Horizontal and Vertical layouts, reorder or select 5-10 buttons, lock movement, or reset position."],
+                text = L["Click 'Customize Buttons (5-10)...' or right-click the bar frame to rotate Horizontal/Vertical, reorder 5-10 buttons, or lock movement. The fixed Chromie button at the end of the bar lets you reactivate or pause Chromie auto-tips anytime without losing already completed guides."],
                 target = function()
-                    return (QuickBar.frame and QuickBar.frame:IsShown()) and QuickBar.frame or nil
+                    return (QuickBar.frame and QuickBar.frame:IsShown()) and (QuickBar.frame.chromieBtn or QuickBar.frame) or nil
                 end,
             },
         },
