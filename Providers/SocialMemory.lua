@@ -723,6 +723,101 @@ function SocialMemory:RecordDungeonRun(runRec, silentEmit)
     return recorded
 end
 
+function SocialMemory:MarkPromptAnswered()
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("socialMemoryPromptAnswered", true)
+    elseif ns.db and ns.db.settings then
+        ns.db.settings.socialMemoryPromptAnswered = true
+    end
+    if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+        ns.Theme:DismissNpcGuideSilently("social_memory_prompt")
+    end
+end
+
+function SocialMemory:MaybeShowFirstEventPrompt(kindLabel, partnerDisp)
+    local s = ns.db and ns.db.settings
+    if not s or (not self:IsEnabled() and not self:IsTradeHistoryEnabled()) then
+        return
+    end
+    local answered = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("socialMemoryPromptAnswered"))
+        or (s.socialMemoryPromptAnswered == true)
+    if answered then
+        return
+    end
+    local Theme = ns.Theme
+    if not (Theme and Theme.QueueNpcIntervention) then
+        return
+    end
+    local decided = false
+    local evText = (type(kindLabel) == "string" and kindLabel ~= "") and kindLabel or L["Trade"]
+    local whoText = (type(partnerDisp) == "string" and partnerDisp ~= "") and partnerDisp or L["Player"]
+    Theme:QueueNpcIntervention({
+        key = "social_memory_prompt",
+        title = L["Social Memory & Trade History"],
+        skipLabel = L["Disable History"],
+        midActionLabel = L["Open Timeline"],
+        doneLabel = L["Keep Saving"],
+        showSkipOnLast = true,
+        isStillValid = function()
+            local curS = ns.db and ns.db.settings
+            local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("socialMemoryPromptAnswered"))
+                or (curS and curS.socialMemoryPromptAnswered == true)
+            return (not done) and (SocialMemory:IsEnabled() or SocialMemory:IsTradeHistoryEnabled())
+        end,
+        isAnchorVisible = function()
+            return true
+        end,
+        steps = {
+            {
+                title = L["Social Memory & Trade History"],
+                tag = "|cff6b3b09" .. string.format("%s — %s", evText, whoText) .. "|r",
+                text = L["SocialCentral just saved this event passively so you can check items, gold balance, and shared history anytime via /sc or player tooltips.\n|cff5c4a35Change anytime in Settings -> General & Tools.|r"],
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Trades, Duels & Shared Runs"],
+                tag = "|cff1d4ed8" .. L["Automatic Timeline"] .. "|r",
+                text = L["Saves every completed player trade (items, slot-7 enchants, and gold), duel score (W/L), and dungeon/raid run together — adding a compact 1-line summary directly inside player hover tooltips."],
+            },
+            {
+                title = L["Searchable History & Slash Commands"],
+                tag = "|cff15803d" .. L["Browse & Export"] .. "|r",
+                text = L["Open anytime via /sc history or /sc trades to search by player, traded item, enchant, gold, or zone, inspect net gold balance, or right-click any row to copy or delete records."],
+            },
+        },
+        onSkip = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.socialMemoryEnabled = false
+                curS.tradeHistoryEnabled = false
+                curS.tooltipSocialHistory = false
+            end
+            SocialMemory:MarkPromptAnswered()
+            ns:Emit("SOCIAL_MEMORY_UPDATED")
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onMidAction = function()
+            decided = true
+            SocialMemory:MarkPromptAnswered()
+            if ns.SocialMemoryUI and ns.SocialMemoryUI.Open then
+                ns.SocialMemoryUI:Open({ tab = "all" })
+            end
+        end,
+        onComplete = function()
+            decided = true
+            SocialMemory:MarkPromptAnswered()
+        end,
+        onClose = function()
+            if not decided then
+                SocialMemory:MarkPromptAnswered()
+            end
+        end,
+    })
+end
+
 function SocialMemory:RecordDuelResult(opponentName, won, zoneHint, tsHint, classHint)
     if not self:IsEnabled() then return false end
     local lk, disp = ResolveCharIdentity(opponentName)
@@ -760,6 +855,7 @@ function SocialMemory:RecordDuelResult(opponentName, won, zoneHint, tsHint, clas
         Store:RecordCharacterInteraction(disp, "social", { ts = now, zone = zone })
     end
     ns:Emit("SOCIAL_MEMORY_UPDATED")
+    self:MaybeShowFirstEventPrompt(won and L["Duel Won"] or L["Duel Lost"], disp)
     return true
 end
 
@@ -1400,6 +1496,7 @@ local function CommitTradeDraft(self, draft)
         Store:RecordCharacterInteraction(disp, "social", { ts = now, zone = draft.zone, guid = draft.partnerGuid })
     end
     ns:Emit("SOCIAL_MEMORY_UPDATED")
+    self:MaybeShowFirstEventPrompt(L["Trade"], disp)
     return true
 end
 

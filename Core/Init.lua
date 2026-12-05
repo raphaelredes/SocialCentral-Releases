@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.41"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.41" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.42"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.42" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -261,9 +261,23 @@ local DEFAULTS = {
             achievement = true,
             monster = true,
             system = true,
+            otherAddons = true,
             public = true,
             sayYell = true,
         },
+        otherAddonChatPromptAnswered = false, -- one-time Chromie prompt when another addon posts an info notice in SC Chat
+        worldBubblesPromptAnswered = false, -- one-time Chromie customization for styled overhead speech bubbles
+        flightTimesPromptAnswered = false, -- one-time Chromie customization for Flight Map & Timer Bar
+        mailPickerPromptAnswered = false, -- one-time Chromie customization for Mailbox Alts picker
+        professionEmbedPromptAnswered = false, -- one-time Chromie customization for Professions [SC] & recipe tooltips
+        dungeonChatAutoPromptAnswered = false, -- one-time Chromie customization for SC Chat auto-open & combat visibility in dungeons/raids
+        quickReplyFadePromptAnswered = false, -- one-time Chromie customization for SC Chat idle transparency vs always-opaque vs auto-close
+        antiSpamPromptAnswered = false, -- one-time Chromie prompt when first public spam/RMT/flood line is spotted
+        mentionsPromptAnswered = false, -- one-time Chromie customization when first mention/keyword matches
+        errorOriginPromptAnswered = false, -- one-time Chromie customization when [Origin: Addon] decorates a chat error
+        guildSyncPromptAnswered = false, -- one-time Chromie prompt inside Guild tab to enable opt-in Guild Sync & LFG alerts
+        socialMemoryPromptAnswered = false, -- one-time Chromie customization when first Trade or Duel is recorded
+        earlyLeaverPromptAnswered = false, -- one-time Chromie customization when first early dungeon/raid leaver alert triggers
         msgPreviewMaxVisible = 3,       -- max simultaneous minimap preview rows (1..3); extras wait in FIFO queue
         msgPreviewDefault6Migrated = false, -- one-time upgrade from initial 5s default to 6s default
         spotterEnabled = true,      -- lightweight event-driven radar (0ms idle CPU)
@@ -295,7 +309,6 @@ local DEFAULTS = {
         gatherHighlightFloatBeacon = true, -- show non-blocking top indicator capsule when a collectible is detected in front
         gatherHighlightQuickButton = true, -- show compact movable toggle button to switch Collectibles Highlight ON/OFF in 1 click
         gatherHighlightQuickButtonLock = false, -- lock position of the floating Collectibles Highlight button
-        flightMapTimesEnabled = true, -- display estimated/recorded flight duration directly inside the Flight Map tooltip alongside location & cost
         quickBarEnabled = true, -- show customizable floating Quick Access Bar (5-10 buttons, Horizontal/Vertical)
         quickBarOrientation = "horizontal", -- "horizontal" | "vertical"
         quickBarLocked = false, -- lock Quick Access Bar position
@@ -888,6 +901,19 @@ local ACCOUNT_TUTORIAL_KEYS = {
     "quickBarIntroAck",
     "quickReplyTutorialShown",
     "msgPreviewPromptAnswered",
+    "otherAddonChatPromptAnswered",
+    "worldBubblesPromptAnswered",
+    "flightTimesPromptAnswered",
+    "mailPickerPromptAnswered",
+    "professionEmbedPromptAnswered",
+    "dungeonChatAutoPromptAnswered",
+    "quickReplyFadePromptAnswered",
+    "antiSpamPromptAnswered",
+    "mentionsPromptAnswered",
+    "errorOriginPromptAnswered",
+    "guildSyncPromptAnswered",
+    "socialMemoryPromptAnswered",
+    "earlyLeaverPromptAnswered",
     "welcomeMenuShown",
     "themeChosen",
     "dungeonLogPromptShown",
@@ -1247,9 +1273,21 @@ function ns:ResetCurrentSettingsToDefaults()
     fresh.lootRollHideOfficialV1Migrated = true
     fresh.minimapQuickReplyDefaultV1Migrated = true
     fresh.welcomeMenuShown = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("welcomeMenuShown")) and true or false
+    if SocialCentralDB and type(SocialCentralDB.settings) == "table" then
+        SocialCentralDB.settings.tutorialDismissAll = false
+    end
+    if SocialCentralCharDB and type(SocialCentralCharDB.settings) == "table" then
+        SocialCentralCharDB.settings.tutorialDismissAll = false
+    end
+    if type(ns._accountSettings) == "table" then
+        ns._accountSettings.tutorialDismissAll = false
+    end
     if ns:IsCharProfileEnabled() then
         SocialCentralCharDB = SocialCentralCharDB or {}
         SocialCentralCharDB.settings = fresh
+        if SocialCentralDB then
+            SocialCentralDB.settings = SocialCentralCharDB.settings
+        end
         if ns.db then
             ns.db.settings = SocialCentralCharDB.settings
         end

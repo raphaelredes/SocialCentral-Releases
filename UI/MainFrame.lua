@@ -7717,6 +7717,9 @@ do
         clanPanel.peersScroll:SetData({}, L["You are not in a guild. Guild features are disabled until you join a guild."], false)
         return
     end
+    if UI and UI.MaybeShowGuildSyncPrompt then
+        UI:MaybeShowGuildSyncPrompt(clanPanel)
+    end
 
     if isEvents then
         if clanEventFilter == "calendar" then
@@ -7924,6 +7927,162 @@ do
     end
 end
 
+function UI:MarkGuildSyncPromptAnswered()
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("guildSyncPromptAnswered", true)
+    elseif ns.db and ns.db.settings then
+        ns.db.settings.guildSyncPromptAnswered = true
+    end
+    if Theme and Theme.DismissNpcGuideSilently then
+        Theme:DismissNpcGuideSilently("guild_sync_prompt")
+    elseif ns.Theme and ns.Theme.DismissNpcGuideSilently then
+        ns.Theme:DismissNpcGuideSilently("guild_sync_prompt")
+    end
+end
+
+function UI:MaybeShowGuildSyncPrompt(panel)
+    if not (IsInGuild and IsInGuild()) then
+        return
+    end
+    if not (panel and panel.IsVisible and panel:IsVisible()) then
+        return
+    end
+    local s = ns.db and ns.db.settings
+    if not s then
+        return
+    end
+    local answered = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("guildSyncPromptAnswered"))
+        or (s.guildSyncPromptAnswered == true)
+    if answered then
+        return
+    end
+    if s.clanSync == true or s.guildChatFinder == true then
+        self:MarkGuildSyncPromptAnswered()
+        return
+    end
+    local themeRef = Theme or ns.Theme
+    if not (themeRef and themeRef.QueueNpcIntervention) then
+        return
+    end
+    if not panel._scGuildPromptHideHooked and panel.HookScript then
+        panel._scGuildPromptHideHooked = true
+        panel:HookScript("OnHide", function()
+            local t = Theme or ns.Theme
+            if t and t.DismissNpcGuideSilently then
+                t:DismissNpcGuideSilently("guild_sync_prompt")
+            end
+        end)
+    end
+    local decided = false
+    themeRef:QueueNpcIntervention({
+        key = "guild_sync_prompt",
+        title = L["Guild Sync & Group Alerts"],
+        skipLabel = L["Keep Off"],
+        midActionLabel = L["LFG Alerts Only"],
+        doneLabel = L["Enable Sync + LFG"],
+        showSkipOnLast = true,
+        dropIfHiddenInQueue = true,
+        defaultTarget = function()
+            if not (panel and panel.IsVisible and panel:IsVisible()) then
+                return nil
+            end
+            return (panel.statusBtn and panel.statusBtn.IsVisible and panel.statusBtn:IsVisible()) and panel.statusBtn or panel
+        end,
+        isStillValid = function()
+            if not (IsInGuild and IsInGuild()) then
+                return false
+            end
+            local curS = ns.db and ns.db.settings
+            local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("guildSyncPromptAnswered"))
+                or (curS and curS.guildSyncPromptAnswered == true)
+            return (not done) and (curS ~= nil and curS.clanSync ~= true and curS.guildChatFinder ~= true)
+        end,
+        isAnchorVisible = function()
+            return (IsInGuild and IsInGuild()) == true and (panel and panel.IsVisible and panel:IsVisible()) == true
+        end,
+        steps = {
+            {
+                title = L["Guild Addon Sync (Opt-In)"],
+                tag = "|cff3fb950" .. L["Guild Sync & Group Alerts"] .. "|r",
+                text = L["SocialCentral can share Guild status tags, events, and LFG calls with guildmates who use the addon, or passively watch Guild chat for LFM calls.\n|cff5c4a35Change anytime in My Status menu or Settings -> General & Tools.|r"],
+                target = function()
+                    if not (panel and panel.IsVisible and panel:IsVisible()) then
+                        return nil
+                    end
+                    return (panel.statusBtn and panel.statusBtn.IsVisible and panel.statusBtn:IsVisible()) and panel.statusBtn or panel
+                end,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Full Guild Sync (Opt-In Only)"],
+                tag = "|cff1d4ed8" .. L["Shared Guild Features"] .. "|r",
+                text = L["Exclusively inside your Guild: shares live Status tags (LFM, Busy, Away), the Guild Events board with RSVPs, online guild recipe searches, and internal group calls."],
+                target = function()
+                    if not (panel and panel.IsVisible and panel:IsVisible()) then
+                        return nil
+                    end
+                    return (panel.statusBtn and panel.statusBtn.IsVisible and panel.statusBtn:IsVisible()) and panel.statusBtn or panel
+                end,
+            },
+            {
+                title = L["LFG Alerts Only Mode"],
+                tag = "|cff15803d" .. L["Zero Outgoing Traffic"] .. "|r",
+                text = L["Prefer to only watch? Choose LFG Alerts Only to passively highlight LFM/LFG calls in normal Guild chat without sending any addon sync messages at all."],
+                target = function()
+                    if not (panel and panel.IsVisible and panel:IsVisible()) then
+                        return nil
+                    end
+                    return (panel.statusBtn and panel.statusBtn.IsVisible and panel.statusBtn:IsVisible()) and panel.statusBtn or panel
+                end,
+            },
+        },
+        onSkip = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.clanSync = false
+                curS.guildChatFinder = false
+            end
+            UI:MarkGuildSyncPromptAnswered()
+            ns:Emit("SETTINGS_UPDATED")
+            ns:Emit("CLAN_UPDATED")
+        end,
+        onMidAction = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.clanSync = false
+                curS.guildChatFinder = true
+            end
+            UI:MarkGuildSyncPromptAnswered()
+            ns:Emit("SETTINGS_UPDATED")
+            ns:Emit("CLAN_UPDATED")
+            UpdateClanPanel()
+        end,
+        onComplete = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.clanSync = true
+                curS.guildChatFinder = true
+            end
+            UI:MarkGuildSyncPromptAnswered()
+            if ns.Clan and ns.Clan.RequestClanSync and IsInGuild and IsInGuild() then
+                ns.Clan:RequestClanSync()
+            end
+            ns:Emit("SETTINGS_UPDATED")
+            ns:Emit("CLAN_UPDATED")
+            UpdateClanPanel()
+        end,
+        onClose = function()
+            if not decided then
+                UI:MarkGuildSyncPromptAnswered()
+            end
+        end,
+    })
+end
+
 local function SyncSubtreeChildren(visitFn, baseLvl, depth, ...)
     local n = select("#", ...)
     for i = 1, n do
@@ -8075,6 +8234,9 @@ local function CreateClanPanel(parent)
                 end, function()
                     if ns.db and ns.db.settings then
                         ns.db.settings.clanSync = not ns.db.settings.clanSync
+                        if UI.MarkGuildSyncPromptAnswered then
+                            UI:MarkGuildSyncPromptAnswered()
+                        end
                         UpdateClanPanel()
                     end
                 end)
@@ -14577,6 +14739,9 @@ local function MaybePromptTabTutorial(tabId)
         },
         isWindowVisible = IsTabStillVisible,
     })
+    if tabId == "clan" and clanPanel and UI.MaybeShowGuildSyncPrompt then
+        UI:MaybeShowGuildSyncPrompt(clanPanel)
+    end
 end
 UI._maybePromptTabTutorial = MaybePromptTabTutorial
 

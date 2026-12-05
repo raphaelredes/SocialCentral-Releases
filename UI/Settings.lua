@@ -2055,7 +2055,13 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
     CreateGridCheckbox(
         winLeft, embOffChatCb, -4, L["Official Professions (Recipes)"],
         function() return not ns.db or not ns.db.settings or ns.db.settings.embedProfessionWindow ~= false end,
-        function(checked) ns.db.settings.embedProfessionWindow = checked; NotifySettingChanged("ALTS_UPDATED") end,
+        function(checked)
+            ns.db.settings.embedProfessionWindow = checked
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("professionEmbedPromptAnswered", "profession_embed_prompt")
+            end
+            NotifySettingChanged("ALTS_UPDATED")
+        end,
         L["Help: Official Professions (Recipes)"],
         L["Passively catalogs each character's learned recipes when opening Blizzard's Profession window and attaches the standardized [SC] quick control button."],
         L["Uncheck here or click [SC] inside any Profession window -> 'Disable in this window' to stop indexing recipes and hide the button."]
@@ -2104,7 +2110,13 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
     local embMailCb = CreateGridCheckbox(
         winRight, modGroupCb, -4, L["Official Mailbox (Alts)"],
         function() return not ns.db or not ns.db.settings or ns.db.settings.embedMailPicker ~= false end,
-        function(checked) ns.db.settings.embedMailPicker = checked; NotifySettingChanged() end,
+        function(checked)
+            ns.db.settings.embedMailPicker = checked
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("mailPickerPromptAnswered", "mail_picker_prompt")
+            end
+            NotifySettingChanged()
+        end,
         L["Help: Official Mailbox (Alts)"],
         L["Attaches the 'Alts v' recipient selector and standardized [SC] quick toggle directly inside Blizzard's Send Mail window."],
         L["Uncheck here or click [SC] beside the Mailbox field to keep Blizzard's Send Mail window completely unmodified."]
@@ -2957,6 +2969,9 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         function() return not ns.db or not ns.db.settings or ns.db.settings.quickReplyIdleFade ~= false end,
         function(checked)
             ns.db.settings.quickReplyIdleFade = checked
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("quickReplyFadePromptAnswered", "quick_reply_fade_prompt")
+            end
             if ns.QuickReply then
                 ns.QuickReply._lastOpaqueActivityAt = (GetTime and GetTime()) or 0
                 if ns.QuickReply.UpdateAutoCloseButton then ns.QuickReply:UpdateAutoCloseButton() end
@@ -2991,6 +3006,9 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
             if ns.db and ns.db.settings then
                 ns.db.settings.quickReplyFadeDelay = val
                 ns.db.settings.quickReplyIdleFade = true
+                if ns.Theme and ns.Theme.MarkPromptAnswered then
+                    ns.Theme:MarkPromptAnswered("quickReplyFadePromptAnswered", "quick_reply_fade_prompt")
+                end
                 if ns.QuickReply then
                     ns.QuickReply._lastOpaqueActivityAt = (GetTime and GetTime()) or 0
                     if ns.QuickReply.UpdateAutoCloseButton then ns.QuickReply:UpdateAutoCloseButton() end
@@ -3007,6 +3025,9 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         function() return (ns.db and ns.db.settings and ns.db.settings.quickReplyAutoClose == true) or false end,
         function(checked)
             ns.db.settings.quickReplyAutoClose = checked
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("quickReplyFadePromptAnswered", "quick_reply_fade_prompt")
+            end
             if ns.QuickReply then
                 if not checked then
                     ns.QuickReply._closedManuallyPersistent = false
@@ -3046,6 +3067,9 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
             if ns.db and ns.db.settings then
                 ns.db.settings.quickReplyAutoCloseDelay = val
                 ns.db.settings.quickReplyAutoClose = true
+                if ns.Theme and ns.Theme.MarkPromptAnswered then
+                    ns.Theme:MarkPromptAnswered("quickReplyFadePromptAnswered", "quick_reply_fade_prompt")
+                end
                 if ns.QuickReply then
                     if ns.QuickReply.SyncEscapeCloseRegistration then ns.QuickReply:SyncEscapeCloseRegistration() end
                     if ns.QuickReply.UpdateAutoCloseButton then ns.QuickReply:UpdateAutoCloseButton() end
@@ -3061,6 +3085,9 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         function() return (ns.db and ns.db.settings and ns.db.settings.quickReplyFadeInCombat == true) or false end,
         function(checked)
             ns.db.settings.quickReplyFadeInCombat = checked
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("dungeonChatAutoPromptAnswered", "dungeon_chat_auto_prompt")
+            end
             if ns.QuickReply and ns.QuickReply.ApplyCombatFadeStep then
                 ns.QuickReply:ApplyCombatFadeStep(0, true)
             end
@@ -3078,6 +3105,9 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         function() return not ns.db or not ns.db.settings or ns.db.settings.quickReplyDungeonAutoMode ~= false end,
         function(checked)
             ns.db.settings.quickReplyDungeonAutoMode = checked
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("dungeonChatAutoPromptAnswered", "dungeon_chat_auto_prompt")
+            end
             if ns.QuickReply and ns.QuickReply.SyncInstanceAutoMode then
                 if checked then ns.QuickReply._closedManuallyInDungeon = false end
                 ns.QuickReply:SyncInstanceAutoMode(checked)
@@ -3321,6 +3351,9 @@ local function BuildMentionsSettingsSection(nf, anchorTo, deps, NotifySettingCha
         function() return not ns.db or not ns.db.settings or ns.db.settings.mentionAlertsEnabled ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.mentionAlertsEnabled = checked end
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("mentionsPromptAnswered", "mentions_prompt")
+            end
             NotifySettingChanged("CHAT_UPDATED")
         end,
         L["Help: Mentions & Keywords Radar"],
@@ -4254,7 +4287,13 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
     local leaverAlertCb = CreateCheckbox(
         nf, L["Alert with 1-click Avoid if someone leaves dungeon/raid before completion"], avoidGrpCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.groupLeaverAlert ~= false end,
-        function(checked) ns.db.settings.groupLeaverAlert = checked; NotifySettingChanged("SETTINGS_UPDATED") end,
+        function(checked)
+            ns.db.settings.groupLeaverAlert = checked
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("earlyLeaverPromptAnswered", "early_leaver_prompt")
+            end
+            NotifySettingChanged("SETTINGS_UPDATED")
+        end,
         L["Help: Early Leaver Verification"],
         L["Monitors active dungeon and raid runs and verifies whether a teammate voluntarily left before the final boss or all required bosses were killed (ignores kicks and group disbands)."],
         L["Shows a toast with an 'Add to Avoid List' button and a clickable link in chat so you can flag the leaver immediately, or review runs anytime in Group -> Dungeon & Raid Log."]
@@ -4263,7 +4302,13 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
     local autoAvoidLeaverCb = CreateCheckbox(
         nf, L["Auto-add verified early dungeon/raid leavers to Avoid List (opt-in)"], leaverAlertCb, -6,
         function() return ns.db and ns.db.settings and ns.db.settings.groupAutoAvoidLeaver == true end,
-        function(checked) ns.db.settings.groupAutoAvoidLeaver = checked; NotifySettingChanged("SETTINGS_UPDATED") end,
+        function(checked)
+            ns.db.settings.groupAutoAvoidLeaver = checked
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("earlyLeaverPromptAnswered", "early_leaver_prompt")
+            end
+            NotifySettingChanged("SETTINGS_UPDATED")
+        end,
         L["Help: Auto-Avoid Early Leavers"],
         L["Optional hands-free mode: automatically flags teammates on your Avoid List if they voluntarily leave a started dungeon or raid before the final or all bosses die."],
         L["Leave unchecked if you prefer the 1-click confirmation toast and chat prompt. You can always review or unflag players in Social -> Avoid List."]
@@ -4776,6 +4821,9 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         function() return not ns.db or not ns.db.settings or ns.db.settings.flightMapTimesEnabled ~= false end,
         function(checked)
             ns.db.settings.flightMapTimesEnabled = checked
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("flightTimesPromptAnswered", "flight_times_prompt")
+            end
             if ns.FlightTimes and ns.FlightTimes.RefreshTimerVisibility then
                 ns.FlightTimes:RefreshTimerVisibility()
             end
@@ -4791,6 +4839,9 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         function() return not ns.db or not ns.db.settings or ns.db.settings.flightTimerBarEnabled ~= false end,
         function(checked)
             ns.db.settings.flightTimerBarEnabled = checked
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("flightTimesPromptAnswered", "flight_times_prompt")
+            end
             if ns.FlightTimes and ns.FlightTimes.RefreshTimerVisibility then
                 ns.FlightTimes:RefreshTimerVisibility()
             end
@@ -5059,6 +5110,9 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         function() return not ns.db or not ns.db.settings or ns.db.settings.chatErrorOriginTags ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.chatErrorOriginTags = checked end
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("errorOriginPromptAnswered", "error_origin_prompt")
+            end
             if NotifySettingChanged then NotifySettingChanged("CHAT_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("CHAT_UPDATED") end
         end,
         L["Help: Chat Error Origin Identifier"],
@@ -5075,6 +5129,9 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         function() return not ns.db or not ns.db.settings or ns.db.settings.worldChatBubblesStyled ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.worldChatBubblesStyled = checked end
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("worldBubblesPromptAnswered", "world_bubbles_prompt")
+            end
             if ns.WorldChatBubbles and ns.WorldChatBubbles.RefreshAll then
                 ns.WorldChatBubbles:RefreshAll(true)
             end
@@ -5090,6 +5147,9 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         function() return not ns.db or not ns.db.settings or ns.db.settings.worldChatBubblesClassColors ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.worldChatBubblesClassColors = checked end
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("worldBubblesPromptAnswered", "world_bubbles_prompt")
+            end
             if ns.WorldChatBubbles and ns.WorldChatBubbles.RefreshAll then
                 ns.WorldChatBubbles:RefreshAll(true)
             end
@@ -5100,9 +5160,41 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         L["Uncheck to keep every incoming overhead bubble in your Theme's uniform neutral top highlight."]
     )
 
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
+        "outros addons mensagens avisos chat geral filtros system other addons"
+    )
+    local showOtherAddonsCb = CreateCheckbox(
+        gn, L["Show other addons' info messages in SC Chat (General)"], worldBubblesClassCb, -6,
+        function() return (not ns.Chat or not ns.Chat.IsGeneralCategoryEnabled) and true or ns.Chat:IsGeneralCategoryEnabled("otherAddons") end,
+        function(checked)
+            if ns.Chat and ns.Chat.SetGeneralCategoryEnabled then
+                ns.Chat:SetGeneralCategoryEnabled("otherAddons", checked)
+            elseif ns.db and ns.db.settings then
+                if type(ns.db.settings.generalFeedFilters) ~= "table" then
+                    ns.db.settings.generalFeedFilters = {}
+                end
+                ns.db.settings.generalFeedFilters.otherAddons = checked and true or false
+                if ns.SetAccountTutorialShown then
+                    ns:SetAccountTutorialShown("otherAddonChatPromptAnswered", true)
+                else
+                    ns.db.settings.otherAddonChatPromptAnswered = true
+                end
+                if ns.Theme and ns.Theme.HideNpcGuide then
+                    ns.Theme:HideNpcGuide("other_addon_chat_prompt")
+                end
+                ns:Emit("CHAT_UPDATED")
+            end
+            if NotifySettingChanged then NotifySettingChanged("CHAT_UPDATED") else ns:Emit("SETTINGS_UPDATED") end
+        end,
+        L["Help: Other Addons in SC Chat"],
+        L["Shows or hides notices and version alerts printed by other addons inside SocialCentral's General chat feed, without hiding Blizzard server notices."],
+        L["Uncheck to stop other addons from cluttering SC Chat (also available anytime under Filters in the General tab)."]
+    )
+
     local copyChatRow = CreateFrame("Frame", nil, gn)
     copyChatRow:SetSize(540, 26)
-    copyChatRow:SetPoint("TOPLEFT", worldBubblesClassCb, "BOTTOMLEFT", 0, -6)
+    copyChatRow:SetPoint("TOPLEFT", showOtherAddonsCb, "BOTTOMLEFT", 0, -6)
 
     local copyChatBtn = ns.Theme:CreateButton(copyChatRow, 176, 22, L["Copy Official Chat"], "default")
     ns.Theme:AutoFitButton(copyChatBtn, 150, 16, 220)
@@ -5167,6 +5259,9 @@ local function BuildChatShieldSettingsSection(gn, anchorTo, deps, NotifySettingC
         function() return ns.db and ns.db.settings and ns.db.settings.chatAntiSpamEnabled == true end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.chatAntiSpamEnabled = checked end
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("antiSpamPromptAnswered", "anti_spam_prompt")
+            end
             if NotifySettingChanged then NotifySettingChanged("CHAT_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("CHAT_UPDATED") end
         end,
         L["Help: Public Chat Anti-Spam Shield"],
@@ -5507,6 +5602,9 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
         function() return not ns.db or not ns.db.settings or ns.db.settings.socialMemoryEnabled ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.socialMemoryEnabled = checked end
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("socialMemoryPromptAnswered", "social_memory_prompt")
+            end
             if NotifySettingChanged then NotifySettingChanged("SOCIAL_MEMORY_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("SOCIAL_MEMORY_UPDATED") end
         end,
         L["Help: Shared Social History"],
@@ -5523,6 +5621,9 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
         function() return not ns.db or not ns.db.settings or ns.db.settings.tradeHistoryEnabled ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.tradeHistoryEnabled = checked end
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("socialMemoryPromptAnswered", "social_memory_prompt")
+            end
             if NotifySettingChanged then NotifySettingChanged("SOCIAL_MEMORY_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("SOCIAL_MEMORY_UPDATED") end
         end,
         L["Help: Completed Trade History"],
@@ -5539,6 +5640,9 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
         function() return not ns.db or not ns.db.settings or ns.db.settings.tooltipSocialHistory ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.tooltipSocialHistory = checked end
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("socialMemoryPromptAnswered", "social_memory_prompt")
+            end
             if NotifySettingChanged then NotifySettingChanged() else ns:Emit("SETTINGS_UPDATED") end
         end,
         L["Help: Tooltip Shared History Line"],
@@ -5592,7 +5696,9 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
             parent, L["Enable SocialCentral Group Loot Roll window (Need/Greed/Pass + gear stats)"], rollHdr, -6,
             function() return ns.db and ns.db.settings and ns.db.settings.lootRollHelperEnabled == true end,
             function(checked)
-                if ns.db and ns.db.settings then
+                if ns.Theme and ns.Theme.MarkPromptAnswered then
+                    ns.Theme:MarkPromptAnswered("lootRollPromptAnswered", "loot_roll_prompt")
+                elseif ns.db and ns.db.settings then
                     ns.db.settings.lootRollPromptAnswered = true
                 end
                 if SocialCentralDB and SocialCentralDB.settings then
@@ -6206,17 +6312,27 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
 
     local tutorialPromptsCb = CreateCheckbox(
         gn, L["Show Chromie first-time tutorial prompts automatically"], lockCb, -6,
-        function() return not (ns.db and ns.db.settings and ns.db.settings.tutorialDismissAll == true) end,
+        function()
+            if ns.Theme and ns.Theme.IsTutorialsDismissedAll then
+                return not ns.Theme:IsTutorialsDismissedAll()
+            end
+            return not (ns.db and ns.db.settings and ns.db.settings.tutorialDismissAll == true)
+        end,
         function(checked)
             local dismiss = not checked
-            if ns.db and ns.db.settings then ns.db.settings.tutorialDismissAll = dismiss end
-            if SocialCentralDB and SocialCentralDB.settings then SocialCentralDB.settings.tutorialDismissAll = dismiss end
-            if SocialCentralCharDB and SocialCentralCharDB.settings then SocialCentralCharDB.settings.tutorialDismissAll = dismiss end
-            NotifySettingChanged()
+            if dismiss and ns.Theme and ns.Theme.DismissAllTutorials then
+                ns.Theme:DismissAllTutorials({ silent = true })
+            else
+                if ns.db and ns.db.settings then ns.db.settings.tutorialDismissAll = dismiss end
+                if type(ns._accountSettings) == "table" then ns._accountSettings.tutorialDismissAll = dismiss end
+                if SocialCentralDB and SocialCentralDB.settings then SocialCentralDB.settings.tutorialDismissAll = dismiss end
+                if SocialCentralCharDB and SocialCentralCharDB.settings then SocialCentralCharDB.settings.tutorialDismissAll = dismiss end
+                NotifySettingChanged()
+            end
         end,
         L["Help: Chromie First-Time Tutorials"],
         L["Asks once when you open a SocialCentral window or tab for the first time whether you want Chromie's interactive tour."],
-        L["Uncheck (or click 'Not now (all areas)' on any prompt) to silence first-time popups everywhere; manual [?] help buttons remain available anytime."]
+        L["Uncheck (or click 'Disable all tips' on any Chromie dialog) to silence automatic first-time tips everywhere; manual [?] help buttons remain available anytime."]
     )
     refs.sectionTargets = refs.sectionTargets or {}
     refs.sectionTargets.guides = tutorialPromptsCb
@@ -6281,7 +6397,13 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     local tooltipRecipeAltsCb = CreateCheckbox(
         gn, L["Show 'Craftable by Alt / Guild' and Recipe hints in tooltips"], tooltipItemAltsCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.tooltipRecipeAlts ~= false end,
-        function(checked) ns.db.settings.tooltipRecipeAlts = checked; NotifySettingChanged() end,
+        function(checked)
+            ns.db.settings.tooltipRecipeAlts = checked
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("professionEmbedPromptAnswered", "profession_embed_prompt")
+            end
+            NotifySettingChanged()
+        end,
         L["Help: Craftable & Recipe Tooltips"],
         L["Shows directly on Blizzard item tooltips which Alt or Guildmate can craft the hovered item, and whether a hovered Recipe scroll is already learned or needed by an Alt."],
         L["Open each character's Profession window once so SocialCentral indexes their recipes for Auction House, Bags, Mail, and Chat links."]
@@ -6306,7 +6428,13 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     local clanSyncCb = CreateCheckbox(
         gn, L["Enable Clan guild sync (opt-in)"], guildToolsHeader, -6,
         function() return ns.db and ns.db.settings.clanSync end,
-        function(checked) ns.db.settings.clanSync = checked; NotifySettingChanged("CLAN_UPDATED") end,
+        function(checked)
+            ns.db.settings.clanSync = checked
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("guildSyncPromptAnswered", "guild_sync_prompt")
+            end
+            NotifySettingChanged("CLAN_UPDATED")
+        end,
         L["Help: Clan Guild Sync"],
         L["Enables encrypted-free opt-in guild addon messages (SCentral1) to share Status Tags, Event Calls, and Dungeon/Raid Signups with guildmates."],
         L["Leave unchecked for 100% local Clan tracking, or enable to sync tags and event calls safely with guildmates who also use SocialCentral."]
@@ -6333,7 +6461,13 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     local guildFinderCb = CreateCheckbox(
         gn, L["Detect LFM calls in Guild chat (opt-in, read-only)"], greenWallCb, -6,
         function() return ns.db and ns.db.settings.guildChatFinder end,
-        function(checked) ns.db.settings.guildChatFinder = checked; NotifySettingChanged("CLAN_UPDATED") end,
+        function(checked)
+            ns.db.settings.guildChatFinder = checked
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("guildSyncPromptAnswered", "guild_sync_prompt")
+            end
+            NotifySettingChanged("CLAN_UPDATED")
+        end,
         L["Help: Guild LFM Detector"],
         L["Passively reads Guild chat lines looking for LFG/LFM keywords so guild calls show inside the Clan tab without running any scan or sending messages."],
         L["Enable to capture guild group requests automatically; click a sighting in the Clan tab to whisper or request invite."]
@@ -6497,6 +6631,9 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 s.chatErrorOriginTags = true
                 s.worldChatBubblesStyled = true
                 s.worldChatBubblesClassColors = true
+                if type(s.generalFeedFilters) == "table" then
+                    s.generalFeedFilters.otherAddons = true
+                end
                 s.chatAntiSpamEnabled = false
                 s.chatAntiSpamBlockFlood = true
                 s.chatAntiSpamKeywords = ""

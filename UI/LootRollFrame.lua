@@ -508,150 +508,95 @@ local function ApplyDefaultResultsWindowPlacement(win)
 end
 
 -- ============================================================================
--- 1. First-Roll Activation Prompt Modal
+-- 1. First-Roll Activation Prompt (Chromie Guide)
 -- ============================================================================
-function LootRollUI:EnsurePromptFrame()
-    if self.promptFrame then
-        return self.promptFrame
-    end
-    local Theme = ns.Theme
-    if not Theme then return nil end
-
-    local pFrame = CreateFrame("Frame", "SocialCentralLootRollPrompt", UIParent, "BackdropTemplate")
-    pFrame:Hide()
-    pFrame:SetSize(424, 224)
-    pFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
-    pFrame:SetClampedToScreen(true)
-    table.insert(UISpecialFrames, "SocialCentralLootRollPrompt")
-    Theme:PrepareTopOverlayModal(pFrame, 850)
-
-    local pBg = pFrame:CreateTexture(nil, "BACKGROUND", nil, -8)
-    pBg:SetAllPoints(pFrame)
-    pBg:SetTexture(WHITE8X8)
-    pBg:SetVertexColor(0.08, 0.08, 0.09, 1.0)
-    pFrame._solidOpaqueBg = pBg
-
-    local hdr = CreateFrame("Frame", nil, pFrame)
-    hdr:SetPoint("TOPLEFT", 10, -8)
-    hdr:SetPoint("TOPRIGHT", -10, -8)
-    hdr:SetHeight(24)
-
-    local hIco = hdr:CreateTexture(nil, "ARTWORK")
-    hIco:SetSize(16, 16)
-    hIco:SetPoint("LEFT", hdr, "LEFT", 2, 0)
-    hIco:SetTexture(ICON_TEX)
-
-    local closeBtn = Theme:CreateButton(hdr, 20, 18, "X", "default")
-    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 0, 0)
-    closeBtn:SetScript("OnClick", function()
-        if ns.LootRoll and ns.LootRoll.SetEnabledFromPrompt then
-            ns.LootRoll:SetEnabledFromPrompt(false, false)
-        end
-        pFrame:Hide()
-    end)
-
-    local helpBtn = Theme:CreateHelpButton(
-        hdr,
-        L["Help: Group Loot Roll Window"],
-        L["Shows a sleek SocialCentral roll card on group drops with Need/Greed/Disenchant/Pass buttons, automatic stat & item level comparison against your equipped gear, live teammate choices, roll numbers, an epic win celebration, and a persistent Roll Results ledger."],
-        L["Choose Use SocialCentral to replace WoW's official roll bar cleanly on this and future drops, or Keep Official to continue with Blizzard's default bar (changeable anytime in Settings -> General & Tools)."],
-        16,
-        { target = pFrame }
-    )
-    helpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
-
-    local titleFs = hdr:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    titleFs:SetPoint("LEFT", hIco, "RIGHT", 6, 0)
-    titleFs:SetPoint("RIGHT", helpBtn, "LEFT", -6, 0)
-    titleFs:SetJustifyH("LEFT")
-    titleFs:SetWordWrap(false)
-    titleFs:SetText(L["New Feature: Group Loot Roll"])
-
-    Theme:MakeMovable(pFrame, { key = "loot_roll_prompt", skipAutoRestore = true, handles = { hdr, pFrame } })
-
-    local itemIco = pFrame:CreateTexture(nil, "ARTWORK")
-    itemIco:SetSize(28, 28)
-    itemIco:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 4, -8)
-    itemIco:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    pFrame.itemIco = itemIco
-
-    local itemName = pFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    itemName:SetPoint("TOPLEFT", itemIco, "TOPRIGHT", 8, -1)
-    itemName:SetPoint("RIGHT", pFrame, "RIGHT", -14, 0)
-    itemName:SetJustifyH("LEFT")
-    itemName:SetWordWrap(false)
-    pFrame.itemName = itemName
-
-    local itemSub = pFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    itemSub:SetPoint("BOTTOMLEFT", itemIco, "BOTTOMRIGHT", 8, 1)
-    itemSub:SetPoint("RIGHT", pFrame, "RIGHT", -14, 0)
-    itemSub:SetJustifyH("LEFT")
-    itemSub:SetWordWrap(false)
-    itemSub:SetTextColor(0.75, 0.80, 0.88)
-    itemSub:SetText(L["Compare item stats, see live rolls & track every winner!"])
-
-    local descFs = pFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    descFs:SetPoint("TOPLEFT", itemIco, "BOTTOMLEFT", 0, -10)
-    descFs:SetPoint("RIGHT", pFrame, "RIGHT", -14, 0)
-    descFs:SetJustifyH("LEFT")
-    descFs:SetWordWrap(true)
-    descFs:SetText(L["Would you like to use SocialCentral's Group Loot Roll window instead of WoW's official roll interface? While active, each item disappears as soon as you choose, official bars and bottom victory alerts are hidden, and you get gear comparisons and Roll Results."])
-    pFrame.descFs = descFs
-
-    local pathHint = pFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    pathHint:SetPoint("TOPLEFT", descFs, "BOTTOMLEFT", 0, -8)
-    pathHint:SetPoint("RIGHT", pFrame, "RIGHT", -14, 0)
-    pathHint:SetJustifyH("LEFT")
-    pathHint:SetWordWrap(true)
-    pathHint:SetTextColor(0.95, 0.80, 0.36)
-    pathHint:SetText(L["Toggle anytime in SocialCentral Settings -> General & Tools"])
-    pFrame.pathHint = pathHint
-
-    local enableBtn = Theme:CreateButton(pFrame, 166, 24, L["Use SocialCentral"], "primary")
-    local enW = Theme:AutoFitButton(enableBtn, 130, 18, 224)
-    enableBtn:SetPoint("BOTTOMRIGHT", pFrame, "BOTTOMRIGHT", -14, 12)
-    enableBtn:SetScript("OnClick", function()
-        pFrame:Hide()
-        if ns.LootRoll and ns.LootRoll.SetEnabledFromPrompt then
-            ns.LootRoll:SetEnabledFromPrompt(true, true)
-        end
-    end)
-
-    local skipBtn = Theme:CreateButton(pFrame, 146, 24, L["Keep Official"], "default")
-    local skW = Theme:AutoFitButton(skipBtn, 124, 18, 220)
-    skipBtn:SetPoint("BOTTOMLEFT", pFrame, "BOTTOMLEFT", 14, 12)
-    pFrame:SetWidth(math.max(424, enW + skW + 48))
-    skipBtn:SetScript("OnClick", function()
-        if ns.LootRoll and ns.LootRoll.SetEnabledFromPrompt then
-            ns.LootRoll:SetEnabledFromPrompt(false, false)
-        end
-        pFrame:Hide()
-    end)
-
-    self.promptFrame = pFrame
-    return pFrame
-end
-
 function LootRollUI:ShowFirstRollPrompt(rec)
-    local pFrame = self:EnsurePromptFrame()
     local Theme = ns.Theme
-    if not (pFrame and Theme) then return end
-    if pFrame:IsShown() then
+    if not (Theme and (Theme.QueueNpcIntervention or Theme.ShowNpcGuide)) then
         return
     end
-    local p = Theme:GetPalette()
-    Theme:ApplyBackdrop(pFrame, "window", p)
-    ApplySolidOpaqueBg(pFrame, p)
-    if rec then
-        pFrame.itemIco:SetTexture(rec.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
-        pFrame.itemName:SetText(QualityHex(rec.quality) .. tostring(rec.name or "?") .. "|r")
+    if ns.LootRoll and ns.LootRoll.HasAnsweredPrompt and ns.LootRoll:HasAnsweredPrompt() then
+        return
     end
-    Theme:PrepareTopOverlayModal(pFrame, 850)
-    pFrame:Show()
-    local descH = (pFrame.descFs and pFrame.descFs.GetStringHeight and math.ceil(pFrame.descFs:GetStringHeight())) or 42
-    local hintH = (pFrame.pathHint and pFrame.pathHint.GetStringHeight and math.ceil(pFrame.pathHint:GetStringHeight())) or 16
-    pFrame:SetHeight(math.max(204, 78 + descH + 8 + hintH + 46))
-    if pFrame.Raise then pFrame:Raise() end
+    local function ResolveOfficialRollBarTarget()
+        for i = 1, 4 do
+            local gf = _G["GroupLootFrame" .. tostring(i)]
+            if gf and gf.IsShown and gf:IsShown() then
+                return gf
+            end
+        end
+        if _G.GroupLootContainer and _G.GroupLootContainer.IsShown and _G.GroupLootContainer:IsShown() then
+            return _G.GroupLootContainer
+        end
+        return nil
+    end
+    local itemTag
+    if rec then
+        local ico = tostring(rec.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
+        itemTag = "|T" .. ico .. ":14:14:0:-1|t " .. QualityHex(rec.quality) .. tostring(rec.name or "?") .. "|r"
+    else
+        itemTag = "|cff6b3b09" .. L["Compare item stats, see live rolls & track every winner!"] .. "|r"
+    end
+    local decided = false
+    local spec = {
+        key = "loot_roll_prompt",
+        title = L["New Feature: Group Loot Roll"],
+        skipLabel = L["Keep Official"],
+        doneLabel = L["Use SocialCentral"],
+        showSkipOnLast = true,
+        defaultTarget = ResolveOfficialRollBarTarget,
+        isStillValid = function()
+            return not (ns.LootRoll and ns.LootRoll.HasAnsweredPrompt and ns.LootRoll:HasAnsweredPrompt())
+        end,
+        isAnchorVisible = function()
+            return true
+        end,
+        steps = {
+            {
+                title = L["New Feature: Group Loot Roll"],
+                tag = itemTag,
+                text = L["Would you like to use SocialCentral's Group Loot Roll window instead of WoW's official roll interface? While active, each item disappears as soon as you choose, official bars and bottom victory alerts are hidden, and you get gear comparisons and Roll Results."]
+                    .. "\n|cff5c4a35" .. L["Toggle anytime in SocialCentral Settings -> General & Tools"] .. "|r",
+                target = ResolveOfficialRollBarTarget,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Usability, Stats & Live Picks"],
+                tag = "|cff1d4ed8" .. L["How it works"] .. "|r",
+                text = L["Checks whether your class can equip the drop, shows item level and stat differences against your equipped slot (swap Rings/Trinkets with 1/2), confirms BoP safety, and displays teammate picks in real time."],
+                target = ResolveOfficialRollBarTarget,
+            },
+            {
+                title = L["Layouts, /roll & Results"],
+                tag = "|cff15803d" .. L["Controls & Extras"] .. "|r",
+                text = L["Switch between Single Tabbed or Stacked Cards (up to 4 drops), track party /roll (1-100) rounds, inspect win luck stats in Results, and hide default Blizzard bars cleanly without overlaps."],
+                target = ResolveOfficialRollBarTarget,
+            },
+        },
+        onSkip = function()
+            decided = true
+            if ns.LootRoll and ns.LootRoll.SetEnabledFromPrompt then
+                ns.LootRoll:SetEnabledFromPrompt(false, false)
+            end
+        end,
+        onComplete = function()
+            decided = true
+            if ns.LootRoll and ns.LootRoll.SetEnabledFromPrompt then
+                ns.LootRoll:SetEnabledFromPrompt(true, true)
+            end
+        end,
+        onClose = function()
+            if not decided and ns.LootRoll and ns.LootRoll.SetEnabledFromPrompt then
+                ns.LootRoll:SetEnabledFromPrompt(false, false)
+            end
+        end,
+    }
+    if Theme.QueueNpcIntervention then
+        Theme:QueueNpcIntervention(spec)
+    else
+        Theme:ShowNpcGuide(spec)
+    end
 end
 
 -- ============================================================================
@@ -5757,11 +5702,12 @@ function LootRollUI:Refresh(eventArgId, eventReason)
     if self.resultsWindow and self.resultsWindow:IsShown() then
         self:RefreshResultsWindow()
     end
-    if self.promptFrame and self.promptFrame:IsShown() and ns.LootRoll
+    if ns.LootRoll
         and ((ns.LootRoll.HasAnsweredPrompt and ns.LootRoll:HasAnsweredPrompt())
             or (ns.LootRoll.IsEnabled and ns.LootRoll:IsEnabled()))
+        and ns.Theme and ns.Theme.DismissNpcGuideSilently
     then
-        self.promptFrame:Hide()
+        ns.Theme:DismissNpcGuideSilently("loot_roll_prompt")
     end
 
     local active = (ns.LootRoll and ns.LootRoll.GetPendingQuickRollList)
@@ -6605,11 +6551,6 @@ function LootRollUI:Init()
     if ns.Theme and ns.Theme.RegisterListener then
         ns.Theme:RegisterListener(function()
             if self.frame and self.frame:IsShown() then self:ApplyTheme(true) end
-            if self.promptFrame and self.promptFrame:IsShown() then
-                local p = ns.Theme:GetPalette()
-                ns.Theme:ApplyBackdrop(self.promptFrame, "window", p)
-                ApplySolidOpaqueBg(self.promptFrame, p)
-            end
             if self.resultsBtnFrame and self.resultsBtnFrame:IsShown() then self:SyncResultsButton() end
             if self.resultsWindow and self.resultsWindow:IsShown() then self:ApplyResultsWindowTheme() end
         end)

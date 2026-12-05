@@ -759,6 +759,122 @@ local function RestoreAllBubbles()
     end
 end
 
+function WorldChatBubbles:MarkPromptAnswered()
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("worldBubblesPromptAnswered", true)
+    elseif ns.db and ns.db.settings then
+        ns.db.settings.worldBubblesPromptAnswered = true
+    end
+    if Theme and Theme.DismissNpcGuideSilently then
+        Theme:DismissNpcGuideSilently("world_bubbles_prompt")
+    end
+end
+
+function WorldChatBubbles:MaybeShowFirstBubblePrompt()
+    local s = ns.db and ns.db.settings
+    if not s or s.worldChatBubblesStyled == false then
+        return
+    end
+    local answered = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("worldBubblesPromptAnswered"))
+        or (s.worldBubblesPromptAnswered == true)
+    if answered or not (Theme and Theme.QueueNpcIntervention) then
+        return
+    end
+    if self._promptQueuedThisSession then
+        return
+    end
+    self._promptQueuedThisSession = true
+    local function ResolveActiveBubbleTarget()
+        for outer in pairs(activeStyled) do
+            if SafeIsShown(outer) then
+                return outer
+            end
+        end
+        return nil
+    end
+    local decided = false
+    Theme:QueueNpcIntervention({
+        key = "world_bubbles_prompt",
+        title = L["Overhead Chat Bubbles"],
+        skipLabel = L["Use Game Default"],
+        midActionLabel = L["Neutral Colors"],
+        doneLabel = L["Keep Class Colors"],
+        showSkipOnLast = true,
+        defaultTarget = ResolveActiveBubbleTarget,
+        isStillValid = function()
+            local curS = ns.db and ns.db.settings
+            local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("worldBubblesPromptAnswered"))
+                or (curS and curS.worldBubblesPromptAnswered == true)
+            return (not done) and (not curS or curS.worldChatBubblesStyled ~= false)
+        end,
+        isAnchorVisible = function()
+            return true
+        end,
+        steps = {
+            {
+                title = L["Overhead Chat Bubbles"],
+                tag = "|cff6b3b09" .. L["Chat Bubble Design"] .. "|r",
+                text = L["SocialCentral styled overhead speech bubbles to match your chat theme and highlight speaker class colors.\n|cff5c4a35Change anytime in Settings -> General & Tools.|r"],
+                target = ResolveActiveBubbleTarget,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Theme Sync & Class Highlights"],
+                tag = "|cff1d4ed8" .. L["Chat Bubble Design"] .. "|r",
+                text = L["Replaces default gray speech boxes with smooth borderless bubbles matching your active SocialCentral Theme (Blizzard, Classic Gold, or Modern), lightly translucent with speaker class color accents."],
+                target = ResolveActiveBubbleTarget,
+            },
+            {
+                title = L["Dungeon, Raid & PvP Safety"],
+                tag = "|cff15803d" .. L["Where It Applies"] .. "|r",
+                text = L["Works in cities and the open world. Inside Dungeons, Raids, and Battlegrounds, WoW protects overhead bubbles from addon edits, so official game bubbles appear automatically there with zero taint or errors."],
+                target = ResolveActiveBubbleTarget,
+            },
+        },
+        onSkip = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.worldChatBubblesStyled = false
+            end
+            WorldChatBubbles:MarkPromptAnswered()
+            WorldChatBubbles:RefreshAll(true)
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onMidAction = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.worldChatBubblesStyled = true
+                curS.worldChatBubblesClassColors = false
+            end
+            WorldChatBubbles:MarkPromptAnswered()
+            WorldChatBubbles:RefreshAll(true)
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onComplete = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.worldChatBubblesStyled = true
+                curS.worldChatBubblesClassColors = true
+            end
+            WorldChatBubbles:MarkPromptAnswered()
+            WorldChatBubbles:RefreshAll(true)
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onClose = function()
+            if not decided then
+                WorldChatBubbles:MarkPromptAnswered()
+            end
+        end,
+    })
+end
+
 local function ScanActiveChatBubbles()
     if not IsFeatureEnabled() then
         RestoreAllBubbles()
@@ -772,8 +888,14 @@ local function ScanActiveChatBubbles()
         return
     end
     scanSeq = scanSeq + 1
+    local styledAny = false
     for _, outer in ipairs(list) do
-        SyncOneBubble(outer)
+        if SyncOneBubble(outer) then
+            styledAny = true
+        end
+    end
+    if styledAny then
+        WorldChatBubbles:MaybeShowFirstBubblePrompt()
     end
     for outer, state in pairs(activeStyled) do
         if (not state) or state.seenSeq ~= scanSeq then

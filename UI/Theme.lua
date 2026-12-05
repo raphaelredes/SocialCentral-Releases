@@ -3935,7 +3935,8 @@ local function ComputeGuideTargetsRect(rawTarget)
     for i = 1, #guideObjsScratch do
         local obj = guideObjsScratch[i]
         local vis = (not obj.IsVisible) or obj:IsVisible()
-        if vis and obj.GetLeft and obj.GetRight and obj.GetBottom and obj.GetTop then
+        local effA = (not obj.GetEffectiveAlpha) and 1 or (obj:GetEffectiveAlpha() or 1)
+        if vis and effA > 0.05 and obj.GetLeft and obj.GetRight and obj.GetBottom and obj.GetTop then
             local l = obj:GetLeft()
             local r = obj:GetRight()
             local b = obj:GetBottom()
@@ -4173,26 +4174,33 @@ local function SyncNpcGuideSpotlightAndDock(m, spec, stepSpec)
     local mw = m:GetWidth() or 520
     local mh = m:GetHeight() or 190
 
+    if tl then
+        tl = math.max(4, tl)
+        tb = math.max(4, tb)
+        tr = math.min(uiW - 4, tr)
+        tt = math.min(uiH - 4, tt)
+        if tr <= tl or tt <= tb then
+            tl = nil
+        end
+    end
+
     if not tl then
         spot:Hide()
         spot._lastTl = nil
-        if not m._userDragged and m._lastDockMode ~= "center" then
-            m._lastDockMode = "center"
+        local wantDock = (stepSpec and stepSpec.dockPosition) or (spec and spec.dockPosition) or "center"
+        if not m._userDragged and m._lastDockMode ~= wantDock then
+            m._lastDockMode = wantDock
             m._lastDockDx = nil
             m._lastDockDy = nil
+            m._lastDockMw = nil
+            m._lastDockMh = nil
             m:ClearAllPoints()
-            m:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 60)
+            if wantDock == "top" then
+                m:SetPoint("TOP", _G.UIParent, "TOP", 0, -18)
+            else
+                m:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 60)
+            end
         end
-        return
-    end
-
-    tl = math.max(4, tl)
-    tb = math.max(4, tb)
-    tr = math.min(uiW - 4, tr)
-    tt = math.min(uiH - 4, tt)
-    if tr <= tl or tt <= tb then
-        spot:Hide()
-        spot._lastTl = nil
         return
     end
 
@@ -4201,7 +4209,10 @@ local function SyncNpcGuideSpotlightAndDock(m, spec, stepSpec)
     local qtb = math.floor(tb * 10 + 0.5)
     local qtr = math.floor(tr * 10 + 0.5)
     local qtt = math.floor(tt * 10 + 0.5)
+    local qmw = math.floor(mw * 10 + 0.5)
+    local qmh = math.floor(mh * 10 + 0.5)
     local rectChanged = spot._lastTl ~= qtl or spot._lastTb ~= qtb or spot._lastTr ~= qtr or spot._lastTt ~= qtt or spot._lastLvl ~= spotLvl
+    local sizeChanged = m._lastDockMw ~= qmw or m._lastDockMh ~= qmh
     if rectChanged or not spot:IsShown() then
         spot._lastTl, spot._lastTb, spot._lastTr, spot._lastTt, spot._lastLvl = qtl, qtb, qtr, qtt, spotLvl
         spot:ClearAllPoints()
@@ -4211,7 +4222,7 @@ local function SyncNpcGuideSpotlightAndDock(m, spec, stepSpec)
         if not spot:IsShown() then
             spot:Show()
         end
-    elseif not rectChanged and not m._userDragged and m._lastDockMode == "spot" then
+    elseif not rectChanged and not sizeChanged and not m._userDragged and m._lastDockMode == "spot" then
         return
     end
 
@@ -4284,10 +4295,12 @@ local function SyncNpcGuideSpotlightAndDock(m, spec, stepSpec)
     if not m._userDragged and dx and dy then
         local qdx = math.floor(dx * 10 + 0.5)
         local qdy = math.floor(dy * 10 + 0.5)
-        if m._lastDockMode ~= "spot" or m._lastDockDx ~= qdx or m._lastDockDy ~= qdy then
+        if m._lastDockMode ~= "spot" or m._lastDockDx ~= qdx or m._lastDockDy ~= qdy or sizeChanged then
             m._lastDockMode = "spot"
             m._lastDockDx = qdx
             m._lastDockDy = qdy
+            m._lastDockMw = qmw
+            m._lastDockMh = qmh
             m:ClearAllPoints()
             m:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", dx, dy)
         end
@@ -4704,7 +4717,7 @@ local function EnsureNpcGuidePopup()
         m:Hide()
     end)
 
-    m.skipAllBtn = Theme:CreateButton(bubble, 152, 22, L["Not now (all areas)"], "default")
+    m.skipAllBtn = Theme:CreateButton(bubble, 152, 22, "", "default")
     m.skipAllBtn:SetPoint("LEFT", m.skipBtn, "RIGHT", 6, 0)
     m.skipAllBtn:Hide()
     m.skipAllBtn:SetScript("OnClick", function()
@@ -4748,6 +4761,61 @@ local function EnsureNpcGuidePopup()
         end
     end)
 
+    m.moreInfoBtn = Theme:CreateButton(bubble, 210, 20, L["Continue reading more info >"], "default")
+    m.moreInfoBtn:SetPoint("BOTTOMLEFT", bubble, "BOTTOMLEFT", 16, 46)
+    m.moreInfoBtn:Hide()
+    m.moreInfoBtn:SetScript("OnClick", function(selfBtn)
+        if GameTooltip and GameTooltip:IsOwned(selfBtn) then
+            GameTooltip:Hide()
+        end
+        local spec = m._guideSpec
+        local steps = spec and spec.steps
+        local st = steps and steps[m._guideStep or 1]
+        local det = (st and type(st.detailSteps) == "table" and #st.detailSteps > 0 and st.detailSteps)
+            or (spec and type(spec.detailSteps) == "table" and #spec.detailSteps > 0 and spec.detailSteps)
+        if not det then return end
+        m._combatResumeQuip = nil
+        m._inDetailMode = true
+        m._detailStep = 1
+        m.RenderCurrentStep()
+    end)
+    m.moreInfoBtn:SetScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["More Details & Tips"], 1.0, 0.85, 0.25, true)
+        GameTooltip:AddLine(L["Click to read full details, shortcuts, and practical tips for this feature without losing your choices."], 0.90, 0.93, 0.96, true)
+        GameTooltip:Show()
+    end)
+    m.moreInfoBtn:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+
+    m.disableAllBtn = Theme:CreateButton(bubble, 178, 20, L["Disable all tips"], "default")
+    m.disableAllBtn:SetPoint("BOTTOMRIGHT", bubble, "BOTTOMRIGHT", -16, 46)
+    m.disableAllBtn:Hide()
+    m.disableAllBtn:SetScript("OnClick", function(selfBtn)
+        if GameTooltip and GameTooltip:IsOwned(selfBtn) then
+            GameTooltip:Hide()
+        end
+        local spec = m._guideSpec
+        Theme:DismissAllTutorials(spec)
+        m._suppressOnClose = true
+        m:Hide()
+        m._suppressOnClose = false
+    end)
+    m.disableAllBtn:SetScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["Disable All Chromie Tips"], 1.0, 0.85, 0.25, true)
+        GameTooltip:AddLine(L["Silences automatic Chromie tips and first-time popups across all areas without changing your addon settings.\nManual [?] help buttons remain available anytime, and you can re-enable automatic guides in Settings -> General & Tools."], 0.90, 0.93, 0.96, true)
+        GameTooltip:Show()
+    end)
+    m.disableAllBtn:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+
     Theme:MakeMovable(m, {
         key = "helpPopup",
         skipAutoRestore = true,
@@ -4762,13 +4830,28 @@ local function EnsureNpcGuidePopup()
         end
         selfFrame._spotTickAccum = 0
         local spec = selfFrame._guideSpec
+        if spec and spec.dropIfHiddenInQueue == true and type(spec.isAnchorVisible) == "function" then
+            local okVis, vis = pcall(spec.isAnchorVisible)
+            if okVis and vis == false and Theme and Theme.DismissNpcGuideSilently then
+                Theme:DismissNpcGuideSilently(spec.key)
+                return
+            end
+        end
         local st = spec and spec.steps and spec.steps[selfFrame._guideStep or 1]
+        if selfFrame._inDetailMode then
+            local det = (st and type(st.detailSteps) == "table" and #st.detailSteps > 0 and st.detailSteps)
+                or (spec and type(spec.detailSteps) == "table" and #spec.detailSteps > 0 and spec.detailSteps)
+            if det and #det > 0 then
+                st = det[math.max(1, math.min(#det, selfFrame._detailStep or 1))]
+            end
+        end
         SyncNpcGuideSpotlightAndDock(selfFrame, spec, st)
     end
 
     local function SyncNpcGuideOnUpdate(selfFrame, spec, st)
         local hasTarget = (st and st.target ~= nil) or (spec and spec.defaultTarget ~= nil)
-        if hasTarget and selfFrame:IsShown() then
+        local hasAnchorWatch = spec and spec.dropIfHiddenInQueue == true and type(spec.isAnchorVisible) == "function"
+        if (hasTarget or hasAnchorWatch) and selfFrame:IsShown() then
             selfFrame._spotTickAccum = 0
             selfFrame:SetScript("OnUpdate", NpcGuideOnUpdate)
         else
@@ -4778,19 +4861,37 @@ local function EnsureNpcGuidePopup()
 
     local function RenderCurrentStep()
         local spec = m._guideSpec
-        local steps = spec and spec.steps
-        if not (steps and #steps > 0) then return end
+        local rawSteps = spec and spec.steps
+        if not (rawSteps and #rawSteps > 0) then return end
+        local baseIdx = math.max(1, math.min(#rawSteps, tonumber(m._guideStep) or 1))
+        m._guideStep = baseIdx
+        local baseSt = rawSteps[baseIdx]
+        local detSteps = (baseSt and type(baseSt.detailSteps) == "table" and #baseSt.detailSteps > 0 and baseSt.detailSteps)
+            or (spec and type(spec.detailSteps) == "table" and #spec.detailSteps > 0 and spec.detailSteps)
+            or nil
+        local inDetail = (m._inDetailMode == true) and (detSteps ~= nil)
+        if not detSteps then
+            m._inDetailMode = false
+            m._detailStep = 1
+        end
+        local steps = inDetail and detSteps or rawSteps
         local total = #steps
-        local idx = math.max(1, math.min(total, tonumber(m._guideStep) or 1))
-        m._guideStep = idx
+        local idx = inDetail and math.max(1, math.min(total, tonumber(m._detailStep) or 1)) or baseIdx
+        if inDetail then
+            m._detailStep = idx
+        end
         local st = steps[idx]
 
         m.title:SetText(st.title or spec.title or L["Help"])
         m.title:ClearAllPoints()
         m.title:SetPoint("TOPLEFT", 18, -12)
         local showDots = (total > 1 and total <= #m.stepDots)
-        if total > 1 then
-            m.stepPill:SetText(L["Step %d/%d"]:format(idx, total))
+        if total > 1 or inDetail then
+            if inDetail then
+                m.stepPill:SetText((total > 1) and L["Details %d/%d"]:format(idx, total) or L["Details"])
+            else
+                m.stepPill:SetText(L["Step %d/%d"]:format(idx, total))
+            end
             m.stepPill:Show()
             if showDots then
                 local prevDot = m.stepPill
@@ -4841,31 +4942,46 @@ local function EnsureNpcGuidePopup()
             m.body:SetPoint("TOPLEFT", m.bubble, "TOPLEFT", 18, -34)
             m.body:SetPoint("RIGHT", m.bubble, "RIGHT", -18, 0)
         end
-        local hasSkip = (idx < total) or (spec.showSkipOnLast == true) or (type(st.skipLabel or spec.skipLabel) == "string")
-        local hasSkipAll = (type(spec.skipAllLabel) == "string" and spec.skipAllLabel ~= "")
+        local hasSkip = (not inDetail) and ((idx < total) or (spec.showSkipOnLast == true) or (type(st.skipLabel or spec.skipLabel) == "string"))
+        local hasSkipAll = (not inDetail) and (type(spec.skipAllLabel) == "string" and spec.skipAllLabel ~= "")
         local actLbl = (st and st.actionLabel) or (spec and spec.actionLabel)
         local actFn = (st and st.onAction) or (spec and spec.onAction)
-        local hasAction = (type(actFn) == "function" and type(actLbl) == "string" and actLbl ~= "")
+        local hasAction = (not inDetail) and (type(actFn) == "function" and type(actLbl) == "string" and actLbl ~= "")
         local midActLbl = (st and st.midActionLabel) or (spec and spec.midActionLabel)
         local midActFn = (st and st.onMidAction) or (spec and spec.onMidAction)
         local midActVariant = (st and st.midActionVariant) or (spec and spec.midActionVariant) or "default"
-        local hasMidAction = (type(midActFn) == "function" and type(midActLbl) == "string" and midActLbl ~= "")
-        m.backBtn:SetShown(idx > 1)
+        local hasMidAction = (not inDetail) and (type(midActFn) == "function" and type(midActLbl) == "string" and midActLbl ~= "")
+        local showMoreInfo = (not inDetail) and (detSteps ~= nil) and (#detSteps > 0)
+        local showDisableAll = (spec.hideDisableAllBtn ~= true)
+            and not (Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+        local showBack = inDetail and (total > 1) or ((not inDetail) and idx > 1)
+        m.backBtn:SetShown(showBack)
         m.skipBtn:SetShown(hasSkip)
         m.skipAllBtn:SetShown(hasSkipAll and hasSkip)
         m.actionBtn:SetShown(hasAction)
         m.midActionBtn:SetShown(hasMidAction)
+        m.moreInfoBtn:SetShown(showMoreInfo)
+        if m.disableAllBtn then m.disableAllBtn:SetShown(showDisableAll) end
         Theme:SetButtonText(m.skipBtn, st.skipLabel or spec.skipLabel or L["Close"])
         if hasSkipAll then
             Theme:SetButtonText(m.skipAllBtn, spec.skipAllLabel)
             Theme:AutoFitButton(m.skipAllBtn, 110, 16, 260)
         end
-        if idx >= total then
-            Theme:SetButtonText(m.nextBtn, spec.doneLabel or L["Got it!"])
+        m.backBtn:ClearAllPoints()
+        if inDetail then
+            m.backBtn:SetPoint("BOTTOMLEFT", bubble, "BOTTOMLEFT", 16, 12)
+            Theme:SetButtonText(m.backBtn, (idx == 1) and L["< Back to options"] or L["< Previous"])
+            Theme:SetButtonText(m.nextBtn, (idx < total) and L["Next >"] or L["< Back to options"])
         else
-            Theme:SetButtonText(m.nextBtn, st.nextLabel or L["Next"])
+            m.backBtn:SetPoint("RIGHT", m.nextBtn, "LEFT", -6, 0)
+            Theme:SetButtonText(m.backBtn, L["Back"])
+            if idx >= total then
+                Theme:SetButtonText(m.nextBtn, spec.doneLabel or L["Got it!"])
+            else
+                Theme:SetButtonText(m.nextBtn, st.nextLabel or L["Next"])
+            end
         end
-        local skipW = hasSkip and Theme:AutoFitButton(m.skipBtn, 64, 14, 150) or 0
+        local skipW = hasSkip and Theme:AutoFitButton(m.skipBtn, 64, 14, 210) or 0
         local skipAllW = (hasSkip and hasSkipAll) and (m.skipAllBtn:GetWidth() or 160) or 0
         local actionW = 0
         if hasAction then
@@ -4885,17 +5001,39 @@ local function EnsureNpcGuidePopup()
             m.midActionBtn._scNpcVariant = midActVariant
             Theme:StyleButton(m.midActionBtn, midActVariant)
             Theme:SetButtonText(m.midActionBtn, midActLbl)
-            midActionW = Theme:AutoFitButton(m.midActionBtn, 96, 16, 200)
+            midActionW = Theme:AutoFitButton(m.midActionBtn, 96, 16, 225)
         end
-        local backW = (idx > 1) and Theme:AutoFitButton(m.backBtn, 64, 14, 130) or 0
-        local nextW = Theme:AutoFitButton(m.nextBtn, 86, 16, 220)
-        local leftGroupW = skipW
+        local moreInfoW = 0
+        if showMoreInfo then
+            Theme:StyleButton(m.moreInfoBtn, "default")
+            Theme:SetButtonText(m.moreInfoBtn, spec.moreInfoLabel or st.moreInfoLabel or L["Continue reading more info >"])
+            moreInfoW = Theme:AutoFitButton(m.moreInfoBtn, 160, 14, 340)
+            m.moreInfoBtn:SetHeight(20)
+        end
+        local disableAllW = 0
+        if showDisableAll and m.disableAllBtn then
+            Theme:StyleButton(m.disableAllBtn, "default")
+            Theme:SetButtonText(m.disableAllBtn, L["Disable all tips"])
+            disableAllW = Theme:AutoFitButton(m.disableAllBtn, 140, 14, 250)
+            m.disableAllBtn:SetHeight(20)
+        end
+        local backW = showBack and Theme:AutoFitButton(m.backBtn, 64, 14, 190) or 0
+        local nextW = Theme:AutoFitButton(m.nextBtn, 86, 16, 225)
+        local leftGroupW = inDetail and backW or (skipW
             + ((skipW > 0 and skipAllW > 0) and (6 + skipAllW) or 0)
-            + ((actionW > 0) and (((skipW > 0 or skipAllW > 0) and 6 or 0) + actionW) or 0)
-        local rightGroupW = nextW + ((backW > 0) and (6 + backW) or 0)
+            + ((actionW > 0) and (((skipW > 0 or skipAllW > 0) and 6 or 0) + actionW) or 0))
+        local rightGroupW = nextW + (((not inDetail) and backW > 0) and (6 + backW) or 0)
         local midNeedW = (midActionW > 0) and (midActionW + 16) or 0
-        local neededBubbleW = math.max(396, leftGroupW + midNeedW + rightGroupW + 50)
-        local popupW = math.max(520, math.min(720, neededBubbleW + ((midActionW > 0) and 126 or 122)))
+        local utilityRowNeedW = 0
+        if showMoreInfo and showDisableAll then
+            utilityRowNeedW = moreInfoW + 14 + disableAllW + 40
+        elseif showMoreInfo then
+            utilityRowNeedW = moreInfoW + 46
+        elseif showDisableAll then
+            utilityRowNeedW = disableAllW + 46
+        end
+        local neededBubbleW = math.max(396, leftGroupW + midNeedW + rightGroupW + 52, utilityRowNeedW)
+        local popupW = math.max(520, math.min(790, neededBubbleW + ((midActionW > 0) and 126 or 122)))
         m:SetWidth(popupW)
         if hasMidAction then
             local leftUsed = 16 + leftGroupW
@@ -4914,11 +5052,12 @@ local function EnsureNpcGuidePopup()
         m.body:SetText(bodyStr)
         local bodyH = math.ceil((m.body.GetStringHeight and m.body:GetStringHeight()) or 60)
         local extraTop = (st.tag and st.tag ~= "") and 52 or 38
-        local bubbleNeedH = math.max(146, math.min(360, extraTop + bodyH + 50))
+        local moreInfoH = (showMoreInfo or showDisableAll) and 30 or 0
+        local bubbleNeedH = math.max(146, math.min(410, extraTop + bodyH + moreInfoH + 52))
         local totalH = math.max(154, bubbleNeedH + 8)
         m:SetHeight(totalH)
         if m.ruledLines then
-            local maxLineY = bubbleNeedH - 46
+            local maxLineY = bubbleNeedH - ((showMoreInfo or showDisableAll) and 72 or 46)
             for i = 1, #m.ruledLines do
                 m.ruledLines[i]:SetShown((26 + i * 24) < maxLineY)
             end
@@ -4931,7 +5070,7 @@ local function EnsureNpcGuidePopup()
             m.textFadeLayer:SetAlpha(1)
         end
 
-        TriggerNpcPortraitSpeech(m, (idx == 1 and 67) or 60)
+        TriggerNpcPortraitSpeech(m, ((idx == 1 and not inDetail) and 67) or 60)
         SyncNpcGuideSpotlightAndDock(m, spec, st)
         SyncNpcGuideOnUpdate(m, spec, st)
     end
@@ -4939,12 +5078,36 @@ local function EnsureNpcGuidePopup()
 
     m.backBtn:SetScript("OnClick", function()
         m._combatResumeQuip = nil
-        m._guideStep = math.max(1, (m._guideStep or 1) - 1)
+        if m._inDetailMode then
+            if (m._detailStep or 1) <= 1 then
+                m._inDetailMode = false
+                m._detailStep = 1
+            else
+                m._detailStep = math.max(1, (m._detailStep or 1) - 1)
+            end
+        else
+            m._guideStep = math.max(1, (m._guideStep or 1) - 1)
+        end
         RenderCurrentStep()
     end)
     m.nextBtn:SetScript("OnClick", function()
         m._combatResumeQuip = nil
         local spec = m._guideSpec
+        if m._inDetailMode then
+            local rawSt = spec and spec.steps and spec.steps[m._guideStep or 1]
+            local det = (rawSt and type(rawSt.detailSteps) == "table" and #rawSt.detailSteps > 0 and rawSt.detailSteps)
+                or (spec and type(spec.detailSteps) == "table" and #spec.detailSteps > 0 and spec.detailSteps)
+            local detTotal = (det and #det) or 0
+            local curD = m._detailStep or 1
+            if curD >= detTotal then
+                m._inDetailMode = false
+                m._detailStep = 1
+            else
+                m._detailStep = curD + 1
+            end
+            RenderCurrentStep()
+            return
+        end
         local total = (spec and spec.steps and #spec.steps) or 1
         local cur = m._guideStep or 1
         if cur >= total then
@@ -4998,6 +5161,8 @@ local function EnsureNpcGuidePopup()
         Theme:StyleButton(m.skipBtn, "default")
         if m.actionBtn then Theme:StyleButton(m.actionBtn, "primary") end
         if m.midActionBtn then Theme:StyleButton(m.midActionBtn, m.midActionBtn._scNpcVariant or "default") end
+        if m.moreInfoBtn then Theme:StyleButton(m.moreInfoBtn, "default") end
+        if m.disableAllBtn then Theme:StyleButton(m.disableAllBtn, "default") end
         if m.skipAllBtn then Theme:StyleButton(m.skipAllBtn, "default") end
         Theme:StyleButton(m.backBtn, "default")
         Theme:StyleButton(m.nextBtn, "primary")
@@ -5011,14 +5176,59 @@ local function EnsureNpcGuidePopup()
         end
     end)
     local function SchedulePendingTutorialFlush(selfFrame, delaySec)
-        if not (Theme._pendingTutorialPrompts and next(Theme._pendingTutorialPrompts) ~= nil) then
+        if Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then
+            Theme._pendingNpcInterventions = nil
+            Theme._pendingTutorialPrompts = nil
+            return
+        end
+        local hasTut = (Theme._pendingTutorialPrompts and next(Theme._pendingTutorialPrompts) ~= nil)
+        local hasInt = (Theme._pendingNpcInterventions and #Theme._pendingNpcInterventions > 0)
+        if not hasTut and not hasInt then
             return
         end
         selfFrame._combatPromptToken = (selfFrame._combatPromptToken or 0) + 1
         local pTok = selfFrame._combatPromptToken
         local function FlushPendingPrompts()
             if selfFrame._combatPromptToken ~= pTok or IsNpcGuideInCombat() then return end
-            if Theme:IsNpcGuideShown() then return end
+            if Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then
+                Theme._pendingNpcInterventions = nil
+                Theme._pendingTutorialPrompts = nil
+                return
+            end
+            if Theme.IsFirstLoadOnboardingActive and Theme:IsFirstLoadOnboardingActive() then return end
+            if Theme:IsNpcGuideShown() or selfFrame._combatSuspended then return end
+            local q = Theme._pendingNpcInterventions
+            if type(q) == "table" and #q > 0 then
+                local idx = 1
+                while idx <= #q do
+                    local qSpec = q[idx]
+                    local valid = true
+                    if qSpec and type(qSpec.isStillValid) == "function" then
+                        local okS, resS = pcall(qSpec.isStillValid)
+                        if okS and resS == false then
+                            valid = false
+                        end
+                    end
+                    if not valid or not qSpec then
+                        table.remove(q, idx)
+                    else
+                        local visOk = true
+                        if type(qSpec.isAnchorVisible) == "function" then
+                            local okV, v = pcall(qSpec.isAnchorVisible)
+                            visOk = (okV and v == true)
+                        end
+                        if visOk then
+                            table.remove(q, idx)
+                            Theme:ShowNpcGuide(qSpec)
+                            return
+                        elseif qSpec.dropIfHiddenInQueue == true then
+                            table.remove(q, idx)
+                        else
+                            idx = idx + 1
+                        end
+                    end
+                end
+            end
             local pending = Theme._pendingTutorialPrompts
             if type(pending) ~= "table" then return end
             for k, pSpec in pairs(pending) do
@@ -5065,13 +5275,34 @@ local function EnsureNpcGuidePopup()
         end
         selfFrame._combatSuspended = false
         selfFrame._suspendedSpec = nil
+        selfFrame._suspendedInDetail = false
+        selfFrame._suspendedDetailStep = 1
+        selfFrame._inDetailMode = false
+        selfFrame._detailStep = 1
+        selfFrame._lastDockMode = nil
+        selfFrame._lastDockDx = nil
+        selfFrame._lastDockDy = nil
+        selfFrame._lastDockMw = nil
+        selfFrame._lastDockMh = nil
         selfFrame._combatResumeToken = (selfFrame._combatResumeToken or 0) + 1
         local spec = selfFrame._guideSpec
         selfFrame._guideSpec = nil
-        if spec and type(spec.onClose) == "function" then
+        if (not selfFrame._suppressOnClose) and spec and type(spec.onClose) == "function" then
             pcall(spec.onClose)
         end
         SchedulePendingTutorialFlush(selfFrame, 0.7)
+        if not (Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+            and ns.Chat and ns.Chat._pendingOtherAddonPrompt
+            and (not spec or spec.key ~= "other_addon_chat_prompt")
+            and ns.QuickReply and ns.QuickReply.MaybeShowOtherAddonChatIntervention
+            and C_Timer and C_Timer.After
+        then
+            C_Timer.After(0.75, function()
+                if ns.QuickReply and ns.QuickReply.MaybeShowOtherAddonChatIntervention then
+                    ns.QuickReply:MaybeShowOtherAddonChatIntervention()
+                end
+            end)
+        end
     end)
 
     m:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -5083,6 +5314,8 @@ local function EnsureNpcGuidePopup()
                 selfFrame._combatSuspended = true
                 selfFrame._suspendedSpec = selfFrame._guideSpec
                 selfFrame._suspendedStep = selfFrame._guideStep or 1
+                selfFrame._suspendedInDetail = selfFrame._inDetailMode == true
+                selfFrame._suspendedDetailStep = selfFrame._detailStep or 1
                 selfFrame._suspendedDragged = selfFrame._userDragged == true
                 selfFrame._hidingForCombat = true
                 selfFrame:Hide()
@@ -5097,18 +5330,47 @@ local function EnsureNpcGuidePopup()
                     if not (selfFrame._combatSuspended and selfFrame._suspendedSpec) then return end
                     if IsNpcGuideInCombat() then return end
                     local spec = selfFrame._suspendedSpec
+                    if Theme:IsTutorialsDismissedAll() and not (spec.manual == true or spec.key == "help_popup") then
+                        selfFrame._combatSuspended = false
+                        selfFrame._suspendedSpec = nil
+                        selfFrame._suspendedInDetail = false
+                        selfFrame._suspendedDetailStep = 1
+                        SchedulePendingTutorialFlush(selfFrame, 0.5)
+                        return
+                    end
+                    if type(spec.isStillValid) == "function" then
+                        local okVal, isVal = pcall(spec.isStillValid)
+                        if okVal and isVal == false then
+                            selfFrame._combatSuspended = false
+                            selfFrame._suspendedSpec = nil
+                            SchedulePendingTutorialFlush(selfFrame, 0.5)
+                            return
+                        end
+                    end
                     if type(spec.isAnchorVisible) == "function" then
                         local okVis, vis = pcall(spec.isAnchorVisible)
                         if okVis and vis == false then
+                            selfFrame._combatSuspended = false
+                            selfFrame._suspendedSpec = nil
+                            if type(spec.onCombatAbandoned) == "function" then
+                                pcall(spec.onCombatAbandoned)
+                            end
+                            SchedulePendingTutorialFlush(selfFrame, 0.5)
                             return
                         end
                     end
                     local resumeStep = selfFrame._suspendedStep or 1
+                    local resumeInDetail = selfFrame._suspendedInDetail == true
+                    local resumeDetailStep = selfFrame._suspendedDetailStep or 1
                     local keepDragged = selfFrame._suspendedDragged == true
                     selfFrame._combatSuspended = false
                     selfFrame._suspendedSpec = nil
+                    selfFrame._suspendedInDetail = false
+                    selfFrame._suspendedDetailStep = 1
                     Theme:ShowNpcGuide(spec, {
                         resumeStep = resumeStep,
+                        resumeInDetail = resumeInDetail,
+                        resumeDetailStep = resumeDetailStep,
                         keepDragged = keepDragged,
                         fromCombatResume = true,
                     })
@@ -5118,11 +5380,15 @@ local function EnsureNpcGuidePopup()
                 else
                     TryResumeAfterCombat()
                 end
-            elseif Theme._pendingTutorialPrompts and next(Theme._pendingTutorialPrompts) ~= nil then
+            elseif (Theme._pendingTutorialPrompts and next(Theme._pendingTutorialPrompts) ~= nil)
+                or (Theme._pendingNpcInterventions and #Theme._pendingNpcInterventions > 0)
+            then
                 SchedulePendingTutorialFlush(selfFrame, 2.2)
             end
         end
     end)
+
+    m._schedulePendingFlushFn = SchedulePendingTutorialFlush
 
     Theme:RegisterListener(function()
         if m:IsShown() then
@@ -5157,8 +5423,163 @@ function Theme:HideNpcGuide(key)
     end
     if not helpPopup:IsShown() then return end
     if key == nil or (helpPopup._guideSpec and helpPopup._guideSpec.key == key) then
+        helpPopup._suppressOnClose = false
         helpPopup:Hide()
     end
+end
+
+function Theme:IsTutorialsDismissedAll()
+    return (ns.db and ns.db.settings and ns.db.settings.tutorialDismissAll == true)
+        or (ns._accountSettings and ns._accountSettings.tutorialDismissAll == true)
+        or (SocialCentralDB and SocialCentralDB.settings and SocialCentralDB.settings.tutorialDismissAll == true)
+        or (SocialCentralCharDB and SocialCentralCharDB.settings and SocialCentralCharDB.settings.tutorialDismissAll == true)
+end
+
+function Theme:DismissAllTutorials(specOrOpts)
+    if ns.db and ns.db.settings then
+        ns.db.settings.tutorialDismissAll = true
+    end
+    if type(ns._accountSettings) == "table" then
+        ns._accountSettings.tutorialDismissAll = true
+    end
+    if SocialCentralDB and SocialCentralDB.settings then
+        SocialCentralDB.settings.tutorialDismissAll = true
+    end
+    if SocialCentralCharDB and SocialCentralCharDB.settings then
+        SocialCentralCharDB.settings.tutorialDismissAll = true
+    end
+    self._pendingNpcInterventions = nil
+    self._pendingTutorialPrompts = nil
+    if helpPopup then
+        helpPopup._combatSuspended = false
+        helpPopup._suspendedSpec = nil
+        helpPopup._suspendedInDetail = false
+        helpPopup._suspendedDetailStep = 1
+        helpPopup._combatResumeToken = (helpPopup._combatResumeToken or 0) + 1
+    end
+    if ns.Chat then
+        ns.Chat._pendingOtherAddonPrompt = nil
+        ns.Chat._pendingAntiSpamPrompt = nil
+        ns.Chat._pendingMentionsPrompt = nil
+        ns.Chat._pendingErrorOriginPrompt = nil
+    end
+    if type(specOrOpts) == "table" and type(specOrOpts.onDismissAll) == "function" then
+        pcall(specOrOpts.onDismissAll, specOrOpts)
+    end
+    if type(specOrOpts) == "table" and specOrOpts.silent == true and helpPopup and helpPopup:IsShown() then
+        local activeSpec = helpPopup._guideSpec
+        if activeSpec and not (activeSpec.manual == true or activeSpec.key == "help_popup") then
+            self:DismissNpcGuideSilently(nil)
+        elseif helpPopup.RenderCurrentStep then
+            helpPopup.RenderCurrentStep()
+        end
+    end
+    if ns.Emit then
+        ns:Emit("SETTINGS_UPDATED")
+    end
+    if ns.Settings and ns.Settings.Refresh then
+        ns.Settings:Refresh()
+    end
+    if not (type(specOrOpts) == "table" and specOrOpts.silent == true) and ns.Print then
+        if ns.BuildSettingsLink then
+            ns:Print("%s %s", L["Chromie auto-guides off. Click [?] anytime."], ns:BuildSettingsLink("general", "guides"))
+        else
+            ns:Print("%s", L["Chromie auto-guides off. Click [?] anytime."])
+        end
+    end
+end
+
+function Theme:MarkPromptAnswered(settingKey, guideKey)
+    if type(settingKey) == "string" and settingKey ~= "" then
+        if ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown(settingKey, true)
+        elseif ns.db and ns.db.settings then
+            ns.db.settings[settingKey] = true
+        end
+    end
+    if type(guideKey) == "string" and guideKey ~= "" and self.DismissNpcGuideSilently then
+        self:DismissNpcGuideSilently(guideKey)
+    end
+end
+
+function Theme:DismissNpcGuideSilently(key)
+    if type(self._pendingNpcInterventions) == "table" and key ~= nil then
+        for i = #self._pendingNpcInterventions, 1, -1 do
+            if self._pendingNpcInterventions[i] and self._pendingNpcInterventions[i].key == key then
+                table.remove(self._pendingNpcInterventions, i)
+            end
+        end
+    end
+    if not helpPopup then return end
+    if helpPopup._combatSuspended and helpPopup._suspendedSpec and (key == nil or helpPopup._suspendedSpec.key == key) then
+        helpPopup._combatSuspended = false
+        helpPopup._suspendedSpec = nil
+        helpPopup._combatResumeToken = (helpPopup._combatResumeToken or 0) + 1
+    end
+    if not helpPopup:IsShown() then return end
+    if key == nil or (helpPopup._guideSpec and helpPopup._guideSpec.key == key) then
+        helpPopup._suppressOnClose = true
+        helpPopup:Hide()
+        helpPopup._suppressOnClose = false
+    end
+end
+
+function Theme:FlushPendingNpcGuides(delaySec)
+    local m = EnsureNpcGuidePopup()
+    if m and m._schedulePendingFlushFn then
+        m._schedulePendingFlushFn(m, delaySec or 0.35)
+    end
+end
+
+function Theme:QueueNpcIntervention(spec)
+    if type(spec) ~= "table" or not spec.key or type(spec.steps) ~= "table" or #spec.steps == 0 then
+        return false
+    end
+    if not (spec.manual == true) and self.IsTutorialsDismissedAll and self:IsTutorialsDismissedAll() then
+        return false
+    end
+    if type(spec.isStillValid) == "function" then
+        local okS, valid = pcall(spec.isStillValid)
+        if okS and valid == false then
+            return false
+        end
+    end
+    local m = EnsureNpcGuidePopup()
+    local blockedNow = IsNpcGuideInCombat()
+        or (self.IsFirstLoadOnboardingActive and self:IsFirstLoadOnboardingActive())
+        or self:IsNpcGuideShown()
+        or (m and m._combatSuspended == true)
+    if not blockedNow then
+        local visOk = true
+        if type(spec.isAnchorVisible) == "function" then
+            local okV, v = pcall(spec.isAnchorVisible)
+            visOk = (okV and v == true)
+        end
+        if visOk then
+            if type(self._pendingNpcInterventions) == "table" then
+                for i = #self._pendingNpcInterventions, 1, -1 do
+                    if self._pendingNpcInterventions[i] and self._pendingNpcInterventions[i].key == spec.key then
+                        table.remove(self._pendingNpcInterventions, i)
+                    end
+                end
+            end
+            return self:ShowNpcGuide(spec) ~= nil
+        end
+        return false
+    end
+    self._pendingNpcInterventions = self._pendingNpcInterventions or {}
+    local q = self._pendingNpcInterventions
+    for i = 1, #q do
+        if q[i] and q[i].key == spec.key then
+            q[i] = spec
+            return false
+        end
+    end
+    if #q >= 12 then
+        table.remove(q, 1)
+    end
+    q[#q + 1] = spec
+    return false
 end
 
 --- Display Chromie NPC speech-bubble guide with smart multi-target spotlight pointing (never during combat).
@@ -5183,9 +5604,19 @@ function Theme:ShowNpcGuide(spec, opts)
         m._lastQuipIdx = pickIdx
         m._combatResumeQuip = L[CHROMIE_RESUME_KEYS[pickIdx]]
     end
+    m._suppressOnClose = false
     m._guideSpec = spec
     m._guideStep = (opts and opts.resumeStep) and tonumber(opts.resumeStep) or 1
+    m._inDetailMode = (opts and opts.resumeInDetail == true) and true or false
+    m._detailStep = (opts and opts.resumeDetailStep) and tonumber(opts.resumeDetailStep) or 1
     m._userDragged = (opts and opts.keepDragged == true) and true or false
+    if not m._userDragged then
+        m._lastDockMode = nil
+        m._lastDockDx = nil
+        m._lastDockDy = nil
+        m._lastDockMw = nil
+        m._lastDockMh = nil
+    end
     self:PrepareTopOverlayModal(m, 865)
     m:EnableMouse(false)
     if m.SetBackdrop then m:SetBackdrop(nil) end
@@ -5223,9 +5654,7 @@ function Theme:PromptWindowTutorial(spec)
     if type(spec) ~= "table" or not spec.tutorialKey or not spec.guideSpec then
         return nil
     end
-    if (ns.db and ns.db.settings and ns.db.settings.tutorialDismissAll == true)
-        or (SocialCentralDB and SocialCentralDB.settings and SocialCentralDB.settings.tutorialDismissAll == true)
-    then
+    if self:IsTutorialsDismissedAll() then
         return nil
     end
     if ns.IsAccountTutorialShown and ns:IsAccountTutorialShown(spec.tutorialKey) then
@@ -5253,7 +5682,6 @@ function Theme:PromptWindowTutorial(spec)
         key = "prompt_" .. tostring(spec.tutorialKey),
         title = string.format(L["Chromie — %s"], winTitle),
         skipLabel = L["Not now"],
-        skipAllLabel = L["Not now (all areas)"],
         doneLabel = L["Yes, show tutorial"],
         showSkipOnLast = true,
         defaultTarget = spec.guideSpec.defaultTarget,
@@ -5273,24 +5701,9 @@ function Theme:PromptWindowTutorial(spec)
                 pcall(spec.onSkip)
             end
         end,
-        onSkipAll = function()
+        onDismissAll = function()
             if ns.SetAccountTutorialShown then
                 ns:SetAccountTutorialShown(spec.tutorialKey, true)
-            end
-            if ns.db and ns.db.settings then
-                ns.db.settings.tutorialDismissAll = true
-            end
-            if SocialCentralDB and SocialCentralDB.settings then
-                SocialCentralDB.settings.tutorialDismissAll = true
-            end
-            if SocialCentralCharDB and SocialCentralCharDB.settings then
-                SocialCentralCharDB.settings.tutorialDismissAll = true
-            end
-            self._pendingTutorialPrompts = nil
-            if ns.BuildSettingsLink then
-                ns:Print("%s %s", L["Chromie auto-guides off. Click [?] anytime."], ns:BuildSettingsLink("general", "guides"))
-            else
-                ns:Print(L["Chromie auto-guides off. Click [?] anytime."])
             end
             if type(spec.onSkip) == "function" then
                 pcall(spec.onSkip)
@@ -5959,6 +6372,20 @@ local function ContinueOnboardingAfterWelcome(fromFirstLoad)
     if fromFirstLoad and ns.QuickReply and ns.QuickReply.SyncInstanceAutoMode then
         ns.QuickReply:SyncInstanceAutoMode(true)
     end
+    if Theme.FlushPendingNpcGuides then
+        Theme:FlushPendingNpcGuides(0.9)
+    end
+    if not (Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+        and ns.Chat and ns.Chat._pendingOtherAddonPrompt
+        and ns.QuickReply and ns.QuickReply.MaybeShowOtherAddonChatIntervention
+        and C_Timer and C_Timer.After
+    then
+        C_Timer.After(1.1, function()
+            if ns.QuickReply and ns.QuickReply.MaybeShowOtherAddonChatIntervention then
+                ns.QuickReply:MaybeShowOtherAddonChatIntervention()
+            end
+        end)
+    end
 end
 
 local function ApplyWelcomeSelections(draftMap)
@@ -6402,6 +6829,25 @@ function Theme:ShowThemeWelcomePicker()
                 or (_G.InterfaceOptionsFrame and _G.InterfaceOptionsFrame.IsShown and _G.InterfaceOptionsFrame:IsShown())
             if wasFirstRun and not settingsOpen and ns.UI and ns.UI.Show then
                 ns.UI:Show()
+            end
+            if wasFirstRun then
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0.25, function()
+                        if ns.Minimap and ns.Minimap.MaybeShowChatModePrompt then
+                            ns.Minimap:MaybeShowChatModePrompt()
+                        end
+                        if ns.QuickReply and ns.QuickReply.SyncInstanceAutoMode then
+                            ns.QuickReply:SyncInstanceAutoMode(true)
+                        end
+                        if Theme.FlushPendingNpcGuides then
+                            Theme:FlushPendingNpcGuides(0.7)
+                        end
+                    end)
+                else
+                    if Theme.FlushPendingNpcGuides then
+                        Theme:FlushPendingNpcGuides(0.7)
+                    end
+                end
             end
         end
 
@@ -8729,6 +9175,7 @@ do
         end
         it.kind, it.isSelf, it.hasMention, it.barColor, it.senderKey, it.startTs, it.lines = nil, nil, nil, nil, nil, nil, nil
         it.text, it.isGroup, it.isUnread, it.isNotice, it.accentRgb, it.r, it.g, it.b = nil, nil, nil, nil, nil, nil, nil, nil
+        it.isOtherAddon, it.sourceAddon = nil, nil
         it.yTop, it.yBottom, it.height, it.textHeight, it.bubbleW, it.bubbleTextW = nil, nil, nil, nil, nil, nil
         if vp._itemPool and #vp._itemPool < 240 then
             vp._itemPool[#vp._itemPool + 1] = it
@@ -9834,6 +10281,8 @@ do
             item.isGroup = (divOpts.isGroup == true)
             item.isUnread = (divOpts.isUnread == true)
             item.isNotice = ((forceNotice == true) or (divOpts.isNotice == true))
+            item.isOtherAddon = (divOpts.isOtherAddon == true)
+            item.sourceAddon = divOpts.sourceAddon
             item.hideRule = (divOpts.hideRule == true)
             item.accentRgb = divOpts.accentRgb
             item.r = divOpts.r
@@ -9856,6 +10305,30 @@ do
 
         function vp:AddNoticeStrip(text, noticeOpts)
             return self:AddStreamDivider(text, noticeOpts, true)
+        end
+
+        function vp:FindVisibleOtherAddonNoticeRows()
+            local pool = self._dividerPool
+            if type(pool) ~= "table" then
+                return nil
+            end
+            local out = self._otherAddonRowsScratch
+            if not out then
+                out = {}
+                self._otherAddonRowsScratch = out
+            else
+                wipe(out)
+            end
+            for i = 1, #pool do
+                local row = pool[i]
+                if row and row.IsShown and row:IsShown() and row._item and row._item.isOtherAddon == true then
+                    out[#out + 1] = row
+                end
+            end
+            if #out > 0 then
+                return out
+            end
+            return nil
         end
 
         function vp:AddMessage(text, r, g, b)

@@ -11114,6 +11114,9 @@ function LFGFrameTab:SetShortcutAutoOpenPreference(winKey, enabled, skipSettings
     if self._shortcutPromptDismissed then
         self._shortcutPromptDismissed[winKey] = nil
     end
+    if Theme and Theme.DismissNpcGuideSilently then
+        Theme:DismissNpcGuideSilently("shortcut_prompt_" .. tostring(winKey))
+    end
     ns:Emit("SETTINGS_UPDATED")
     if not skipSettingsRefresh and ns.Settings and ns.Settings.Refresh then
         ns.Settings:Refresh()
@@ -12115,12 +12118,140 @@ local function AnchorProfessionQuickBtn(btn, host)
     else
         btn:SetPoint("TOPRIGHT", host, "TOPRIGHT", -32, -6)
     end
-    if host.GetFrameStrata then
-        local strata = host:GetFrameStrata()
+    local strataRef = (closeRef and closeRef.GetFrameStrata and closeRef)
+        or (host.TitleContainer and host.TitleContainer.GetFrameStrata and host.TitleContainer)
+        or (host.NineSlice and host.NineSlice.GetFrameStrata and host.NineSlice)
+        or host
+    if strataRef and strataRef.GetFrameStrata then
+        local strata = strataRef:GetFrameStrata()
         if strata then btn:SetFrameStrata(strata) end
     end
     local hostLvl = (host.GetFrameLevel and host:GetFrameLevel()) or 1
-    btn:SetFrameLevel(math.min(9500, math.max(20, hostLvl + 25)))
+    local nsLvl = (host.NineSlice and host.NineSlice.GetFrameLevel and host.NineSlice:GetFrameLevel()) or 0
+    local tcLvl = (host.TitleContainer and host.TitleContainer.GetFrameLevel and host.TitleContainer:GetFrameLevel()) or 0
+    local inLvl = (host.Inset and host.Inset.GetFrameLevel and host.Inset:GetFrameLevel()) or 0
+    local crLvl = (closeRef and closeRef.GetFrameLevel and closeRef:GetFrameLevel()) or 0
+    local minChrome = (host.NineSlice or host.TitleContainer) and 600 or 20
+    local topLvl = math.max(minChrome, hostLvl + 25, nsLvl + 25, tcLvl + 25, inLvl + 25, crLvl + 10)
+    btn:SetFrameLevel(math.min(9500, topLvl))
+    if btn.Raise then
+        btn:Raise()
+    end
+end
+
+function LFGFrameTab:MarkProfessionPromptAnswered()
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("professionEmbedPromptAnswered", true)
+    elseif ns.db and ns.db.settings then
+        ns.db.settings.professionEmbedPromptAnswered = true
+    end
+    if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+        ns.Theme:DismissNpcGuideSilently("profession_embed_prompt")
+    end
+end
+
+function LFGFrameTab:MaybeShowProfessionPrompt()
+    local s = ns.db and ns.db.settings
+    if not s or s.embedProfessionWindow == false then
+        return
+    end
+    local answered = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("professionEmbedPromptAnswered"))
+        or (s.professionEmbedPromptAnswered == true)
+    if answered then
+        return
+    end
+    if not (ResolveVisibleProfessionHost() and self.profQuickBtn and self.profQuickBtn.IsVisible and self.profQuickBtn:IsVisible()) then
+        return
+    end
+    if not (Theme and Theme.QueueNpcIntervention) then
+        return
+    end
+    local decided = false
+    Theme:QueueNpcIntervention({
+        key = "profession_embed_prompt",
+        title = L["Official Professions (Recipes)"],
+        skipLabel = L["Disable in Professions"],
+        midActionLabel = L["Catalog Only"],
+        doneLabel = L["Keep Recipes + Tooltips"],
+        showSkipOnLast = true,
+        dropIfHiddenInQueue = true,
+        dockPosition = "top",
+        isStillValid = function()
+            local curS = ns.db and ns.db.settings
+            local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("professionEmbedPromptAnswered"))
+                or (curS and curS.professionEmbedPromptAnswered == true)
+            return (not done) and (not curS or curS.embedProfessionWindow ~= false)
+        end,
+        isAnchorVisible = function()
+            return ResolveVisibleProfessionHost() ~= nil
+        end,
+        steps = {
+            {
+                title = L["Official Professions (Recipes)"],
+                tag = "|cff6b3b09" .. L["Account Catalog & Item Tooltips"] .. "|r",
+                text = L["SocialCentral automatically catalogs learned recipes across your alts and can show 'Craftable by' directly inside item tooltips.\n|cff5c4a35Change anytime via the [SC] button here or Settings -> Summary & Windows.|r"],
+                dockPosition = "top",
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Account Recipe Catalog & Tooltips"],
+                tag = "|cff1d4ed8" .. L["Passive Tracking"] .. "|r",
+                text = L["Opening any profession saves learned recipes for that character automatically. Hovering an item or recipe shows 'Craftable by Alt' or 'Known by Alt' right inside tooltips across your account and Guild."],
+                dockPosition = "top",
+            },
+            {
+                title = L["Search & Fine Control"],
+                tag = "|cff15803d" .. L["Where to Manage"] .. "|r",
+                text = L["Browse all alt recipes in My Alts (C) or online guild crafters in Guild (J). Click the [SC] button on the Profession title bar to toggle tooltips or guild recipe replies independently."],
+                dockPosition = "top",
+                target = function()
+                    return (LFGFrameTab.profQuickBtn and LFGFrameTab.profQuickBtn:IsVisible()) and LFGFrameTab.profQuickBtn or nil
+                end,
+            },
+        },
+        onSkip = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.embedProfessionWindow = false
+                curS.tooltipRecipeAlts = false
+            end
+            LFGFrameTab:MarkProfessionPromptAnswered()
+            LFGFrameTab:RefreshProfessionQuickButton()
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onMidAction = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.embedProfessionWindow = true
+                curS.tooltipRecipeAlts = false
+            end
+            LFGFrameTab:MarkProfessionPromptAnswered()
+            LFGFrameTab:RefreshProfessionQuickButton()
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onComplete = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.embedProfessionWindow = true
+                curS.tooltipRecipeAlts = true
+            end
+            LFGFrameTab:MarkProfessionPromptAnswered()
+            LFGFrameTab:RefreshProfessionQuickButton()
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onClose = function()
+            if not decided then
+                LFGFrameTab:MarkProfessionPromptAnswered()
+            end
+        end,
+    })
 end
 
 function LFGFrameTab:RefreshProfessionQuickButton()
@@ -12138,8 +12269,12 @@ function LFGFrameTab:RefreshProfessionQuickButton()
         AnchorProfessionQuickBtn(btn, host)
         if btn.RefreshTheme then btn:RefreshTheme() end
         btn:Show()
+        self:MaybeShowProfessionPrompt()
     else
         btn:Hide()
+        if Theme and Theme.DismissNpcGuideSilently then
+            Theme:DismissNpcGuideSilently("profession_embed_prompt")
+        end
     end
 end
 
@@ -12148,7 +12283,14 @@ function LFGFrameTab:AttachProfessionButton()
         local f = _G[gName]
         if f and f.HookScript and not hookedProfHosts[f] then
             hookedProfHosts[f] = true
-            f:HookScript("OnShow", function() LFGFrameTab:RefreshProfessionQuickButton() end)
+            f:HookScript("OnShow", function()
+                LFGFrameTab:RefreshProfessionQuickButton()
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0, function()
+                        LFGFrameTab:RefreshProfessionQuickButton()
+                    end)
+                end
+            end)
             f:HookScript("OnHide", function() LFGFrameTab:RefreshProfessionQuickButton() end)
         end
     end
@@ -12192,6 +12334,7 @@ function LFGFrameTab:AttachProfessionButton()
                     return not s or s.tooltipRecipeAlts ~= false
                 end, function()
                     if s then s.tooltipRecipeAlts = not (s.tooltipRecipeAlts ~= false) end
+                    LFGFrameTab:MarkProfessionPromptAnswered()
                     ns:Emit("SETTINGS_UPDATED")
                     LFGFrameTab:RefreshProfessionQuickButton()
                     if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
@@ -12222,6 +12365,7 @@ function LFGFrameTab:AttachProfessionButton()
                 root:CreateDivider()
                 root:CreateButton(L["Disable in this window"], function()
                     if s then s.embedProfessionWindow = false end
+                    LFGFrameTab:MarkProfessionPromptAnswered()
                     LFGFrameTab:RefreshProfessionQuickButton()
                     ns:Emit("SETTINGS_UPDATED")
                     if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
@@ -12539,214 +12683,142 @@ function LFGFrameTab:ApplyShortcutAutoOpenChoice(winKey, openAddonDirectly, appl
     end
 end
 
+function LFGFrameTab:ResolveShortcutPromptSideTab(winKey, hostFrame)
+    if winKey == "I" then
+        return (self.sideTab and self.sideTab:IsShown()) and self.sideTab or hostFrame
+    elseif winKey == "O" then
+        local t = (hostFrame and self._socialTabsByHost and self._socialTabsByHost[hostFrame]) or self.socialTab
+        return (t and t:IsShown()) and t or hostFrame
+    elseif winKey == "J" then
+        local t = (hostFrame and self._guildTabsByHost and self._guildTabsByHost[hostFrame]) or self.guildTab
+        return (t and t:IsShown()) and t or hostFrame
+    elseif winKey == "C" then
+        return (self.charTab and self.charTab:IsShown()) and self.charTab or hostFrame
+    end
+    return hostFrame
+end
+
 function LFGFrameTab:ShowShortcutAutoOpenPrompt(winKey, hostFrame)
     if IsCombatLocked() then
         return
     end
     local meta = self:GetShortcutWindowMeta(winKey)
-    if not meta then return end
-
-    local m = self._shortcutPromptModal
-    if not m then
-        m = CreateFrame("Frame", "SocialCentralShortcutPromptModal", UIParent, "BackdropTemplate")
-        m:Hide()
-        m:SetSize(486, 278)
-        m:SetPoint("CENTER")
-        if Theme.PrepareTopOverlayModal then
-            Theme:PrepareTopOverlayModal(m, 860)
-        else
-            m:SetFrameStrata("FULLSCREEN_DIALOG")
-            m:SetFrameLevel(860)
-            m:SetToplevel(true)
-            m:EnableMouse(true)
-        end
-        if m.SetClipsChildren then m:SetClipsChildren(false) end
-        Theme:MakeMovable(m, { key = "modal_shortcut_prompt" })
-        if type(UISpecialFrames) == "table" then
-            table.insert(UISpecialFrames, "SocialCentralShortcutPromptModal")
-        end
-        m:RegisterEvent("PLAYER_REGEN_DISABLED")
-        m:SetScript("OnEvent", function(selfM, ev)
-            if ev == "PLAYER_REGEN_DISABLED" and selfM:IsShown() then
-                selfM:Hide()
-            end
-        end)
-
-        local solidBg = m:CreateTexture(nil, "BACKGROUND", nil, -8)
-        solidBg:SetAllPoints(m)
-        solidBg:SetTexture(WHITE8X8)
-        solidBg:SetVertexColor(0.08, 0.08, 0.09, 1.0)
-        m._solidOpaqueBg = solidBg
-
-        local icon = m:CreateTexture(nil, "OVERLAY")
-        icon:SetSize(18, 18)
-        icon:SetPoint("TOPLEFT", 14, -12)
-        icon:SetTexture(ICON_TEX)
-
-        local closeBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        closeBtn:SetPoint("TOPRIGHT", -10, -10)
-        closeBtn:SetScript("OnClick", function()
-            if m._winKey then
-                LFGFrameTab._shortcutPromptDismissed = LFGFrameTab._shortcutPromptDismissed or {}
-                LFGFrameTab._shortcutPromptDismissed[m._winKey] = true
-            end
-            m:Hide()
-        end)
-        m.closeBtn = closeBtn
-
-        local helpBtn = Theme:CreateHelpButton(
-            m,
-            L["Help: Shortcut Auto-Open"],
-            L["Lets you choose whether pressing an official game window shortcut (O, I, J, C) jumps straight to the SocialCentral tab or opens Blizzard's default tab."],
-            L["Choose whether to apply this preference to only the current shortcut or to all enabled shortcuts, and change it anytime in Settings."],
-            16,
-            { target = m }
-        )
-        helpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
-        m.helpBtn = helpBtn
-
-        local titleFs = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-        titleFs:SetPoint("LEFT", icon, "RIGHT", 8, 0)
-        titleFs:SetPoint("RIGHT", helpBtn, "LEFT", -6, 0)
-        titleFs:SetJustifyH("LEFT")
-        titleFs:SetWordWrap(false)
-        m.titleFs = titleFs
-
-        local bodyFs = m:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        bodyFs:SetPoint("TOPLEFT", 16, -42)
-        bodyFs:SetPoint("TOPRIGHT", -16, -42)
-        bodyFs:SetJustifyH("LEFT")
-        bodyFs:SetWordWrap(true)
-        m.bodyFs = bodyFs
-
-        local scopeBox = CreateFrame("Frame", nil, m, "BackdropTemplate")
-        scopeBox:SetPoint("TOPLEFT", bodyFs, "BOTTOMLEFT", 0, -10)
-        scopeBox:SetPoint("TOPRIGHT", bodyFs, "BOTTOMRIGHT", 0, -10)
-        scopeBox:SetHeight(68)
-        m.scopeBox = scopeBox
-
-        local singleCb = CreateFrame("CheckButton", nil, scopeBox, "UICheckButtonTemplate")
-        singleCb:SetSize(22, 22)
-        singleCb:SetPoint("TOPLEFT", 8, -8)
-        local singleLbl = singleCb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        singleLbl:SetPoint("LEFT", singleCb, "RIGHT", 4, 0)
-        singleLbl:SetPoint("RIGHT", scopeBox, "RIGHT", -10, 0)
-        singleLbl:SetJustifyH("LEFT")
-        singleLbl:SetWordWrap(true)
-        m.singleCb = singleCb
-        m.singleLbl = singleLbl
-
-        local allCb = CreateFrame("CheckButton", nil, scopeBox, "UICheckButtonTemplate")
-        allCb:SetSize(22, 22)
-        allCb:SetPoint("TOPLEFT", singleCb, "BOTTOMLEFT", 0, -6)
-        local allLbl = allCb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        allLbl:SetPoint("LEFT", allCb, "RIGHT", 4, 0)
-        allLbl:SetPoint("RIGHT", scopeBox, "RIGHT", -10, 0)
-        allLbl:SetJustifyH("LEFT")
-        allLbl:SetWordWrap(true)
-        m.allCb = allCb
-        m.allLbl = allLbl
-
-        local function SyncScopeChecks()
-            local isAll = (m._scope == "ALL")
-            singleCb:SetChecked(not isAll)
-            allCb:SetChecked(isAll)
-        end
-        singleCb:SetScript("OnClick", function()
-            m._scope = "SINGLE"
-            SyncScopeChecks()
-        end)
-        allCb:SetScript("OnClick", function()
-            m._scope = "ALL"
-            SyncScopeChecks()
-        end)
-        m.SyncScopeChecks = SyncScopeChecks
-
-        local btnAddon = Theme:CreateButton(m, 198, 26, L["Open SocialCentral Tab"], "primary")
-        local wAddon = Theme:AutoFitButton(btnAddon, 150, 18, 224)
-        btnAddon:SetPoint("BOTTOMRIGHT", -16, 32)
-        btnAddon:SetScript("OnClick", function()
-            local wKey = m._winKey
-            local hFrame = m._hostFrame
-            local applyAll = (m._scope == "ALL")
-            m:Hide()
-            LFGFrameTab:ApplyShortcutAutoOpenChoice(wKey, true, applyAll, hFrame)
-        end)
-        m.btnAddon = btnAddon
-
-        local btnOfficial = Theme:CreateButton(m, 198, 26, L["Keep Blizzard Official Tab"], "default")
-        local wOfficial = Theme:AutoFitButton(btnOfficial, 150, 18, 266)
-        btnOfficial:SetPoint("RIGHT", btnAddon, "LEFT", -10, 0)
-        btnOfficial:SetScript("OnClick", function()
-            local wKey = m._winKey
-            local hFrame = m._hostFrame
-            local applyAll = (m._scope == "ALL")
-            m:Hide()
-            LFGFrameTab:ApplyShortcutAutoOpenChoice(wKey, false, applyAll, hFrame)
-        end)
-        m.btnOfficial = btnOfficial
-        m:SetWidth(math.max(486, math.ceil(wAddon + wOfficial + 46)))
-
-        local tipFs = m:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        tipFs:SetPoint("BOTTOMLEFT", 16, 12)
-        tipFs:SetPoint("BOTTOMRIGHT", -16, 12)
-        tipFs:SetJustifyH("LEFT")
-        tipFs:SetWordWrap(false)
-        tipFs:SetText(L["You can change this anytime in Settings -> Summary & Windows."])
-        m.tipFs = tipFs
-
-        self._shortcutPromptModal = m
-    end
-
-    if m:IsShown() and m._winKey == winKey then
-        m._hostFrame = hostFrame
-        if m.Raise then m:Raise() end
+    if not meta or not (Theme and (Theme.QueueNpcIntervention or Theme.ShowNpcGuide)) then
         return
     end
-
-    m._winKey = winKey
-    m._hostFrame = hostFrame
-    m._scope = "SINGLE"
-    if m.SyncScopeChecks then m.SyncScopeChecks() end
-
-    local p = Theme:GetPalette()
-    if Theme.PrepareTopOverlayModal then
-        Theme:PrepareTopOverlayModal(m, 860)
-    else
-        m:SetParent(UIParent)
-        m:SetFrameStrata("FULLSCREEN_DIALOG")
-        m:SetFrameLevel(860)
-        m:SetToplevel(true)
+    local promptKey = "shortcut_prompt_" .. tostring(winKey)
+    if hostFrame and hostFrame.HookScript and not hostFrame._scShortcutPromptHideHooked then
+        hostFrame._scShortcutPromptHideHooked = true
+        local hRef = hostFrame
+        local wkRef = winKey
+        hostFrame:HookScript("OnHide", function()
+            if Theme and Theme.DismissNpcGuideSilently then
+                Theme:DismissNpcGuideSilently("shortcut_prompt_" .. tostring(wkRef))
+            end
+            if LFGFrameTab._shortcutPromptHost == hRef then
+                LFGFrameTab._shortcutPromptHost = nil
+            end
+        end)
     end
-    if m._solidOpaqueBg then
-        local wBg = (p and p.windowBg) or { 0.08, 0.08, 0.09, 1.0 }
-        m._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
-    end
-    Theme:ApplyBackdrop(m, "window", p)
-    if m.scopeBox then
-        Theme:ApplyBackdrop(m.scopeBox, "surface", p)
-    end
-    Theme:StyleButton(m.closeBtn, "default")
-    Theme:StyleButton(m.btnAddon, "primary")
-    Theme:StyleButton(m.btnOfficial, "default")
-    if m.helpBtn and m.helpBtn.RefreshTheme then
-        m.helpBtn:RefreshTheme()
-    end
-
+    self._shortcutPromptHost = hostFrame
     local eligibleKeys = {}
     for _, k in ipairs({ "O", "I", "J", "C" }) do
         if self:IsShortcutEligible(k) or k == winKey then
             eligibleKeys[#eligibleKeys + 1] = k
         end
     end
-
-    m.titleFs:SetText(string.format(L["Shortcut Behavior — %s (%s)"], meta.name, meta.key))
-    m.bodyFs:SetText(string.format(L["You opened %s (%s) with SocialCentral integration enabled.\nWould you like this shortcut to open directly on the SocialCentral tab instead of Blizzard's default tab?"], meta.name, meta.key))
-    m.singleLbl:SetText(string.format(L["Apply only to this shortcut (%s)"], meta.key))
-    m.allLbl:SetText(string.format(L["Apply to all applicable shortcuts (%s)"], table.concat(eligibleKeys, ", ")))
-
-    m:Show()
-    if m.Raise then m:Raise() end
+    local decided = false
+    local spec = {
+        key = promptKey,
+        title = string.format(L["Shortcut Behavior — %s (%s)"], meta.name, meta.key),
+        skipLabel = L["Keep Blizzard Official Tab"],
+        midActionLabel = string.format(L["SC Tab (All: %s)"], table.concat(eligibleKeys, ", ")),
+        doneLabel = string.format(L["SC Tab (%s)"], meta.key),
+        showSkipOnLast = true,
+        dropIfHiddenInQueue = true,
+        defaultTarget = function()
+            if not (hostFrame and hostFrame.IsShown and hostFrame:IsShown()) then
+                return nil
+            end
+            return LFGFrameTab:ResolveShortcutPromptSideTab(winKey, hostFrame)
+        end,
+        isStillValid = function()
+            local curS = ns.db and ns.db.settings
+            local ans = curS and type(curS.shortcutPromptAnswered) == "table" and curS.shortcutPromptAnswered[winKey] == true
+            local dis = LFGFrameTab._shortcutPromptDismissed and LFGFrameTab._shortcutPromptDismissed[winKey] == true
+            return (not ans) and (not dis)
+        end,
+        isAnchorVisible = function()
+            return (hostFrame and hostFrame.IsShown and hostFrame:IsShown()) == true
+        end,
+        steps = {
+            {
+                title = string.format(L["Shortcut Behavior — %s (%s)"], meta.name, meta.key),
+                tag = "|cff6b3b09" .. L["1-Key Window Shortcut"] .. "|r",
+                text = string.format(
+                    L["You opened %s (%s) with SocialCentral integration enabled.\nWould you like this shortcut to open directly on the SocialCentral tab instead of Blizzard's default tab?"],
+                    meta.name,
+                    meta.key
+                ) .. "\n|cff5c4a35" .. L["You can change this anytime in Settings -> Summary & Windows."] .. "|r",
+                target = function()
+                    if not (hostFrame and hostFrame.IsShown and hostFrame:IsShown()) then
+                        return nil
+                    end
+                    return LFGFrameTab:ResolveShortcutPromptSideTab(winKey, hostFrame)
+                end,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Blizzard Tabs vs SC Side-Tab"],
+                tag = "|cff1d4ed8" .. L["Non-Intrusive Integration"] .. "|r",
+                text = L["Keeping Blizzard's tab never blocks SocialCentral — the SC side-tab stays docked on the right border for 1-click access. Enabling direct open jumps straight to SocialCentral, while Blizzard's native tabs remain clickable at any time."],
+                target = function()
+                    if not (hostFrame and hostFrame.IsShown and hostFrame:IsShown()) then
+                        return nil
+                    end
+                    return LFGFrameTab:ResolveShortcutPromptSideTab(winKey, hostFrame)
+                end,
+            },
+            {
+                title = L["Integrated Windows (O, I, J, C)"],
+                tag = "|cff15803d" .. L["What Each Shortcut Opens"] .. "|r",
+                text = L["O opens Social, Watchlist & Nearby · I opens Group Finder (Guild/Allies/Chat) · J opens Guild Hub, Events & Diplomacy · C opens My Alts & Vault. Automatic switching is paused during combat for safety."],
+                target = function()
+                    if not (hostFrame and hostFrame.IsShown and hostFrame:IsShown()) then
+                        return nil
+                    end
+                    return LFGFrameTab:ResolveShortcutPromptSideTab(winKey, hostFrame)
+                end,
+            },
+        },
+        onSkip = function()
+            decided = true
+            LFGFrameTab:ApplyShortcutAutoOpenChoice(winKey, false, false, hostFrame)
+        end,
+        onMidAction = function()
+            decided = true
+            if Theme and Theme.DismissNpcGuideSilently then
+                Theme:DismissNpcGuideSilently(promptKey)
+            end
+            LFGFrameTab:ApplyShortcutAutoOpenChoice(winKey, true, true, hostFrame)
+        end,
+        onComplete = function()
+            decided = true
+            LFGFrameTab:ApplyShortcutAutoOpenChoice(winKey, true, false, hostFrame)
+        end,
+        onClose = function()
+            if not decided then
+                LFGFrameTab._shortcutPromptDismissed = LFGFrameTab._shortcutPromptDismissed or {}
+                LFGFrameTab._shortcutPromptDismissed[winKey] = true
+            end
+        end,
+    }
+    if Theme.QueueNpcIntervention then
+        Theme:QueueNpcIntervention(spec)
+    else
+        Theme:ShowNpcGuide(spec)
+    end
 end
 
 function LFGFrameTab:HandleOfficialShortcutOpen(winKey, hostFrame, openSeq)
@@ -13060,11 +13132,12 @@ function LFGFrameTab:Init()
     end
 
     ns:On("SETTINGS_UPDATED", function()
-        local sm = LFGFrameTab._shortcutPromptModal
-        if sm and sm.IsShown and sm:IsShown() and sm._winKey then
-            local curS = ns.db and ns.db.settings
-            if curS and type(curS.shortcutPromptAnswered) == "table" and curS.shortcutPromptAnswered[sm._winKey] == true then
-                sm:Hide()
+        local curS = ns.db and ns.db.settings
+        if curS and type(curS.shortcutPromptAnswered) == "table" and Theme and Theme.DismissNpcGuideSilently then
+            for _, wk in ipairs({ "O", "I", "J", "C" }) do
+                if curS.shortcutPromptAnswered[wk] == true then
+                    Theme:DismissNpcGuideSilently("shortcut_prompt_" .. wk)
+                end
             end
         end
         QueueTryAttachAll()

@@ -1221,7 +1221,103 @@ function Group:TriggerEarlyLeaverNotification(run, rec)
             minDuration = 16.0,
             totalDuration = 16.0,
         })
+        self:MaybeShowEarlyLeaverPrompt(dispName)
     end
+end
+
+function Group:MarkEarlyLeaverPromptAnswered()
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("earlyLeaverPromptAnswered", true)
+    elseif ns.db and ns.db.settings then
+        ns.db.settings.earlyLeaverPromptAnswered = true
+    end
+    if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+        ns.Theme:DismissNpcGuideSilently("early_leaver_prompt")
+    end
+end
+
+function Group:MaybeShowEarlyLeaverPrompt(dispName)
+    local s = ns.db and ns.db.settings
+    if not s or s.groupLeaverAlert == false or s.groupAutoAvoidLeaver == true then
+        return
+    end
+    local answered = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("earlyLeaverPromptAnswered"))
+        or (s.earlyLeaverPromptAnswered == true)
+    if answered then
+        return
+    end
+    local Theme = ns.Theme
+    if not (Theme and Theme.QueueNpcIntervention) then
+        return
+    end
+    local decided = false
+    Theme:QueueNpcIntervention({
+        key = "early_leaver_prompt",
+        title = L["Early Leaver Alerts"],
+        skipLabel = L["Disable Alerts"],
+        midActionLabel = L["Auto-Avoid Leavers"],
+        doneLabel = L["Keep 1-Click Alert"],
+        showSkipOnLast = true,
+        isStillValid = function()
+            local curS = ns.db and ns.db.settings
+            local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("earlyLeaverPromptAnswered"))
+                or (curS and curS.earlyLeaverPromptAnswered == true)
+            return (not done) and (not curS or (curS.groupLeaverAlert ~= false and curS.groupAutoAvoidLeaver ~= true))
+        end,
+        isAnchorVisible = function()
+            return true
+        end,
+        steps = {
+            {
+                title = L["Early Leaver Alerts"],
+                tag = "|cff6b3b09" .. tostring(dispName or L["Early Leaver"]) .. "|r",
+                text = L["SocialCentral noticed someone left your dungeon/raid before completion and offered a 1-click Avoid button. Would you like to automate this or keep choosing manually?\n|cff5c4a35Change anytime in Settings -> Notifications.|r"],
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Fair Verification (Zero False Flags)"],
+                tag = "|cff1d4ed8" .. L["Smart Detection"] .. "|r",
+                text = L["Alerts only fire when someone leaves an active dungeon or raid before the final boss or all bosses die — brief disconnects and groups disbanding cleanly right after completion are ignored."],
+            },
+            {
+                title = L["1-Click Avoid vs Automatic Flagging"],
+                tag = "|cff15803d" .. L["Choose Your Control"] .. "|r",
+                text = L["Keep 1-Click Alert shows a popup with an Avoid button and automatic run note. Auto-Avoid flags verified leavers silently onto your Avoid list and warns you in yellow if they join a future group."],
+            },
+        },
+        onSkip = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.groupLeaverAlert = false
+                curS.groupAutoAvoidLeaver = false
+            end
+            Group:MarkEarlyLeaverPromptAnswered()
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onMidAction = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.groupLeaverAlert = true
+                curS.groupAutoAvoidLeaver = true
+            end
+            Group:MarkEarlyLeaverPromptAnswered()
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onComplete = function()
+            decided = true
+            Group:MarkEarlyLeaverPromptAnswered()
+        end,
+        onClose = function()
+            if not decided then
+                Group:MarkEarlyLeaverPromptAnswered()
+            end
+        end,
+    })
 end
 
 function Group:ScheduleEarlyLeaverCheck(run, rec, explicitSysLeave)

@@ -1502,12 +1502,137 @@ local function EnsureTimerBar()
     end)
     f:HookScript("OnHide", function(selfFrame)
         StopTimerOnUpdate(selfFrame)
+        if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+            ns.Theme:DismissNpcGuideSilently("flight_times_prompt")
+        end
     end)
 
     f:Hide()
     timerBar = f
     ApplyTimerBarTheme()
     return f
+end
+
+function FlightTimes:MarkPromptAnswered()
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("flightTimesPromptAnswered", true)
+    elseif ns.db and ns.db.settings then
+        ns.db.settings.flightTimesPromptAnswered = true
+    end
+    local Theme = ns.Theme
+    if Theme and Theme.DismissNpcGuideSilently then
+        Theme:DismissNpcGuideSilently("flight_times_prompt")
+    end
+end
+
+function FlightTimes:MaybeShowFirstFlightPrompt()
+    if demoFlightActive or not activeFlightInfo or not (timerBar and timerBar:IsShown()) then
+        return
+    end
+    local s = ns.db and ns.db.settings
+    if not s or s.flightTimerBarEnabled == false then
+        return
+    end
+    local answered = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("flightTimesPromptAnswered"))
+        or (s.flightTimesPromptAnswered == true)
+    if answered then
+        return
+    end
+    local Theme = ns.Theme
+    if not (Theme and Theme.QueueNpcIntervention) then
+        return
+    end
+    local decided = false
+    Theme:QueueNpcIntervention({
+        key = "flight_times_prompt",
+        title = L["Flight Map & Timer"],
+        skipLabel = L["Disable All"],
+        midActionLabel = L["Map Only (No Bar)"],
+        doneLabel = L["Keep Map + Bar"],
+        showSkipOnLast = true,
+        dropIfHiddenInQueue = true,
+        defaultTarget = function()
+            return (timerBar and timerBar:IsShown() and not demoFlightActive) and timerBar or nil
+        end,
+        isStillValid = function()
+            local curS = ns.db and ns.db.settings
+            local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("flightTimesPromptAnswered"))
+                or (curS and curS.flightTimesPromptAnswered == true)
+            return (not done) and (not demoFlightActive) and (not curS or curS.flightTimerBarEnabled ~= false)
+        end,
+        isAnchorVisible = function()
+            return (not demoFlightActive) and (timerBar and timerBar:IsShown()) == true
+        end,
+        steps = {
+            {
+                title = L["Flight Map & Timer"],
+                tag = "|cff6b3b09" .. L["In-Flight Arrival Countdown"] .. "|r",
+                text = L["SocialCentral shows estimated arrival times on the Flight Map and this countdown bar while you fly.\n|cff5c4a35Change anytime in Settings -> Radar & Map.|r"],
+                target = function()
+                    return (timerBar and timerBar:IsShown() and not demoFlightActive) and timerBar or nil
+                end,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Recorded Times & Connecting Estimates"],
+                tag = "|cff1d4ed8" .. L["Flight Map Tooltips"] .. "|r",
+                text = L["Hovering any reachable node on the Flight Map adds exact durations recorded from your previous flights — or smart multi-hop estimates summed across connected routes even before you fly them once."],
+                target = function()
+                    return (timerBar and timerBar:IsShown() and not demoFlightActive) and timerBar or nil
+                end,
+            },
+            {
+                title = L["Movable Bar & Reload Recovery"],
+                tag = "|cff15803d" .. L["Countdown Bar Controls"] .. "|r",
+                text = L["Drag the timer bar anywhere on screen. It persists seamlessly if you /reload or disconnect mid-flight, and clicking its 'X' hides only the current flight without turning off future timers."],
+                target = function()
+                    return (timerBar and timerBar:IsShown() and not demoFlightActive) and timerBar or nil
+                end,
+            },
+        },
+        onSkip = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.flightMapTimesEnabled = false
+                curS.flightTimerBarEnabled = false
+            end
+            FlightTimes:MarkPromptAnswered()
+            FlightTimes:RefreshTimerVisibility()
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onMidAction = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.flightMapTimesEnabled = true
+                curS.flightTimerBarEnabled = false
+            end
+            FlightTimes:MarkPromptAnswered()
+            FlightTimes:RefreshTimerVisibility()
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onComplete = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.flightMapTimesEnabled = true
+                curS.flightTimerBarEnabled = true
+            end
+            FlightTimes:MarkPromptAnswered()
+            FlightTimes:RefreshTimerVisibility()
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onClose = function()
+            if not decided then
+                FlightTimes:MarkPromptAnswered()
+            end
+        end,
+    })
 end
 
 local function ShowTimerBarIfAllowed()
@@ -1530,6 +1655,9 @@ local function ShowTimerBarIfAllowed()
     else
         f:Show()
     end
+    if not demoFlightActive and activeFlightInfo then
+        FlightTimes:MaybeShowFirstFlightPrompt()
+    end
 end
 
 local function HideTimerBar()
@@ -1538,6 +1666,9 @@ local function HideTimerBar()
         if timerBar:IsShown() then
             timerBar:Hide()
         end
+    end
+    if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+        ns.Theme:DismissNpcGuideSilently("flight_times_prompt")
     end
 end
 

@@ -2797,7 +2797,7 @@ function MinimapBtn:ApplyExclusiveChatMode()
                     end
                 end
                 SetOfficialSurfaceFrameHidden(eb, false, allowMouse)
-            elseif eb.HasFocus and eb:HasFocus() then
+            elseif (eb.HasFocus and eb:HasFocus()) or (eb._scCombatLockedOfficialSession == true and eb.IsShown and eb:IsShown()) then
                 QuickReply:ShowActiveOfficialEditBox(eb)
             elseif eb == _G.ChatFrame1EditBox and QuickReply.frame and QuickReply.frame:IsShown() and QuickReply.IsOfficialOnlyThread and QuickReply:IsOfficialOnlyThread() then
                 QuickReply:DockOfficialEditBox(eb, false)
@@ -2822,13 +2822,38 @@ function MinimapBtn:ApplyExclusiveChatMode()
                         QuickReply:UpdateFocusVisuals()
                     end
                 end)
-                eb:HookScript("OnTextChanged", function(selfEb)
-                    if selfEb._scDockedToQr or (selfEb.HasFocus and selfEb:HasFocus()) then
+                eb:HookScript("OnTextChanged", function(selfEb, isUserInput)
+                    local inCombatNow = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
+                    if inCombatNow and selfEb.HasFocus and selfEb:HasFocus() then
+                        selfEb._scCombatLockedOfficialSession = true
+                    end
+                    if selfEb._scDockedToQr or selfEb._scCombatLockedOfficialSession or (selfEb.HasFocus and selfEb:HasFocus()) then
                         local nowT = (GetTime and GetTime()) or 0
                         QuickReply.interactedOutside = false
                         QuickReply.lastInputAt = nowT
                         QuickReply._lastOpaqueActivityAt = nowT
                         QuickReply.idleCountdown = nil
+                        if (not selfEb._scRedirecting) and (not QuickReply._hidingDockedOfficial)
+                            and ((nowT - (selfEb._scSubmittedAt or 0)) >= 0.25)
+                            and ns.Chat and ns.Chat.SetQuickReplyDraft
+                        then
+                            local txt = (ns.Safe and ns.Safe.String and ns.Safe.String(selfEb:GetText())) or ""
+                            local dKey = selfEb._scDraftThreadKey
+                                or (QuickReply.ResolveDraftKeyForBlizzardEditBox and QuickReply:ResolveDraftKeyForBlizzardEditBox(selfEb))
+                                or nil
+                            if dKey then
+                                selfEb._scLastLiveDraftKey = dKey
+                                if txt == "" then
+                                    if isUserInput == true and selfEb.HasFocus and selfEb:HasFocus() then
+                                        selfEb._scLastLiveDraftBody = ""
+                                        ns.Chat:SetQuickReplyDraft(dKey, "")
+                                    end
+                                elseif txt:sub(1, 1) ~= "/" then
+                                    selfEb._scLastLiveDraftBody = txt
+                                    ns.Chat:SetQuickReplyDraft(dKey, txt)
+                                end
+                            end
+                        end
                     end
                 end)
                 eb:HookScript("OnKeyDown", function(selfEb, key)
@@ -2905,9 +2930,13 @@ function MinimapBtn:ApplyExclusiveChatMode()
                     end
                 end)
                 eb:HookScript("OnEditFocusGained", function(selfEb)
+                    local inCombatFocus = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
+                    if inCombatFocus and selfEb == _G.ChatFrame1EditBox then
+                        selfEb._scCombatLockedOfficialSession = true
+                    end
                     if Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode() then
                         if selfEb == _G.ChatFrame1EditBox and QuickReply.frame and QuickReply.frame:IsShown() then
-                            local inCombatNow = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
+                            local inCombatNow = inCombatFocus
                             local intentional = ((QuickReply._scIntentionalOfficialTellDepth or 0) > 0) or (QuickReply._redirectingBlizzCombatChat == true)
                             local cType = (selfEb.GetChatType and ns.Safe and ns.Safe.String(selfEb:GetChatType()))
                                 or (selfEb.GetAttribute and ns.Safe and ns.Safe.String(selfEb:GetAttribute("chatType")))
@@ -2915,17 +2944,25 @@ function MinimapBtn:ApplyExclusiveChatMode()
                             local tellTgt = (selfEb.GetTellTarget and ns.Safe and ns.Safe.String(selfEb:GetTellTarget()))
                                 or (selfEb.GetAttribute and ns.Safe and ns.Safe.String(selfEb:GetAttribute("tellTarget")))
                                 or nil
-                            if (not inCombatNow) and (not intentional) and (cType == "WHISPER" or cType == "BN_WHISPER") and tellTgt and tellTgt ~= "" then
+                            if (not inCombatNow) and (not intentional) and (not selfEb._scCombatLockedOfficialSession) and (cType == "WHISPER" or cType == "BN_WHISPER") and tellTgt and tellTgt ~= "" then
                                 return
                             end
                             local nowT = (GetTime and GetTime()) or 0
                             local tempAllowed = (QuickReply._allowTempOfficialEditUntil and nowT < QuickReply._allowTempOfficialEditUntil) == true
                             local allowDock = inCombatNow
                                 or intentional
+                                or selfEb._scCombatLockedOfficialSession
                                 or tempAllowed
                                 or (QuickReply.IsOfficialOnlyThread and QuickReply:IsOfficialOnlyThread())
                             if not allowDock then
                                 return
+                            end
+                            if (not selfEb._scDraftThreadKey or selfEb._scDraftThreadKey == "") and QuickReply.ResolveDraftKeyForBlizzardEditBox then
+                                selfEb._scDraftThreadKey = QuickReply:ResolveDraftKeyForBlizzardEditBox(selfEb)
+                            end
+                            local liveCurTxt = (selfEb.GetText and ns.Safe and ns.Safe.String(selfEb:GetText())) or ""
+                            if liveCurTxt ~= "" and liveCurTxt:sub(1, 1) ~= "/" then
+                                selfEb._scLastLiveDraftBody = liveCurTxt
                             end
                             QuickReply._dockedOfficialInputActive = true
                             QuickReply._allowTempOfficialEditUntil = nowT + 120
@@ -2956,11 +2993,25 @@ function MinimapBtn:ApplyExclusiveChatMode()
                     end
                 end)
                 eb:HookScript("OnEditFocusLost", function(selfEb)
+                    selfEb._scCombatLockedOfficialSession = nil
                     if not QuickReply._redirectingBlizzCombatChat then
                         QuickReply._allowTempOfficialEditUntil = nil
                     end
+                    local nowT = (GetTime and GetTime()) or 0
+                    local submittedRecently = (selfEb._scSubmittedAt ~= nil) and ((nowT - selfEb._scSubmittedAt) < 0.25)
+                    local savedBody = (not submittedRecently) and selfEb._scLastLiveDraftBody or nil
+                    local savedKey = selfEb._scDraftThreadKey or selfEb._scLastLiveDraftKey
+                    selfEb._scDraftThreadKey = nil
+                    selfEb._scLastLiveDraftBody = nil
+                    selfEb._scLastLiveDraftKey = nil
+                    if savedKey and ns.Chat and ns.Chat.SetQuickReplyDraft then
+                        if submittedRecently then
+                            ns.Chat:SetQuickReplyDraft(savedKey, "")
+                        elseif type(savedBody) == "string" and savedBody ~= "" and savedBody:sub(1, 1) ~= "/" then
+                            ns.Chat:SetQuickReplyDraft(savedKey, savedBody)
+                        end
+                    end
                     if Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode() then
-                        local nowT = (GetTime and GetTime()) or 0
                         if not QuickReply.interactedOutside then
                             QuickReply.lastInputAt = nowT
                         end
@@ -2972,6 +3023,22 @@ function MinimapBtn:ApplyExclusiveChatMode()
                         end
                         if QuickReply.frame and QuickReply.frame.statusText and QuickReply.lastStatusState ~= "combat_blocked" then
                             QuickReply.frame.statusText:SetText("")
+                        end
+                        if QuickReply.frame and QuickReply.frame:IsShown() and QuickReply.frame.inputBox
+                            and not (QuickReply.IsOfficialOnlyThread and QuickReply:IsOfficialOnlyThread())
+                            and QuickReply.activeKey and savedKey == QuickReply.activeKey
+                        then
+                            local nextBoxTxt = submittedRecently and ""
+                                or ((ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(QuickReply.activeKey)) or savedBody or "")
+                            QuickReply.suppressDraftSave = true
+                            QuickReply.frame.inputBox:SetText(nextBoxTxt)
+                            if QuickReply.frame.inputBox.UpdatePlaceholder then
+                                QuickReply.frame.inputBox:UpdatePlaceholder()
+                            end
+                            QuickReply.suppressDraftSave = false
+                            if QuickReply.frame._updateCharCounterFn then
+                                QuickReply.frame._updateCharCounterFn()
+                            end
                         end
                         local stayDocked = (selfEb == _G.ChatFrame1EditBox)
                             and QuickReply.frame and QuickReply.frame:IsShown()
@@ -3036,6 +3103,7 @@ function MinimapBtn:ApplyExclusiveChatMode()
                     end
                 end)
                 eb:HookScript("OnHide", function(selfEb)
+                    selfEb._scCombatLockedOfficialSession = nil
                     if QuickReply._hidingDockedOfficial then
                         return
                     end
@@ -6905,6 +6973,55 @@ function QuickReply:IsDockedOfficialFocused()
     return (eb ~= nil and eb.HasFocus and eb:HasFocus() == true) == true
 end
 
+function QuickReply:ResolveDraftKeyForBlizzardEditBox(eb)
+    if not eb then return nil end
+    if type(eb._scDraftThreadKey) == "string" and eb._scDraftThreadKey ~= "" then
+        return eb._scDraftThreadKey
+    end
+    local cType = (eb.GetChatType and ns.Safe and ns.Safe.String(eb:GetChatType()))
+        or (eb.GetAttribute and ns.Safe and ns.Safe.String(eb:GetAttribute("chatType")))
+        or nil
+    if not cType or cType == "" then
+        return (self.frame and self.frame:IsShown() and self.activeKey) or nil
+    end
+    if cType == "PARTY" then
+        return "ch:party"
+    elseif cType == "RAID" then
+        return "ch:raid"
+    elseif cType == "INSTANCE_CHAT" then
+        return "ch:instance"
+    elseif cType == "GUILD" then
+        return "ch:guild"
+    elseif cType == "OFFICER" then
+        return "ch:officer"
+    elseif cType == "SAY" or cType == "YELL" or cType == "CHANNEL" then
+        return "ch:general"
+    elseif cType == "WHISPER" then
+        local tellTgt = (eb.GetTellTarget and ns.Safe and ns.Safe.String(eb:GetTellTarget()))
+            or (eb.GetAttribute and ns.Safe and ns.Safe.String(eb:GetAttribute("tellTarget")))
+            or nil
+        if tellTgt and tellTgt ~= "" then
+            local lk = (Compat and Compat.ParseCharacterFields and select(1, Compat.ParseCharacterFields(tellTgt)))
+                or tellTgt:lower()
+            if lk and lk ~= "" then
+                return "w:" .. lk
+            end
+        end
+    elseif cType == "BN_WHISPER" then
+        local curKey = self.activeKey
+        if type(curKey) == "string" and curKey:sub(1, 3) == "bn:" then
+            return curKey
+        end
+        local tellTgt = (eb.GetTellTarget and ns.Safe and ns.Safe.String(eb:GetTellTarget()))
+            or (eb.GetAttribute and ns.Safe and ns.Safe.String(eb:GetAttribute("tellTarget")))
+            or nil
+        if tellTgt and tellTgt ~= "" and ns.Chat and ns.Chat.EnsureBNetWhisperThreadByTarget then
+            return ns.Chat:EnsureBNetWhisperThreadByTarget(tellTgt)
+        end
+    end
+    return nil
+end
+
 function QuickReply:ResolveOfficialPrefixColor(thread, fallbackTone)
     local fbR = (fallbackTone and fallbackTone[1]) or 0.85
     local fbG = (fallbackTone and fallbackTone[2]) or 0.72
@@ -7101,12 +7218,14 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
     local bb = hasFocus and (QuickReply._focusBorderB or math.min(1, b + (1 - b) * 0.25)) or -1
     local gTarget = (not hasFocus) and (ns.Chat and ns.Chat.GetGeneralTargetInfo) and ns.Chat:GetGeneralTargetInfo() or nil
     local gKey = (not hasFocus) and ((gTarget and gTarget.channelId) or (gTarget and gTarget.isYell and "Y") or "S") or ""
+    local genDraftSig = (not hasFocus and ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft("ch:general")) or ""
     if skin._scSkinPalKey == palKey
         and skin._scSkinFocus == hasFocus
         and skin._scSkinHov == hov
         and skin._scSkinTR == r and skin._scSkinTG == g and skin._scSkinTB == b
         and skin._scSkinBR == br and skin._scSkinBG == bg and skin._scSkinBB == bb
         and skin._scSkinGKey == gKey
+        and skin._scSkinGenDraft == genDraftSig
     then
         return
     end
@@ -7116,6 +7235,7 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
     skin._scSkinTR, skin._scSkinTG, skin._scSkinTB = r, g, b
     skin._scSkinBR, skin._scSkinBG, skin._scSkinBB = br, bg, bb
     skin._scSkinGKey = gKey
+    skin._scSkinGenDraft = genDraftSig
 
     if ns.Theme and ns.Theme.ApplyBackdrop then
         ns.Theme:ApplyBackdrop(skin, "inset", p)
@@ -7154,10 +7274,17 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
             skin._restingLabel:Show()
             if skin._restingPlaceholder then
                 local mc = (p and p.textMuted) or QuickReply._DEF_MUTED
-                local phTxt = (QuickReply.BuildInputPlaceholder and QuickReply:BuildInputPlaceholder(QuickReply._GENERAL_TONE_THREAD, L["General"], gTarget))
-                    or L["Click here to type..."]
-                skin._restingPlaceholder:SetText(phTxt)
-                skin._restingPlaceholder:SetTextColor(mc[1] or 0.52, mc[2] or 0.56, mc[3] or 0.64, 0.72)
+                local genDraft = (ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft("ch:general")) or ""
+                if genDraft ~= "" then
+                    local trunc = QuickReply.TruncateUtf8 and QuickReply:TruncateUtf8(genDraft, 38) or genDraft
+                    skin._restingPlaceholder:SetText(L["Draft"] .. ": " .. trunc)
+                    skin._restingPlaceholder:SetTextColor(1.0, 0.82, 0.30, 0.90)
+                else
+                    local phTxt = (QuickReply.BuildInputPlaceholder and QuickReply:BuildInputPlaceholder(QuickReply._GENERAL_TONE_THREAD, L["General"], gTarget))
+                        or L["Click here to type..."]
+                    skin._restingPlaceholder:SetText(phTxt)
+                    skin._restingPlaceholder:SetTextColor(mc[1] or 0.52, mc[2] or 0.56, mc[3] or 0.64, 0.72)
+                end
                 skin._restingPlaceholder:Show()
             end
             if skin._enterHint then
@@ -7742,7 +7869,8 @@ function QuickReply:UpdateInputSurfaceForActiveThread()
     local eb1 = _G.ChatFrame1EditBox
     local isAddonMode = (Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) == true
     local eb1Focused = isAddonMode and eb1 and eb1.HasFocus and (eb1:HasFocus() == true)
-    if self:IsOfficialOnlyThread() or eb1Focused then
+    local eb1CombatLocked = isAddonMode and eb1 and (eb1._scCombatLockedOfficialSession == true) and (eb1.IsShown and eb1:IsShown() == true)
+    if self:IsOfficialOnlyThread() or eb1Focused or eb1CombatLocked then
         if f.inputWrap then
             f.inputWrap:Hide()
         end
@@ -7851,7 +7979,8 @@ function QuickReply:ActivateDockedOfficialInput(draftText, exactRawOpenLine)
     else
         local gTarget = (ns.Chat and ns.Chat.GetGeneralTargetInfo) and ns.Chat:GetGeneralTargetInfo() or nil
         local prefix = (gTarget and gTarget.slash) or "/s "
-        local cleanDraft = (type(draftText) == "string" and draftText ~= "") and draftText or ""
+        local cleanDraft = (type(draftText) == "string" and draftText ~= "") and draftText
+            or ((ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft("ch:general")) or "")
         local curEb = _G.ChatFrame1EditBox
         local wantType = (gTarget and gTarget.channelId and "CHANNEL")
             or (gTarget and gTarget.isYell and "YELL")
@@ -7902,6 +8031,15 @@ function QuickReply:ActivateDockedOfficialInput(draftText, exactRawOpenLine)
     end
     if activeEb and openStr == "/" and activeEb.SetCursorPosition then
         pcall(activeEb.SetCursorPosition, activeEb, 1)
+    end
+    if activeEb and (not activeEb._scDraftThreadKey or activeEb._scDraftThreadKey == "") and self:IsOfficialOnlyThread() then
+        activeEb._scDraftThreadKey = "ch:general"
+        if activeEb.GetText then
+            local initGenTxt = (ns.Safe and ns.Safe.String and ns.Safe.String(activeEb:GetText())) or ""
+            if initGenTxt ~= "" and initGenTxt:sub(1, 1) ~= "/" then
+                activeEb._scLastLiveDraftBody = initGenTxt
+            end
+        end
     end
     self:ShowActiveOfficialEditBox(activeEb)
     self:SyncEnterBinding()
@@ -8504,22 +8642,41 @@ function QuickReply:SetCombatMousePassThrough(passThrough)
     end
 end
 
+function QuickReply:IsAnyChatNpcGuideShown()
+    local th = ns.Theme
+    if not (th and th.IsNpcGuideShown) then
+        return false
+    end
+    return th:IsNpcGuideShown("quick_reply")
+        or th:IsNpcGuideShown("other_addon_chat_prompt")
+        or th:IsNpcGuideShown("anti_spam_prompt")
+        or th:IsNpcGuideShown("mentions_prompt")
+        or th:IsNpcGuideShown("error_origin_prompt")
+        or th:IsNpcGuideShown("dungeon_chat_auto_prompt")
+        or th:IsNpcGuideShown("quick_reply_fade_prompt")
+end
+
 local function ShouldQuickReplyBeFullyOpaque(selfObj, f)
     local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
     if (selfObj._ownMenuOpen and mgr and mgr.IsAnyMenuOpen and mgr:IsAnyMenuOpen() == true)
         or selfObj:IsWhispersDropdownShown()
         or (selfObj._closeConfirmModal and selfObj._closeConfirmModal:IsShown())
         or (selfObj.tutorialDialog and selfObj.tutorialDialog:IsShown())
-        or (ns.Theme and ns.Theme.IsNpcGuideShown and ns.Theme:IsNpcGuideShown("quick_reply"))
+        or (selfObj.IsAnyChatNpcGuideShown and selfObj:IsAnyChatNpcGuideShown())
     then
         return true
     end
     if (f.inputBox and f.inputBox.HasFocus and f.inputBox:HasFocus())
         or (f.msgSearchBox and f.msgSearchBox.HasFocus and f.msgSearchBox:HasFocus())
     then
+        selfObj._userInteractedWithQr = true
         return true
     end
+    if selfObj.hasSentInSession == true then
+        selfObj._userInteractedWithQr = true
+    end
     if selfObj.IsDockedOfficialFocused and selfObj:IsDockedOfficialFocused() then
+        selfObj._userInteractedWithQr = true
         return true
     end
     local now = _G.GetTime and _G.GetTime() or 0
@@ -8599,6 +8756,15 @@ function QuickReply:ApplyCombatFadeStep(elapsed, instant)
         end
         if f.msgFrame and f.msgFrame.SetVisualFade then
             f.msgFrame:SetVisualFade(1.0, 1.0)
+        end
+    end
+    if (not fadeActive) and cur <= 0.45 and self._userInteractedWithQr == true and not self._fadePromptCheckedSession then
+        local nowT = _G.GetTime and _G.GetTime() or 0
+        if (nowT - (self.openedAt or nowT)) >= 12 then
+            self._fadePromptCheckedSession = true
+            if self.MaybeShowIdleFadePrompt then
+                self:MaybeShowIdleFadePrompt()
+            end
         end
     end
     if dockedEb and dockedEb._scDockedToQr and dockedEb.SetAlpha then
@@ -8716,6 +8882,9 @@ function QuickReply:SyncInstanceAutoMode(allowOpen)
         self:UpdateAutoCloseButton()
         self:ApplyCombatFadeStep(0, true)
         self:Refresh()
+        if self.MaybeShowDungeonAutoPrompt then
+            self:MaybeShowDungeonAutoPrompt()
+        end
         return
     end
 
@@ -8727,6 +8896,8 @@ function QuickReply:SyncInstanceAutoMode(allowOpen)
         self._openingByDungeonAuto = false
         if not ok then
             self._openedByDungeonAuto = false
+        elseif self.MaybeShowDungeonAutoPrompt then
+            self:MaybeShowDungeonAutoPrompt()
         end
     end
 end
@@ -10948,29 +11119,31 @@ function QuickReply:SyncEnterBinding()
     local kbFocus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus() or nil
     local needFocusRetry = false
     if not wantNone then
-        if kbFocus and kbFocus ~= ownInput and ((not kbFocus.IsVisible) or kbFocus:IsVisible()) then
+        if kbFocus and ((not kbFocus.IsVisible) or kbFocus:IsVisible()) then
             wantNone = true
-            local isForbOk, isForb = pcall(function()
-                return (kbFocus.IsForbidden and kbFocus:IsForbidden()) == true
-            end)
-            if isForbOk and not isForb and kbFocus.HookScript then
-                if not kbFocus._scEnterFocusLostHooked then
-                    kbFocus._scEnterFocusLostHooked = true
-                    pcall(kbFocus.HookScript, kbFocus, "OnEditFocusLost", function()
-                        if _G.C_Timer and _G.C_Timer.After then
-                            if not QuickReply._deferredSyncEnterFn then
-                                QuickReply._deferredSyncEnterFn = function()
-                                    if QuickReply.SyncEnterBinding then QuickReply:SyncEnterBinding() end
+            if kbFocus ~= ownInput then
+                local isForbOk, isForb = pcall(function()
+                    return (kbFocus.IsForbidden and kbFocus:IsForbidden()) == true
+                end)
+                if isForbOk and not isForb and kbFocus.HookScript then
+                    if not kbFocus._scEnterFocusLostHooked then
+                        kbFocus._scEnterFocusLostHooked = true
+                        pcall(kbFocus.HookScript, kbFocus, "OnEditFocusLost", function()
+                            if _G.C_Timer and _G.C_Timer.After then
+                                if not QuickReply._deferredSyncEnterFn then
+                                    QuickReply._deferredSyncEnterFn = function()
+                                        if QuickReply.SyncEnterBinding then QuickReply:SyncEnterBinding() end
+                                    end
                                 end
+                                _G.C_Timer.After(0, QuickReply._deferredSyncEnterFn)
+                            elseif QuickReply.SyncEnterBinding then
+                                QuickReply:SyncEnterBinding()
                             end
-                            _G.C_Timer.After(0, QuickReply._deferredSyncEnterFn)
-                        elseif QuickReply.SyncEnterBinding then
-                            QuickReply:SyncEnterBinding()
-                        end
-                    end)
+                        end)
+                    end
+                else
+                    needFocusRetry = true
                 end
-            else
-                needFocusRetry = true
             end
         else
             local blizzWin = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
@@ -11742,11 +11915,15 @@ function QuickReply:ExtractExplicitSlashWhisperTarget(rawSlash, fromOpenChatHook
         local cand2 = w1 .. " " .. w2
         local lk2 = (Compat and Compat.ParseCharacterFields and select(1, Compat.ParseCharacterFields(cand2))) or cand2:lower()
         local firstLookup = (Compat and Compat.LookupForeverFullName) and Compat.LookupForeverFullName(nil, w1, false) or nil
+        local lk1 = (Compat and Compat.ParseCharacterFields and select(1, Compat.ParseCharacterFields(w1))) or w1:lower()
+        local known1 = (ns.Chat and ns.Chat.threads and ns.Chat.threads["w:" .. lk1] ~= nil)
+            or (ns.Store and ns.Store.socialDirectoryByLookup and ns.Store.socialDirectoryByLookup[lk1] ~= nil)
         local known2 = (ns.Chat and ns.Chat.threads and ns.Chat.threads["w:" .. lk2] ~= nil)
             or (ns.Store and ns.Store.socialDirectoryByLookup and ns.Store.socialDirectoryByLookup[lk2] ~= nil)
             or (firstLookup and type(firstLookup.fullName) == "string" and firstLookup.fullName:lower() == cand2:lower())
-        local capBoth = (w1:match("^[a-z0-9_]") == nil) and (w2:match("^[a-z0-9_]") == nil)
+        local capBoth = (w1:match("^[a-z0-9_]") == nil) and (w2:match("^[a-z0-9_]") == nil) and (w2:match("[%p%d]") == nil)
         local looksTwoWordCap = (not fromLiveTyping)
+            and (not known1)
             and capBoth
             and (fromOpenChatHook == true or (tailEmptyAfterTwo and restRaw:match("%s$") ~= nil) or (after2 and after2 ~= ""))
         if known2 or looksTwoWordCap then
@@ -11765,17 +11942,16 @@ end
 function QuickReply:RecombineSplitForeverWhisper(tellTgt, rawRest)
     local tgt = tellTgt
     local rest = rawRest or ""
-    if type(tgt) == "string" and tgt ~= "" and (not tgt:find("%s")) and rest:sub(1, 1) ~= "/" then
+    if type(tgt) == "string" and tgt ~= "" and (not tgt:find("%s")) and (not tgt:find("#", 1, true)) and rest:sub(1, 1) ~= "/" then
         local w2, tail = rest:match("^%s*(%S+)%s*(.*)$")
-        if w2 and w2:match("^[a-z0-9_]") == nil then
+        if w2 and (w2:match("^[a-z0-9_]") == nil) and (w2:match("[%p%d]") == nil) then
             local cand2 = tgt .. " " .. w2
             local lk2 = (ns.Compat and ns.Compat.ParseCharacterFields and select(1, ns.Compat.ParseCharacterFields(cand2))) or cand2:lower()
             local firstLookup = (ns.Compat and ns.Compat.LookupForeverFullName) and ns.Compat.LookupForeverFullName(nil, tgt, false) or nil
             local known2 = (ns.Chat and ns.Chat.threads and ns.Chat.threads["w:" .. lk2] ~= nil)
                 or (ns.Store and ns.Store.socialDirectoryByLookup and ns.Store.socialDirectoryByLookup[lk2] ~= nil)
                 or (firstLookup and type(firstLookup.fullName) == "string" and firstLookup.fullName:lower() == cand2:lower())
-            local loneTrailingWord = (rest:match("^%s*%S+%s*$") ~= nil)
-            if known2 or loneTrailingWord then
+            if known2 then
                 tgt = cand2
                 rest = tail or ""
             end
@@ -12054,7 +12230,7 @@ function QuickReply:RedirectBlizzardEditBoxToThread(editBox, targetKey, restText
 end
 
 function QuickReply:HandleBlizzardEditBoxSlashTrigger(editBox)
-    if not editBox or editBox._scRedirecting then
+    if not editBox or editBox._scRedirecting or editBox._scCombatLockedOfficialSession then
         return
     end
     local cType = (editBox.GetChatType and ns.Safe and ns.Safe.String(editBox:GetChatType()))
@@ -12082,6 +12258,9 @@ function QuickReply:HandleBlizzardEditBoxSlashTrigger(editBox)
             if (editBox._scWhisperRedirectDoneAt or 0) >= scheduledAt then
                 return
             end
+            if editBox._scCombatLockedOfficialSession then
+                return
+            end
             if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
                 return
             end
@@ -12095,14 +12274,9 @@ function QuickReply:HandleBlizzardEditBoxSlashTrigger(editBox)
             if (postType == "WHISPER" or postType == "BN_WHISPER") and postTgt and postTgt ~= ""
                 and (not editBox._scDockedToQr or postType == "WHISPER" or postType == "BN_WHISPER")
             then
-                local resolvedTgt = postTgt
-                local resolvedInit = postTxt
-                if postType == "WHISPER" and not resolvedTgt:find("%s") then
-                    local capSecond = postTxt:match("^%s*(%S+)%s*$")
-                    if capSecond and capSecond:match("^[a-z0-9_]") == nil and not capSecond:match("^/") then
-                        resolvedTgt = resolvedTgt .. " " .. capSecond
-                        resolvedInit = ""
-                    end
+                local resolvedTgt, resolvedInit = postTgt, postTxt
+                if postType == "WHISPER" then
+                    resolvedTgt, resolvedInit = QuickReply:RecombineSplitForeverWhisper(resolvedTgt, resolvedInit)
                 end
                 QuickReply:RedirectExternalWhisperToAddon(postType, resolvedTgt, resolvedInit, editBox)
             end
@@ -12228,6 +12402,7 @@ function QuickReply:HookBlizzardEditBoxForSlash(eb)
         local txt = (ns.Safe and ns.Safe.String(selfEb:GetText())) or ""
         if (InCombatLockdown and InCombatLockdown())
             or (UnitAffectingCombat and UnitAffectingCombat("player"))
+            or selfEb._scCombatLockedOfficialSession
             or (not QuickReply:IsSlashAutoOpenEnabled())
             or ((GetTime and GetTime() or 0) < (QuickReply._suppressBlizzSlashRedirectUntil or 0))
             or selfEb._scRedirecting
@@ -12974,6 +13149,7 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         target = "frame",
         badgesKey = "TOUR_COLOR_BADGES",
         captionKey = "Border color = active chat. Click tabs freely; press ENTER or click the box to type. Sending releases focus.",
+        extraCaptionKey = "Your typed drafts per conversation are shared between Quick Reply and Conversations and stay saved across /reload, character logouts, and reconnects. During battle you keep full typing freedom until you send (ENTER), cancel (ESC keeping your draft), or click outside on an enemy or world area (Alt+Up/Down browses sent history).",
     },
     {
         titleKey = "General & Channels",
@@ -13060,7 +13236,8 @@ local function ResolveQuickReplyTourTarget(targetKind)
 end
 
 function QuickReply:ShowTutorial(forceShow)
-    if (not forceShow) and IsQuickReplyTutorialDone() then
+    if (not forceShow) and (IsQuickReplyTutorialDone() or (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())) then
+        self.pendingTutorial = false
         return
     end
     if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
@@ -13101,6 +13278,16 @@ function QuickReply:ShowTutorial(forceShow)
             return QuickReply.frame ~= nil and QuickReply.frame:IsShown() == true
         end,
         onComplete = MarkQuickReplyTutorialDone,
+        onDismissAll = function()
+            MarkQuickReplyTutorialDone()
+            if QuickReply.frame and QuickReply.frame:IsShown() then
+                QuickReply:ReleaseKeyboardFocus(true)
+                if QuickReply.SyncEnterBinding then
+                    QuickReply:SyncEnterBinding()
+                end
+            end
+            QuickReply:UpdateFocusVisuals()
+        end,
         onClose = function()
             MarkQuickReplyTutorialDone()
             if QuickReply.frame and QuickReply.frame:IsShown() then
@@ -13166,6 +13353,651 @@ function QuickReply:ShowTutorialIfNeeded()
         return
     end
     self:ShowTutorial(false)
+end
+
+function QuickReply:MaybeShowOtherAddonChatIntervention()
+    local pending = ns.Chat and ns.Chat._pendingOtherAddonPrompt
+    if type(pending) ~= "table" then
+        return false
+    end
+    if ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll() then
+        if ns.Chat then ns.Chat._pendingOtherAddonPrompt = nil end
+        return false
+    end
+    if ns.Chat and ns.Chat.IsOtherAddonChatPromptAnswered and ns.Chat:IsOtherAddonChatPromptAnswered() then
+        ns.Chat._pendingOtherAddonPrompt = nil
+        return false
+    end
+    if ns.Chat and ns.Chat.IsGeneralCategoryEnabled and not ns.Chat:IsGeneralCategoryEnabled("otherAddons") then
+        if ns.Chat.MarkOtherAddonChatPromptAnswered then
+            ns.Chat:MarkOtherAddonChatPromptAnswered()
+        end
+        return false
+    end
+    local Theme = ns.Theme
+    if not (Theme and (Theme.QueueNpcIntervention or Theme.ShowNpcGuide)) then
+        return false
+    end
+
+    local qrShown = (self.frame and self.frame:IsShown() and self.activeKey == "ch:general") == true
+    local hubPanel = (not qrShown) and ns.UI and ns.UI.panels and ns.UI.panels.chat or nil
+    local hubChatShown = (hubPanel and hubPanel:IsShown() and hubPanel._renderedMsgActiveKey == "ch:general"
+        and hubPanel._cw and hubPanel._cw.msgFrame and hubPanel._cw.msgFrame:IsShown()) == true
+    if not qrShown and not hubChatShown then
+        return false
+    end
+
+    if qrShown then
+        local nowT = (GetTime and GetTime()) or 0
+        self._lastOpaqueActivityAt = nowT
+        if self.ApplyCombatFadeStep then
+            self:ApplyCombatFadeStep(0, true)
+        end
+        local mf = self.frame and self.frame.msgFrame
+        if mf and mf.FindVisibleOtherAddonNoticeRows and not mf:FindVisibleOtherAddonNoticeRows() then
+            if (self._searchQuery or "") == "" and mf.ScrollToBottom then
+                mf:ScrollToBottom()
+            end
+        end
+    else
+        local hmf = hubPanel and hubPanel._cw and hubPanel._cw.msgFrame
+        if hmf and hmf.FindVisibleOtherAddonNoticeRows and not hmf:FindVisibleOtherAddonNoticeRows() then
+            if hmf.ScrollToBottom then
+                hmf:ScrollToBottom()
+            end
+        end
+    end
+
+    local function IsPromptAnchorVisible()
+        if QuickReply.frame and QuickReply.frame:IsShown() and QuickReply.activeKey == "ch:general" then
+            return true
+        end
+        local hp = ns.UI and ns.UI.panels and ns.UI.panels.chat
+        return (hp and hp:IsShown() and hp._renderedMsgActiveKey == "ch:general"
+            and hp._cw and hp._cw.msgFrame and hp._cw.msgFrame:IsShown()) == true
+    end
+
+    local function ResolvePromptTarget()
+        if QuickReply.frame and QuickReply.frame:IsShown() and QuickReply.activeKey == "ch:general" then
+            local mf = QuickReply.frame.msgFrame
+            if mf and mf.FindVisibleOtherAddonNoticeRows then
+                local rows = mf:FindVisibleOtherAddonNoticeRows()
+                if rows and #rows > 0 then
+                    return rows
+                end
+            end
+            return mf or QuickReply.frame
+        end
+        local hp = ns.UI and ns.UI.panels and ns.UI.panels.chat
+        if hp and hp:IsShown() and hp._renderedMsgActiveKey == "ch:general" and hp._cw and hp._cw.msgFrame then
+            local hmf = hp._cw.msgFrame
+            if hmf.FindVisibleOtherAddonNoticeRows then
+                local rows = hmf:FindVisibleOtherAddonNoticeRows()
+                if rows and #rows > 0 then
+                    return rows
+                end
+            end
+            return hmf
+        end
+        return nil
+    end
+
+    local addonDisp = (type(pending.addon) == "string" and pending.addon ~= "") and pending.addon or L["Another addon"]
+    local decided = false
+    local function MarkPromptDone()
+        if ns.Chat and ns.Chat.MarkOtherAddonChatPromptAnswered then
+            ns.Chat:MarkOtherAddonChatPromptAnswered()
+        elseif ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown("otherAddonChatPromptAnswered", true)
+        end
+    end
+
+    local shown = (Theme.QueueNpcIntervention and Theme:QueueNpcIntervention({
+        key = "other_addon_chat_prompt",
+        title = L["Other Addons in Chat"],
+        skipLabel = L["Keep Showing"],
+        doneLabel = L["Yes, disable forever"],
+        showSkipOnLast = true,
+        defaultTarget = ResolvePromptTarget,
+        isStillValid = function()
+            return (not (ns.Chat and ns.Chat.IsOtherAddonChatPromptAnswered and ns.Chat:IsOtherAddonChatPromptAnswered()))
+                and (not ns.Chat or not ns.Chat.IsGeneralCategoryEnabled or ns.Chat:IsGeneralCategoryEnabled("otherAddons"))
+        end,
+        isAnchorVisible = IsPromptAnchorVisible,
+        steps = {
+            {
+                title = L["Other Addons in Chat"],
+                tag = "|cff6b3b09" .. string.format(L["Detected: %s"], addonDisp) .. "|r",
+                text = string.format(
+                    L["Another addon (%s) just posted a notice here in SC Chat.\n\nWould you like to disable messages from other addons so they never appear here again?\n|cff5c4a35Change anytime in SC Chat's Filters menu or Settings -> General & Tools.|r"],
+                    addonDisp
+                ),
+                target = ResolvePromptTarget,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Precise Filtering Without Losing Game Notices"],
+                tag = "|cff1d4ed8" .. L["Safe Chat Cleanup"] .. "|r",
+                text = L["Hides addon announcements and version alerts posted into your General feed while keeping Blizzard server notices, loot, achievements, and your conversations untouched."],
+                target = ResolvePromptTarget,
+            },
+            {
+                title = L["Instant Re-Enable Anytime"],
+                tag = "|cff15803d" .. L["Where to Manage"] .. "|r",
+                text = L["To re-enable other addons' chat messages later, open the Filters menu inside SC Chat's General tab or visit Settings -> General & Tools."],
+                target = ResolvePromptTarget,
+            },
+        },
+        onSkip = function()
+            decided = true
+            MarkPromptDone()
+        end,
+        onComplete = function()
+            decided = true
+            MarkPromptDone()
+            if ns.Chat and ns.Chat.SetGeneralCategoryEnabled then
+                ns.Chat:SetGeneralCategoryEnabled("otherAddons", false)
+            end
+            QuickReply._forceMsgRebuild = true
+            if QuickReply.frame and QuickReply.frame:IsShown() then
+                QuickReply:Refresh()
+            end
+        end,
+        onClose = function()
+            if not decided then
+                MarkPromptDone()
+            end
+        end,
+    })) or nil
+    return shown ~= nil
+end
+
+function QuickReply:MaybeShowAntiSpamPrompt()
+    local pending = ns.Chat and ns.Chat._pendingAntiSpamPrompt
+    if type(pending) ~= "table" then return false end
+    local s = ns.db and ns.db.settings
+    if not s or s.chatAntiSpamEnabled == true or (ns.Chat and ns.Chat.IsAntiSpamPromptAnswered and ns.Chat:IsAntiSpamPromptAnswered()) then
+        if ns.Chat then ns.Chat._pendingAntiSpamPrompt = nil end
+        return false
+    end
+    local Theme = ns.Theme
+    if not (Theme and Theme.QueueNpcIntervention) then return false end
+    local decided = false
+    local function ResolveChatTarget()
+        if QuickReply.frame and QuickReply.frame:IsShown() then
+            return QuickReply.frame.msgFrame or QuickReply.frame
+        end
+        local hp = ns.UI and ns.UI.panels and ns.UI.panels.chat
+        if hp and hp:IsShown() and hp._cw and hp._cw.msgFrame then
+            return hp._cw.msgFrame
+        end
+        return nil
+    end
+    return Theme:QueueNpcIntervention({
+        key = "anti_spam_prompt",
+        title = L["Anti-Spam Shield"],
+        skipLabel = L["Keep Without Filter"],
+        doneLabel = L["Activate Anti-Spam"],
+        showSkipOnLast = true,
+        defaultTarget = ResolveChatTarget,
+        isStillValid = function()
+            local curS = ns.db and ns.db.settings
+            return curS and curS.chatAntiSpamEnabled ~= true
+                and not (ns.Chat and ns.Chat.IsAntiSpamPromptAnswered and ns.Chat:IsAntiSpamPromptAnswered())
+        end,
+        isAnchorVisible = function()
+            local qrOk = (QuickReply.frame and QuickReply.frame:IsShown()) == true
+            local hp = ns.UI and ns.UI.panels and ns.UI.panels.chat
+            local hubOk = (hp and hp:IsShown()) == true
+            return qrOk or hubOk
+        end,
+        steps = {
+            {
+                title = L["Anti-Spam Shield"],
+                tag = "|cff6b3b09" .. tostring(pending.reason or L["Spam / RMT"]) .. "|r",
+                text = L["SocialCentral just spotted suspicious public spam or repeated flood in chat. Would you like to turn on the Anti-Spam Shield? Friends, guildmates, and group members are never blocked.\n|cff5c4a35Change anytime in Settings -> General & Tools.|r"],
+                target = ResolveChatTarget,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Blocks RMT, Boost Ads & Flood"],
+                tag = "|cff1d4ed8" .. L["Public Channel Protection"] .. "|r",
+                text = L["Filters gold-sellers, RMT carry/boost advertisements, and identical spam repeated by strangers within 45 seconds across Trade, General, World, Say/Yell, and stranger whispers."],
+                target = ResolveChatTarget,
+            },
+            {
+                title = L["Safe Whitelist & Filtered Log"],
+                tag = "|cff15803d" .. L["Zero False Positives"] .. "|r",
+                text = L["Never blocks Friends, Battle.net Friends, Guildmates, or Group members. Add custom blocked words or review every hidden message inside Settings -> General & Tools -> Filtered Chat Log."],
+                target = ResolveChatTarget,
+            },
+        },
+        onSkip = function()
+            decided = true
+            if ns.Chat and ns.Chat.MarkAntiSpamPromptAnswered then
+                ns.Chat:MarkAntiSpamPromptAnswered()
+            end
+        end,
+        onComplete = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.chatAntiSpamEnabled = true
+                curS.chatAntiSpamBlockFlood = true
+            end
+            if ns.Chat and ns.Chat.MarkAntiSpamPromptAnswered then
+                ns.Chat:MarkAntiSpamPromptAnswered()
+            end
+            ns:Emit("SETTINGS_UPDATED")
+            ns:Emit("CHAT_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onClose = function()
+            if not decided and ns.Chat and ns.Chat.MarkAntiSpamPromptAnswered then
+                ns.Chat:MarkAntiSpamPromptAnswered()
+            end
+        end,
+    })
+end
+
+function QuickReply:MaybeShowMentionsPrompt()
+    local pending = ns.Chat and ns.Chat._pendingMentionsPrompt
+    if type(pending) ~= "table" then return false end
+    local s = ns.db and ns.db.settings
+    if not s or s.mentionAlertsEnabled == false or (ns.Chat and ns.Chat.IsMentionsPromptAnswered and ns.Chat:IsMentionsPromptAnswered()) then
+        if ns.Chat then ns.Chat._pendingMentionsPrompt = nil end
+        return false
+    end
+    local Theme = ns.Theme
+    if not (Theme and Theme.QueueNpcIntervention) then return false end
+    local decided = false
+    local function ResolveMentionTarget()
+        if QuickReply.frame and QuickReply.frame:IsShown() then
+            if QuickReply.frame.tabStrip and QuickReply.frame.tabStrip.tabs then
+                for _, tab in ipairs(QuickReply.frame.tabStrip.tabs) do
+                    if tab and tab.IsShown and tab:IsShown() and tab._threadKey == "mentions:radar" then
+                        return tab
+                    end
+                end
+            end
+            return QuickReply.frame
+        end
+        return _G.SocialCentralMinimapBtn
+    end
+    return Theme:QueueNpcIntervention({
+        key = "mentions_prompt",
+        title = L["Mentions & Keywords"],
+        skipLabel = L["Keep Default"],
+        midActionLabel = L["Open Settings"],
+        doneLabel = L["Customize Keywords"],
+        showSkipOnLast = true,
+        defaultTarget = ResolveMentionTarget,
+        isStillValid = function()
+            local curS = ns.db and ns.db.settings
+            return curS and curS.mentionAlertsEnabled ~= false
+                and not (ns.Chat and ns.Chat.IsMentionsPromptAnswered and ns.Chat:IsMentionsPromptAnswered())
+        end,
+        isAnchorVisible = function()
+            return true
+        end,
+        steps = {
+            {
+                title = L["Mentions & Keywords"],
+                tag = "|cff6b3b09" .. string.format("%s · %s", tostring(pending.channel or L["Channel"]), tostring(pending.term or "")) .. "|r",
+                text = L["Someone just mentioned you in chat and SocialCentral saved it in the Mentions tab! You can add custom nicknames (like alt names) or dungeon keywords to watch.\n|cff5c4a35Change anytime in Settings -> Notifications.|r"],
+                target = ResolveMentionTarget,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Gold Highlights & Custom Nicknames"],
+                tag = "|cff1d4ed8" .. L["Smart Radar"] .. "|r",
+                text = L["Highlights your character name, custom nicknames (alts or role tags), and dungeon keywords in bright gold directly in chat and collects every hit in the dedicated Mentions tab."],
+                target = ResolveMentionTarget,
+            },
+            {
+                title = L["Per-Channel Scope & Silence Rules"],
+                tag = "|cff15803d" .. L["Controls & Sound"] .. "|r",
+                text = L["Choose which channels to monitor (Guild, Group/Raid, Say/Yell, Public) and toggle sound alerts. Automatically respects Do Not Disturb and Instance Silence rules."],
+                target = ResolveMentionTarget,
+            },
+        },
+        onSkip = function()
+            decided = true
+            if ns.Chat and ns.Chat.MarkMentionsPromptAnswered then
+                ns.Chat:MarkMentionsPromptAnswered()
+            end
+        end,
+        onMidAction = function()
+            decided = true
+            if ns.Chat and ns.Chat.MarkMentionsPromptAnswered then
+                ns.Chat:MarkMentionsPromptAnswered()
+            end
+            if ns.Settings and ns.Settings.Open then
+                ns.Settings:Open("notifications", "mentions")
+            end
+        end,
+        onComplete = function()
+            decided = true
+            if ns.Chat and ns.Chat.MarkMentionsPromptAnswered then
+                ns.Chat:MarkMentionsPromptAnswered()
+            end
+            if ns.SocialPanels and ns.SocialPanels.OpenMentionKeywordsModal then
+                ns.SocialPanels:OpenMentionKeywordsModal()
+            elseif ns.Settings and ns.Settings.Open then
+                ns.Settings:Open("notifications", "mentions")
+            end
+        end,
+        onClose = function()
+            if not decided and ns.Chat and ns.Chat.MarkMentionsPromptAnswered then
+                ns.Chat:MarkMentionsPromptAnswered()
+            end
+        end,
+    })
+end
+
+function QuickReply:MaybeShowErrorOriginPrompt()
+    local pending = ns.Chat and ns.Chat._pendingErrorOriginPrompt
+    if type(pending) ~= "table" then return false end
+    local s = ns.db and ns.db.settings
+    if not s or s.chatErrorOriginTags == false or (ns.Chat and ns.Chat.IsErrorOriginPromptAnswered and ns.Chat:IsErrorOriginPromptAnswered()) then
+        if ns.Chat then ns.Chat._pendingErrorOriginPrompt = nil end
+        return false
+    end
+    local Theme = ns.Theme
+    if not (Theme and Theme.QueueNpcIntervention) then return false end
+    local decided = false
+    local function ResolveTarget()
+        if QuickReply.frame and QuickReply.frame:IsShown() then
+            return QuickReply.frame.msgFrame or QuickReply.frame
+        end
+        local hp = ns.UI and ns.UI.panels and ns.UI.panels.chat
+        if hp and hp:IsShown() and hp._cw and hp._cw.msgFrame then
+            return hp._cw.msgFrame
+        end
+        return _G.ChatFrame1
+    end
+    return Theme:QueueNpcIntervention({
+        key = "error_origin_prompt",
+        title = L["Chat Error Origin Identifier"],
+        skipLabel = L["Hide Origin Tag"],
+        doneLabel = L["Keep Origin Tag"],
+        showSkipOnLast = true,
+        defaultTarget = ResolveTarget,
+        isStillValid = function()
+            local curS = ns.db and ns.db.settings
+            return curS and curS.chatErrorOriginTags ~= false
+                and not (ns.Chat and ns.Chat.IsErrorOriginPromptAnswered and ns.Chat:IsErrorOriginPromptAnswered())
+        end,
+        isAnchorVisible = function()
+            local qrOk = (QuickReply.frame and QuickReply.frame:IsShown()) == true
+            local hp = ns.UI and ns.UI.panels and ns.UI.panels.chat
+            local hubOk = (hp and hp:IsShown()) == true
+            local cfOk = (_G.ChatFrame1 and _G.ChatFrame1:IsShown()) == true
+            return qrOk or hubOk or cfOk
+        end,
+        steps = {
+            {
+                title = L["Chat Error Origin Identifier"],
+                tag = "|cff6b3b09" .. string.format(L["Origin: %s"], tostring(pending.origins or "?")) .. "|r",
+                text = L["SocialCentral tagged a yellow system chat error with [Origin: ...] so you can immediately see which addon or action triggered it.\n|cff5c4a35Change anytime in Settings -> General & Tools.|r"],
+                target = ResolveTarget,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Pinpoints Addons Causing Yellow Errors"],
+                tag = "|cff1d4ed8" .. L["Instant Troubleshooting"] .. "|r",
+                text = L["When a yellow system chat error appears (like offline whisper or missing group/guild), SocialCentral correlates the last activity timestamp and appends [Origin: Addon] to show what triggered it."],
+                target = ResolveTarget,
+            },
+            {
+                title = L["Silent Self-Checks & Zero Spam"],
+                tag = "|cff15803d" .. L["Privacy & Scope"] .. "|r",
+                text = L["SocialCentral's own quiet background presence checks are suppressed automatically so they never appear as errors — only active triggers from addons or manual sends are tagged."],
+                target = ResolveTarget,
+            },
+        },
+        onSkip = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then curS.chatErrorOriginTags = false end
+            if ns.Chat and ns.Chat.MarkErrorOriginPromptAnswered then
+                ns.Chat:MarkErrorOriginPromptAnswered()
+            end
+            ns:Emit("SETTINGS_UPDATED")
+            ns:Emit("CHAT_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onComplete = function()
+            decided = true
+            if ns.Chat and ns.Chat.MarkErrorOriginPromptAnswered then
+                ns.Chat:MarkErrorOriginPromptAnswered()
+            end
+        end,
+        onClose = function()
+            if not decided and ns.Chat and ns.Chat.MarkErrorOriginPromptAnswered then
+                ns.Chat:MarkErrorOriginPromptAnswered()
+            end
+        end,
+    })
+end
+
+function QuickReply:MaybeShowDungeonAutoPrompt()
+    local s = ns.db and ns.db.settings
+    if not s or s.quickReplyDungeonAutoMode == false then return false end
+    local answered = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("dungeonChatAutoPromptAnswered"))
+        or (s.dungeonChatAutoPromptAnswered == true)
+    if answered or not (self._dungeonAutoActive and self.frame and self.frame:IsShown()) then
+        return false
+    end
+    local Theme = ns.Theme
+    if not (Theme and Theme.QueueNpcIntervention) then return false end
+    local decided = false
+    local function MarkDone()
+        if ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown("dungeonChatAutoPromptAnswered", true)
+        elseif ns.db and ns.db.settings then
+            ns.db.settings.dungeonChatAutoPromptAnswered = true
+        end
+        if Theme.DismissNpcGuideSilently then
+            Theme:DismissNpcGuideSilently("dungeon_chat_auto_prompt")
+        end
+    end
+    return Theme:QueueNpcIntervention({
+        key = "dungeon_chat_auto_prompt",
+        title = L["Dungeon & Raid SC Chat"],
+        skipLabel = L["Don't Auto-Open"],
+        midActionLabel = L["Hide in Combat"],
+        doneLabel = L["Keep Visible"],
+        showSkipOnLast = true,
+        dropIfHiddenInQueue = true,
+        defaultTarget = function()
+            return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.tabStrip or QuickReply.frame) or nil
+        end,
+        isStillValid = function()
+            local curS = ns.db and ns.db.settings
+            local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("dungeonChatAutoPromptAnswered"))
+                or (curS and curS.dungeonChatAutoPromptAnswered == true)
+            return (not done) and (not curS or curS.quickReplyDungeonAutoMode ~= false)
+        end,
+        isAnchorVisible = function()
+            return (QuickReply.frame and QuickReply.frame:IsShown() and QuickReply._dungeonAutoActive == true) == true
+        end,
+        steps = {
+            {
+                title = L["Dungeon & Raid SC Chat"],
+                tag = "|cff6b3b09" .. L["Instance Chat Behavior"] .. "|r",
+                text = L["SC Chat automatically switched to your Party/Raid tab for this instance. How would you like it to behave during combat?\n|cff5c4a35Change anytime in SC Chat's '...' menu or Settings -> Notifications.|r"],
+                target = function()
+                    return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.tabStrip or QuickReply.frame) or nil
+                end,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Smart Party/Raid Switching"],
+                tag = "|cff1d4ed8" .. L["Automatic Instance Focus"] .. "|r",
+                text = L["Automatically switches SC Chat to Party or Raid when entering an instance without stealing your keyboard focus — press ENTER anytime to type and automatically release focus on send."],
+                target = function()
+                    return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.tabStrip or QuickReply.frame) or nil
+                end,
+            },
+            {
+                title = L["Hide in Combat vs Always Visible"],
+                tag = "|cff15803d" .. L["Combat Behavior"] .. "|r",
+                text = L["Hide in Combat turns SC Chat invisible and click-through during pulls (reopening instantly on ENTER or after combat). Keep Visible leaves party callouts readable mid-fight."],
+                target = function()
+                    return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.tabStrip or QuickReply.frame) or nil
+                end,
+            },
+        },
+        onSkip = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then curS.quickReplyDungeonAutoMode = false end
+            MarkDone()
+            QuickReply:SyncInstanceAutoMode(false)
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onMidAction = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.quickReplyDungeonAutoMode = true
+                curS.quickReplyFadeInCombat = true
+            end
+            MarkDone()
+            QuickReply:ApplyCombatFadeStep(0, true)
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onComplete = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.quickReplyDungeonAutoMode = true
+                curS.quickReplyFadeInCombat = false
+            end
+            MarkDone()
+            QuickReply:ApplyCombatFadeStep(0, true)
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onClose = function()
+            if not decided then MarkDone() end
+        end,
+    })
+end
+
+function QuickReply:MaybeShowIdleFadePrompt()
+    local s = ns.db and ns.db.settings
+    if not s or s.quickReplyIdleFade == false or s.quickReplyAutoClose == true then
+        return false
+    end
+    local answered = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("quickReplyFadePromptAnswered"))
+        or (s.quickReplyFadePromptAnswered == true)
+    if answered or not (self.frame and self.frame:IsShown()) then
+        return false
+    end
+    local Theme = ns.Theme
+    if not (Theme and Theme.QueueNpcIntervention) then return false end
+    local decided = false
+    local function MarkDone()
+        if ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown("quickReplyFadePromptAnswered", true)
+        elseif ns.db and ns.db.settings then
+            ns.db.settings.quickReplyFadePromptAnswered = true
+        end
+        if Theme.DismissNpcGuideSilently then
+            Theme:DismissNpcGuideSilently("quick_reply_fade_prompt")
+        end
+    end
+    return Theme:QueueNpcIntervention({
+        key = "quick_reply_fade_prompt",
+        title = L["SC Chat Transparency"],
+        skipLabel = L["Auto-Close"],
+        midActionLabel = L["Always Opaque"],
+        doneLabel = L["Keep Transparent (15s)"],
+        showSkipOnLast = true,
+        dropIfHiddenInQueue = true,
+        defaultTarget = function()
+            return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.btnWindowMenu or QuickReply.frame) or nil
+        end,
+        isStillValid = function()
+            local curS = ns.db and ns.db.settings
+            local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("quickReplyFadePromptAnswered"))
+                or (curS and curS.quickReplyFadePromptAnswered == true)
+            return (not done) and (not curS or (curS.quickReplyIdleFade ~= false and curS.quickReplyAutoClose ~= true))
+        end,
+        isAnchorVisible = function()
+            return (QuickReply.frame and QuickReply.frame:IsShown()) == true
+        end,
+        steps = {
+            {
+                title = L["SC Chat Transparency"],
+                tag = "|cff6b3b09" .. L["Idle Visibility"] .. "|r",
+                text = L["When idle, SC Chat turns gently transparent so your view stays clean — hovering or typing brings it back immediately. Which style do you prefer?\n|cff5c4a35Change anytime in the top '...' menu or Settings -> Notifications.|r"],
+                target = function()
+                    return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.btnWindowMenu or QuickReply.frame) or nil
+                end,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Translucent Idle With Saved Drafts"],
+                tag = "|cff1d4ed8" .. L["Clean Screen View"] .. "|r",
+                text = L["In transparent mode (15s default), SC Chat stays visible so incoming whispers are readable without blocking gameplay — hovering, scrolling, or typing restores full opacity immediately."],
+                target = function()
+                    return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.btnWindowMenu or QuickReply.frame) or nil
+                end,
+            },
+            {
+                title = L["Always Opaque or Auto-Close"],
+                tag = "|cff15803d" .. L["Full Flexibility"] .. "|r",
+                text = L["Via the top '...' menu or Settings -> Notifications you can set custom fade delays (5s-120s), lock full opacity forever, or auto-close on idle while preserving all typed drafts."],
+                target = function()
+                    return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.btnWindowMenu or QuickReply.frame) or nil
+                end,
+            },
+        },
+        onSkip = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.quickReplyAutoClose = true
+                curS.quickReplyIdleFade = true
+            end
+            MarkDone()
+            QuickReply:UpdateAutoCloseButton()
+            QuickReply:SyncEscapeCloseRegistration()
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onMidAction = function()
+            decided = true
+            local curS = ns.db and ns.db.settings
+            if curS then
+                curS.quickReplyIdleFade = false
+                curS.quickReplyAutoClose = false
+            end
+            MarkDone()
+            QuickReply:UpdateAutoCloseButton()
+            QuickReply:ApplyCombatFadeStep(0, true)
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onComplete = function()
+            decided = true
+            MarkDone()
+        end,
+        onClose = function()
+            if not decided then MarkDone() end
+        end,
+    })
 end
 
 local function PushQuickReplyHistory(text)
@@ -14312,6 +15144,14 @@ local function ApplyQuickReplyFadeOption(enabled, delaySec)
     if delaySec then
         ns.db.settings.quickReplyFadeDelay = delaySec
     end
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("quickReplyFadePromptAnswered", true)
+    else
+        ns.db.settings.quickReplyFadePromptAnswered = true
+    end
+    if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+        ns.Theme:DismissNpcGuideSilently("quick_reply_fade_prompt")
+    end
     QuickReply._menuActionPicked = true
     QuickReply._lastOpaqueActivityAt = (GetTime and GetTime()) or 0
     QuickReply:UpdateAutoCloseButton()
@@ -14328,6 +15168,14 @@ local function ApplyQuickReplyAutoCloseOption(enabled, delaySec)
     ns.db.settings.quickReplyAutoClose = enabled and true or false
     if delaySec then
         ns.db.settings.quickReplyAutoCloseDelay = delaySec
+    end
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("quickReplyFadePromptAnswered", true)
+    else
+        ns.db.settings.quickReplyFadePromptAnswered = true
+    end
+    if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+        ns.Theme:DismissNpcGuideSilently("quick_reply_fade_prompt")
     end
     if not enabled then
         QuickReply._closedManuallyPersistent = false
@@ -14415,6 +15263,14 @@ function QuickReply:PopulateVisibilityMenu(root)
     end, function()
         if ns.db and ns.db.settings then
             ns.db.settings.quickReplyFadeInCombat = not (ns.db.settings.quickReplyFadeInCombat == true)
+            if ns.SetAccountTutorialShown then
+                ns:SetAccountTutorialShown("dungeonChatAutoPromptAnswered", true)
+            else
+                ns.db.settings.dungeonChatAutoPromptAnswered = true
+            end
+            if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+                ns.Theme:DismissNpcGuideSilently("dungeon_chat_auto_prompt")
+            end
             QuickReply._menuActionPicked = true
             QuickReply:ApplyCombatFadeStep(0, true)
             if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
@@ -14426,6 +15282,14 @@ function QuickReply:PopulateVisibilityMenu(root)
         if ns.db and ns.db.settings then
             local nextVal = not (ns.db.settings.quickReplyDungeonAutoMode ~= false)
             ns.db.settings.quickReplyDungeonAutoMode = nextVal
+            if ns.SetAccountTutorialShown then
+                ns:SetAccountTutorialShown("dungeonChatAutoPromptAnswered", true)
+            else
+                ns.db.settings.dungeonChatAutoPromptAnswered = true
+            end
+            if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+                ns.Theme:DismissNpcGuideSilently("dungeon_chat_auto_prompt")
+            end
             QuickReply._menuActionPicked = true
             if nextVal then
                 QuickReply._closedManuallyInDungeon = false
@@ -15575,7 +16439,7 @@ function QuickReply:LayoutInfoBarActions(f, state)
                 anyOff = (tonumber(enCnt) or 0) < (tonumber(totCnt) or 0)
             else
                 local gf = ns.db and ns.db.settings and ns.db.settings.generalFeedFilters
-                anyOff = gf and (gf.loot == false or gf.achievement == false or gf.monster == false or gf.system == false or gf.public == false or gf.sayYell == false)
+                anyOff = gf and (gf.loot == false or gf.achievement == false or gf.monster == false or gf.system == false or gf.otherAddons == false or gf.public == false or gf.sayYell == false)
             end
             ns.Theme:SetButtonActive(f.btnGenFilter, anyOff == true, "default")
         end
@@ -15944,7 +16808,7 @@ function QuickReply:EnsureFrame()
     local btnHelp = Theme:CreateHelpButton(
         header,
         L["Quick Reply Guide"],
-        L["General keeps Say, Yell, Emotes & Public Channels unified; use the Channel and Filters pills to switch /s, /y, /1 or filter feeds, '+' to start a whisper, Search to filter messages, and Options to copy or customize."] .. "\n\n" .. L["Character tabs show Online, AFK, DND, or Offline indicators and refresh their presence automatically from time to time while chat is open."] .. "\n\n" .. L["On login, SocialCentral also prioritizes verifying the online status of the characters your current character interacts with most."] .. "\n\n" .. L["Sticky bar shows the group or day at the top of the message list — click it to jump straight to the start of that block, or right-click a group bar for teammate actions."] .. "\n\n" .. L["Double-click a bubble to quote reply."] .. "\n\n" .. L["Incoming messages pulse the window and tab highlights (preserving idle transparency) and auto-scroll unless you scrolled far back or jumped to another date."] .. "\n\n" .. L["Shift+Click inserts item links here only when SC Chat is focused or was your last selected window — keeping Auction House, Bag searches, and stack splits uninterrupted."],
+        L["General keeps Say, Yell, Emotes & Public Channels unified; use the Channel and Filters pills to switch /s, /y, /1 or filter feeds, '+' to start a whisper, Search to filter messages, and Options to copy or customize."] .. "\n\n" .. L["Your typed drafts per conversation are shared between Quick Reply and Conversations and stay saved across /reload, character logouts, and reconnects. During battle you keep full typing freedom until you send (ENTER), cancel (ESC keeping your draft), or click outside on an enemy or world area (Alt+Up/Down browses sent history)."] .. "\n\n" .. L["Character tabs show Online, AFK, DND, or Offline indicators and refresh their presence automatically from time to time while chat is open."] .. "\n\n" .. L["On login, SocialCentral also prioritizes verifying the online status of the characters your current character interacts with most."] .. "\n\n" .. L["Sticky bar shows the group or day at the top of the message list — click it to jump straight to the start of that block, or right-click a group bar for teammate actions."] .. "\n\n" .. L["Double-click a bubble to quote reply."] .. "\n\n" .. L["Incoming messages pulse the window and tab highlights (preserving idle transparency) and auto-scroll unless you scrolled far back or jumped to another date."] .. "\n\n" .. L["Shift+Click inserts item links here only when SC Chat is focused or was your last selected window — keeping Auction House, Bag searches, and stack splits uninterrupted."],
         L["Click '?' anytime to reopen Chromie's step-by-step Quick Reply tour."],
         20
     )
@@ -16862,16 +17726,22 @@ function QuickReply:EnsureFrame()
                     f.statusText:SetText("|cffffb347" .. L["Unavailable during combat."] .. "|r")
                     if f._syncTitleRightFn then f._syncTitleRightFn(f) end
                 end
-                if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
-                    QuickReply:ReleaseKeyboardFocus(false)
-                end
                 return
             end
             PushQuickReplyHistory(clean)
             QuickReply.suppressDraftSave = true
             inputBox:SetText("")
             QuickReply.suppressDraftSave = false
-            ns.Chat:SetQuickReplyDraft(QuickReply.activeKey, "")
+            if blizzFocused and sendMode == "prefilled" and blizzActive then
+                blizzActive._scDraftThreadKey = QuickReply.activeKey
+                blizzActive._scLastLiveDraftBody = clean
+                if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+                    blizzActive._scCombatLockedOfficialSession = true
+                end
+                ns.Chat:SetQuickReplyDraft(QuickReply.activeKey, clean)
+            else
+                ns.Chat:SetQuickReplyDraft(QuickReply.activeKey, "")
+            end
             ns.Chat:MarkThreadRead(QuickReply.activeKey, true)
             QuickReply.hasTyped = true
             QuickReply.hasSentInSession = true
@@ -16952,6 +17822,11 @@ function QuickReply:EnsureFrame()
         if key ~= "UP" and key ~= "DOWN" then return end
         if ns.Theme and ns.Theme.IsSlashAutocompleteShown and ns.Theme:IsSlashAutocompleteShown(selfBox) then
             ns.Theme:MoveSlashAutocompleteSelection((key == "UP") and -1 or 1, selfBox)
+            return
+        end
+        local offEb = _G.ChatFrame1EditBox
+        local requireAlt = (offEb and offEb.GetAltArrowKeyMode and offEb:GetAltArrowKeyMode()) == true
+        if requireAlt and not (IsAltKeyDown and IsAltKeyDown()) then
             return
         end
         local hist = QuickReply.sentHistory
@@ -19238,9 +20113,19 @@ function QuickReply:Refresh()
                             AddQrNotice(guildLine, { isNotice = true, accentRgb = { 0.30, 0.86, 0.45 } })
                         end
                     elseif m.noSenderColon then
-                        AddQrNotice(tsPart .. genTagPart .. bodyTxt, { isNotice = true, accentRgb = m.isStatusNotice and { 0.95, 0.60, 0.24 } or { 0.54, 0.66, 0.82 } })
+                        AddQrNotice(tsPart .. genTagPart .. bodyTxt, {
+                            isNotice = true,
+                            accentRgb = m.isOtherAddon and { 0.95, 0.72, 0.24 } or (m.isStatusNotice and { 0.95, 0.60, 0.24 } or { 0.54, 0.66, 0.82 }),
+                            isOtherAddon = (m.isOtherAddon == true),
+                            sourceAddon = m.sourceAddon,
+                        })
                     elseif m.isStatusNotice or m.isSystem then
-                        AddQrNotice(tsPart .. genTagPart .. senderLbl .. ": " .. bodyTxt, { isNotice = true, accentRgb = m.isStatusNotice and { 0.95, 0.60, 0.24 } or { 0.54, 0.66, 0.82 } })
+                        AddQrNotice(tsPart .. genTagPart .. senderLbl .. ": " .. bodyTxt, {
+                            isNotice = true,
+                            accentRgb = m.isOtherAddon and { 0.95, 0.72, 0.24 } or (m.isStatusNotice and { 0.95, 0.60, 0.24 } or { 0.54, 0.66, 0.82 }),
+                            isOtherAddon = (m.isOtherAddon == true),
+                            sourceAddon = m.sourceAddon,
+                        })
                     elseif f.msgFrame._isStreamViewport and f.msgFrame.PushChatMessage then
                         local headerText = nil
                         if not isSameAuthorGroup then
@@ -19328,6 +20213,22 @@ function QuickReply:Refresh()
     end
     self:SyncStickySectionHeader(f)
     self:UpdateMsgScrollbar(f)
+    if isGeneralThread and ns.Chat and (ns.Chat._pendingOtherAddonPrompt or ns.Chat._pendingAntiSpamPrompt or ns.Chat._pendingErrorOriginPrompt) and not self._otherAddonPromptCheckQueued then
+        self._otherAddonPromptCheckQueued = true
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.15, function()
+                QuickReply._otherAddonPromptCheckQueued = false
+                QuickReply:MaybeShowOtherAddonChatIntervention()
+                QuickReply:MaybeShowAntiSpamPrompt()
+                QuickReply:MaybeShowErrorOriginPrompt()
+            end)
+        else
+            self._otherAddonPromptCheckQueued = false
+            self:MaybeShowOtherAddonChatIntervention()
+            self:MaybeShowAntiSpamPrompt()
+            self:MaybeShowErrorOriginPrompt()
+        end
+    end
 end
 
 function QuickReply:OnOutgoingChatMessage(threadKey)
@@ -20664,9 +21565,31 @@ function QuickReply:Init()
     local function MarkOutsideInteraction()
         QuickReply:MarkOutsideInteraction()
     end
+    local function ReleaseHubReplyFocusIfClickedOutside(isShiftMod, isMouseUp)
+        if isMouseUp or isShiftMod then return end
+        local hubBox = ns.Theme and (ns.Theme._activeChatReplyBox or ns.Theme._focusedEditBox) or nil
+        if not (hubBox and hubBox.HasFocus and hubBox:HasFocus()) then
+            return
+        end
+        if (_G.SocialCentralSlashAutocomplete and _G.SocialCentralSlashAutocomplete:IsShown() and _G.SocialCentralSlashAutocomplete.IsMouseOver and _G.SocialCentralSlashAutocomplete:IsMouseOver())
+            or (_G.SocialCentralHelpPopup and _G.SocialCentralHelpPopup:IsShown() and _G.SocialCentralHelpPopup.IsMouseOver and _G.SocialCentralHelpPopup:IsMouseOver())
+        then
+            return
+        end
+        if (not ns.Theme.IsFrameMouseOverSafe) or (not ns.Theme:IsFrameMouseOverSafe(_G.SocialCentralFrame)) then
+            if hubBox.ClearFocus then
+                pcall(hubBox.ClearFocus, hubBox)
+            end
+            if ns.Theme and ns.Theme.SetLastActiveWindow then
+                ns.Theme:SetLastActiveWindow("external")
+            end
+        end
+    end
     local function HandleGlobalMouseEvent(btnName, isMouseUp)
+        local isShiftLinkMod = btnName == "LeftButton" and ((IsShiftKeyDown and IsShiftKeyDown() == true) or (IsModifiedClick and IsModifiedClick("CHATLINK") == true))
         local f = QuickReply.frame
         if not (f and f:IsShown()) then
+            ReleaseHubReplyFocusIfClickedOutside(isShiftLinkMod, isMouseUp)
             if (not isMouseUp)
                 and btnName == "LeftButton"
                 and not ((IsShiftKeyDown and IsShiftKeyDown() == true) or (IsModifiedClick and IsModifiedClick("CHATLINK") == true))
@@ -20679,7 +21602,7 @@ function QuickReply:Init()
             return
         end
         local nowMono = (GetTime and GetTime()) or 0
-        if QuickReply._lastProgrammaticFocusAt and (nowMono - QuickReply._lastProgrammaticFocusAt) < (isMouseUp and 0.35 or 0.15) then
+        if QuickReply._lastProgrammaticFocusAt and (nowMono - QuickReply._lastProgrammaticFocusAt) < (isMouseUp and 0.35 or 0.06) then
             return
         end
         if (QuickReply.tutorialDialog and QuickReply.tutorialDialog:IsShown() and QuickReply.tutorialDialog.IsMouseOver and QuickReply.tutorialDialog:IsMouseOver())
@@ -20693,8 +21616,10 @@ function QuickReply:Init()
         local overBlocker = QuickReply.IsMouseOverHigherBlizzardBlocker and QuickReply:IsMouseOverHigherBlizzardBlocker()
         local isOverMainQr = (not QuickReply._combatFaded) and (not overBlocker) and ((f.IsMouseOver and f:IsMouseOver()) == true
             or (QuickReply._activeDockedSkinEb and QuickReply._activeDockedSkinEb._scDockedToQr and QuickReply._activeDockedSkinEb.IsMouseOver and QuickReply._activeDockedSkinEb:IsMouseOver() == true))
-        local isShiftLinkMod = btnName == "LeftButton" and ((IsShiftKeyDown and IsShiftKeyDown() == true) or (IsModifiedClick and IsModifiedClick("CHATLINK") == true))
         local overMainHub = (not isOverMainQr) and ns.Theme and ns.Theme.IsFrameMouseOverSafe and ns.Theme:IsFrameMouseOverSafe(_G.SocialCentralFrame)
+        if not isOverMainQr and not overMainHub then
+            ReleaseHubReplyFocusIfClickedOutside(isShiftLinkMod, isMouseUp)
+        end
         if not isOverMainQr and (not QuickReply:IsWhispersDropdownShown()) and (not QuickReply._ownMenuOpen) then
             if overMainHub and not isMouseUp then
                 ns.Theme:SetLastActiveWindow((ns.UI and ns.UI.IsChatTabVisible and ns.UI:IsChatTabVisible()) and "hub_chat" or "hub_other")
@@ -20801,6 +21726,23 @@ function QuickReply:Init()
     end
     ns:On("CHAT_UPDATED", function()
         if QuickReply.frame and QuickReply.frame:IsShown() then
+            RefreshIfShown(false)
+        end
+    end)
+    ns:On("OTHER_ADDON_CHAT_DETECTED", function()
+        QuickReply:MaybeShowOtherAddonChatIntervention()
+    end)
+    ns:On("ANTISPAM_SPAM_DETECTED", function()
+        QuickReply:MaybeShowAntiSpamPrompt()
+    end)
+    ns:On("MENTION_FIRST_DETECTED", function()
+        QuickReply:MaybeShowMentionsPrompt()
+    end)
+    ns:On("CHAT_ERROR_ORIGIN_FIRST_TAGGED", function()
+        QuickReply:MaybeShowErrorOriginPrompt()
+    end)
+    ns:On("CHAT_DRAFT_STATE_CHANGED", function()
+        if QuickReply.frame and QuickReply.frame:IsShown() and not QuickReply:IsInputFocused() then
             RefreshIfShown(false)
         end
     end)
@@ -20934,6 +21876,11 @@ function QuickReply:Init()
         if QuickReply.pendingTutorial and QuickReply.frame and QuickReply.frame:IsShown() then
             QuickReply:ShowTutorial(false)
         end
+        if ns.Chat and ns.Chat._pendingOtherAddonPrompt and C_Timer and C_Timer.After then
+            C_Timer.After(0.8, function()
+                QuickReply:MaybeShowOtherAddonChatIntervention()
+            end)
+        end
     end)
     ns.RegisterEvent(self, "UPDATE_BINDINGS", function()
         if QuickReply._syncingBindings or QuickReply._suppressOwnUpdateBindings then
@@ -21064,7 +22011,10 @@ function QuickReply:Init()
         local curTxt = (eb.GetText and ns.Safe and ns.Safe.String(eb:GetText())) or ""
         local safeRawOpen = (rawOpenText ~= nil and ns.Safe and ns.Safe.String) and ns.Safe.String(rawOpenText) or nil
         local isExternalTellCtx = (QuickReply._scIntentionalOfficialTellDepth or 0) <= 0
-        if isAddonMode and (not inCombatNow) and isExternalTellCtx then
+        if inCombatNow then
+            eb._scCombatLockedOfficialSession = true
+        end
+        if isAddonMode and (not inCombatNow) and (not eb._scCombatLockedOfficialSession) and isExternalTellCtx then
             if fromOpenChatHook and safeRawOpen then
                 local slashTgt, slashRest = QuickReply:ExtractExplicitSlashWhisperTarget(safeRawOpen, true, false)
                 if slashTgt and QuickReply:RedirectExternalWhisperToAddon("WHISPER", slashTgt, slashRest, eb) then
@@ -21137,8 +22087,8 @@ function QuickReply:Init()
                     local finalTxt
                     if rescueTxt:sub(1, 1) == "/" then
                         finalTxt = rescueTxt
-                    elseif rescueTxt ~= "" and rescueTxt ~= existingDraft then
-                        finalTxt = (existingDraft ~= "") and (existingDraft .. " " .. rescueTxt) or rescueTxt
+                    elseif rescueTxt ~= "" then
+                        finalTxt = rescueTxt
                     else
                         finalTxt = existingDraft
                     end
@@ -21183,11 +22133,20 @@ function QuickReply:Init()
                     local explicitSay = isSayFallback and eb._scExplicitSayAt and (eb._scExplicitSayAt >= lastQrActivity)
                     local manualOther = (not isSayFallback) and ((eb._scLastManualBlizzSwitchAt or 0) > (QuickReply._lastManualSelectAt or 0))
                     if (not explicitSay) and (not manualOther) then
+                        local combatInitText = curTxt
+                        if combatInitText == "" and ns.Chat.GetQuickReplyDraft then
+                            combatInitText = ns.Chat:GetQuickReplyDraft(combatTargetKey) or ""
+                        end
                         QuickReply._redirectingBlizzCombatChat = true
-                        local okCall, okOpen = pcall(ns.Chat.OpenOfficialChatForThread, ns.Chat, combatTargetKey, curTxt, true)
+                        local okCall, okOpen = pcall(ns.Chat.OpenOfficialChatForThread, ns.Chat, combatTargetKey, combatInitText, true)
                         QuickReply._redirectingBlizzCombatChat = false
                         QuickReply._refocusInputAfterBlizzSend = false
                         if okCall and okOpen then
+                            eb._scCombatLockedOfficialSession = true
+                            eb._scDraftThreadKey = combatTargetKey
+                            if combatInitText ~= "" and combatInitText:sub(1, 1) ~= "/" then
+                                eb._scLastLiveDraftBody = combatInitText
+                            end
                             if isAddonMode and qrShown and eb == _G.ChatFrame1EditBox then
                                 KeepDockedOfficialEditVisuals(eb)
                             else
@@ -21215,7 +22174,7 @@ function QuickReply:Init()
         if not eb then return end
         local isAddonMode = (Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) == true
         local inCombatNow = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
-        if isAddonMode and (not inCombatNow) and (QuickReply._scIntentionalOfficialTellDepth or 0) <= 0 and (not QuickReply._redirectingBlizzCombatChat) then
+        if isAddonMode and (not inCombatNow) and (not eb._scCombatLockedOfficialSession) and (QuickReply._scIntentionalOfficialTellDepth or 0) <= 0 and (not QuickReply._redirectingBlizzCombatChat) then
             local cType = (eb.GetChatType and ns.Safe and ns.Safe.String(eb:GetChatType()))
                 or (eb.GetAttribute and ns.Safe and ns.Safe.String(eb:GetAttribute("chatType")))
                 or nil
@@ -21224,12 +22183,15 @@ function QuickReply:Init()
                 or nil
             if (cType == "WHISPER" or cType == "BN_WHISPER") and type(tellTgt) == "string" and tellTgt ~= "" then
                 local curTxt = (eb.GetText and ns.Safe and ns.Safe.String(eb:GetText())) or ""
-                local useTgt, useTxt = tellTgt, curTxt
-                if cType == "WHISPER" then
-                    useTgt, useTxt = QuickReply:RecombineSplitForeverWhisper(useTgt, useTxt)
-                end
-                if QuickReply:RedirectExternalWhisperToAddon(cType, useTgt, useTxt, eb) then
-                    return
+                local ebActivelyTyping = (eb.HasFocus and eb:HasFocus() == true) and (curTxt ~= "")
+                if not ebActivelyTyping then
+                    local useTgt, useTxt = tellTgt, curTxt
+                    if cType == "WHISPER" then
+                        useTgt, useTxt = QuickReply:RecombineSplitForeverWhisper(useTgt, useTxt)
+                    end
+                    if QuickReply:RedirectExternalWhisperToAddon(cType, useTgt, useTxt, eb) then
+                        return
+                    end
                 end
             end
         end

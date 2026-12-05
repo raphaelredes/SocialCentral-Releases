@@ -141,7 +141,7 @@ local ACTION_CATALOG = {
         isToggle = true,
         nameKey = "Collectible Sparkles",
         descKey = "1-click ON/OFF highlight on nearby herbs, ore & chests (halo + game icon).",
-        icon = "Interface\\Icons\\INV_Misc_Flower_02",
+        icon = "Interface\\Icons\\Racial_Dwarf_FindTreasure",
         onClick = function()
             local s = ns.db and ns.db.settings
             if not s then return end
@@ -1895,6 +1895,10 @@ function QuickBar:ShowIntroTutorial(force)
     if not (Theme and Theme.ShowNpcGuide) then
         return false
     end
+    if (not force) and Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then
+        self._pendingIntroTutorial = nil
+        return false
+    end
     if IsInCombatNow() then
         self._pendingIntroTutorial = true
         return false
@@ -1936,6 +1940,24 @@ function QuickBar:ShowIntroTutorial(force)
                 end,
             },
         },
+        detailSteps = {
+            {
+                title = L["Per-Button Right-Click Menus"],
+                tag = "|cff1d4ed8" .. L["Individual Controls"] .. "|r",
+                text = L["Right-click individual buttons for instant shortcuts like timed Do Not Disturb (15m/1h/Instance), Radar silence rules, Roll Results toggle, or Collectibles Highlight sparkles."],
+                target = function()
+                    return (QuickBar.frame and QuickBar.frame:IsShown()) and QuickBar.frame or nil
+                end,
+            },
+            {
+                title = L["Rotate, Lock & Pick 5-10 Buttons"],
+                tag = "|cff15803d" .. L["Custom Bar Layout"] .. "|r",
+                text = L["Click 'Customize Buttons (5-10)...' or right-click the bar frame to rotate between Horizontal and Vertical layouts, reorder or select 5-10 buttons, lock movement, or reset position."],
+                target = function()
+                    return (QuickBar.frame and QuickBar.frame:IsShown()) and QuickBar.frame or nil
+                end,
+            },
+        },
     }
     self._pendingIntroTutorial = nil
     local shown = Theme:ShowNpcGuide(guideSpec)
@@ -1949,6 +1971,9 @@ end
 function QuickBar:MaybeShowIntroTutorial()
     local s = GetSettingsTable()
     if s and s.quickBarEnabled == false then
+        return
+    end
+    if ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll() then
         return
     end
     if ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("quickBarIntroAck") then

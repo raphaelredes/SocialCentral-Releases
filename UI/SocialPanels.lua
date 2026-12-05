@@ -6536,6 +6536,9 @@ function SocialPanels:OpenMentionKeywordsModal()
             end
             nickIn:ClearFocus()
             kwIn:ClearFocus()
+            if ns.Chat and ns.Chat.MarkMentionsPromptAnswered then
+                ns.Chat:MarkMentionsPromptAnswered()
+            end
             ns:Emit("SETTINGS_UPDATED")
             ns:Emit("CHAT_UPDATED")
             m:Hide()
@@ -7444,7 +7447,8 @@ function SocialPanels:CreateChatPanel(parent)
                 {
                     title = L["Safe Chat Composer"],
                     tag = "4/4 · " .. L["Send"],
-                    text = L["Reply directly in Rooms or press Enter to send whispers safely, type '/' or '@' for autocomplete, or Right-Click Send (or type '/sil') for silent direct delivery."],
+                    text = L["Reply directly in Rooms or press Enter to send whispers safely, type '/' or '@' for autocomplete, or Right-Click Send (or type '/sil') for silent direct delivery."]
+                        .. "\n\n" .. L["Your typed drafts per conversation are shared between Quick Reply and Conversations and stay saved across /reload, character logouts, and reconnects. During battle you keep full typing freedom until you send (ENTER), cancel (ESC keeping your draft), or click outside on an enemy or world area (Alt+Up/Down browses sent history)."],
                     target = function() return panel._composer or panel end,
                 },
             },
@@ -8349,7 +8353,8 @@ function SocialPanels:CreateChatPanel(parent)
         r.sub:SetAlpha(isOfflineDirect and 0.58 or (hasUnread and 0.98 or 0.88))
         r.title:SetText(favStar .. pinTag .. mentionTag .. presDot .. facIco .. hex .. rowTitle .. "|r" .. availTag .. mutedTag)
 
-        local draftTxt = panel._drafts and panel._drafts[item.key]
+        local draftTxt = (ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(item.key))
+            or (panel._drafts and panel._drafts[item.key])
         local isPrivatePreview = (item.kind == "WHISPER" or item.kind == "BN_WHISPER" or item.kind == "ROOM" or item.kind == "NOTES")
         local activeSearchTxt = (threadSearch and threadSearch.GetText) and (threadSearch:GetText() or "") or ""
         local subStr
@@ -9766,11 +9771,16 @@ function SocialPanels:CreateChatPanel(parent)
             if (not skipRestoreDraft) and st and st.mode == "edit" then
                 local prevDraft = st.prevDraft or ""
                 if st.threadKey == curKey and replyInput and replyInput.SetText then
+                    panel._suppressHubDraftSave = true
                     replyInput:SetText(prevDraft)
+                    panel._suppressHubDraftSave = false
                     if replyInput.SetCursorPosition then replyInput:SetCursorPosition(#prevDraft) end
                 elseif st.threadKey then
                     panel._drafts = panel._drafts or {}
                     panel._drafts[st.threadKey] = (prevDraft ~= "") and prevDraft or nil
+                    if ns.Chat and ns.Chat.SetQuickReplyDraft then
+                        ns.Chat:SetQuickReplyDraft(st.threadKey, prevDraft)
+                    end
                     panel._editedRestoreDraftKey = st.threadKey
                 end
             end
@@ -10130,6 +10140,15 @@ function SocialPanels:CreateChatPanel(parent)
         local len = #rawBoxTxt
         local activeKey = ns.Chat and ns.Chat.activeThreadKey
         local activeThr = activeKey and ns.Chat and ns.Chat.threads and ns.Chat.threads[activeKey]
+        if (not panel._replyHistNav) and (not panel._suppressHubDraftSave) and activeKey and activeKey ~= "mentions:radar" then
+            if not (panel._composeState and panel._composeState.mode == "edit" and panel._composeState.threadKey == activeKey) then
+                panel._drafts = panel._drafts or {}
+                panel._drafts[activeKey] = (rawBoxTxt ~= "") and rawBoxTxt or nil
+                if ns.Chat and ns.Chat.SetQuickReplyDraft then
+                    ns.Chat:SetQuickReplyDraft(activeKey, rawBoxTxt)
+                end
+            end
+        end
         if (not panel._replyHistNav) and Theme and Theme.UpdateSlashAutocomplete then
             if selfBox.HasFocus and selfBox:HasFocus() and ns.Chat and ns.Chat.ShouldShowInputAutocomplete and ns.Chat:ShouldShowInputAutocomplete(rawBoxTxt) then
                 Theme:UpdateSlashAutocomplete(selfBox, activeKey, {
@@ -10192,6 +10211,11 @@ function SocialPanels:CreateChatPanel(parent)
             Theme:MoveSlashAutocompleteSelection((key == "UP") and -1 or 1, selfBox)
             return
         end
+        local offEb = _G.ChatFrame1EditBox
+        local requireAlt = (offEb and offEb.GetAltArrowKeyMode and offEb:GetAltArrowKeyMode()) == true
+        if requireAlt and not (IsAltKeyDown and IsAltKeyDown()) then
+            return
+        end
         local hist = ns.Chat and ns.Chat.GetSentInputHistory and ns.Chat:GetSentInputHistory()
         if type(hist) ~= "table" or #hist == 0 then return end
         panel._replyHistNav = true
@@ -10250,7 +10274,15 @@ function SocialPanels:CreateChatPanel(parent)
                 end
                 panel._replyHistIdx = nil
                 panel._replyHistDraft = nil
+                panel._suppressHubDraftSave = true
                 replyInput:SetText("")
+                panel._suppressHubDraftSave = false
+                if ns.Chat.activeThreadKey and ns.Chat.SetQuickReplyDraft then
+                    ns.Chat:SetQuickReplyDraft(ns.Chat.activeThreadKey, "")
+                end
+                if panel._drafts and ns.Chat.activeThreadKey then
+                    panel._drafts[ns.Chat.activeThreadKey] = nil
+                end
                 if slashReason ~= "slash_switched" then
                     replyInput:ClearFocus()
                 end
@@ -10288,9 +10320,14 @@ function SocialPanels:CreateChatPanel(parent)
                 panel._clearHubComposeState(true)
                 panel._replyHistIdx = nil
                 panel._replyHistDraft = nil
+                panel._suppressHubDraftSave = true
                 replyInput:SetText("")
+                panel._suppressHubDraftSave = false
                 if panel._drafts then
                     panel._drafts[key] = nil
+                end
+                if ns.Chat.SetQuickReplyDraft then
+                    ns.Chat:SetQuickReplyDraft(key, "")
                 end
                 replyInput:ClearFocus()
             end
@@ -10331,9 +10368,14 @@ function SocialPanels:CreateChatPanel(parent)
             end
             panel._replyHistIdx = nil
             panel._replyHistDraft = nil
+            panel._suppressHubDraftSave = true
             replyInput:SetText("")
+            panel._suppressHubDraftSave = false
             if panel._drafts then
                 panel._drafts[key] = nil
+            end
+            if ns.Chat.SetQuickReplyDraft then
+                ns.Chat:SetQuickReplyDraft(key, "")
             end
             replyInput:ClearFocus()
         elseif sendMode == "not_in_group" then
@@ -10959,12 +11001,33 @@ function SocialPanels:CreateChatPanel(parent)
                 else
                     local prevText = cw.replyInput:GetText() or ""
                     panel._drafts[panel._lastDraftThreadKey] = (prevText ~= "") and prevText or nil
+                    if ns.Chat and ns.Chat.SetQuickReplyDraft then
+                        ns.Chat:SetQuickReplyDraft(panel._lastDraftThreadKey, prevText)
+                    end
                 end
             end
             panel._lastDraftThreadKey = activeKeyNow
             local hasMatchingPending = ns.Chat and ns.Chat.pendingDraftText and ((not ns.Chat.pendingDraftThreadKey) or ns.Chat.pendingDraftThreadKey == activeKeyNow)
             if not hasMatchingPending then
-                cw.replyInput:SetText((activeKeyNow and panel._drafts[activeKeyNow]) or "")
+                local savedDraft = (activeKeyNow and ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(activeKeyNow))
+                    or (activeKeyNow and panel._drafts[activeKeyNow])
+                    or ""
+                if activeKeyNow then
+                    panel._drafts[activeKeyNow] = (savedDraft ~= "") and savedDraft or nil
+                end
+                panel._suppressHubDraftSave = true
+                cw.replyInput:SetText(savedDraft)
+                panel._suppressHubDraftSave = false
+            end
+        elseif activeKeyNow and cw.replyInput and not (cw.replyInput.HasFocus and cw.replyInput:HasFocus()) then
+            if not (panel._composeState and panel._composeState.mode == "edit" and panel._composeState.threadKey == activeKeyNow) then
+                local extDraft = (ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(activeKeyNow)) or ""
+                if (cw.replyInput:GetText() or "") ~= extDraft then
+                    panel._drafts[activeKeyNow] = (extDraft ~= "") and extDraft or nil
+                    panel._suppressHubDraftSave = true
+                    cw.replyInput:SetText(extDraft)
+                    panel._suppressHubDraftSave = false
+                end
             end
         end
         local emptyMsg = (tQuery ~= "" and L["No matching conversations found."])
@@ -11599,7 +11662,12 @@ function SocialPanels:CreateChatPanel(parent)
                 local draft = ns.Chat.pendingDraftText
                 ns.Chat.pendingDraftText = nil
                 ns.Chat.pendingDraftThreadKey = nil
+                panel._suppressHubDraftSave = true
                 cw.replyInput:SetText(draft)
+                panel._suppressHubDraftSave = false
+                if activeKey and ns.Chat.SetQuickReplyDraft then
+                    ns.Chat:SetQuickReplyDraft(activeKey, draft)
+                end
                 if cw.replyInput.SetCursorPosition then
                     cw.replyInput:SetCursorPosition(#draft)
                 end
@@ -11820,6 +11888,13 @@ function SocialPanels:CreateChatPanel(parent)
                             if guildLine then
                                 AddHubNotice(guildLine, { isNotice = true, accentRgb = { 0.30, 0.86, 0.45 } })
                             end
+                        elseif entry.isOtherAddon or (entry.isStatusNotice and entry.noSenderColon) then
+                            AddHubNotice(ts .. searchHitTag .. bodyTxt, {
+                                isNotice = true,
+                                accentRgb = entry.isOtherAddon and { 0.95, 0.72, 0.24 } or { 0.95, 0.60, 0.24 },
+                                isOtherAddon = (entry.isOtherAddon == true),
+                                sourceAddon = entry.sourceAddon,
+                            })
                         elseif entry.isStatusNotice then
                             local sCol = (entry.statusKind == "DND") and "|cfff54747" or "|cffff9b3d"
                             local wrappedStatus = (ns.Chat and ns.Chat.WrapColorPreservingResets)
@@ -12051,6 +12126,39 @@ function SocialPanels:CreateChatPanel(parent)
                 if cw.msgFrame.FinalizeRender then
                     cw.msgFrame:FinalizeRender()
                 end
+                if isGeneralAct and ns.Chat and (ns.Chat._pendingOtherAddonPrompt or ns.Chat._pendingAntiSpamPrompt or ns.Chat._pendingErrorOriginPrompt)
+                    and ns.QuickReply
+                    and not panel._otherAddonPromptCheckQueued
+                then
+                    panel._otherAddonPromptCheckQueued = true
+                    if C_Timer and C_Timer.After then
+                        C_Timer.After(0.15, function()
+                            panel._otherAddonPromptCheckQueued = false
+                            if ns.QuickReply then
+                                if ns.QuickReply.MaybeShowOtherAddonChatIntervention then
+                                    ns.QuickReply:MaybeShowOtherAddonChatIntervention()
+                                end
+                                if ns.QuickReply.MaybeShowAntiSpamPrompt then
+                                    ns.QuickReply:MaybeShowAntiSpamPrompt()
+                                end
+                                if ns.QuickReply.MaybeShowErrorOriginPrompt then
+                                    ns.QuickReply:MaybeShowErrorOriginPrompt()
+                                end
+                            end
+                        end)
+                    else
+                        panel._otherAddonPromptCheckQueued = false
+                        if ns.QuickReply.MaybeShowOtherAddonChatIntervention then
+                            ns.QuickReply:MaybeShowOtherAddonChatIntervention()
+                        end
+                        if ns.QuickReply.MaybeShowAntiSpamPrompt then
+                            ns.QuickReply:MaybeShowAntiSpamPrompt()
+                        end
+                        if ns.QuickReply.MaybeShowErrorOriginPrompt then
+                            ns.QuickReply:MaybeShowErrorOriginPrompt()
+                        end
+                    end
+                end
                 local restoredHubScroll = (panel._pendingRestoreScrollOffset and panel._pendingRestoreScrollOffset > 0) == true
                 if restoredHubScroll and cw.msgFrame.SetScrollOffset then
                     if cw.msgFrame._isStreamViewport and cw.msgFrame.GetTotalHeight then
@@ -12135,6 +12243,39 @@ function SocialPanels:CreateChatPanel(parent)
                 cw.msgFrame:AddMessage(L["Use 'New 1-on-1 Chat' (speech bubble icon) for 1-on-1 chat or '+ Room' (group icon) in the top bar for group rooms."], p.textMuted[1], p.textMuted[2], p.textMuted[3])
                 if cw.msgFrame.FinalizeRender then
                     cw.msgFrame:FinalizeRender()
+                end
+                if isGeneralAct and ns.Chat and (ns.Chat._pendingOtherAddonPrompt or ns.Chat._pendingAntiSpamPrompt or ns.Chat._pendingErrorOriginPrompt)
+                    and ns.QuickReply
+                    and not panel._otherAddonPromptCheckQueued
+                then
+                    panel._otherAddonPromptCheckQueued = true
+                    if C_Timer and C_Timer.After then
+                        C_Timer.After(0.15, function()
+                            panel._otherAddonPromptCheckQueued = false
+                            if ns.QuickReply then
+                                if ns.QuickReply.MaybeShowOtherAddonChatIntervention then
+                                    ns.QuickReply:MaybeShowOtherAddonChatIntervention()
+                                end
+                                if ns.QuickReply.MaybeShowAntiSpamPrompt then
+                                    ns.QuickReply:MaybeShowAntiSpamPrompt()
+                                end
+                                if ns.QuickReply.MaybeShowErrorOriginPrompt then
+                                    ns.QuickReply:MaybeShowErrorOriginPrompt()
+                                end
+                            end
+                        end)
+                    else
+                        panel._otherAddonPromptCheckQueued = false
+                        if ns.QuickReply.MaybeShowOtherAddonChatIntervention then
+                            ns.QuickReply:MaybeShowOtherAddonChatIntervention()
+                        end
+                        if ns.QuickReply.MaybeShowAntiSpamPrompt then
+                            ns.QuickReply:MaybeShowAntiSpamPrompt()
+                        end
+                        if ns.QuickReply.MaybeShowErrorOriginPrompt then
+                            ns.QuickReply:MaybeShowErrorOriginPrompt()
+                        end
+                    end
                 end
             end
         end

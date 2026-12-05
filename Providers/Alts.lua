@@ -3139,7 +3139,10 @@ local function EnsureMailRecipientPicker()
     end
     if not mailPickerBtn and ns.Theme and ns.Theme.CreateButton then
         local btn = ns.Theme:CreateButton(mailComposeFrame, 78, 18, L["Alts"] .. " v", "default")
-        btn:SetFrameLevel(math.max(10, (mailComposeFrame:GetFrameLevel() or 1) + 12))
+        local mailRoot = _G["MailFrame"]
+        local nsLvl = (mailRoot and mailRoot.NineSlice and mailRoot.NineSlice.GetFrameLevel and mailRoot.NineSlice:GetFrameLevel()) or 0
+        local baseLvl = math.max(10, (mailComposeFrame:GetFrameLevel() or 1) + 12, (recipientInput:GetFrameLevel() or 1) + 10, (nsLvl > 0) and (nsLvl + 12) or 0)
+        btn:SetFrameLevel(math.min(9500, baseLvl))
         btn:SetPoint("BOTTOMRIGHT", recipientInput, "TOPRIGHT", -22, 3)
         btn:HookScript("OnEnter", function(selfBtn)
             if not GameTooltip then return end
@@ -3222,6 +3225,7 @@ local function EnsureMailRecipientPicker()
                     if ns.db and ns.db.settings then
                         ns.db.settings.embedMailPicker = false
                     end
+                    Alts:MarkMailPickerPromptAnswered()
                     EnsureMailRecipientPicker()
                     ns:Emit("SETTINGS_UPDATED")
                     if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
@@ -3236,7 +3240,10 @@ local function EnsureMailRecipientPicker()
                 end)
             end,
         })
-        qBtn:SetFrameLevel(math.max(12, (mailComposeFrame:GetFrameLevel() or 1) + 14))
+        local mailRoot = _G["MailFrame"]
+        local nsLvl = (mailRoot and mailRoot.NineSlice and mailRoot.NineSlice.GetFrameLevel and mailRoot.NineSlice:GetFrameLevel()) or 0
+        local qLvl = math.max(12, (mailComposeFrame:GetFrameLevel() or 1) + 14, (recipientInput:GetFrameLevel() or 1) + 12, (nsLvl > 0) and (nsLvl + 14) or 0)
+        qBtn:SetFrameLevel(math.min(9500, qLvl))
         qBtn:SetPoint("BOTTOMRIGHT", recipientInput, "TOPRIGHT", 0, 3)
         mailQuickBtn = qBtn
     end
@@ -3254,6 +3261,124 @@ local function EnsureMailRecipientPicker()
         if mailQuickBtn.RefreshTheme then mailQuickBtn:RefreshTheme() end
         mailQuickBtn:Show()
     end
+    if mailComposeFrame.HookScript and not mailComposeFrame._scMailPickerPromptHooked then
+        mailComposeFrame._scMailPickerPromptHooked = true
+        mailComposeFrame:HookScript("OnShow", function()
+            Alts:MaybeShowMailPickerPrompt()
+        end)
+        mailComposeFrame:HookScript("OnHide", function()
+            if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+                ns.Theme:DismissNpcGuideSilently("mail_picker_prompt")
+            end
+        end)
+    end
+    if mailComposeFrame.IsVisible and mailComposeFrame:IsVisible() then
+        Alts:MaybeShowMailPickerPrompt()
+    end
+end
+
+function Alts:MarkMailPickerPromptAnswered()
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("mailPickerPromptAnswered", true)
+    elseif ns.db and ns.db.settings then
+        ns.db.settings.mailPickerPromptAnswered = true
+    end
+    if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+        ns.Theme:DismissNpcGuideSilently("mail_picker_prompt")
+    end
+end
+
+function Alts:MaybeShowMailPickerPrompt()
+    local s = ns.db and ns.db.settings
+    if not s or s.embedCharacterWindow == false or s.embedMailPicker == false then
+        return
+    end
+    local answered = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("mailPickerPromptAnswered"))
+        or (s.mailPickerPromptAnswered == true)
+    if answered then
+        return
+    end
+    local sendFrame = _G["SendMailFrame"]
+    if not (sendFrame and sendFrame.IsVisible and sendFrame:IsVisible() and mailPickerBtn and mailPickerBtn.IsVisible and mailPickerBtn:IsVisible()) then
+        return
+    end
+    local Theme = ns.Theme
+    if not (Theme and Theme.QueueNpcIntervention) then
+        return
+    end
+    local decided = false
+    Theme:QueueNpcIntervention({
+        key = "mail_picker_prompt",
+        title = L["Official Mailbox (Alts)"],
+        skipLabel = L["Hide in Mailbox"],
+        doneLabel = L["Keep Alts Picker"],
+        showSkipOnLast = true,
+        dropIfHiddenInQueue = true,
+        defaultTarget = function()
+            return (mailPickerBtn and mailPickerBtn:IsVisible()) and mailPickerBtn or nil
+        end,
+        isStillValid = function()
+            local curS = ns.db and ns.db.settings
+            local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("mailPickerPromptAnswered"))
+                or (curS and curS.mailPickerPromptAnswered == true)
+            return (not done) and (not curS or (curS.embedCharacterWindow ~= false and curS.embedMailPicker ~= false))
+        end,
+        isAnchorVisible = function()
+            return (mailPickerBtn and mailPickerBtn.IsVisible and mailPickerBtn:IsVisible()) == true
+        end,
+        steps = {
+            {
+                title = L["Official Mailbox (Alts)"],
+                tag = "|cff6b3b09" .. L["Quick Select Alt Recipient"] .. "|r",
+                text = L["Click the 'Alts v' button here to fill in any of your saved characters on this world and faction in 1 click.\n|cff5c4a35Change anytime via the [SC] button here or Settings -> Summary & Windows.|r"],
+                target = function()
+                    return (mailPickerBtn and mailPickerBtn:IsVisible()) and mailPickerBtn or nil
+                end,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["1-Click Same-Faction Alts"],
+                tag = "|cff1d4ed8" .. L["Mailbox Helper"] .. "|r",
+                text = L["Lists your saved characters from the same world and compatible faction, showing class color, level, and a [Mailbox] tag whenever an alt already has pending mail waiting."],
+                target = function()
+                    return (mailPickerBtn and mailPickerBtn:IsVisible()) and mailPickerBtn or nil
+                end,
+            },
+            {
+                title = L["Safe Addressing & Quick Focus"],
+                tag = "|cff15803d" .. L["Controls & Toggle"] .. "|r",
+                text = L["Selecting an alt fills the exact full character name into To: (preventing typos) and moves focus straight to Subject. Use the [SC] button beside it anytime to hide this helper just in Mail."],
+                target = function()
+                    return (mailPickerBtn and mailPickerBtn:IsVisible()) and mailPickerBtn or nil
+                end,
+            },
+        },
+        onSkip = function()
+            decided = true
+            if ns.db and ns.db.settings then
+                ns.db.settings.embedMailPicker = false
+            end
+            Alts:MarkMailPickerPromptAnswered()
+            EnsureMailRecipientPicker()
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onComplete = function()
+            decided = true
+            if ns.db and ns.db.settings then
+                ns.db.settings.embedMailPicker = true
+            end
+            Alts:MarkMailPickerPromptAnswered()
+            ns:Emit("SETTINGS_UPDATED")
+            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+        end,
+        onClose = function()
+            if not decided then
+                Alts:MarkMailPickerPromptAnswered()
+            end
+        end,
+    })
 end
 
 function Alts:RemoveAlt(altKey)

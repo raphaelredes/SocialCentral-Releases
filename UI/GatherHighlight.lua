@@ -18,7 +18,7 @@ table.insert(ns.modules, GatherUI)
 
 local WHITE8X8 = "Interface\\Buttons\\WHITE8X8"
 local ICON_TEX = "Interface\\AddOns\\SocialCentral\\Media\\icon.tga"
-local ICON_HERB_BTN = "Interface\\Icons\\INV_Misc_Flower_02"
+local ICON_COLLECTIBLE_BTN = "Interface\\Icons\\Racial_Dwarf_FindTreasure"
 local GLOW_TEX = "Interface\\AddOns\\SocialCentral\\Media\\toast-glow"
 local DOT_TEX = "Interface\\AddOns\\SocialCentral\\Media\\dot"
 local ARROW_TEX = "Interface\\AddOns\\SocialCentral\\Media\\arrow"
@@ -403,7 +403,7 @@ local function EnsureBeaconFrame()
     ico:SetSize(24, 24)
     ico:SetPoint("LEFT", f, "LEFT", 10, 0)
     ico:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    ico:SetTexture("Interface\\Icons\\Trade_Herbalism")
+    ico:SetTexture(ICON_COLLECTIBLE_BTN)
     f.ico = ico
 
     local closeBtn = Theme:CreateButton(f, 18, 18, "X", "default")
@@ -531,7 +531,7 @@ function GatherUI:SetBeaconPreviewMode(active)
         f._scLocked = false
         f:EnableMouse(true)
         f.closeBtn:Show()
-        f.ico:SetTexture("Interface\\Icons\\Trade_Herbalism")
+        f.ico:SetTexture(ICON_COLLECTIBLE_BTN)
         f.titleFs:SetText(L["Collectible Spotter Preview"])
         f.titleFs:SetTextColor(0.24, 0.98, 0.48, 1.0)
         f.subFs:SetText(L["Drag to position this indicator, then click X."])
@@ -718,7 +718,7 @@ function GatherUI:EnsureToggleButton()
     ico:SetSize(24, 24)
     ico:SetPoint("CENTER", btn, "CENTER", 0, 0)
     ico:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    ico:SetTexture(ICON_HERB_BTN)
+    ico:SetTexture(ICON_COLLECTIBLE_BTN)
     btn.ico = ico
 
     local offVeil = btn:CreateTexture(nil, "ARTWORK", nil, 5)
@@ -1002,7 +1002,7 @@ local function EnsurePromptFrame()
     trackIco:SetSize(30, 30)
     trackIco:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 2, -10)
     trackIco:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    trackIco:SetTexture("Interface\\Icons\\Trade_Herbalism")
+    trackIco:SetTexture(ICON_COLLECTIBLE_BTN)
     m.trackIco = trackIco
 
     local trackTitle = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -1116,7 +1116,7 @@ function GatherUI:ShowTrackingPrompt(trackInfo)
     Theme:StyleButton(m.neverBtn, "default")
     if m.configBtn then Theme:StyleButton(m.configBtn, "default") end
 
-    m.trackIco:SetTexture((trackInfo and trackInfo.texture) or "Interface\\Icons\\Trade_Herbalism")
+    m.trackIco:SetTexture((trackInfo and trackInfo.texture) or ICON_COLLECTIBLE_BTN)
     m.trackTitle:SetText(string.format(L["Activated: %s"], (trackInfo and trackInfo.name) or L["Resource Tracking"]))
     Theme:PrepareTopOverlayModal(m, 855)
     if not m:IsShown() then
@@ -1126,8 +1126,12 @@ function GatherUI:ShowTrackingPrompt(trackInfo)
 end
 
 local function IsTutorialsDismissedAll()
+    if Theme and Theme.IsTutorialsDismissedAll then
+        return Theme:IsTutorialsDismissedAll()
+    end
     return (ns.db and ns.db.settings and ns.db.settings.tutorialDismissAll == true)
         or (SocialCentralDB and SocialCentralDB.settings and SocialCentralDB.settings.tutorialDismissAll == true)
+        or (SocialCentralCharDB and SocialCentralCharDB.settings and SocialCentralCharDB.settings.tutorialDismissAll == true)
 end
 
 function GatherUI:ShowGatherTutorial(force)
@@ -1179,6 +1183,24 @@ function GatherUI:ShowGatherTutorial(force)
                         ns.Settings:Open("radar", "gather")
                     end
                 end,
+                target = function()
+                    return (GatherUI.toggleBtnFrame and GatherUI.toggleBtnFrame:IsShown()) and GatherUI.toggleBtnFrame or nil
+                end,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Official Blizzard Soft-Target Highlights"],
+                tag = "|cff1d4ed8" .. L["Safe Detection"] .. "|r",
+                text = L["Uses modern WoW Soft-Target icons, object outlines, and nameplate halo sparkles when you face herbs, ore veins, fishing pools, or chests — fully client-native with automatic CVar restore when turned off."],
+                target = function()
+                    return (GatherUI.toggleBtnFrame and GatherUI.toggleBtnFrame:IsShown()) and GatherUI.toggleBtnFrame or nil
+                end,
+            },
+            {
+                title = L["Floating Direction Indicator & Options"],
+                tag = "|cff15803d" .. L["Extra Tools"] .. "|r",
+                text = L["Right-click the floating Sparkles button anytime to toggle subtle chimes, lock its spot, or disable classic sparkles. If Blizzard shows a yellow Interact tip, binding an Interact Key and using it 2x dismisses it permanently."],
                 target = function()
                     return (GatherUI.toggleBtnFrame and GatherUI.toggleBtnFrame:IsShown()) and GatherUI.toggleBtnFrame or nil
                 end,
@@ -1383,6 +1405,10 @@ function GatherUI:ShowInteractKeyTipGuide(tipFrame)
     if self._interactTipSessionShown or not (Theme and Theme.ShowNpcGuide) then
         return false
     end
+    if IsTutorialsDismissedAll() then
+        self._pendingInteractTipGuide = nil
+        return false
+    end
     local s = ns.db and ns.db.settings
     if not s or s.gatherHighlightEnabled ~= true or s.gatherHighlightEnhanceRange == false then
         return false
@@ -1441,6 +1467,14 @@ function GatherUI:ShowInteractKeyTipGuide(tipFrame)
                 onMidAction = function()
                     GatherUI:OpenInteractKeyOptions()
                 end,
+                target = TargetActiveTip,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Why Blizzard Shows This Box"],
+                tag = "|cff1d4ed8" .. L["One-Time Client Tip"] .. "|r",
+                text = L["This yellow box comes from WoW's own Interact Key tutorial the first time soft-targeting detects a resource without a keybind. Click 'Set Keybind' above to search 'interact', bind any key, and press it twice near a node to clear it forever."],
                 target = TargetActiveTip,
             },
         },

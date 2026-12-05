@@ -1640,6 +1640,10 @@ function Toast:SortActiveItems()
 end
 
 function Toast:ShowTutorial(forceShow)
+    if (not forceShow) and Theme and Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then
+        self.pendingTutorial = false
+        return
+    end
     local alreadyShown = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("toastTutorialShown"))
         or (ns.db and ns.db.settings and ns.db.settings.toastTutorialShown == true)
     if not forceShow and alreadyShown then
