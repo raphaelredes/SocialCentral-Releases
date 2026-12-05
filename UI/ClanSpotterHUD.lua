@@ -2656,6 +2656,7 @@ function SpotterHUD:ShowNameplateTutorial(forceShow)
     end
     local plateSpec = {
         key = "spotter_plate",
+        manual = (forceShow == true),
         doneLabel = L["Got it, don't show again"],
         defaultTarget = ResolveRadarHudTarget,
         isAnchorVisible = function()
@@ -2725,6 +2726,7 @@ function SpotterHUD:ShowRadarTutorial(forceShow)
     end
     local radarSpec = {
         key = "spotter_radar",
+        manual = (forceShow == true),
         doneLabel = L["Got it, don't show again"],
         defaultTarget = ResolveRadarHudTarget,
         isAnchorVisible = function()

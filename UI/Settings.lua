@@ -3833,8 +3833,35 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
         L["Disabled by default to prevent chat clutter."]
     )
 
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
+        "blizzard battle.net bnet toast popup avisos notificacoes conectado entrou em jogo amigos"
+    )
+    local blizzardToastHideCb = CreateCheckbox(
+        nf, L["Hide Blizzard Battle.net friend login & game popups"], friendOfflineChatCb, -6,
+        function() return ns.db and ns.db.settings and ns.db.settings.hideBlizzardBNetToasts == true end,
+        function(checked)
+            if ns.Social and ns.Social.SetHideBlizzardBNetToasts then
+                ns.Social:SetHideBlizzardBNetToasts(checked == true, true)
+            else
+                if ns.db and ns.db.settings then ns.db.settings.hideBlizzardBNetToasts = (checked == true) end
+                if ns.Theme and ns.Theme.MarkPromptAnswered then
+                    ns.Theme:MarkPromptAnswered("blizzardBNetToastPromptAnswered", "blizzard_bnet_toast_prompt")
+                end
+                NotifySettingChanged()
+            end
+        end,
+        L["Help: Hide Blizzard Battle.net Popups"],
+        L["Suppresses Blizzard's native Battle.net popup boxes when friends come online, go offline, broadcast status updates, or enter a game."],
+        L["Your original game notification settings are safely backed up and restored automatically if you uncheck this option."]
+    )
+    if refs then
+        refs.sectionTargets = refs.sectionTargets or {}
+        refs.sectionTargets.blizzard_toasts = blizzardToastHideCb
+    end
+
     local addonNotifyHeader = AddSectionHeader(
-        nf, L["Addon Message Notifications"], friendOfflineChatCb, -14,
+        nf, L["Addon Message Notifications"], blizzardToastHideCb, -14,
         L["Help: Addon Message Notifications"],
         L["Customize how SocialCentral alerts you when incoming addon-only messages (Direct Messages, Private Rooms, Invites, Alliance Chat, and Guild Alerts) arrive."],
         L["Combine the floating Toast pill, clickable [SC] chat lines, Minimap & Side-Tab unread badges, and taskbar flashing to suit your screen."]
@@ -4347,6 +4374,11 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
                 s.friendOnlineAlertSound = true
                 s.friendOfflineAlertToast = true
                 s.friendOfflineAlertChat = false
+                if ns.Social and ns.Social.SetHideBlizzardBNetToasts then
+                    ns.Social:SetHideBlizzardBNetToasts(false, false)
+                else
+                    s.hideBlizzardBNetToasts = false
+                end
                 s.msgPreviewEnabled = true
                 s.msgPreviewWhispers = true
                 s.msgPreviewBNet = true
@@ -6327,6 +6359,9 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 if type(ns._accountSettings) == "table" then ns._accountSettings.tutorialDismissAll = dismiss end
                 if SocialCentralDB and SocialCentralDB.settings then SocialCentralDB.settings.tutorialDismissAll = dismiss end
                 if SocialCentralCharDB and SocialCentralCharDB.settings then SocialCentralCharDB.settings.tutorialDismissAll = dismiss end
+                if ns.Chat then ns.Chat._antiSpamPromptQueued = nil end
+                if ns.Social then ns.Social._blizzardToastPromptQueued = nil end
+                if ns.WorldChatBubbles then ns.WorldChatBubbles._promptQueuedThisSession = nil end
                 NotifySettingChanged()
             end
         end,

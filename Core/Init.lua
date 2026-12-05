@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.42"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.42" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.43"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.43" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -101,6 +101,9 @@ local DEFAULTS = {
         friendOfflineAlertToast = true,      -- show compact floating toast when friends log off / disconnect
         friendOfflineAlertChat = false,      -- optional extra chat summary line on friend logoff
         friendAlertAllMigrated = false,      -- one-time default upgrade from v0.2.9 favorites-only mode
+        hideBlizzardBNetToasts = false,      -- opt-in: hide Blizzard's native Battle.net friend/game toast popups (BNToastFrame)
+        blizzardBNetToastPromptAnswered = false, -- one-time Chromie prompt when Blizzard's native Battle.net popup appears
+        blizzardBNetToastSavedCVars = nil,   -- snapshot of user's original showToast* CVars restored when disabling suppression
         alerts = {
             chat = true,
             toast = true,
@@ -914,6 +917,7 @@ local ACCOUNT_TUTORIAL_KEYS = {
     "guildSyncPromptAnswered",
     "socialMemoryPromptAnswered",
     "earlyLeaverPromptAnswered",
+    "blizzardBNetToastPromptAnswered",
     "welcomeMenuShown",
     "themeChosen",
     "dungeonLogPromptShown",
@@ -1257,6 +1261,9 @@ function ns:CopyAccountSettingsToChar()
 end
 
 function ns:ResetCurrentSettingsToDefaults()
+    if ns.db and ns.db.settings and ns.db.settings.hideBlizzardBNetToasts == true and ns.Social and ns.Social.SetHideBlizzardBNetToasts then
+        pcall(ns.Social.SetHideBlizzardBNetToasts, ns.Social, false, false)
+    end
     local fresh = DeepCopyValue(DEFAULTS.settings)
     -- Keep one-time legacy migrations marked complete so user choices after a reset are never reverted on reload.
     fresh.spotterV2Migrated = true

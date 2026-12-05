@@ -1161,6 +1161,7 @@ function GatherUI:ShowGatherTutorial(force)
     end
     local guideSpec = {
         key = "gather_highlight_tour",
+        manual = (force == true),
         title = L["Quick Sparkles Button"],
         nextLabel = L["Next"],
         prevLabel = L["Back"],
@@ -1302,6 +1303,7 @@ function GatherUI:ShowInteractKeySearchGuide()
     end
     return Theme:ShowNpcGuide({
         key = "gather_interact_search_guide",
+        manual = true,
         title = L["Find the Interact Key"],
         doneLabel = L["Got it!"],
         defaultTarget = TargetSettingsSearchBox,

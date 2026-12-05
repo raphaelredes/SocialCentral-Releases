@@ -2797,16 +2797,34 @@ function MinimapBtn:ApplyExclusiveChatMode()
                     end
                 end
                 SetOfficialSurfaceFrameHidden(eb, false, allowMouse)
-            elseif (eb.HasFocus and eb:HasFocus()) or (eb._scCombatLockedOfficialSession == true and eb.IsShown and eb:IsShown()) then
-                QuickReply:ShowActiveOfficialEditBox(eb)
-            elseif eb == _G.ChatFrame1EditBox and QuickReply.frame and QuickReply.frame:IsShown() and QuickReply.IsOfficialOnlyThread and QuickReply:IsOfficialOnlyThread() then
-                QuickReply:DockOfficialEditBox(eb, false)
-            elseif eb._scDockedToQr or eb._scPreDockedToQr
-                or (eb._scDockedSkin and eb._scDockedSkin:IsShown())
-                or (eb.IsShown and eb:IsShown())
-                or ((eb.GetAlpha and eb:GetAlpha() or 0) > 0.005)
-            then
-                QuickReply:HideTemporaryOfficialEditBox(eb)
+            elseif eb == _G.ChatFrame1EditBox then
+                local ebFocused = (eb.HasFocus and eb:HasFocus() == true) == true
+                if not inCombat and not ebFocused then
+                    eb._scCombatLockedOfficialSession = nil
+                end
+                if ebFocused then
+                    QuickReply:ShowActiveOfficialEditBox(eb)
+                elseif inCombat and eb._scCombatLockedOfficialSession == true and eb.IsShown and eb:IsShown() then
+                    QuickReply:DockOfficialEditBox(eb, false)
+                elseif QuickReply.frame and QuickReply.frame:IsShown() and QuickReply.IsOfficialOnlyThread and QuickReply:IsOfficialOnlyThread() then
+                    QuickReply:DockOfficialEditBox(eb, false)
+                elseif eb._scDockedToQr or eb._scPreDockedToQr
+                    or (eb._scDockedSkin and eb._scDockedSkin:IsShown())
+                    or (eb.IsShown and eb:IsShown())
+                    or ((eb.GetAlpha and eb:GetAlpha() or 0) > 0.005)
+                then
+                    QuickReply:HideTemporaryOfficialEditBox(eb)
+                end
+            else
+                if not inCombat and not (eb.HasFocus and eb:HasFocus()) then
+                    eb._scCombatLockedOfficialSession = nil
+                end
+                if not (eb.HasFocus and eb:HasFocus()) then
+                    SetOfficialSurfaceFrameHidden(eb, true, allowMouse)
+                    if allowMouse and eb.IsShown and eb:IsShown() and eb.Hide and not (eb.IsProtected and eb:IsProtected()) then
+                        pcall(eb.Hide, eb)
+                    end
+                end
             end
             if not eb._scExclHooked and eb.HookScript then
                 eb._scExclHooked = true
@@ -2866,7 +2884,6 @@ function MinimapBtn:ApplyExclusiveChatMode()
                         if key == "W" and IsControlKeyDown and IsControlKeyDown()
                             and (not (IsShiftKeyDown and IsShiftKeyDown()))
                             and (not (IsAltKeyDown and IsAltKeyDown()))
-                            and QuickReply._appliedCtrlWBindSig ~= "CTRL-W"
                             and QuickReply.CloseActiveUnpinnedTabByCtrlW
                         then
                             QuickReply:CloseActiveUnpinnedTabByCtrlW()
@@ -3004,7 +3021,7 @@ function MinimapBtn:ApplyExclusiveChatMode()
                     selfEb._scDraftThreadKey = nil
                     selfEb._scLastLiveDraftBody = nil
                     selfEb._scLastLiveDraftKey = nil
-                    if savedKey and ns.Chat and ns.Chat.SetQuickReplyDraft then
+                    if savedKey and QuickReply._closingThreadKey ~= savedKey and ns.Chat and ns.Chat.SetQuickReplyDraft then
                         if submittedRecently then
                             ns.Chat:SetQuickReplyDraft(savedKey, "")
                         elseif type(savedBody) == "string" and savedBody ~= "" and savedBody:sub(1, 1) ~= "/" then
@@ -7306,12 +7323,14 @@ local function ApplyDockedOfficialEditSkin(eb)
     if not (eb and QuickReply and QuickReply.frame) then
         return
     end
-    if not eb._scOrigTexAlphas then
-        eb._scOrigTexAlphas = {}
+    local numRegs = (eb.GetNumRegions and eb:GetNumRegions()) or 0
+    if (not eb._scOrigTexAlphas) or (eb._scOrigTexScannedCount ~= numRegs) then
+        eb._scOrigTexAlphas = eb._scOrigTexAlphas or {}
+        eb._scOrigTexScannedCount = numRegs
         local okR, regions = pcall(function() return { eb:GetRegions() } end)
         if okR and type(regions) == "table" then
             for _, reg in ipairs(regions) do
-                if reg and reg.GetObjectType and reg:GetObjectType() == "Texture" and reg.GetAlpha and reg.SetAlpha then
+                if reg and reg.GetObjectType and reg:GetObjectType() == "Texture" and reg.GetAlpha and reg.SetAlpha and eb._scOrigTexAlphas[reg] == nil then
                     eb._scOrigTexAlphas[reg] = reg:GetAlpha() or 1
                 end
             end
@@ -7370,7 +7389,18 @@ local function ApplyDockedOfficialEditSkin(eb)
         local skin = CreateFrame("Frame", nil, QuickReply.frame, "BackdropTemplate")
         skin:EnableMouse(true)
         skin:SetScript("OnMouseDown", function()
-            if QuickReply and QuickReply.FocusInputBox and not QuickReply._mousePassThrough then
+            if QuickReply._mousePassThrough then
+                return
+            end
+            local eb1 = _G.ChatFrame1EditBox
+            if eb1 and ((eb1.HasFocus and eb1:HasFocus()) or (eb1._scCombatLockedOfficialSession and eb1.IsShown and eb1:IsShown())) then
+                if eb1.SetFocus and not (eb1.HasFocus and eb1:HasFocus()) then
+                    pcall(eb1.SetFocus, eb1)
+                end
+                QuickReply:ShowActiveOfficialEditBox(eb1)
+                return
+            end
+            if QuickReply and QuickReply.FocusInputBox then
                 QuickReply:FocusInputBox()
             end
         end)
@@ -7516,12 +7546,34 @@ function QuickReply:RestoreOfficialEditBoxFull(eb)
     end
 end
 
-function QuickReply:PreDockOfficialEditBoxAnchor(targetEb)
-    local eb = targetEb or _G.ChatFrame1EditBox
-    if not (eb and eb == _G.ChatFrame1EditBox and QuickReply.frame) then
-        return false
+function QuickReply:GetActiveOfficialEditBox()
+    local eb1 = _G.ChatFrame1EditBox
+        or (_G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.editBox)
+        or nil
+    local activeWin = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
+        or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
+        or nil
+    local cand = activeWin or eb1
+    if cand and cand.HasFocus and cand:HasFocus() == true then
+        return cand, true, (cand._scCombatLockedOfficialSession == true and cand.IsShown and cand:IsShown() == true)
     end
-    if not (Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) then
+    if eb1 and eb1.HasFocus and eb1:HasFocus() == true then
+        return eb1, true, (eb1._scCombatLockedOfficialSession == true and eb1.IsShown and eb1:IsShown() == true)
+    end
+    local inCombatNow = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
+    if inCombatNow and eb1 and eb1._scCombatLockedOfficialSession == true and eb1.IsShown and eb1:IsShown() == true then
+        return eb1, false, true
+    end
+    return nil, false, false
+end
+
+function QuickReply:IsOfficialEditBoxBlockingOwnInput()
+    local ebAct, ebFocused, ebCombatLocked = self:GetActiveOfficialEditBox()
+    return (ebAct ~= nil) and (ebFocused or ebCombatLocked)
+end
+
+function QuickReply:AnchorOfficialEditBoxToQr(eb)
+    if not (eb and (eb == _G.ChatFrame1EditBox or (DEFAULT_CHAT_FRAME and eb == DEFAULT_CHAT_FRAME.editBox)) and QuickReply.frame) then
         return false
     end
     local inCombat = (InCombatLockdown and InCombatLockdown()) or false
@@ -7559,23 +7611,51 @@ function QuickReply:PreDockOfficialEditBoxAnchor(targetEb)
     if hdrObj and hdrObj.SetIgnoreParentAlpha then
         pcall(hdrObj.SetIgnoreParentAlpha, hdrObj, false)
     end
-    pcall(eb.ClearAllPoints, eb)
-    pcall(eb.SetPoint, eb, "BOTTOMLEFT", QuickReply.frame, "BOTTOMLEFT", 6, 6)
-    pcall(eb.SetPoint, eb, "BOTTOMRIGHT", QuickReply.frame, "BOTTOMRIGHT", -6, 6)
-    if eb.SetHeight then
-        pcall(eb.SetHeight, eb, 24)
+    local needAnchor = not eb._scPreDockedToQr
+    if not needAnchor and eb.GetNumPoints and eb.GetPoint then
+        local okN, nPts = pcall(eb.GetNumPoints, eb)
+        local okP, _, relTo = pcall(eb.GetPoint, eb, 1)
+        if (not okN) or nPts ~= 2 or (not okP) or relTo ~= QuickReply.frame then
+            needAnchor = true
+        end
     end
-    local baseStrata = (QuickReply.frame.GetFrameStrata and QuickReply.frame:GetFrameStrata()) or "DIALOG"
-    local baseLevel = (QuickReply.frame.GetFrameLevel and QuickReply.frame:GetFrameLevel()) or 320
-    local preStrata = (baseStrata == "LOW") and "DIALOG" or baseStrata
-    local preLevel = (preStrata == "DIALOG") and math.max(344, baseLevel + 24) or (baseLevel + 24)
-    if eb.SetFrameStrata then
-        pcall(eb.SetFrameStrata, eb, preStrata)
-    end
-    if eb.SetFrameLevel then
-        pcall(eb.SetFrameLevel, eb, preLevel)
+    if needAnchor then
+        pcall(eb.ClearAllPoints, eb)
+        pcall(eb.SetPoint, eb, "BOTTOMLEFT", QuickReply.frame, "BOTTOMLEFT", 6, 6)
+        pcall(eb.SetPoint, eb, "BOTTOMRIGHT", QuickReply.frame, "BOTTOMRIGHT", -6, 6)
+        if eb.SetHeight then
+            pcall(eb.SetHeight, eb, 24)
+        end
     end
     eb._scPreDockedToQr = true
+    return true
+end
+
+function QuickReply:PreDockOfficialEditBoxAnchor(targetEb)
+    local eb = targetEb or _G.ChatFrame1EditBox
+    if not (eb and eb == _G.ChatFrame1EditBox and QuickReply.frame) then
+        return false
+    end
+    if not (Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) then
+        return false
+    end
+    if not self:AnchorOfficialEditBoxToQr(eb) then
+        return false
+    end
+    local inCombat = (InCombatLockdown and InCombatLockdown()) or false
+    local isProt = (eb.IsProtected and eb:IsProtected()) == true
+    if not (inCombat and isProt) then
+        local baseStrata = (QuickReply.frame.GetFrameStrata and QuickReply.frame:GetFrameStrata()) or "DIALOG"
+        local baseLevel = (QuickReply.frame.GetFrameLevel and QuickReply.frame:GetFrameLevel()) or 320
+        local preStrata = (baseStrata == "LOW") and "DIALOG" or baseStrata
+        local preLevel = (preStrata == "DIALOG") and math.max(344, baseLevel + 24) or (baseLevel + 24)
+        if eb.SetFrameStrata then
+            pcall(eb.SetFrameStrata, eb, preStrata)
+        end
+        if eb.SetFrameLevel then
+            pcall(eb.SetFrameLevel, eb, preLevel)
+        end
+    end
     return true
 end
 
@@ -7685,11 +7765,9 @@ function QuickReply:DockOfficialEditBox(targetEb, isFocused)
         if (not isFocused) and eb.HasFocus and eb:HasFocus() and eb.ClearFocus then
             pcall(eb.ClearFocus, eb)
         end
-    elseif qrShown and isAddonMode and (eb._scDockedToQr or eb._scPreDockedToQr or not isProt) then
+    elseif qrShown and isAddonMode and (eb == _G.ChatFrame1EditBox or eb == (DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.editBox)) and (eb._scDockedToQr or eb._scPreDockedToQr or not isProt) then
         if not isProt then
-            if not (eb._scDockedToQr or eb._scPreDockedToQr) then
-                self:PreDockOfficialEditBoxAnchor(eb)
-            end
+            self:AnchorOfficialEditBoxToQr(eb)
             if eb.SetHeight and not eb._scDockedSizingApplied then
                 pcall(eb.SetHeight, eb, 24)
             end
@@ -7701,6 +7779,20 @@ function QuickReply:DockOfficialEditBox(targetEb, isFocused)
             if eb.SetFrameLevel and ((eb.GetFrameLevel and eb:GetFrameLevel()) ~= wantLevel) then
                 pcall(eb.SetFrameLevel, eb, wantLevel)
             end
+            if eb.EnableMouse then
+                local wantMouse = not (self._mousePassThrough == true)
+                local curMouse = eb.IsMouseEnabled and eb:IsMouseEnabled()
+                if eb._scDockAppliedMouse ~= wantMouse or curMouse ~= wantMouse then
+                    eb._scDockAppliedMouse = wantMouse
+                    pcall(eb.EnableMouse, eb, wantMouse)
+                end
+            end
+            if eb.Show and not (eb.IsShown and eb:IsShown()) then
+                pcall(eb.Show, eb)
+            end
+            if (not isFocused) and eb.HasFocus and eb:HasFocus() and eb.ClearFocus then
+                pcall(eb.ClearFocus, eb)
+            end
             if isFocused and eb.Raise then
                 pcall(eb.Raise, eb)
             end
@@ -7709,7 +7801,9 @@ function QuickReply:DockOfficialEditBox(targetEb, isFocused)
         eb._scPreDockedToQr = true
         ApplyDockedOfficialEditSkin(eb)
     elseif isFocused then
-        RestoreDockedOfficialEditSkin(eb, false)
+        if not (qrShown and isAddonMode) then
+            RestoreDockedOfficialEditSkin(eb, false)
+        end
         if not isProt then
             if eb.SetFrameStrata then
                 pcall(eb.SetFrameStrata, eb, "FULLSCREEN_DIALOG")
@@ -7778,15 +7872,25 @@ function QuickReply:HideTemporaryOfficialEditBox(eb)
     local wasDocked = (eb ~= nil) and (eb._scDockedToQr == true or (eb._scDockedSkin and eb._scDockedSkin:IsShown()) == true)
     local isAddonMode = (Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) == true
     local qrShown = (self.frame and self.frame:IsShown()) == true
+    local inCombat = (InCombatLockdown and InCombatLockdown()) or false
+    local isProt = (eb ~= nil) and (eb.IsProtected and eb:IsProtected()) == true
+    local stillBlockedInCombat = (eb ~= nil) and inCombat and isProt
+        and (eb.IsShown and eb:IsShown() == true)
+        and ((eb.HasFocus and eb:HasFocus() == true) or eb._scCombatLockedOfficialSession == true)
     local keepPreDocked = isAddonMode and qrShown and (eb == _G.ChatFrame1EditBox)
-    RestoreDockedOfficialEditSkin(eb, keepPreDocked)
+    if stillBlockedInCombat then
+        RestoreDockedOfficialEditSkin(eb, true)
+    else
+        RestoreDockedOfficialEditSkin(eb, keepPreDocked)
+    end
     local isOfficialTab = qrShown and self:IsOfficialOnlyThread()
+    local blockOwnInput = isOfficialTab or stillBlockedInCombat or (qrShown and self.IsOfficialEditBoxBlockingOwnInput and self:IsOfficialEditBoxBlockingOwnInput() == true)
     if QuickReply.frame and (wasDocked or eb == _G.ChatFrame1EditBox or eb == nil) then
         if QuickReply.frame.inputWrap then
-            QuickReply.frame.inputWrap:SetShown(not isOfficialTab)
+            QuickReply.frame.inputWrap:SetShown(not blockOwnInput)
         end
         if QuickReply.frame.inputBox then
-            if isOfficialTab then
+            if blockOwnInput then
                 QuickReply.frame.inputBox:SetAlpha(0)
                 QuickReply.frame.inputBox:Hide()
             else
@@ -7809,6 +7913,10 @@ function QuickReply:HideTemporaryOfficialEditBox(eb)
         self._hidingDockedOfficial = false
         return
     end
+    if stillBlockedInCombat then
+        self._hidingDockedOfficial = false
+        return
+    end
     eb._scDockedToQr = false
     eb._scDockAppliedMouse = nil
     if eb.SetIgnoreParentAlpha then
@@ -7817,8 +7925,6 @@ function QuickReply:HideTemporaryOfficialEditBox(eb)
     if eb.SetAlpha then
         pcall(eb.SetAlpha, eb, 0)
     end
-    local inCombat = (InCombatLockdown and InCombatLockdown()) or false
-    local isProt = (eb.IsProtected and eb:IsProtected()) == true
     if keepPreDocked then
         if not inCombat then
             self:PreDockOfficialEditBoxAnchor(eb)
@@ -7868,9 +7974,24 @@ function QuickReply:UpdateInputSurfaceForActiveThread()
     end
     local eb1 = _G.ChatFrame1EditBox
     local isAddonMode = (Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) == true
-    local eb1Focused = isAddonMode and eb1 and eb1.HasFocus and (eb1:HasFocus() == true)
-    local eb1CombatLocked = isAddonMode and eb1 and (eb1._scCombatLockedOfficialSession == true) and (eb1.IsShown and eb1:IsShown() == true)
+    local ebAct, ebActFocused, ebActLocked = false, false, false
+    if isAddonMode and self.GetActiveOfficialEditBox then
+        local refEb, fcs, lck = self:GetActiveOfficialEditBox()
+        if refEb then
+            ebAct = true
+            ebActFocused = fcs == true
+            ebActLocked = lck == true
+            if refEb == eb1 or refEb == (_G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.editBox) then
+                eb1 = refEb
+            end
+        end
+    end
+    local eb1Focused = isAddonMode and ((eb1 and eb1.HasFocus and (eb1:HasFocus() == true)) or ebActFocused)
+    local eb1CombatLocked = isAddonMode and ((eb1 and (eb1._scCombatLockedOfficialSession == true) and (eb1.IsShown and eb1:IsShown() == true)) or ebActLocked)
     if self:IsOfficialOnlyThread() or eb1Focused or eb1CombatLocked then
+        if f.inputBox and f.inputBox.HasFocus and f.inputBox:HasFocus() and f.inputBox.ClearFocus then
+            pcall(f.inputBox.ClearFocus, f.inputBox)
+        end
         if f.inputWrap then
             f.inputWrap:Hide()
         end
@@ -7884,7 +8005,7 @@ function QuickReply:UpdateInputSurfaceForActiveThread()
         self:DockOfficialEditBox(eb1, eb1Focused or self:IsDockedOfficialFocused())
     else
         if self._activeDockedSkinEb or self._dockedOfficialInputActive
-            or (eb1 and (eb1._scDockedToQr or eb1._scPreDockedToQr or (eb1._scDockedSkin and eb1._scDockedSkin:IsShown())))
+            or (eb1 and (eb1._scDockedToQr or eb1._scPreDockedToQr or (eb1._scDockedSkin and eb1._scDockedSkin:IsShown()) or (eb1.IsShown and eb1:IsShown())))
         then
             self:DeactivateDockedOfficialInput()
         elseif isAddonMode and eb1 and not (InCombatLockdown and InCombatLockdown()) then
@@ -7894,6 +8015,14 @@ function QuickReply:UpdateInputSurfaceForActiveThread()
                 if eb1.EnableMouse then pcall(eb1.EnableMouse, eb1, false) end
                 if eb1.IsShown and eb1:IsShown() and eb1.Hide then pcall(eb1.Hide, eb1) end
             end
+        end
+        if isAddonMode and self.IsOfficialEditBoxBlockingOwnInput and self:IsOfficialEditBoxBlockingOwnInput() then
+            if f.inputWrap then f.inputWrap:Hide() end
+            if f.inputBox then
+                f.inputBox:SetAlpha(0)
+                f.inputBox:Hide()
+            end
+            return
         end
         if f.inputWrap then
             f.inputWrap:Show()
@@ -8448,7 +8577,10 @@ function QuickReply:ResolveCombatOfficialThreadKey()
 end
 
 function QuickReply:SaveCurrentDraft()
-    if self.suppressDraftSave or not self.frame or not self.activeKey or not ns.Chat or not ns.Chat.SetQuickReplyDraft then
+    if self.suppressDraftSave
+        or (self._closingThreadKey and self._closingThreadKey == self.activeKey)
+        or not self.frame or not self.activeKey or not ns.Chat or not ns.Chat.SetQuickReplyDraft
+    then
         return
     end
     if self._composeState and self._composeState.mode == "edit" and self._composeState.threadKey == self.activeKey then
@@ -9483,7 +9615,101 @@ local QUICK_REPLY_GAME_PANEL_NAMES = {
     "SocialCentralFrame",
 }
 
+local function IsSafeMenuFrameShown(frame)
+    if not frame then
+        return false
+    end
+    if frame.IsForbidden then
+        local okF, forb = pcall(frame.IsForbidden, frame)
+        if not okF or forb then
+            return false
+        end
+    end
+    if frame.IsShown then
+        local okS, shown = pcall(frame.IsShown, frame)
+        return okS and shown == true
+    end
+    return false
+end
+
+local function IsSafeMenuFrameMouseOver(frame)
+    if not IsSafeMenuFrameShown(frame) then
+        return false
+    end
+    if frame.IsMouseOver then
+        local okM, over = pcall(frame.IsMouseOver, frame)
+        return okM and over == true
+    end
+    return false
+end
+
+local function ScanUiParentMenusMouseOver(openMenu, ...)
+    local n = select("#", ...)
+    for i = 1, n do
+        local child = select(i, ...)
+        if child and IsSafeMenuFrameMouseOver(child) then
+            if (openMenu and child == openMenu)
+                or type(child.GetMenuDescription) == "function"
+                or child.menuDescription ~= nil
+                or type(child.SetMenuDescription) == "function"
+            then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+function QuickReply:IsAnyBlizzardMenuOpen()
+    local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
+    if mgr and mgr.IsAnyMenuOpen then
+        local okM, isOpen = pcall(mgr.IsAnyMenuOpen, mgr)
+        if okM and isOpen == true then
+            return true
+        end
+    end
+    for i = 1, 3 do
+        if IsSafeMenuFrameShown(_G["DropDownList" .. i]) then
+            return true
+        end
+    end
+    return false
+end
+
+function QuickReply:IsMouseOverOpenBlizzardMenu()
+    if self:IsWhispersDropdownShown() and IsSafeMenuFrameMouseOver(self._whispersDropdown) then
+        return true
+    end
+    local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
+    local openMenu = (mgr and mgr.GetOpenMenu and mgr:GetOpenMenu()) or nil
+    if IsSafeMenuFrameMouseOver(openMenu) then
+        return true
+    end
+    if mgr and type(mgr.openMenus) == "table" then
+        for _, om in ipairs(mgr.openMenus) do
+            if IsSafeMenuFrameMouseOver(om) then
+                return true
+            end
+        end
+    end
+    for i = 1, 3 do
+        if IsSafeMenuFrameMouseOver(_G["DropDownList" .. i]) then
+            return true
+        end
+    end
+    if _G.UIParent and _G.UIParent.GetChildren and self:IsAnyBlizzardMenuOpen() then
+        local okU, hit = pcall(ScanUiParentMenusMouseOver, openMenu, _G.UIParent:GetChildren())
+        if okU and hit == true then
+            return true
+        end
+    end
+    return false
+end
+
 function QuickReply:IsMouseOverHigherBlizzardBlocker()
+    if self:IsMouseOverOpenBlizzardMenu() then
+        return true
+    end
     if not self._yieldedToGameUI then
         return false
     end
@@ -9614,7 +9840,10 @@ function QuickReply:ApplySmartZOrder()
             if eb._scDockedSkin.SetFrameLevel then eb._scDockedSkin:SetFrameLevel(skinLevel) end
         end
     end
-    if not yielded and not combatCapEbLevel and f:IsShown() and f.Raise then
+    local menuBlockingRaise = (self._ownMenuOpen == true)
+        or (self.IsAnyBlizzardMenuOpen and self:IsAnyBlizzardMenuOpen() == true)
+        or (self._closeConfirmModal and self._closeConfirmModal:IsShown() == true)
+    if not yielded and not combatCapEbLevel and not menuBlockingRaise and f:IsShown() and f.Raise then
         f:Raise()
     end
     if ebDocked and ebFocused and eb.Raise and ((not inCombatNow) or (not ebProt)) then
@@ -9772,7 +10001,29 @@ function QuickReply:FocusInputBox(initialText)
         end
         return false
     end
+    local ebAct, ebActFoc, ebActLocked = self:GetActiveOfficialEditBox()
+    if ebAct and (ebActFoc or ebActLocked) then
+        local inCombatNow = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
+        if inCombatNow then
+            if ebAct.SetFocus and not ebActFoc then
+                pcall(ebAct.SetFocus, ebAct)
+            end
+            self:ShowActiveOfficialEditBox(ebAct)
+            self.interactedOutside = false
+            self.lastInputAt = focusAt
+            self._lastOpaqueActivityAt = focusAt
+            self.idleCountdown = nil
+            return true
+        end
+        self:DeactivateDockedOfficialInput()
+        if self:IsOfficialEditBoxBlockingOwnInput() then
+            return false
+        end
+    end
     local box = f.inputBox
+    if f.inputWrap and not f.inputWrap:IsShown() then
+        f.inputWrap:Show()
+    end
     self:SetCombatMousePassThrough(false)
     if box.Enable and box.IsEnabled and not box:IsEnabled() then
         pcall(box.Enable, box)
@@ -11277,28 +11528,47 @@ function QuickReply:CloseTabNow(threadKey)
         return false
     end
     local wasActive = (self.activeKey == threadKey)
+    self._closingThreadKey = threadKey
+    if self._composeState and self._composeState.threadKey == threadKey and self.ClearComposeState then
+        self:ClearComposeState(true)
+    end
+    if self._lastDestinationKey == threadKey then
+        self._lastDestinationKey = nil
+    end
+    if self._manualTabSwitchKey == threadKey then
+        self._manualTabSwitchKey = nil
+    end
+    if wasActive and self.frame and self.frame.inputBox then
+        self.suppressDraftSave = true
+        self.frame.inputBox:SetText("")
+        self.suppressDraftSave = false
+    end
     local ok = ns.Chat:CloseQuickReplyTab(threadKey)
     if not ok then
+        self._closingThreadKey = nil
         return false
     end
     if wasActive then
         local fallbackKey = "ch:general"
         local remaining = ns.Chat.GetQuickReplyThreads and ns.Chat:GetQuickReplyThreads() or {}
-        if remaining[1] and remaining[1].key then
+        if remaining[1] and remaining[1].key and remaining[1].key ~= threadKey then
             fallbackKey = remaining[1].key
         end
-        if ns.Chat.threads and not ns.Chat.threads[fallbackKey] and next(ns.Chat.threads) then
+        if ns.Chat.threads and ((not ns.Chat.threads[fallbackKey]) or fallbackKey == threadKey) and next(ns.Chat.threads) then
             for _, it in ipairs(remaining) do
-                if it.key and ns.Chat.threads[it.key] then
+                if it.key and it.key ~= threadKey and ns.Chat.threads[it.key] then
                     fallbackKey = it.key
                     break
                 end
             end
         end
-        if ns.Chat.threads and ns.Chat.threads[fallbackKey] then
+        if ns.Chat.threads and ns.Chat.threads[fallbackKey] and fallbackKey ~= threadKey then
             self:SelectThread(fallbackKey, false)
         else
             self.activeKey = nil
+            if ns.charDb and ns.charDb.lastQuickReplyThreadKey == threadKey then
+                ns.charDb.lastQuickReplyThreadKey = "ch:general"
+            end
             if self.frame and self.frame.inputBox then
                 self.suppressDraftSave = true
                 self.frame.inputBox:SetText("")
@@ -11307,10 +11577,14 @@ function QuickReply:CloseTabNow(threadKey)
             self:Refresh()
         end
     else
+        if ns.charDb and ns.charDb.lastQuickReplyThreadKey == threadKey then
+            ns.charDb.lastQuickReplyThreadKey = self.activeKey or "ch:general"
+        end
         if self.frame and self.frame:IsShown() then
             self:Refresh()
         end
     end
+    self._closingThreadKey = nil
     self.interactedOutside = false
     self.lastInputAt = GetTime()
     self.idleCountdown = nil
@@ -13272,6 +13546,7 @@ function QuickReply:ShowTutorial(forceShow)
 
     self.tutorialDialog = ns.Theme:ShowNpcGuide({
         key = "quick_reply",
+        manual = (forceShow == true),
         doneLabel = L["Got it!"],
         steps = guideSteps,
         isAnchorVisible = function()
@@ -17571,7 +17846,6 @@ function QuickReply:EnsureFrame()
                 if key == "W" and IsControlKeyDown and IsControlKeyDown()
                     and (not (IsShiftKeyDown and IsShiftKeyDown()))
                     and (not (IsAltKeyDown and IsAltKeyDown()))
-                    and QuickReply._appliedCtrlWBindSig ~= "CTRL-W"
                     and QuickReply.CloseActiveUnpinnedTabByCtrlW
                 then
                     QuickReply:CloseActiveUnpinnedTabByCtrlW()
@@ -17720,6 +17994,11 @@ function QuickReply:EnsureFrame()
                 or nil
             local blizzFocused = (blizzActive and blizzActive.HasFocus and blizzActive:HasFocus() == true) == true
             if sendMode == "prefilled" and not blizzFocused then
+                if blizzActive and blizzActive.IsShown and blizzActive:IsShown() then
+                    QuickReply:ShowActiveOfficialEditBox(blizzActive)
+                    QuickReply:ReleaseKeyboardFocus(true)
+                    return
+                end
                 QuickReply._combatBlockedUntil = (GetTime and GetTime() or 0) + 2.5
                 QuickReply.lastStatusState = "combat_blocked"
                 if f.statusText then
@@ -18593,6 +18872,9 @@ function QuickReply:EnsureFrame()
         if w and w.HookScript and not w._scQrElevateHooked then
             w._scQrElevateHooked = true
             pcall(w.HookScript, w, "OnMouseDown", function()
+                if QuickReply.IsMouseOverOpenBlizzardMenu and QuickReply:IsMouseOverOpenBlizzardMenu() then
+                    return
+                end
                 QuickReply:ElevateToForeground()
             end)
         end
@@ -18616,6 +18898,7 @@ function QuickReply:EnsureFrame()
     end
 
     self.frame = f
+    self:PreDockOfficialEditBoxAnchor(_G.ChatFrame1EditBox)
     self:ApplyTheme()
     self:ApplyLockState()
     return f
@@ -18630,7 +18913,12 @@ function QuickReply:SelectThread(threadKey, focusInput, initialText)
         return false
     end
     if not self:ShouldUseDockedOfficialInput(t) then
-        self:DeactivateDockedOfficialInput()
+        local inCombatNow = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
+        local isAutoPass = (self._openingByDungeonAuto or self._openingByPersistentAuto) == true
+        local ebBlocked = self.IsOfficialEditBoxBlockingOwnInput and self:IsOfficialEditBoxBlockingOwnInput() == true
+        if not (inCombatNow and ebBlocked and isAutoPass) then
+            self:DeactivateDockedOfficialInput()
+        end
     end
     if ns.Chat._quickReplyClosedMsgCounts then
         ns.Chat._quickReplyClosedMsgCounts[threadKey] = nil
@@ -19633,7 +19921,8 @@ function QuickReply:Refresh()
         f._updateCharCounterFn()
     end
     self:UpdateFocusVisuals()
-    if f.inputBox then f.inputBox:SetEnabled((not self:IsOfficialOnlyThread(t)) and t.kind ~= "MENTIONS") end
+    local officialBlockedNow = self:IsOfficialOnlyThread(t) or (self.IsOfficialEditBoxBlockingOwnInput and self:IsOfficialEditBoxBlockingOwnInput() == true)
+    if f.inputBox then f.inputBox:SetEnabled((not officialBlockedNow) and t.kind ~= "MENTIONS") end
     if ns.Chat and ns.Chat.pendingDraftText and ns.Chat.pendingDraftText ~= "" and ((not ns.Chat.pendingDraftThreadKey) or ns.Chat.pendingDraftThreadKey == self.activeKey) then
         local pendingDraft = ns.Chat.pendingDraftText
         ns.Chat.pendingDraftText = nil
@@ -19648,7 +19937,7 @@ function QuickReply:Refresh()
             if f.inputBox.SetCursorPosition then
                 f.inputBox:SetCursorPosition(#pendingDraft)
             end
-            if ns.Chat.focusInputPending and not (InCombatLockdown and InCombatLockdown()) then
+            if (not officialBlockedNow) and ns.Chat.focusInputPending and not (InCombatLockdown and InCombatLockdown()) then
                 ns.Chat.focusInputPending = nil
                 self:FocusInputBox()
             end
@@ -19656,7 +19945,7 @@ function QuickReply:Refresh()
             ns.Chat.focusInputPending = nil
             self:ActivateDockedOfficialInput(pendingDraft)
         end
-    elseif ns.Chat and ns.Chat.focusInputPending and not (InCombatLockdown and InCombatLockdown()) then
+    elseif (not officialBlockedNow) and ns.Chat and ns.Chat.focusInputPending and not (InCombatLockdown and InCombatLockdown()) then
         ns.Chat.focusInputPending = nil
         if self:IsOfficialOnlyThread(t) then
             self:ActivateDockedOfficialInput()
@@ -20583,9 +20872,8 @@ function QuickReply:SyncCtrlWBinding()
         elseif not (self.frame and self.frame:IsShown()) then
             wantCtrlW = false
         else
-            local ownInput = self.frame.inputBox
             local kbFocus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus() or nil
-            if kbFocus and kbFocus ~= ownInput and not (self.IsDockedOfficialFocused and self:IsDockedOfficialFocused()) then
+            if kbFocus then
                 if (not kbFocus.IsVisible) or kbFocus:IsVisible() then
                     wantCtrlW = false
                 end
@@ -20614,8 +20902,14 @@ function QuickReply:SyncCtrlWBinding()
             local cBtn = CreateFrame("Button", "SocialCentralQRCtrlWBtn", UIParent)
             cBtn:SetSize(1, 1)
             cBtn:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -130, 130)
-            cBtn:RegisterForClicks("AnyUp")
-            cBtn:SetScript("OnClick", function()
+            cBtn:RegisterForClicks("AnyDown", "AnyUp")
+            cBtn:SetScript("OnClick", function(_, _, down)
+                local rawCvar = _G.GetCVar and _G.GetCVar("ActionButtonUseKeyDown") or nil
+                if rawCvar ~= nil then
+                    local useKeyDown = (rawCvar == "1" or rawCvar == true)
+                    if useKeyDown and down == false then return end
+                    if (not useKeyDown) and down == true then return end
+                end
                 QuickReply:CloseActiveUnpinnedTabByCtrlW()
             end)
             self._ctrlWBtn = cBtn
@@ -21613,14 +21907,15 @@ function QuickReply:Init()
             or (QuickReply._configModal and QuickReply._configModal:IsShown() and QuickReply._configModal.IsMouseOver and QuickReply._configModal:IsMouseOver()) then
             return
         end
+        local overOpenMenu = QuickReply.IsMouseOverOpenBlizzardMenu and QuickReply:IsMouseOverOpenBlizzardMenu() == true
         local overBlocker = QuickReply.IsMouseOverHigherBlizzardBlocker and QuickReply:IsMouseOverHigherBlizzardBlocker()
-        local isOverMainQr = (not QuickReply._combatFaded) and (not overBlocker) and ((f.IsMouseOver and f:IsMouseOver()) == true
+        local isOverMainQr = (not QuickReply._combatFaded) and (not overBlocker) and (not overOpenMenu) and ((f.IsMouseOver and f:IsMouseOver()) == true
             or (QuickReply._activeDockedSkinEb and QuickReply._activeDockedSkinEb._scDockedToQr and QuickReply._activeDockedSkinEb.IsMouseOver and QuickReply._activeDockedSkinEb:IsMouseOver() == true))
         local overMainHub = (not isOverMainQr) and ns.Theme and ns.Theme.IsFrameMouseOverSafe and ns.Theme:IsFrameMouseOverSafe(_G.SocialCentralFrame)
-        if not isOverMainQr and not overMainHub then
+        if not isOverMainQr and not overMainHub and not overOpenMenu then
             ReleaseHubReplyFocusIfClickedOutside(isShiftLinkMod, isMouseUp)
         end
-        if not isOverMainQr and (not QuickReply:IsWhispersDropdownShown()) and (not QuickReply._ownMenuOpen) then
+        if not isOverMainQr and (not overOpenMenu) and (not QuickReply:IsWhispersDropdownShown()) and (not QuickReply._ownMenuOpen) then
             if overMainHub and not isMouseUp then
                 ns.Theme:SetLastActiveWindow((ns.UI and ns.UI.IsChatTabVisible and ns.UI:IsChatTabVisible()) and "hub_chat" or "hub_other")
                 QuickReply.interactedOutside = true
@@ -21698,30 +21993,46 @@ function QuickReply:Init()
             end
             QuickReply:HideWhispersDropdown()
         end
-        QuickReply:ReleaseKeyboardFocus()
         local mgr = Menu and Menu.GetManager and Menu.GetManager() or nil
-        if QuickReply._ownMenuOpen and mgr and mgr.IsAnyMenuOpen and mgr:IsAnyMenuOpen() then
+        local anyMenuOpenNow = (mgr and mgr.IsAnyMenuOpen and mgr:IsAnyMenuOpen() == true)
+            or (QuickReply.IsAnyBlizzardMenuOpen and QuickReply:IsAnyBlizzardMenuOpen() == true)
+        if (QuickReply._ownMenuOpen and anyMenuOpenNow) or (overOpenMenu and anyMenuOpenNow) then
+            QuickReply.interactedOutside = false
+            QuickReply.lastInputAt = GetTime()
+            QuickReply.idleCountdown = nil
             if C_Timer and C_Timer.After then
                 C_Timer.After(0.08, function()
                     if not (QuickReply.frame and QuickReply.frame:IsShown()) then
                         return
                     end
                     local mNow = Menu and Menu.GetManager and Menu.GetManager() or nil
-                    if mNow and mNow.IsAnyMenuOpen and mNow:IsAnyMenuOpen() then
+                    local stillOpen = (mNow and mNow.IsAnyMenuOpen and mNow:IsAnyMenuOpen() == true)
+                        or (QuickReply.IsAnyBlizzardMenuOpen and QuickReply:IsAnyBlizzardMenuOpen() == true)
+                    if stillOpen then
                         return
                     end
                     QuickReply._ownMenuOpen = false
-                    if QuickReply._menuActionPicked then
+                    local pickedRecently = QuickReply._menuActionPicked
+                        or (QuickReply._menuActionPickedAt and ((GetTime() - QuickReply._menuActionPickedAt) < 0.25))
+                    if pickedRecently then
                         QuickReply._menuActionPicked = false
                         return
                     end
                     if not (QuickReply.frame.IsMouseOver and QuickReply.frame:IsMouseOver()) then
+                        QuickReply:ReleaseKeyboardFocus()
                         MarkOutsideInteraction()
                     end
                 end)
             end
             return
         end
+        if isMouseUp and QuickReply._menuActionPicked then
+            QuickReply._ownMenuOpen = false
+            QuickReply._menuActionPicked = false
+            QuickReply._menuActionPickedAt = GetTime()
+            return
+        end
+        QuickReply:ReleaseKeyboardFocus()
         MarkOutsideInteraction()
     end
     ns:On("CHAT_UPDATED", function()
@@ -21848,13 +22159,20 @@ function QuickReply:Init()
     end)
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
         if _G.ChatFrame1EditBox then
-            _G.ChatFrame1EditBox._scExplicitSayAt = nil
+            local eb1 = _G.ChatFrame1EditBox
+            eb1._scExplicitSayAt = nil
             local dockedOfficialNow = QuickReply.frame and QuickReply.frame:IsShown() and QuickReply:IsOfficialOnlyThread()
-            local ebFocusedNow = (_G.ChatFrame1EditBox.HasFocus and _G.ChatFrame1EditBox:HasFocus() == true) == true
+            local ebFocusedNow = (eb1.HasFocus and eb1:HasFocus() == true) == true
+            if not ebFocusedNow then
+                eb1._scCombatLockedOfficialSession = nil
+                if not QuickReply._redirectingBlizzCombatChat then
+                    QuickReply._allowTempOfficialEditUntil = nil
+                end
+            end
             if (not dockedOfficialNow) and (not ebFocusedNow)
-                and (_G.ChatFrame1EditBox._scDockedToQr or _G.ChatFrame1EditBox._scOrigPoints or _G.ChatFrame1EditBox._scNeedOrigRestore or (_G.ChatFrame1EditBox._scDockedSkin and _G.ChatFrame1EditBox._scDockedSkin:IsShown()))
+                and (eb1._scDockedToQr or eb1._scOrigPoints or eb1._scNeedOrigRestore or (eb1._scDockedSkin and eb1._scDockedSkin:IsShown()) or (eb1.IsShown and eb1:IsShown()))
             then
-                QuickReply:HideTemporaryOfficialEditBox(_G.ChatFrame1EditBox)
+                QuickReply:HideTemporaryOfficialEditBox(eb1)
             end
         end
         if QuickReply.frame and QuickReply.frame:IsShown() then
@@ -22056,7 +22374,11 @@ function QuickReply:Init()
             return
         end
         if isAddonMode and not inCombatNow then
-            if curTxt == "/" or curTxt:sub(1, 1) == "/" or (not qrShown and curTxt == "" and not IsTemporaryOfficialEditAllowed()) or (cType == "SAY" and not IsTemporaryOfficialEditAllowed()) then
+            local redirectableSticky = (curTxt == "" or curTxt:sub(1, 1) == "/"
+                or cType == nil or cType == "" or cType == "SAY" or cType == "YELL"
+                or cType == "PARTY" or cType == "RAID" or cType == "RAID_WARNING"
+                or cType == "INSTANCE_CHAT" or cType == "GUILD" or cType == "OFFICER" or cType == "CHANNEL")
+            if curTxt == "/" or curTxt:sub(1, 1) == "/" or (redirectableSticky and not IsTemporaryOfficialEditAllowed()) then
                 local openKey = (qrShown and QuickReply:IsWritableThreadKey(QuickReply.activeKey) and QuickReply.activeKey)
                     or QuickReply:GetEnterTargetThreadKey()
                     or QuickReply:GetPreservedThreadKey()
@@ -22075,6 +22397,7 @@ function QuickReply:Init()
                     return
                 elseif QuickReply.frame and QuickReply.frame.inputBox then
                     QuickReply._hidingDockedOfficial = true
+                    eb._scCombatLockedOfficialSession = nil
                     if _G.ChatFrameUtil and _G.ChatFrameUtil.DeactivateChat then
                         pcall(_G.ChatFrameUtil.DeactivateChat, eb)
                     elseif _G.ChatEdit_DeactivateChat then
@@ -22200,7 +22523,10 @@ function QuickReply:Init()
             and QuickReply.frame and QuickReply.frame:IsShown()
             and isAddonMode
         then
-            if type(eb._scOrigTexAlphas) == "table" then
+            local numRegs = (eb.GetNumRegions and eb:GetNumRegions()) or 0
+            if eb._scOrigTexScannedCount ~= numRegs then
+                ApplyDockedOfficialEditSkin(eb)
+            elseif type(eb._scOrigTexAlphas) == "table" then
                 for obj in pairs(eb._scOrigTexAlphas) do
                     if obj and obj.SetAlpha then
                         local curA = obj.GetAlpha and obj:GetAlpha() or 1

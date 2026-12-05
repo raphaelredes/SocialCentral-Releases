@@ -15956,7 +15956,7 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
                     replyToSender = qS
                     replyToSnippet = qSnip
                     formattedMsg = qBody
-                    local _, mRef = self:FindMessageIndexByReply(t.key, nil, qS, qSnip)
+                    local _, mRef = Chat:FindMessageIndexByReply(t.key, nil, qS, qSnip)
                     replyToMsgId = mRef and Chat._ext.ComputeEntryRefKey(mRef) or nil
                 end
             end
@@ -16142,7 +16142,7 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
             replyToSender = qS
             replyToSnippet = qSnip
             msgText = qBody
-            local _, mRef = self:FindMessageIndexByReply(t.key, nil, qS, qSnip)
+            local _, mRef = Chat:FindMessageIndexByReply(t.key, nil, qS, qSnip)
             replyToMsgId = mRef and Chat._ext.ComputeEntryRefKey(mRef) or nil
         end
         AppendMessage(t, displaySender, msgText, true, classFile, not Chat:ShouldSaveGeneralHistory(), false, {
@@ -16156,9 +16156,9 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
             replyToSender = replyToSender,
             replyToSnippet = replyToSnippet,
         })
-        if self.EvaluateIncomingMention and not Compat.IsMe(displaySender) then
+        if Chat.EvaluateIncomingMention and not Compat.IsMe(displaySender) then
             local memLk = (memAddParsed and memAddParsed.lookupKey) or (parsedSender and parsedSender.lookupKey)
-            self:EvaluateIncomingMention("ROOM", msgText, displaySender, memLk, nil, classFile, room.title or L["Private Room"], "room:" .. roomId)
+            Chat:EvaluateIncomingMention("ROOM", msgText, displaySender, memLk, nil, classFile, room.title or L["Private Room"], "room:" .. roomId)
         end
     end
 end
@@ -17157,7 +17157,7 @@ local function EvaluateShieldDecision(eventName, text, author, guid, lineID, cha
 
         -- 2) Opt-in Public Anti-Spam Shield (never blocks Friends, Guild, BNet, or Group)
         local shieldEnabled = (s and s.chatAntiSpamEnabled == true)
-        local checkFirstSpamPrompt = (not shieldEnabled) and (not self:IsAntiSpamPromptAnswered()) and (not self._antiSpamPromptQueued)
+        local checkFirstSpamPrompt = (not shieldEnabled) and (not Chat:IsAntiSpamPromptAnswered()) and (not Chat._antiSpamPromptQueued)
         if (not blocked) and s and (shieldEnabled or checkFirstSpamPrompt) then
             local isPublicSpamEvent = shieldEnabled
                 and (eventName == "CHAT_MSG_CHANNEL" or eventName == "CHAT_MSG_SAY" or eventName == "CHAT_MSG_YELL" or eventName == "CHAT_MSG_WHISPER")
@@ -17208,8 +17208,8 @@ local function EvaluateShieldDecision(eventName, text, author, guid, lineID, cha
                         blocked = true
                         RecordFilteredMessage("SPAM", matchedReason, displayName, lookupKey, GetShortChannelLabel(eventName, channelLabel), text)
                     elseif checkFirstSpamPrompt then
-                        self._antiSpamPromptQueued = true
-                        self._pendingAntiSpamPrompt = {
+                        Chat._antiSpamPromptQueued = true
+                        Chat._pendingAntiSpamPrompt = {
                             sender = displayName,
                             reason = matchedReason,
                         }
@@ -17220,7 +17220,7 @@ local function EvaluateShieldDecision(eventName, text, author, guid, lineID, cha
                                 end
                             end)
                         else
-                            ns:Emit("ANTISPAM_SPAM_DETECTED", self._pendingAntiSpamPrompt)
+                            ns:Emit("ANTISPAM_SPAM_DETECTED", Chat._pendingAntiSpamPrompt)
                         end
                     end
                 end
@@ -17495,9 +17495,13 @@ local function OfficialChatShieldFilter(_, eventName, msgRaw, authorRaw, ...)
     local channelLabel = Safe.String(select(2, ...)) or Safe.String(select(7, ...))
     local lineID = Safe.Number(select(9, ...))
     local guid = Safe.String(select(10, ...))
-    local dec = (eventName ~= "CHAT_MSG_WHISPER_INFORM")
-        and EvaluateShieldDecision(eventName, msg, author, guid, lineID, channelLabel)
-        or Chat._SHIELD_NOT_BLOCKED
+    local dec = Chat._SHIELD_NOT_BLOCKED
+    if eventName ~= "CHAT_MSG_WHISPER_INFORM" then
+        local okDec, resDec = pcall(EvaluateShieldDecision, eventName, msg, author, guid, lineID, channelLabel)
+        if okDec and type(resDec) == "table" then
+            dec = resDec
+        end
+    end
     if dec.blocked then
         Chat:MarkChatLineRecorded(eventName, lineID)
         return true
@@ -18650,11 +18654,12 @@ local function OnChatEvent(event, textRaw, authorRaw, ...)
         local cls = (isMe and Safe.String(select(2, Safe.Call(UnitClass, "player")))) or (parsed and LookupClassFromCache(parsed.lookupKey, guid))
         local senderLabel = isMe and GetMyInfo() or ResolveChatSenderDisplay((parsed and parsed.displayName) or author, guid, nil)
         if not isMe then
-            if Chat:IsMessageBlockedByShield(event, text, author, guid, lineID, chLabel) then
+            local okBlk, isBlk = pcall(Chat.IsMessageBlockedByShield, Chat, event, text, author, guid, lineID, chLabel)
+            if okBlk and isBlk then
                 Chat:MarkChatLineRecorded(event, lineID)
                 return
             end
-            Chat:EvaluateIncomingMention(event, text, senderLabel, parsed and parsed.lookupKey, guid, cls, GetShortChannelLabel(event, chLabel), isSayOrYell and "ch:general" or nil)
+            pcall(Chat.EvaluateIncomingMention, Chat, event, text, senderLabel, parsed and parsed.lookupKey, guid, cls, GetShortChannelLabel(event, chLabel), isSayOrYell and "ch:general" or nil)
         end
         if isSayOrYell then
             local s = ns.db and ns.db.settings

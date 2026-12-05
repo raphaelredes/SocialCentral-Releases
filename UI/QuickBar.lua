@@ -1917,6 +1917,7 @@ function QuickBar:ShowIntroTutorial(force)
     end
     local guideSpec = {
         key = "quick_bar_intro",
+        manual = (force == true),
         title = L["Quick Access Bar"],
         doneLabel = L["Got it!"],
         defaultTarget = function()

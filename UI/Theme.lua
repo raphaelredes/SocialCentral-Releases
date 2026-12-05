@@ -5460,8 +5460,15 @@ function Theme:DismissAllTutorials(specOrOpts)
     if ns.Chat then
         ns.Chat._pendingOtherAddonPrompt = nil
         ns.Chat._pendingAntiSpamPrompt = nil
+        ns.Chat._antiSpamPromptQueued = nil
         ns.Chat._pendingMentionsPrompt = nil
         ns.Chat._pendingErrorOriginPrompt = nil
+    end
+    if ns.Social then
+        ns.Social._blizzardToastPromptQueued = nil
+    end
+    if ns.WorldChatBubbles then
+        ns.WorldChatBubbles._promptQueuedThisSession = nil
     end
     if type(specOrOpts) == "table" and type(specOrOpts.onDismissAll) == "function" then
         pcall(specOrOpts.onDismissAll, specOrOpts)
@@ -5728,8 +5735,13 @@ function Theme:PromptWindowTutorial(spec)
                 pcall(spec.onAccept)
             end
             local launch = function()
-                if not IsNpcGuideInCombat() then
-                    Theme:ShowNpcGuide(spec.guideSpec)
+                if not IsNpcGuideInCombat() and type(spec.guideSpec) == "table" then
+                    local guideCopy = {}
+                    for k, v in pairs(spec.guideSpec) do
+                        guideCopy[k] = v
+                    end
+                    guideCopy.manual = true
+                    Theme:ShowNpcGuide(guideCopy)
                 end
             end
             if C_Timer and C_Timer.After then
@@ -5776,6 +5788,7 @@ function Theme:ShowHelpPopup(title, whatText, howText, opts)
     end
     return self:ShowNpcGuide({
         key = (opts and opts.key) or "help_popup",
+        manual = (not opts or opts.manual ~= false) and true or false,
         title = title or L["Help"],
         defaultTarget = opts and opts.target or nil,
         steps = guideSteps,
@@ -11359,6 +11372,7 @@ function Theme:ShowBlizzardSocialFilterGuide()
     end
     return self:ShowNpcGuide({
         key = "blizz_social_filter_guide",
+        manual = true,
         title = L["Find Mature Language Filter"],
         doneLabel = L["Got it!"],
         defaultTarget = TargetSettingsSearchBox,

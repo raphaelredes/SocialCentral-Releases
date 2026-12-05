@@ -31,6 +31,8 @@ local guildOfflineByLookup = {}
 local bnetAccByLookup = {}
 local bnetInfoByAccId = {}
 local bnetFactionByLookup = {}
+local BLIZZARD_TOAST_CVARS = { "showToastOnline", "showToastOffline", "showToastBroadcast", "showToastWindow" }
+local touchedBlizzardToastFrames = setmetatable({}, { __mode = "k" })
 
 local ALLIANCE_RACE_TOKENS = {
     "human", "humano", "dwarf", "anao", "anão", "enano",
@@ -2008,8 +2010,338 @@ function Social:EnsureUiPollTicker()
     end)
 end
 
+local function IsSocialInCombatNow()
+    return (InCombatLockdown and InCombatLockdown() == true)
+        or (UnitAffectingCombat and UnitAffectingCombat("player") == true)
+end
+
+local function CanAccessBlizzardToastFrame(frame)
+    if not frame or type(frame) ~= "table" then return false end
+    if Safe and Safe.CanAccess and not Safe.CanAccess(frame) then
+        return false
+    end
+    if frame.IsForbidden then
+        local okF, forb = pcall(frame.IsForbidden, frame)
+        if not okF or forb ~= false then
+            return false
+        end
+    end
+    return true
+end
+
+local function SafeGetToastCVar(name)
+    if not name then return nil end
+    if C_CVar and C_CVar.GetCVarInfo then
+        local ok, r1, _, _, _, isLocked, _, isReadOnly = pcall(C_CVar.GetCVarInfo, name)
+        if ok and r1 ~= nil then
+            if type(r1) == "table" then
+                if r1.isLockedFromUser == true or r1.isReadOnly == true then
+                    return nil
+                end
+                if r1.value ~= nil then
+                    return tostring(r1.value)
+                end
+            else
+                if isLocked == true or isReadOnly == true then
+                    return nil
+                end
+                return tostring(r1)
+            end
+        end
+    end
+    if C_CVar and C_CVar.GetCVar then
+        local ok, v = pcall(C_CVar.GetCVar, name)
+        if ok and v ~= nil then return tostring(v) end
+    elseif GetCVar then
+        local ok, v = pcall(GetCVar, name)
+        if ok and v ~= nil then return tostring(v) end
+    end
+    return nil
+end
+
+local function SafeSetToastCVar(name, value)
+    if type(name) ~= "string" or name == "" then return false end
+    if name:lower():find("^nameplate") then return false end
+    if IsSocialInCombatNow() then
+        Social._pendingToastCVarSync = true
+        return false
+    end
+    local strVal = tostring(value)
+    if C_CVar and C_CVar.SetCVar then
+        local ok = pcall(C_CVar.SetCVar, name, strVal)
+        return ok == true
+    elseif SetCVar then
+        local ok = pcall(SetCVar, name, strVal)
+        return ok == true
+    end
+    return false
+end
+
+local function ApplyBlizzardToastSuppressionToFrame(hideNow)
+    local bf = _G.BNToastFrame
+    if not CanAccessBlizzardToastFrame(bf) then
+        return
+    end
+    if hideNow then
+        if bf.SetAlpha then
+            pcall(bf.SetAlpha, bf, 0)
+            touchedBlizzardToastFrames[bf] = true
+        end
+        local isProt = false
+        if bf.IsProtected then
+            local okP, prot = pcall(bf.IsProtected, bf)
+            if okP and prot == true then isProt = true end
+        end
+        local shown = (bf.IsShown and bf:IsShown()) == true
+        if (not IsSocialInCombatNow()) and (not isProt) and shown and bf.Hide then
+            pcall(bf.Hide, bf)
+            Social._pendingToastFrameHide = nil
+        elseif shown then
+            Social._pendingToastFrameHide = true
+        end
+    else
+        Social._pendingToastFrameHide = nil
+        if touchedBlizzardToastFrames[bf] then
+            touchedBlizzardToastFrames[bf] = nil
+            if bf.SetAlpha then
+                pcall(bf.SetAlpha, bf, 1)
+            end
+        end
+    end
+end
+
+local function ShouldPromptForBlizzardToast(bf)
+    local tt = bf and Safe and Safe.Number and Safe.Number(bf.toastType) or nil
+    if tt ~= nil then
+        local newInvite = Safe and Safe.Number and Safe.Number(_G.BN_TOAST_TYPE_NEW_INVITE) or 5
+        local pendInvites = Safe and Safe.Number and Safe.Number(_G.BN_TOAST_TYPE_PENDING_INVITES) or 4
+        local clubInvite = Safe and Safe.Number and Safe.Number(_G.BN_TOAST_TYPE_CLUB_INVITATION) or 6
+        if tt == newInvite or tt == pendInvites or tt == clubInvite then
+            return false
+        end
+    end
+    return true
+end
+
+function Social:SyncBlizzardToastSuppression()
+    local s = ns.db and ns.db.settings
+    if not s then return end
+    if s.hideBlizzardBNetToasts == true then
+        ApplyBlizzardToastSuppressionToFrame(true)
+        if IsSocialInCombatNow() then
+            self._pendingToastCVarSync = true
+            return
+        end
+        if type(s.blizzardBNetToastSavedCVars) ~= "table" then
+            s.blizzardBNetToastSavedCVars = {}
+        end
+        local savedMap = s.blizzardBNetToastSavedCVars
+        for i = 1, #BLIZZARD_TOAST_CVARS do
+            local name = BLIZZARD_TOAST_CVARS[i]
+            local cur = SafeGetToastCVar(name)
+            if cur ~= nil then
+                if savedMap[name] == nil or tostring(savedMap[name]):find("^table:") then
+                    savedMap[name] = cur
+                end
+                if cur ~= "0" then
+                    SafeSetToastCVar(name, "0")
+                end
+            end
+        end
+        self._pendingToastCVarSync = nil
+    else
+        if type(s.blizzardBNetToastSavedCVars) == "table" then
+            if IsSocialInCombatNow() then
+                self._pendingToastCVarSync = true
+                return
+            end
+            for i = 1, #BLIZZARD_TOAST_CVARS do
+                local name = BLIZZARD_TOAST_CVARS[i]
+                local prev = s.blizzardBNetToastSavedCVars[name]
+                if prev ~= nil and not tostring(prev):find("^table:") then
+                    local cur = SafeGetToastCVar(name)
+                    if cur ~= nil and cur ~= tostring(prev) then
+                        SafeSetToastCVar(name, tostring(prev))
+                    end
+                end
+            end
+            s.blizzardBNetToastSavedCVars = nil
+        end
+        self._pendingToastCVarSync = nil
+        ApplyBlizzardToastSuppressionToFrame(false)
+    end
+end
+
+function Social:SetHideBlizzardBNetToasts(enabled, markPromptAnswered)
+    local s = ns.db and ns.db.settings
+    if s then
+        s.hideBlizzardBNetToasts = (enabled == true)
+    end
+    if markPromptAnswered ~= false then
+        self._blizzardToastPromptQueued = nil
+        if ns.Theme and ns.Theme.MarkPromptAnswered then
+            ns.Theme:MarkPromptAnswered("blizzardBNetToastPromptAnswered", "blizzard_bnet_toast_prompt")
+        elseif ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown("blizzardBNetToastPromptAnswered", true)
+        elseif s then
+            s.blizzardBNetToastPromptAnswered = true
+        end
+    end
+    self:SyncBlizzardToastSuppression()
+    ns:Emit("SETTINGS_UPDATED")
+    if ns.Settings and ns.Settings.Refresh then
+        ns.Settings:Refresh()
+    end
+end
+
+function Social:MaybePromptBlizzardToastSuppression()
+    local s = ns.db and ns.db.settings
+    if not s or s.hideBlizzardBNetToasts == true then
+        return false
+    end
+    if ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("blizzardBNetToastPromptAnswered") then
+        return false
+    end
+    local Theme = ns.Theme
+    if not (Theme and Theme.QueueNpcIntervention) then
+        return false
+    end
+    if Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then
+        return false
+    end
+    self._blizzardToastPromptQueued = true
+    local decided = false
+    local function TargetBlizzardToast()
+        local bf = _G.BNToastFrame
+        if CanAccessBlizzardToastFrame(bf) and bf.IsShown and bf:IsShown() then
+            return bf
+        end
+        return nil
+    end
+    return Theme:QueueNpcIntervention({
+        key = "blizzard_bnet_toast_prompt",
+        title = L["Blizzard Friend Popups"],
+        skipLabel = L["Keep Visible"],
+        doneLabel = L["Disable Blizzard Alerts"],
+        showSkipOnLast = true,
+        defaultTarget = TargetBlizzardToast,
+        isStillValid = function()
+            local curS = ns.db and ns.db.settings
+            return curS and curS.hideBlizzardBNetToasts ~= true
+                and not (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("blizzardBNetToastPromptAnswered"))
+        end,
+        isAnchorVisible = function()
+            return true
+        end,
+        steps = {
+            {
+                title = L["Blizzard Friend Popups"],
+                tag = "|cff3b82f6" .. L["Native Blizzard Alert"] .. "|r",
+                text = L["This popup comes from Blizzard whenever a Battle.net friend connects, goes offline, or enters a game.\nWould you like SocialCentral to hide these native Blizzard popups from now on? You can change this anytime in Settings -> Notifications."],
+                target = TargetBlizzardToast,
+            },
+        },
+        detailSteps = {
+            {
+                title = L["Silences Blizzard Connection Popups"],
+                tag = "|cff1d4ed8" .. L["Zero Clutter"] .. "|r",
+                text = L["When enabled, SocialCentral turns off Blizzard's native Battle.net online, offline, broadcast, and popup window alerts while preserving your original settings safely if you ever toggle this back off."],
+                target = TargetBlizzardToast,
+            },
+            {
+                title = L["SocialCentral's Own Friend Alerts Stay Independent"],
+                tag = "|cff15803d" .. L["Clean Control"] .. "|r",
+                text = L["SocialCentral's compact Friend Online and Offline alerts remain configured separately under Settings -> Notifications (All Friends, Favorites Only, or Off), so you never get duplicate popups."],
+                target = TargetBlizzardToast,
+            },
+        },
+        onSkip = function()
+            decided = true
+            Social._blizzardToastPromptQueued = nil
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("blizzardBNetToastPromptAnswered", "blizzard_bnet_toast_prompt")
+            elseif ns.SetAccountTutorialShown then
+                ns:SetAccountTutorialShown("blizzardBNetToastPromptAnswered", true)
+            end
+        end,
+        onComplete = function()
+            decided = true
+            Social:SetHideBlizzardBNetToasts(true, true)
+            if ns.Print then
+                if ns.BuildSettingsLink then
+                    ns:Print("%s %s", L["Blizzard Battle.net friend popups hidden."], ns:BuildSettingsLink("notifications", "blizzard_toasts"))
+                else
+                    ns:Print("%s", L["Blizzard Battle.net friend popups hidden."])
+                end
+            end
+        end,
+        onClose = function()
+            Social._blizzardToastPromptQueued = nil
+            if not decided then
+                if ns.Theme and ns.Theme.MarkPromptAnswered then
+                    ns.Theme:MarkPromptAnswered("blizzardBNetToastPromptAnswered", "blizzard_bnet_toast_prompt")
+                elseif ns.SetAccountTutorialShown then
+                    ns:SetAccountTutorialShown("blizzardBNetToastPromptAnswered", true)
+                end
+            end
+        end,
+    })
+end
+
+function Social:InstallBlizzardToastWatcher()
+    if self._blizzardToastHooked then return end
+    local bf = _G.BNToastFrame
+    if not CanAccessBlizzardToastFrame(bf) then return end
+    self._blizzardToastHooked = true
+    local function HandleBlizzardToastShown()
+        local curS = ns.db and ns.db.settings
+        if curS and curS.hideBlizzardBNetToasts == true then
+            ApplyBlizzardToastSuppressionToFrame(true)
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0, function()
+                    local afterS = ns.db and ns.db.settings
+                    if afterS and afterS.hideBlizzardBNetToasts == true then
+                        ApplyBlizzardToastSuppressionToFrame(true)
+                    end
+                end)
+            end
+            return
+        end
+        ApplyBlizzardToastSuppressionToFrame(false)
+        local nowMono = (GetTime and GetTime()) or 0
+        if Social._lastBlizzardToastHookAt and (nowMono - Social._lastBlizzardToastHookAt) < 0.05 then
+            return
+        end
+        Social._lastBlizzardToastHookAt = nowMono
+        if not ShouldPromptForBlizzardToast(bf) then
+            return
+        end
+        if Social._blizzardToastPromptQueued then
+            return
+        end
+        if ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("blizzardBNetToastPromptAnswered") then
+            return
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.35, function()
+                Social:MaybePromptBlizzardToastSuppression()
+            end)
+        else
+            Social:MaybePromptBlizzardToastSuppression()
+        end
+    end
+    if bf.HookScript then
+        pcall(bf.HookScript, bf, "OnShow", HandleBlizzardToastShown)
+    end
+    if hooksecurefunc and type(bf.Show) == "function" then
+        pcall(hooksecurefunc, bf, "Show", HandleBlizzardToastShown)
+    end
+end
+
 function Social:Init()
     loginMonoAt = (GetTime and GetTime()) or 0
+    self:InstallBlizzardToastWatcher()
+    self:SyncBlizzardToastSuppression()
     for _, eventName in ipairs({
         "PLAYER_ENTERING_WORLD",
         "GUILD_ROSTER_UPDATE",
@@ -2045,10 +2377,30 @@ function Social:Init()
                         pcall(GuildRoster)
                     end
                 end
+            elseif eventName == "PLAYER_ENTERING_WORLD" then
+                Social:InstallBlizzardToastWatcher()
+                Social:SyncBlizzardToastSuppression()
             end
             Social:QueueScan()
         end)
     end
+
+    ns.RegisterEvent(self, "ADDON_LOADED", function()
+        if not Social._blizzardToastHooked then
+            Social:InstallBlizzardToastWatcher()
+            Social:SyncBlizzardToastSuppression()
+        end
+    end)
+
+    ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
+        if Social._pendingToastCVarSync or Social._pendingToastFrameHide then
+            Social:SyncBlizzardToastSuppression()
+        end
+    end)
+
+    ns:On("SETTINGS_UPDATED", function()
+        Social:SyncBlizzardToastSuppression()
+    end)
 
     ns.RegisterEvent(self, "BN_CONNECTED", function()
         reconnectGraceUntil = ((GetTime and GetTime()) or 0) + 10.0

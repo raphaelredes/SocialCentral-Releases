@@ -1675,6 +1675,7 @@ function Toast:ShowTutorial(forceShow)
     local durSecText = math.floor(GetConfiguredToastDuration() + 0.5)
     self.tutorialDialog = Theme:ShowNpcGuide({
         key = "toast",
+        manual = (forceShow == true),
         doneLabel = L["Got it, don't show again"],
         defaultTarget = ResolveActiveToastFrame,
         steps = {
