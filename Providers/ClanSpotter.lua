@@ -1059,6 +1059,12 @@ local function LookupKnownPlayerGuildOrMembership(firstName, fullName, guid)
             end
         end
     end
+    if isBlocked and (not watchNote or watchNote == "") and store and store.GetBlockDetails then
+        local bd = store:GetBlockDetails(lookupKey or fullName or firstName, L, fullName or firstName)
+        if bd and bd.reasonAndNote and bd.reasonAndNote ~= "" then
+            watchNote = bd.reasonAndNote
+        end
+    end
 
     return isMyGuild, knownGuild, knownClass, knownLevel, isWatched, isFriend, watchNote, isBlocked
 end
@@ -1210,6 +1216,28 @@ local function ResolveEffectiveStance(rawStance, dipEntry, isMyGuildMember, isWa
         return fallback, (watchNote and watchNote ~= "" and watchNote) or L["Target Radar"], gName
     end
     return nil, "", gName
+end
+
+local function AttachBlockEntryMetadata(entry, lookupKey)
+    if not entry then return end
+    if entry.stance == "BLOCKED" then
+        local store = ns.Store
+        local bd = store and store.GetBlockDetails and store:GetBlockDetails(lookupKey or entry.displayName, L, entry.displayName) or nil
+        if bd then
+            entry.blockReasonText = bd.reasonAndNote
+            entry.blockDateText = bd.dateWithRelText or ""
+            entry.blockShortDate = bd.shortDateText or ""
+            entry.blockSummary = bd.summaryText
+            if bd.summaryText and bd.summaryText ~= "" then
+                entry.reason = bd.summaryText
+            end
+            return
+        end
+    end
+    entry.blockReasonText = nil
+    entry.blockDateText = nil
+    entry.blockShortDate = nil
+    entry.blockSummary = nil
 end
 
 local function UpdateEntryZoneInfo(entry)
@@ -2994,6 +3022,7 @@ function Spotter:InspectUnit(unit, isNameplate, fromTicker, skipCooldown, skipSl
     end
     entry.stance = stance
     entry.reason = resolvedReason or ""
+    AttachBlockEntryMetadata(entry, key)
     entry._manualTracked = self.manualTracked[key] == true
     entry.classFile = classFile or entry.classFile
     entry.level = (level and level > 0) and level or entry.level
@@ -3297,6 +3326,7 @@ function Spotter:InspectChatSighting(rawSender, rawGuid)
     entry.favorite = sFav == true
     entry.stance = stance
     entry.reason = resolvedReason or ""
+    AttachBlockEntryMetadata(entry, key)
     entry._manualTracked = self.manualTracked[key] == true
     entry.classFile = knownClass or entry.classFile or (Compat.ClassFileFromGuid and Compat.ClassFileFromGuid(cleanGuid))
     entry.level = (knownLevel and knownLevel > 0) and knownLevel or entry.level
@@ -3566,6 +3596,11 @@ function Spotter:ReclassifyActiveEntries()
         else
             entry.stance = stance
             entry.reason = resolvedReason or ""
+            local sNick, sNote, sFav = self:ResolveSocialExtra(key)
+            entry.nickname = sNick
+            entry.socialNote = sNote
+            entry.favorite = sFav == true
+            AttachBlockEntryMetadata(entry, key)
             entry._manualTracked = self.manualTracked[key] == true
             if entry.guid and Compat.LookupForeverFullName then
                 local resolved = Compat.LookupForeverFullName(entry.guid, entry.firstName)
@@ -4334,6 +4369,7 @@ function Spotter:TrackPlayer(rawName, rawGuild, classFile, level, guid, forcedSt
     entry.favorite = sFav == true
     entry.stance = stance
     entry.reason = resolvedReason or L["Target Radar"]
+    AttachBlockEntryMetadata(entry, key)
     entry.classFile = Safe.String(classFile) or knownClass or entry.classFile
     entry.level = (tonumber(level) and tonumber(level) > 0) and tonumber(level) or knownLevel or entry.level
     entry.guid = cleanGuid or entry.guid

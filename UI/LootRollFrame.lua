@@ -122,7 +122,8 @@ local function ShowItemHoverTooltip(owner, itemLink, allowCompare)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     GameTooltip:ClearLines()
     local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, itemLink)
-    if ok then
+    local hasLines = ok or (GameTooltip.NumLines and (GameTooltip:NumLines() or 0) > 0)
+    if hasLines then
         local autoCmp = (not ns.db or not ns.db.settings or ns.db.settings.lootRollShowTooltipsCompare ~= false)
         local modCmp = (IsShiftKeyDown and IsShiftKeyDown()) or (IsModifiedClick and IsModifiedClick("COMPAREITEMS"))
         if (allowCompare ~= false) and (autoCmp or modCmp) and _G.GameTooltip_ShowCompareItem then
@@ -822,7 +823,7 @@ local function CreateStackedRollRow(parent, idx, cardFrame)
     statusFs:Hide()
     row.statusFs = statusFs
 
-    local function BindStackBtn(b, rType, tipLbl)
+    local function BindStackBtn(b, rType, reasonKey, tipLbl, tipDesc)
         b:SetScript("OnClick", function()
             if row._rollId and ns.LootRoll then
                 ns.LootRoll:SubmitRoll(row._rollId, rType)
@@ -830,18 +831,28 @@ local function CreateStackedRollRow(parent, idx, cardFrame)
         end)
         b:HookScript("OnEnter", function(selfBtn)
             if not GameTooltip then return end
+            local rec = row._rollId and ns.LootRoll and ns.LootRoll:GetRollByID(row._rollId)
+            local reason = reasonKey and rec and rec[reasonKey]
             SetLootRollButtonTooltipOwner(selfBtn, cardFrame, false)
-            GameTooltip:SetText(tipLbl, 1, 0.85, 0.25)
+            GameTooltip:ClearLines()
+            if not selfBtn:IsEnabled() and reason and reason ~= "" then
+                GameTooltip:AddLine(tipLbl .. " — " .. L["Unavailable"], 1.0, 0.45, 0.38)
+                GameTooltip:AddLine(reason, 0.90, 0.92, 0.95, true)
+                GameTooltip:AddLine(tipDesc, 0.72, 0.78, 0.86, true)
+            else
+                GameTooltip:AddLine(tipLbl, 1, 0.85, 0.25)
+                GameTooltip:AddLine(tipDesc, 0.90, 0.94, 0.98, true)
+            end
             GameTooltip:Show()
         end)
         b:HookScript("OnLeave", function()
             if GameTooltip then GameTooltip:Hide() end
         end)
     end
-    BindStackBtn(btnNeed, 1, L["Need (Roll)"])
-    BindStackBtn(btnGreed, 2, L["Greed"])
-    BindStackBtn(btnDE, 3, L["Disenchant"])
-    BindStackBtn(btnPass, 0, L["Pass"])
+    BindStackBtn(btnNeed, 1, "reasonNeed", L["Need (Roll)"], L["Roll Need for an upgrade you can use right now."])
+    BindStackBtn(btnGreed, 2, "reasonGreed", L["Greed"], L["Roll Greed when nobody needs the item (or for gold/vendor)."])
+    BindStackBtn(btnDE, 3, "reasonDisenchant", L["Disenchant"], L["Roll Disenchant if an Enchanter in the group can break the item into shards."])
+    BindStackBtn(btnPass, 0, nil, L["Pass"], L["Pass on this item so other party members can roll."])
     row.btnNeed = btnNeed
     row.btnGreed = btnGreed
     row.btnDE = btnDE
@@ -2340,7 +2351,10 @@ function LootRollUI:InstallOfficialLootHooks()
     local hooked = self._officialHookedFns
     if not hooked.GroupLootFrame_OpenNewFrame and type(_G.GroupLootFrame_OpenNewFrame) == "function" then
         hooked.GroupLootFrame_OpenNewFrame = true
-        hooksecurefunc("GroupLootFrame_OpenNewFrame", function()
+        hooksecurefunc("GroupLootFrame_OpenNewFrame", function(rollID, rollTime)
+            if ns.LootRoll and ns.LootRoll.EnsureRollTracked and rollID then
+                ns.LootRoll:EnsureRollTracked(rollID, rollTime)
+            end
             if LootRollUI and LootRollUI.ShouldSuppressOfficialRollBar and LootRollUI:ShouldSuppressOfficialRollBar() then
                 LootRollUI:SyncOfficialRollBarVisibility()
             end
@@ -2348,7 +2362,13 @@ function LootRollUI:InstallOfficialLootHooks()
     end
     if not hooked.GroupLootContainer_AddFrame and type(_G.GroupLootContainer_AddFrame) == "function" then
         hooked.GroupLootContainer_AddFrame = true
-        hooksecurefunc("GroupLootContainer_AddFrame", function()
+        hooksecurefunc("GroupLootContainer_AddFrame", function(_, frame)
+            if frame and not SafeIsFrameForbidden(frame) and ns.LootRoll and ns.LootRoll.EnsureRollTracked then
+                local rId = Safe.Number(frame.rollID)
+                if rId and rId > 0 then
+                    ns.LootRoll:EnsureRollTracked(rId)
+                end
+            end
             if LootRollUI and LootRollUI.ShouldSuppressOfficialRollBar and LootRollUI:ShouldSuppressOfficialRollBar() then
                 LootRollUI:SyncOfficialRollBarVisibility()
             end
@@ -2356,7 +2376,13 @@ function LootRollUI:InstallOfficialLootHooks()
     end
     if not hooked.GroupLootFrame_OnShow and type(_G.GroupLootFrame_OnShow) == "function" then
         hooked.GroupLootFrame_OnShow = true
-        hooksecurefunc("GroupLootFrame_OnShow", function()
+        hooksecurefunc("GroupLootFrame_OnShow", function(frame)
+            if frame and not SafeIsFrameForbidden(frame) and ns.LootRoll and ns.LootRoll.EnsureRollTracked then
+                local rId = Safe.Number(frame.rollID)
+                if rId and rId > 0 then
+                    ns.LootRoll:EnsureRollTracked(rId)
+                end
+            end
             if LootRollUI and LootRollUI.ShouldSuppressOfficialRollBar and LootRollUI:ShouldSuppressOfficialRollBar() then
                 LootRollUI:SyncOfficialRollBarVisibility()
             end
@@ -5760,7 +5786,7 @@ function LootRollUI:Refresh(eventArgId, eventReason)
             end
         end
         self._knownPendingRollIds = nextKnown
-        if hasNewPending or hasPendingConfirmArg then
+        if hasNewPending or hasPendingConfirmArg or eventReason == "RECOVER" or eventReason == "HYDRATED" then
             self._userClosedActive = nil
         end
     end
@@ -6473,15 +6499,19 @@ function LootRollUI:Init()
         end
     end
 
-    ns.RegisterEvent(self, "START_LOOT_ROLL", function()
-        self._userClosedActive = false
+    ns.RegisterEvent(self, "START_LOOT_ROLL", function(_, _, rollID, rollTime)
+        self._userClosedActive = nil
         if self:ShouldSuppressOfficialRollBar() then
             self:SyncOfficialRollBarVisibility()
             if C_Timer and C_Timer.After then
                 C_Timer.After(0, function() self:SyncOfficialRollBarVisibility() end)
             end
         end
-        self:Refresh()
+        if ns.LootRoll and ns.LootRoll.EnsureRollTracked then
+            ns.LootRoll:EnsureRollTracked(rollID, rollTime)
+        else
+            self:Refresh()
+        end
     end)
     ns.RegisterEvent(self, "LOOT_ITEM_ROLL_WON", function(_, _, itemLink)
         local safeLink = Safe.String(itemLink)

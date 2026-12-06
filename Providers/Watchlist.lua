@@ -2208,13 +2208,14 @@ local function AppendPlayerTooltipLines(tooltip, isLegacyHook)
     end
     local activeLfg = (ns.Clan and ns.Clan.GetActiveLfgForPlayer) and ns.Clan:GetActiveLfgForPlayer(lookupKey) or nil
     local acctIgn = Store and Store.GetAccountIgnore and Store:GetAccountIgnore(lookupKey) or nil
+    local blockInfo = Store and Store.GetBlockDetails and Store:GetBlockDetails(lookupKey, L, fullName) or nil
     local noteMain = (not (meta and meta.mainName and meta.mainName ~= "") and dirEntry and dirEntry.guildNote and Compat.ExtractMainFromGuildNote)
         and Compat.ExtractMainFromGuildNote(dirEntry.guildNote) or nil
     local socProf = (lookupKey and ns.Clan and ns.Clan.GetPlayerSocialProfile) and ns.Clan:GetPlayerSocialProfile(lookupKey) or nil
     local socialMemLine = (ns.SocialMemory and ns.SocialMemory.GetTooltipSummaryLine)
         and ns.SocialMemory:GetTooltipSummaryLine(fullName) or nil
 
-    if not meta and not noteMain and not acctIgn and not wl and not comp and not isPeer and not savedPeer and not guildStance and not linkedAlts and not nativeNote and not activeLfg and not socProf and not socialMemLine then
+    if not meta and not noteMain and not acctIgn and not blockInfo and not wl and not comp and not isPeer and not savedPeer and not guildStance and not linkedAlts and not nativeNote and not activeLfg and not socProf and not socialMemLine then
         return
     end
 
@@ -2226,13 +2227,20 @@ local function AppendPlayerTooltipLines(tooltip, isLegacyHook)
         local remLbl = Store.FormatIgnoreRemaining and Store:FormatIgnoreRemaining(acctIgn.expiresAt, L) or ""
         local ignLine = "|cffff4d4d[!] " .. L["ACCOUNT IGNORED"] .. " (" .. rLbl .. (remLbl ~= "" and (" · " .. remLbl) or "") .. ")|r"
         tooltip:AddLine(ignLine, 1.0, 0.30, 0.30)
-        if acctIgn.note and acctIgn.note ~= "" and (not meta or meta.note ~= acctIgn.note) then
-            tooltip:AddLine(L["Note"] .. ": " .. acctIgn.note, 1.0, 0.72, 0.50, true)
-        end
     elseif meta and meta.flag == "AVOID" then
         tooltip:AddLine("|cffff4d4d[!] " .. L["FLAGGED: AVOID (SocialCentral)"] .. "|r", 1.0, 0.32, 0.32)
+    elseif blockInfo and blockInfo.isBlizzIgnored then
+        tooltip:AddLine("|cffff4d4d[!] " .. L["BLOCKED (Blizzard Ignore)"] .. "|r", 1.0, 0.32, 0.32)
     elseif meta and meta.flag == "GOOD" then
         tooltip:AddLine("|cff3fb950[+] " .. L["Recommended Partner (SocialCentral)"] .. "|r", 0.25, 0.88, 0.48)
+    end
+    if blockInfo then
+        if blockInfo.reasonAndNote and blockInfo.reasonAndNote ~= "" then
+            tooltip:AddLine(L["Reason:"] .. " " .. blockInfo.reasonAndNote, 1.0, 0.82, 0.56, true)
+        end
+        if blockInfo.dateWithRelText and blockInfo.dateWithRelText ~= "" then
+            tooltip:AddLine(L["Blocked on:"] .. " " .. blockInfo.dateWithRelText, 0.90, 0.74, 0.74, true)
+        end
     end
 
     if wl then
@@ -2256,7 +2264,7 @@ local function AppendPlayerTooltipLines(tooltip, isLegacyHook)
         if meta.folder and meta.folder ~= "" then
             tooltip:AddDoubleLine(L["Folder"], meta.folder, 0.68, 0.78, 0.90, 0.75, 0.88, 0.96)
         end
-        if meta.note and meta.note ~= "" and (not wl or wl.note ~= meta.note) then
+        if meta.note and meta.note ~= "" and (not wl or wl.note ~= meta.note) and (not blockInfo or blockInfo.noteText ~= meta.note) then
             tooltip:AddLine(L["Note"] .. ": " .. meta.note, 1.0, 0.90, 0.48, true)
         end
     end
@@ -2423,9 +2431,13 @@ local function RegisterUnitContextMenus()
 
         local bnId = contextData and Safe.Number(contextData.bnetIDAccount)
         local scConfirmed = isFriendlyUnit and ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(parsed.lookupKey or parsed.displayName, bnId)
+        local blockInfo = Store and Store.GetBlockDetails and Store:GetBlockDetails(parsed.lookupKey or parsed.displayName, L, parsed.displayName) or nil
 
         rootDescription:CreateDivider()
         rootDescription:CreateTitle("SocialCentral (" .. parsed.displayName .. ")")
+        if blockInfo and blockInfo.summaryText and blockInfo.summaryText ~= "" then
+            rootDescription:CreateTitle("|cffff7b7b[!] " .. blockInfo.summaryText .. "|r")
+        end
 
         local chatModOn = (not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat")
         local watchModOn = (not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("watchlist")
@@ -2503,7 +2515,9 @@ local function RegisterUnitContextMenus()
 
         local avoidLabel = (curMeta and curMeta.flag == "AVOID") and ("|cffff4d4d[x]|r " .. L["Flag: Avoid"]) or L["Flag: Avoid"]
         rootDescription:CreateButton(avoidLabel, function()
-            if ns.SocialPanels and ns.SocialPanels.ConfirmToggleOrRemoveAvoid then
+            if curMeta and curMeta.flag == "AVOID" and ns.SocialPanels and ns.SocialPanels.OpenAddAvoidModal then
+                ns.SocialPanels:OpenAddAvoidModal(parsed.displayName, parsed.lookupKey or parsed.displayName)
+            elseif ns.SocialPanels and ns.SocialPanels.ConfirmToggleOrRemoveAvoid then
                 ns.SocialPanels:ConfirmToggleOrRemoveAvoid(parsed.lookupKey or parsed.displayName, parsed.displayName)
             elseif Store and Store.SetSocialFlag then
                 Store:SetSocialFlag(parsed.displayName, "AVOID")
@@ -2511,6 +2525,17 @@ local function RegisterUnitContextMenus()
         end)
 
         local isAcctIgn = Store and Store.IsAccountIgnored and Store:IsAccountIgnored(parsed.lookupKey or parsed.displayName)
+        if blockInfo then
+            rootDescription:CreateButton("|cffff9b9b" .. L["Manage Block"] .. "|r", function()
+                if isAcctIgn or blockInfo.isBlizzIgnored then
+                    if ns.SocialPanels and ns.SocialPanels.OpenAccountIgnoreModal then
+                        ns.SocialPanels:OpenAccountIgnoreModal(parsed.displayName, parsed.lookupKey or parsed.displayName)
+                    end
+                elseif ns.SocialPanels and ns.SocialPanels.OpenAddAvoidModal then
+                    ns.SocialPanels:OpenAddAvoidModal(parsed.displayName, parsed.lookupKey or parsed.displayName)
+                end
+            end)
+        end
         local ignLabel = isAcctIgn and ("|cffff4d4d[x]|r " .. L["Edit Account Ignore..."]) or L["Account Ignore..."]
         rootDescription:CreateButton(ignLabel, function()
             if ns.SocialPanels and ns.SocialPanels.OpenAccountIgnoreModal then

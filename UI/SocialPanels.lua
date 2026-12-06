@@ -5843,6 +5843,14 @@ function SocialPanels:OpenAccountIgnoreModal(displayName, rawKey)
         nameLbl:SetText(L["Character Name:"])
         m.nameLbl = nameLbl
 
+        local dateInfoFs = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        dateInfoFs:SetPoint("LEFT", nameLbl, "RIGHT", 8, 0)
+        dateInfoFs:SetPoint("RIGHT", m, "RIGHT", -16, 0)
+        dateInfoFs:SetJustifyH("RIGHT")
+        dateInfoFs:SetWordWrap(false)
+        dateInfoFs:Hide()
+        m.dateInfoFs = dateInfoFs
+
         local btnTarget = Theme:CreateButton(m, 64, 22, L["Target"], "default")
         Theme:AutoFitButton(btnTarget, 58, 12, 98)
         btnTarget:SetPoint("TOPRIGHT", -16, -60)
@@ -6105,15 +6113,29 @@ function SocialPanels:OpenAccountIgnoreModal(displayName, rawKey)
             else m._selectedDur = 2592000 end
         end
         m.hideChatCb:SetChecked(existing.hideChat ~= false)
+        if m.dateInfoFs then
+            local blkDate = (Store and Store.GetBlockDetails and Store:GetBlockDetails(existKey or lookupInput, L, existing.name or displayName))
+            local dateTxt = blkDate and blkDate.dateWithRelText or ""
+            if dateTxt ~= "" then
+                m.dateInfoFs:SetText("|cffff9b9b" .. L["Blocked on:"] .. "|r " .. dateTxt)
+                m.dateInfoFs:Show()
+            else
+                m.dateInfoFs:Hide()
+            end
+        end
         m.btnRemove:Show()
     else
         m._editingKey = nil
         m._editingDisplay = nil
         m.nameIn:SetText(displayName or "")
-        m.noteIn:SetText("")
+        local prevMeta = (lookupInput and Store)
+            and ((Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(lookupInput)) or (Store.GetSocialMeta and Store:GetSocialMeta(lookupInput)))
+            or nil
+        m.noteIn:SetText((prevMeta and prevMeta.note) or "")
         m._selectedReason = "SPAM"
         m._selectedDur = 0
         m.hideChatCb:SetChecked(true)
+        if m.dateInfoFs then m.dateInfoFs:Hide() end
         m.btnRemove:Hide()
     end
     m.SyncChoiceVisuals()
@@ -6166,6 +6188,14 @@ function SocialPanels:OpenAddAvoidModal(displayName, rawKey)
         local nameLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         nameLbl:SetPoint("TOPLEFT", 16, -44)
         nameLbl:SetText(L["Character Name:"])
+
+        local avoidDateInfoFs = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        avoidDateInfoFs:SetPoint("LEFT", nameLbl, "RIGHT", 8, 0)
+        avoidDateInfoFs:SetPoint("RIGHT", m, "RIGHT", -16, 0)
+        avoidDateInfoFs:SetJustifyH("RIGHT")
+        avoidDateInfoFs:SetWordWrap(false)
+        avoidDateInfoFs:Hide()
+        m.dateInfoFs = avoidDateInfoFs
 
         local btnTarget = Theme:CreateButton(m, 64, 22, L["Target"], "default")
         Theme:AutoFitButton(btnTarget, 58, 12, 98)
@@ -6373,6 +6403,16 @@ function SocialPanels:OpenAddAvoidModal(displayName, rawKey)
         m._editingDisplay = (existingMeta and existingMeta.displayName) or (existingIgn and existingIgn.name) or displayName or lookupInput
         m.nameIn:SetText(displayName or (existingMeta and existingMeta.displayName) or (existingIgn and existingIgn.name) or rawKey or "")
         m.noteIn:SetText((existingMeta and existingMeta.note) or (existingIgn and existingIgn.note) or "")
+        if m.dateInfoFs then
+            local blkInfo = Store and Store.GetBlockDetails and Store:GetBlockDetails(lookupInput, L, m._editingDisplay) or nil
+            local dateTxt = blkInfo and blkInfo.dateWithRelText or ""
+            if dateTxt ~= "" then
+                m.dateInfoFs:SetText("|cffff9b9b" .. L["Blocked on:"] .. "|r " .. dateTxt)
+                m.dateInfoFs:Show()
+            else
+                m.dateInfoFs:Hide()
+            end
+        end
         if m.alsoIgnoreCb then m.alsoIgnoreCb:SetChecked(existingIgn ~= nil) end
         Theme:SetButtonText(m.btnSave, L["Save"])
         Theme:AutoFitButton(m.btnSave, 90, 16, 170)
@@ -6382,6 +6422,7 @@ function SocialPanels:OpenAddAvoidModal(displayName, rawKey)
         m._editingDisplay = nil
         m.nameIn:SetText(displayName or rawKey or "")
         m.noteIn:SetText("")
+        if m.dateInfoFs then m.dateInfoFs:Hide() end
         if m.alsoIgnoreCb then m.alsoIgnoreCb:SetChecked(false) end
         Theme:SetButtonText(m.btnSave, L["Add to Avoid List"])
         Theme:AutoFitButton(m.btnSave, 110, 16, 190)

@@ -452,6 +452,26 @@ local function OpenTargetContextMenu(anchor, entry)
     end
     MenuUtil.CreateContextMenu(anchor, function(_, root)
         root:CreateTitle(entry.displayName or "?")
+        if entry.stance == "BLOCKED" then
+            local blkHead = (entry.blockSummary and entry.blockSummary ~= "" and entry.blockSummary)
+                or (entry.reason and entry.reason ~= "" and entry.reason)
+                or L["Blocked"]
+            root:CreateTitle("|cffff7b7b[!] " .. blkHead .. "|r")
+            root:CreateButton("|cffff9b9b" .. L["Manage Block"] .. "|r", function()
+                local store = ns.Store
+                local key = entry.key or entry.displayName
+                local blkNow = store and store.GetBlockDetails and store:GetBlockDetails(key, L, entry.displayName) or nil
+                if (store and store.IsAccountIgnored and store:IsAccountIgnored(key))
+                    or (blkNow and blkNow.isBlizzIgnored)
+                then
+                    if ns.SocialPanels and ns.SocialPanels.OpenAccountIgnoreModal then
+                        ns.SocialPanels:OpenAccountIgnoreModal(entry.displayName, key)
+                    end
+                elseif ns.SocialPanels and ns.SocialPanels.OpenAddAvoidModal then
+                    ns.SocialPanels:OpenAddAvoidModal(entry.displayName, key)
+                end
+            end)
+        end
 
         if entry.stance ~= "ENEMY" and entry.stance ~= "BLOCKED" and targetName then
             local chatModOn = (not Compat or not Compat.IsOfficialChatMode or not Compat.IsOfficialChatMode())
@@ -884,18 +904,19 @@ local function CycleRadarPage(pageDelta)
     ApplySpotterFocusEntry(all[nextIdx], nextIdx)
 end
 
-local function ApplySpotterFrameLayout(f, showNav, actionOpen, hasActionNote)
+local function ApplySpotterFrameLayout(f, showNav, actionOpen, hasActionNote, customActionH)
     if not f then return end
     local isNav = (showNav == true)
     local isAction = (actionOpen == true)
     local hasNote = (hasActionNote == true)
-    local actionH = hasNote and ACTION_H or 29
+    local actionH = hasNote and (customActionH or ACTION_H) or 29
     local topOffset = isNav and (NAV_H + 1) or 0
     local wantH = topOffset + PILL_H + (isAction and (2 + actionH + 3) or 0)
 
     local changed = (f._lastLayoutNav ~= isNav)
         or (f._lastActionOpen ~= isAction)
         or (f._lastActionNote ~= hasNote)
+        or (f._lastActionH ~= actionH)
         or (f._lastFrameH ~= wantH)
     if not changed then
         return
@@ -904,6 +925,7 @@ local function ApplySpotterFrameLayout(f, showNav, actionOpen, hasActionNote)
     f._lastLayoutNav = isNav
     f._lastActionOpen = isAction
     f._lastActionNote = hasNote
+    f._lastActionH = actionH
     f._lastFrameH = wantH
 
     if f.navBar then
@@ -1401,7 +1423,14 @@ function SpotterHUD:BuildFrame()
                 l1 = (l1 ~= "") and (l1 .. " · " .. locTxt) or locTxt
             end
             local extraNote = (e.socialNote and e.socialNote ~= "" and e.socialNote) or (e.reason and e.reason ~= "" and e.reason) or nil
-            if extraNote then
+            if e.stance == "BLOCKED" then
+                local bReason = (e.blockReasonText and e.blockReasonText ~= "") and e.blockReasonText
+                    or (extraNote or L["Blocked"])
+                l1 = (l1 ~= "") and (l1 .. "\n|cffff6b6b" .. L["Reason:"] .. "|r " .. bReason) or ("|cffff6b6b" .. L["Reason:"] .. "|r " .. bReason)
+                if e.blockDateText and e.blockDateText ~= "" then
+                    l1 = l1 .. "\n|cffff9b9b" .. L["Blocked on:"] .. "|r " .. e.blockDateText
+                end
+            elseif extraNote then
                 l1 = (l1 ~= "") and (l1 .. "\n" .. extraNote) or extraNote
             end
             local visState = e.onScreen and L["Visible on screen"] or L["Not visible on screen (nameplate out of view or hidden)"]
@@ -1466,8 +1495,10 @@ function SpotterHUD:BuildFrame()
     local promptFs = actionPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     promptFs:SetPoint("TOPLEFT", 8, -4)
     promptFs:SetPoint("TOPRIGHT", -8, -4)
+    promptFs:SetHeight(24)
     promptFs:SetJustifyH("LEFT")
-    promptFs:SetWordWrap(false)
+    promptFs:SetJustifyV("TOP")
+    promptFs:SetWordWrap(true)
     actionPanel.promptFs = promptFs
 
     local btnW = 92
@@ -1563,18 +1594,26 @@ function SpotterHUD:BuildFrame()
         if not e then return end
         local key = e.key or e.displayName
         if e.stance == "BLOCKED" then
-            if Store and Store.IsAccountIgnored and Store:IsAccountIgnored(key) and ns.SocialPanels and ns.SocialPanels.OpenAccountIgnoreModal then
-                ns.SocialPanels:OpenAccountIgnoreModal(e.displayName, key)
+            local store = ns.Store
+            local blkNow = store and store.GetBlockDetails and store:GetBlockDetails(key, L, e.displayName) or nil
+            if (store and store.IsAccountIgnored and store:IsAccountIgnored(key))
+                or (blkNow and blkNow.isBlizzIgnored)
+            then
+                if ns.SocialPanels and ns.SocialPanels.OpenAccountIgnoreModal then
+                    ns.SocialPanels:OpenAccountIgnoreModal(e.displayName, key)
+                end
+            elseif ns.SocialPanels and ns.SocialPanels.OpenAddAvoidModal then
+                ns.SocialPanels:OpenAddAvoidModal(e.displayName, key)
             elseif ns.SocialPanels and ns.SocialPanels.ConfirmToggleOrRemoveAvoid then
                 ns.SocialPanels:ConfirmToggleOrRemoveAvoid(key, e.displayName)
-            elseif Store and Store.SetSocialFlag then
-                Store:SetSocialFlag(key, "AVOID")
+            elseif store and store.SetSocialFlag then
+                store:SetSocialFlag(key, "AVOID")
             end
         elseif e.stance == "ENEMY" then
             if ns.SocialPanels and ns.SocialPanels.ConfirmToggleOrRemoveAvoid then
                 ns.SocialPanels:ConfirmToggleOrRemoveAvoid(key, e.displayName)
-            elseif Store and Store.SetSocialFlag then
-                Store:SetSocialFlag(key, "AVOID")
+            elseif ns.Store and ns.Store.SetSocialFlag then
+                ns.Store:SetSocialFlag(key, "AVOID")
             end
         elseif ns.Watchlist then
             if key and ns.Watchlist.IsWatched and ns.Watchlist:IsWatched(key) then
@@ -2116,7 +2155,11 @@ local function ApplyCompassBarVisuals(bar, entry, kin)
     local extraPart = ""
     local showExtra = not (bar.subFs and bar.subFs.IsShown and bar.subFs:IsShown())
     if showExtra then
-        if isSelected and entry.subZone and entry.subZone ~= "" then
+        if stanceVal == "BLOCKED" then
+            local blkTxt = (entry.blockSummary and entry.blockSummary ~= "") and entry.blockSummary
+                or ((entry.reason and entry.reason ~= "") and entry.reason or L["Blocked"])
+            extraPart = " |cffff9b9b· " .. blkTxt .. "|r"
+        elseif isSelected and entry.subZone and entry.subZone ~= "" then
             extraPart = " |cff8b949e· " .. entry.subZone .. "|r"
         elseif entry.guild and entry.guild ~= "" then
             extraPart = " |cff8b949e· <" .. entry.guild .. ">|r"
@@ -2513,9 +2556,21 @@ function SpotterHUD:Refresh()
 
     -- Show or hide the On-Click Interaction Drawer below the Target Pill
     if f.actionPanel and self.interactionOpen and (not self.interactionKey or self.interactionKey == compassEntry.key) then
-        local noteStr = (compassEntry.socialNote and compassEntry.socialNote ~= "" and compassEntry.socialNote)
-            or (compassEntry.reason and compassEntry.reason ~= "" and compassEntry.reason)
-            or ""
+        local noteStr
+        local customActionH = nil
+        if stanceVal == "BLOCKED" then
+            local bReason = (compassEntry.blockReasonText and compassEntry.blockReasonText ~= "") and compassEntry.blockReasonText
+                or ((compassEntry.reason and compassEntry.reason ~= "") and compassEntry.reason or L["Blocked"])
+            noteStr = "|cffff6b6b" .. L["Reason:"] .. "|r " .. bReason
+            if compassEntry.blockDateText and compassEntry.blockDateText ~= "" then
+                noteStr = noteStr .. "\n|cffff9b9b" .. L["Blocked on:"] .. "|r " .. compassEntry.blockDateText
+                customActionH = 54
+            end
+        else
+            noteStr = (compassEntry.socialNote and compassEntry.socialNote ~= "" and compassEntry.socialNote)
+                or (compassEntry.reason and compassEntry.reason ~= "" and compassEntry.reason)
+                or ""
+        end
         local hasActionNote = (noteStr ~= "")
         if f.actionPanel._lastPromptText ~= noteStr then
             f.actionPanel._lastPromptText = noteStr
@@ -2524,8 +2579,9 @@ function SpotterHUD:Refresh()
         local baseKey = (stanceVal == "ENEMY" and "ENEMY") or (stanceVal == "BLOCKED" and "BLOCKED") or "DEFAULT"
         local lookupId = compassEntry.key or compassEntry.displayName
         local isWatchedNow = (baseKey == "DEFAULT" and lookupId and ns.Watchlist and ns.Watchlist.IsWatched and ns.Watchlist:IsWatched(lookupId)) == true
-        local curMetaRadar = (baseKey == "ENEMY" and lookupId and Store)
-            and ((Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(lookupId)) or (Store.GetSocialMeta and Store:GetSocialMeta(lookupId)))
+        local store = ns.Store
+        local curMetaRadar = (baseKey == "ENEMY" and lookupId and store)
+            and ((store.GetResolvedSocialMeta and store:GetResolvedSocialMeta(lookupId)) or (store.GetSocialMeta and store:GetSocialMeta(lookupId)))
             or nil
         local isAvoidNow = (curMetaRadar and curMetaRadar.flag == "AVOID") == true
         local layoutKey = baseKey .. ":" .. ((baseKey == "ENEMY") and (isAvoidNow and "A" or "N") or ((baseKey == "DEFAULT") and (isWatchedNow and "W" or "N") or "B"))
@@ -2615,14 +2671,14 @@ function SpotterHUD:Refresh()
             end
         end
         local wantInviteEnabled = true
-        if layoutKey == "DEFAULT" then
+        if layoutKey:sub(1, 7) == "DEFAULT" then
             wantInviteEnabled = ResolveSpotterContactState(compassEntry) == true
         end
         if f.actionPanel.inviteBtn and f.actionPanel._lastInviteEnabled ~= wantInviteEnabled then
             f.actionPanel._lastInviteEnabled = wantInviteEnabled
             f.actionPanel.inviteBtn:SetEnabled(wantInviteEnabled)
         end
-        ApplySpotterFrameLayout(f, showNav, true, hasActionNote)
+        ApplySpotterFrameLayout(f, showNav, true, hasActionNote, customActionH)
     else
         ApplySpotterFrameLayout(f, showNav, false, false)
     end

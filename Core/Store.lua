@@ -1192,8 +1192,14 @@ function Store:SetSocialMeta(rawNameOrKey, patch)
     if patch.flag ~= nil then
         if patch.flag == "AVOID" or patch.flag == "GOOD" then
             rec.flag = patch.flag
+            if patch.flag == "AVOID" then
+                rec.avoidAt = patch.avoidAt or rec.avoidAt or time()
+            else
+                rec.avoidAt = nil
+            end
         else
             rec.flag = nil
+            rec.avoidAt = nil
         end
     end
     if patch.displayName ~= nil then
@@ -1490,6 +1496,104 @@ function Store:FormatIgnoreRemaining(expiresAt, Ltbl)
         return string.format(L["%dh left"] or "%dh left", math.max(1, math.floor(rem / 3600)))
     end
     return string.format(L["%dd left"] or "%dd left", math.max(1, math.floor(rem / 86400)))
+end
+
+function Store:FormatBlockDate(ts, Ltbl)
+    local L = Ltbl or ns.L or {}
+    local num = tonumber(ts) or 0
+    if num <= 0 then
+        return "", ""
+    end
+    local loc = ns.activeLocale or (GetLocale and GetLocale()) or "enUS"
+    local fmt = (loc == "ptBR" or loc == "ptPT" or loc == "esES" or loc == "esMX") and "%d/%m/%Y" or "%Y-%m-%d"
+    local shortDate = (type(_G.date) == "function") and _G.date(fmt, num) or ""
+    local rel = (Compat and Compat.FormatRelativeTime) and Compat.FormatRelativeTime(num, L) or ""
+    local withRel = (shortDate ~= "" and rel ~= "") and (shortDate .. " (" .. rel .. ")")
+        or ((shortDate ~= "" and shortDate) or rel)
+    return shortDate, withRel
+end
+
+function Store:GetBlockDetails(rawNameOrKey, Ltbl, checkBlizzName)
+    local L = Ltbl or ns.L or {}
+    if type(rawNameOrKey) ~= "string" or rawNameOrKey == "" then
+        return nil
+    end
+    local acctIgn = self.GetAccountIgnore and self:GetAccountIgnore(rawNameOrKey) or nil
+    local meta = (self.GetResolvedSocialMeta and self:GetResolvedSocialMeta(rawNameOrKey))
+        or (self.GetSocialMeta and self:GetSocialMeta(rawNameOrKey))
+        or nil
+    local isAvoid = (meta and meta.flag == "AVOID") == true
+    local isBlizzIgn = false
+    if (not acctIgn) and (not isAvoid) then
+        local isIgnoredFn = (C_FriendList and C_FriendList.IsIgnored) or _G.IsIgnored
+        local probe = (type(checkBlizzName) == "string" and checkBlizzName ~= "") and checkBlizzName or rawNameOrKey
+        if isIgnoredFn and probe and probe ~= "" then
+            local okIgn, ignRes = pcall(isIgnoredFn, probe)
+            if okIgn and Safe and Safe.Value and Safe.Value(ignRes) == true then
+                isBlizzIgn = true
+            end
+        end
+    end
+    if (not acctIgn) and (not isAvoid) and (not isBlizzIgn) then
+        return nil
+    end
+
+    local ignNote = (acctIgn and type(acctIgn.note) == "string" and acctIgn.note ~= "") and acctIgn.note or ""
+    local metaNote = (meta and type(meta.note) == "string" and meta.note ~= "") and meta.note or ""
+    local noteText = (ignNote ~= "" and ignNote) or metaNote
+
+    local reasonLabel = nil
+    if acctIgn then
+        local code = type(acctIgn.reason) == "string" and acctIgn.reason:upper() or "OTHER"
+        if code ~= "OTHER" or noteText == "" then
+            reasonLabel = self:FormatIgnoreReason(code, L)
+        end
+    elseif isBlizzIgn then
+        reasonLabel = L["Blizzard Ignore"] or "Blizzard Ignore"
+    end
+
+    local reasonAndNote
+    if reasonLabel and reasonLabel ~= "" and noteText ~= "" then
+        local lowR = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(reasonLabel)) or reasonLabel:lower()
+        local lowN = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(noteText)) or noteText:lower()
+        if lowN == lowR then
+            reasonAndNote = reasonLabel
+        else
+            reasonAndNote = reasonLabel .. " — " .. noteText
+        end
+    elseif noteText ~= "" then
+        reasonAndNote = noteText
+    elseif reasonLabel and reasonLabel ~= "" then
+        reasonAndNote = reasonLabel
+    else
+        reasonAndNote = L["Flag: Avoid"] or "Avoid"
+    end
+
+    local blockedAt = (acctIgn and tonumber(acctIgn.addedAt) and acctIgn.addedAt > 0 and acctIgn.addedAt)
+        or (meta and tonumber(meta.avoidAt) and meta.avoidAt > 0 and meta.avoidAt)
+        or (meta and tonumber(meta.updatedAt) and meta.updatedAt > 0 and meta.updatedAt)
+        or 0
+    local shortDateText, dateWithRelText = self:FormatBlockDate(blockedAt, L)
+    local summaryText = reasonAndNote
+    if shortDateText ~= "" then
+        summaryText = summaryText .. " · " .. shortDateText
+    end
+
+    return {
+        isAccountIgnored = acctIgn ~= nil,
+        isAvoid = isAvoid,
+        isBlizzIgnored = isBlizzIgn,
+        acctIgn = acctIgn,
+        meta = meta,
+        reasonLabel = reasonLabel,
+        noteText = noteText,
+        reasonAndNote = reasonAndNote,
+        blockedAt = blockedAt,
+        shortDateText = shortDateText,
+        dateWithRelText = dateWithRelText,
+        expiresLabel = acctIgn and self:FormatIgnoreRemaining(acctIgn.expiresAt, L) or nil,
+        summaryText = summaryText,
+    }
 end
 
 function Store:GetSocialFolders()

@@ -9,6 +9,9 @@ local LootRoll = {
     recentRolls = {},
     simHistory = {},
     chatRollSessions = {},
+    _boundHistoryKeys = {},
+    _pendingStartRolls = {},
+    _handledStartAt = {},
     lastGroupRollItem = nil,
     unreadResultsCount = 0,
     maxRecent = 40,
@@ -769,7 +772,7 @@ end
 local function AccumulateItemStats(dst, src)
     if type(src) ~= "table" then return end
     for k, v in pairs(src) do
-        local num = tonumber(v) or 0
+        local num = Safe.Number(v) or tonumber(Safe.Value(v)) or 0
         if num ~= 0 then
             dst[k] = (dst[k] or 0) + num
         end
@@ -1229,8 +1232,8 @@ function LootRoll:BuildComparison(itemLink, itemID, itemNameHint, slotOverride)
 
     local diffs = {}
     for statKey in pairs(seenKeys) do
-        local cVal = tonumber(candStats[statKey]) or 0
-        local eVal = tonumber(eqStats[statKey]) or 0
+        local cVal = Safe.Number(candStats[statKey]) or tonumber(Safe.Value(candStats[statKey])) or 0
+        local eVal = Safe.Number(eqStats[statKey]) or tonumber(Safe.Value(eqStats[statKey])) or 0
         local delta = cVal - eVal
         if statKey == "ITEM_MOD_DAMAGE_PER_SECOND_SHORT" then
             delta = math.floor(delta * 10 + 0.5) / 10
@@ -1344,6 +1347,7 @@ function LootRoll:SerializeRollRecord(rec)
     return {
         id = hid,
         rollID = rec.rollID,
+        encounterID = rec.encounterID,
         lootListID = rec.lootListID,
         ts = rec.resolvedAt or rec.createdAt or time(),
         createdAt = rec.createdAt or time(),
@@ -1750,6 +1754,27 @@ local function IsQuickRollPending(rec, enabled)
     return true
 end
 
+local function IsOfficialRollFrameShownForID(rId)
+    if not rId then return false end
+    local maxFrames = math.min(Safe.Number(_G.NUM_GROUP_LOOT_FRAMES) or 8, 8)
+    for i = 1, maxFrames do
+        local gf = _G["GroupLootFrame" .. i]
+        if gf then
+            local okForb, isForb = true, false
+            if gf.IsForbidden then
+                okForb, isForb = pcall(gf.IsForbidden, gf)
+            end
+            if okForb and not isForb then
+                local okSh, isSh = pcall(gf.IsShown, gf)
+                if okSh and isSh and Safe.Number(gf.rollID) == rId then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
 function LootRoll:PruneExpiredActiveRolls(skipHistorySync)
     local nowMono = GetTime and GetTime() or 0
     local needsLateSync = false
@@ -1764,10 +1789,13 @@ function LootRoll:PruneExpiredActiveRolls(skipHistorySync)
                 remMs = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or nil
             end
             if remMs ~= nil and remMs <= 0 and not rec.myChoice and not rec.resolved and not rec.pendingConfirm and not rec._cancelledWithoutChoice then
-                -- Grace window (3.5s) in case the player voted via Blizzard's official bar and CHAT_MSG_LOOT hasn't arrived yet.
-                if not rec._zeroRemSeenAt then
+                -- Tolerate transient 0ms returns right on spawn or while an official roll bar is still shown.
+                local ageMono = nowMono - (rec._startedMono or nowMono)
+                if ageMono < 1.2 or IsOfficialRollFrameShownForID(rId) then
+                    rec._zeroRemSeenAt = nil
+                elseif not rec._zeroRemSeenAt then
                     rec._zeroRemSeenAt = nowMono
-                elseif (nowMono - rec._zeroRemSeenAt) >= 3.5 then
+                elseif (nowMono - rec._zeroRemSeenAt) >= 4.5 then
                     rec.expired = true
                 end
             elseif remMs and remMs > 0 then
@@ -2924,6 +2952,59 @@ function LootRoll:PruneRecentRolls()
     end
 end
 
+local function ExtractItemLinkDisplayName(itemLink)
+    if type(itemLink) ~= "string" then return nil end
+    local bn = itemLink:match("%[(.-)%]")
+    if type(bn) == "string" and bn ~= "" then
+        return bn
+    end
+    return nil
+end
+
+local function IsRandomSuffixNameMismatch(rec, itemLink)
+    if not (rec and not rec._awaitingItemMeta and type(rec.name) == "string" and rec.name ~= "" and rec.name ~= "?") then
+        return false
+    end
+    local targetBracket = ExtractItemLinkDisplayName(itemLink)
+    if not targetBracket or targetBracket == rec.name then
+        return false
+    end
+    local a, b = LowerUtf8Safe(rec.name), LowerUtf8Safe(targetBracket)
+    if a == b then return false end
+    -- Blizzard's won-chat message sometimes omits random suffixes ("Item" vs "Item of the Gorilla"),
+    -- so allow prefix/truncated names while rejecting distinct suffixes ("of Strength" vs "of the Gorilla").
+    if a:sub(1, #b) == b or b:sub(1, #a) == a then
+        return false
+    end
+    return true
+end
+
+local function IsSameRollWinnerName(rec, winnerName, isSelfFlag)
+    if not rec or not rec.winnerName then return false end
+    if isSelfFlag == true and rec.winnerIsMe == true then return true end
+    if not winnerName or winnerName == "" then return false end
+    local w1 = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(rec.winnerName)) or LowerUtf8Safe(rec.winnerName)
+    local w2 = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(winnerName)) or LowerUtf8Safe(winnerName)
+    return (w1 ~= "" and w1 == w2)
+end
+
+local function IsLiveUnvotedRollForHistoryGuard(rec, nowMono)
+    if not rec or rec.isSimulated or rec.resolved or rec.expired or rec._cancelledWithoutChoice then
+        return false
+    end
+    if rec.myChoice ~= nil or rec.pendingConfirm ~= nil then
+        return false
+    end
+    local remMs = (rec.rollID and GetLootRollTimeLeft) and Safe.Number(Safe.Call(GetLootRollTimeLeft, rec.rollID)) or nil
+    if remMs and remMs > 0 then
+        return true
+    end
+    if rec._startedMono and (nowMono - rec._startedMono) < 2.5 then
+        return true
+    end
+    return IsOfficialRollFrameShownForID(rec.rollID)
+end
+
 function LootRoll:FindMatchingRollRecord(itemLink, opts)
     local itemID = ExtractItemIdFromLink(itemLink)
     opts = opts or {}
@@ -2932,28 +3013,70 @@ function LootRoll:FindMatchingRollRecord(itemLink, opts)
     local pLk = pName and ((Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(pName)) or LowerUtf8Safe(pName)) or nil
     local isSelf = opts.isSelf == true
     local nowWall = time()
+    local nowMono = GetTime and GetTime() or 0
+    local boundHistoryId = nil
+    if opts.fromHistorySync then
+        if opts.encId and opts.listId then
+            boundHistoryId = self._boundHistoryKeys and self._boundHistoryKeys[tostring(opts.encId) .. ":" .. tostring(opts.listId)] or nil
+        elseif opts.legacyDropKey then
+            boundHistoryId = self._boundHistoryKeys and self._boundHistoryKeys[opts.legacyDropKey] or nil
+        end
+    end
 
     local function ScoreCandidate(rec, fromActive)
         if not rec or rec.isSimulated then return -1 end
         local idMatch = (itemID and rec.itemID == itemID)
         local linkMatch = (itemLink and rec.link == itemLink)
         if not idMatch and not linkMatch then return -1 end
+        if IsRandomSuffixNameMismatch(rec, itemLink) then return -1 end
+        if boundHistoryId and rec.historyId ~= boundHistoryId then
+            return -1
+        end
         if opts.excludeBoundHistory and opts.encId and opts.listId then
             if rec.encounterID and rec.lootListID and (rec.encounterID ~= opts.encId or rec.lootListID ~= opts.listId) then
                 return -1
             end
         end
-        if not fromActive and (nowWall - (rec.createdAt or 0)) > 240 then
+        local recAgeLimit = opts.fromHistorySync and 1800 or 240
+        if not fromActive and (nowWall - (rec.createdAt or 0)) > recAgeLimit then
             return -1
         end
         if opts.isLootFallback and (rec.resolved or (not fromActive and (nowWall - (rec.createdAt or 0)) > 90)) then
             return -1
+        end
+        if opts.fromHistorySync and opts.isHistoryDone and not rec.resolved then
+            local exactBound = (opts.encId and opts.listId and rec.encounterID == opts.encId and rec.lootListID == opts.listId)
+                or (opts.exactRollID and opts.exactRollID == rec.rollID)
+            if not exactBound and IsLiveUnvotedRollForHistoryGuard(rec, nowMono) then
+                return -1
+            end
+        end
+        if opts.fromHistorySync and opts.historySelfChoice and rec.myChoice then
+            local myC = rec.myChoice
+            if (myC == "NEED" or myC == "GREED" or myC == "DE") and opts.historySelfChoice == "PASS" then
+                return -1
+            end
+            if rec._localMyChoice and rec._localMyChoice ~= opts.historySelfChoice
+                and not (opts.historySelfChoice == "GREED" and (rec._localMyChoice == "NEED" or rec._localMyChoice == "DE"))
+            then
+                return -1
+            end
         end
         local score = fromActive and 1000 or 200
         if linkMatch then score = score + 50 end
         if not rec.resolved then score = score + 400 end
         if isWin and rec.resolved then
             return -1
+        end
+        if (opts.mode == "PICK" or opts.mode == "PICK_SELF") and rec.resolved and opts.choice == "PASS" then
+            if isSelf and rec.myChoice and rec.myChoice ~= "PASS" then
+                return -1
+            end
+        end
+        if opts.fromHistorySync and opts.isHistoryDone and rec.resolved and opts.historyWinnerName then
+            if IsSameRollWinnerName(rec, opts.historyWinnerName, opts.historyWinnerIsMe) then
+                score = score + 700
+            end
         end
         local cKey = (pLk or isSelf) and FindChoiceEntryKey(rec, pName or "", pLk, isSelf) or nil
         local existing = cKey and rec.choices and rec.choices[cKey] or nil
@@ -3021,38 +3144,194 @@ local function SafeLootFlag(val)
     return Safe.Value(val) == true
 end
 
+local COLD_START_RETRY_DELAYS = { 0.12, 0.35, 0.70, 1.35, 2.30 }
+
+local function ShouldReuseActiveRoll(existing, itemID, link, isRetryOrHydrate)
+    if not existing or existing.isSimulated then return false end
+    if existing.resolved or existing.expired or existing._cancelledWithoutChoice then return false end
+    if existing.itemID and itemID and existing.itemID ~= itemID then return false end
+    if isRetryOrHydrate or existing._awaitingItemMeta then
+        return true
+    end
+    if existing.myChoice ~= nil or existing.pendingConfirm ~= nil then
+        return false
+    end
+    if existing.link and link and existing.link ~= link then
+        return false
+    end
+    local nowMono = GetTime and GetTime() or 0
+    return existing._startedMono ~= nil and (nowMono - existing._startedMono) <= 1.5
+end
+
+local function ArchiveSupersededActiveRoll(self, rId)
+    local stale = self.activeRolls and self.activeRolls[rId]
+    if not stale then return end
+    if not stale.resolved and not stale.isSimulated then
+        stale.expired = true
+        pcall(self.QueueHistoryCommit, self, stale, true)
+    end
+    local hid = GenerateHistoryId(stale)
+    if self.recentRolls then
+        if hid and hid ~= "" then
+            self.recentRolls[hid] = stale
+        end
+        if self.recentRolls[rId] == stale then
+            self.recentRolls[rId] = nil
+        end
+    end
+    self.activeRolls[rId] = nil
+    for i = #(self.rollOrder or {}), 1, -1 do
+        if self.rollOrder[i] == rId then
+            table.remove(self.rollOrder, i)
+        end
+    end
+end
+
+local function ScheduleColdStartRetry(self, rId, fallbackRemMs, nextAttempt)
+    local delay = COLD_START_RETRY_DELAYS[nextAttempt]
+    if not delay or not (C_Timer and C_Timer.After) then return end
+    local pending = self._pendingStartRolls and self._pendingStartRolls[rId]
+    if not pending then return end
+    local token = (pending.token or 0) + 1
+    pending.token = token
+    C_Timer.After(delay, function()
+        local curP = self._pendingStartRolls and self._pendingStartRolls[rId]
+        if not curP or curP.token ~= token then return end
+        local curActive = self.activeRolls and self.activeRolls[rId]
+        if curActive and not curActive._awaitingItemMeta then
+            self._pendingStartRolls[rId] = nil
+            return
+        end
+        local rawRem = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or nil
+        if rawRem ~= nil and rawRem <= 0 and nextAttempt >= 3 and not IsOfficialRollFrameShownForID(rId) then
+            local okInf, _, nmInf = pcall(GetLootRollItemInfo, rId)
+            local nmClean = okInf and Safe.String(nmInf) or nil
+            if not nmClean or nmClean == "" then
+                self._pendingStartRolls[rId] = nil
+                return
+            end
+        end
+        local remNow = (rawRem and rawRem > 0) and rawRem or fallbackRemMs
+        if (remNow and remNow > 0) or IsOfficialRollFrameShownForID(rId) then
+            self:OnStartLootRoll(rId, remNow or 60000, nextAttempt)
+        else
+            self._pendingStartRolls[rId] = nil
+        end
+    end)
+end
+
 function LootRoll:OnStartLootRoll(rollID, rollTime, retryAttempt)
     local rId = Safe.Number(rollID)
     if not rId or not GetLootRollItemInfo then return end
+    local retry = tonumber(retryAttempt) or 0
+    local nowMono = GetTime and GetTime() or 0
+    if retry == 0 then
+        local lastAt = self._handledStartAt and self._handledStartAt[rId]
+        if lastAt and (nowMono - lastAt) < 0.05 then
+            local cur = self.activeRolls and self.activeRolls[rId]
+            local curPend = self._pendingStartRolls and self._pendingStartRolls[rId]
+            if (cur and not cur.resolved and not cur.expired) or curPend then
+                return
+            end
+        end
+        self._handledStartAt = self._handledStartAt or {}
+        self._handledStartAt[rId] = nowMono
+    end
+
     local ok, tex, name, count, quality, bop, canNeed, canGreed, canDisenchant, reasonNeed, reasonGreed, reasonDisenchant, deSkillRequired, canTransmog = pcall(GetLootRollItemInfo, rId)
     if not ok then return end
     local link = GetLootRollItemLink and Safe.String(Safe.Call(GetLootRollItemLink, rId)) or nil
-    local cleanName = Safe.String(name)
-    if (not cleanName or cleanName == "") and link then
-        cleanName = link:match("%[(.-)%]")
-    end
-    if not cleanName or cleanName == "" then
-        local retry = tonumber(retryAttempt) or 0
-        local liveRemMs = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or Safe.Number(rollTime)
-        if retry < 2 and not self.activeRolls[rId] and liveRemMs and liveRemMs > 0 and C_Timer and C_Timer.After then
-            C_Timer.After(retry == 0 and 0.25 or 0.75, function()
-                if self.activeRolls[rId] then return end
-                local remNow = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or liveRemMs
-                if remNow and remNow > 0 then
-                    self:OnStartLootRoll(rId, remNow, retry + 1)
-                end
-            end)
-        end
-        return
-    end
     local itemID = ExtractItemIdFromLink(link)
     if itemID and CItemReqLoadFn then
         pcall(CItemReqLoadFn, itemID)
     end
-    local durSec = math.max(5, math.floor((Safe.Number(rollTime) or 60000) / 1000))
+
+    local rawRem = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or nil
+    local liveRemMs = (rawRem and rawRem > 0) and rawRem or Safe.Number(rollTime)
+
+    local rawApiName = Safe.String(name)
+    local rawApiTex = Safe.Value(tex)
+    local rawFlagsMissing = (rawApiName == nil or rawApiTex == nil)
+        and (Safe.Value(canNeed) == nil and Safe.Value(canGreed) == nil and Safe.Value(canDisenchant) == nil)
+    local cleanName = rawApiName
+    if (not cleanName or cleanName == "") and link then
+        cleanName = link:match("%[(.-)%]")
+    end
+    local metaName, metaQual, metaTex
+    if itemID and (not cleanName or cleanName == "" or not rawApiTex) then
+        metaName, metaQual, metaTex = ResolveSafeItemMeta(itemID)
+        if (not cleanName or cleanName == "") and metaName and metaName ~= "" then
+            cleanName = metaName
+        end
+    end
+
+    local isHydratingPlaceholder = false
+    if not cleanName or cleanName == "" then
+        self._pendingStartRolls = self._pendingStartRolls or {}
+        if retry == 0 and not (self.activeRolls[rId] and self.activeRolls[rId]._awaitingItemMeta) then
+            local prev = self._pendingStartRolls[rId]
+            self._pendingStartRolls[rId] = {
+                rollID = rId,
+                itemID = itemID,
+                rollTime = (liveRemMs and liveRemMs > 0) and liveRemMs or 60000,
+                startedMono = nowMono,
+                retry = 0,
+                token = prev and prev.token or 0,
+            }
+            if liveRemMs and liveRemMs > 0 or IsOfficialRollFrameShownForID(rId) then
+                ScheduleColdStartRetry(self, rId, (liveRemMs and liveRemMs > 0) and liveRemMs or 60000, 1)
+            end
+            return
+        end
+        local hasRollEvidence = (rawRem == nil or rawRem > 0 or tex ~= nil or link ~= nil or IsOfficialRollFrameShownForID(rId))
+        if retry < #COLD_START_RETRY_DELAYS and hasRollEvidence and ((liveRemMs and liveRemMs > 0) or IsOfficialRollFrameShownForID(rId)) then
+            local prev = self._pendingStartRolls[rId]
+            self._pendingStartRolls[rId] = {
+                rollID = rId,
+                itemID = itemID,
+                rollTime = (liveRemMs and liveRemMs > 0) and liveRemMs or (prev and prev.rollTime) or 60000,
+                startedMono = prev and prev.startedMono or nowMono,
+                retry = retry,
+                token = prev and prev.token or 0,
+            }
+            ScheduleColdStartRetry(self, rId, self._pendingStartRolls[rId].rollTime, retry + 1)
+        elseif not hasRollEvidence then
+            self._pendingStartRolls[rId] = nil
+            return
+        end
+        if hasRollEvidence and ((liveRemMs and liveRemMs > 0) or IsOfficialRollFrameShownForID(rId)) then
+            isHydratingPlaceholder = true
+            cleanName = L["Loading item details from WoW database..."]
+        else
+            return
+        end
+    elseif rawFlagsMissing and retry < 3 and ((liveRemMs and liveRemMs > 0) or IsOfficialRollFrameShownForID(rId)) then
+        self._pendingStartRolls = self._pendingStartRolls or {}
+        local prev = self._pendingStartRolls[rId]
+        self._pendingStartRolls[rId] = {
+            rollID = rId,
+            itemID = itemID,
+            rollTime = (liveRemMs and liveRemMs > 0) and liveRemMs or (prev and prev.rollTime) or 60000,
+            startedMono = prev and prev.startedMono or nowMono,
+            retry = retry,
+            token = prev and prev.token or 0,
+        }
+        ScheduleColdStartRetry(self, rId, self._pendingStartRolls[rId].rollTime, retry + 1)
+    elseif self._pendingStartRolls then
+        self._pendingStartRolls[rId] = nil
+    end
+
+    local durSec = math.max(5, math.floor(((liveRemMs and liveRemMs > 0 and liveRemMs) or 60000) / 1000))
     local nowWall = time()
-    local nowMono = GetTime and GetTime() or 0
     local existing = self.activeRolls[rId]
+    if existing and not ShouldReuseActiveRoll(existing, itemID, link, retry > 0) then
+        ArchiveSupersededActiveRoll(self, rId)
+        existing = nil
+    end
+    if not existing and self:HasUnresolvedRecentRolls() then
+        -- Bind any already-finished C_LootHistory drops to their prior rolls before adding the new active roll.
+        pcall(self.SyncLootHistory, self)
+    end
     local myFullName = (Compat and Compat.MyFullName and Compat.MyFullName()) or Safe.String(UnitName and UnitName("player")) or ""
     local _, myCls = UnitClass("player")
     local recZone = (Compat and Compat.CurrentZoneName and Compat.CurrentZoneName()) or ""
@@ -3060,6 +3339,7 @@ function LootRoll:OnStartLootRoll(rollID, rollTime, retryAttempt)
     local rec = existing or {
         rollID = rId,
         createdAt = nowWall,
+        _startedMono = nowMono,
         zone = recZone,
         bossName = self:GetRecentBossName(),
         charName = myFullName,
@@ -3072,14 +3352,18 @@ function LootRoll:OnStartLootRoll(rollID, rollTime, retryAttempt)
         participants = CaptureRollParticipants(),
         choices = {},
     }
+    if not rec._startedMono then rec._startedMono = nowMono end
     if not rec.participants or #rec.participants == 0 then
         rec.participants = CaptureRollParticipants()
     end
+    local wasPlaceholder = (rec._awaitingItemMeta == true)
+    local needsFurtherMeta = isHydratingPlaceholder or (rawFlagsMissing and retry < 3)
+    rec._awaitingItemMeta = needsFurtherMeta and true or nil
     local deReqNum = Safe.Number(deSkillRequired)
-    rec.texture = Safe.Value(tex)
+    rec.texture = Safe.Value(tex) or metaTex
     rec.name = cleanName
     rec.count = math.max(1, Safe.Number(count) or 1)
-    rec.quality = Safe.Number(quality) or 1
+    rec.quality = Safe.Number(quality) or metaQual or 1
     rec.bindOnPickUp = SafeLootFlag(bop)
     rec.canNeed = SafeLootFlag(canNeed)
     rec.canGreed = SafeLootFlag(canGreed)
@@ -3089,12 +3373,17 @@ function LootRoll:OnStartLootRoll(rollID, rollTime, retryAttempt)
     rec.reasonNeed = DecodeIneligibleReason(reasonNeed, deReqNum)
     rec.reasonGreed = DecodeIneligibleReason(reasonGreed, deReqNum)
     rec.reasonDisenchant = DecodeIneligibleReason(reasonDisenchant, deReqNum)
-    rec.link = link
-    rec.itemID = itemID
+    rec.link = link or rec.link
+    rec.itemID = itemID or rec.itemID
+    if needsFurtherMeta or (rawFlagsMissing and (not rawApiTex or rawApiName == nil)) then
+        -- Blizzard may keep canNeed/canGreed nil/false while the item cache is still empty; leave Greed clickable if no ineligibility reason exists.
+        if rec.canNeed == false and rec.canGreed == false and rec.canDisenchant == false and rec.reasonGreed == nil then
+            rec.canGreed = true
+        end
+    end
     rec.durationSec = durSec
-    rec._expectedEndMono = nowMono + durSec
+    rec._expectedEndMono = math.max(rec._expectedEndMono or 0, nowMono + durSec)
     rec.maxWaitAt = rec._expectedEndMono + 14.0
-    rec.comparison = self:BuildComparison(link, itemID, cleanName, rec._compareSlotOverride)
     GenerateHistoryId(rec)
 
     if not existing then
@@ -3103,49 +3392,78 @@ function LootRoll:OnStartLootRoll(rollID, rollTime, retryAttempt)
         self.rollOrder[#self.rollOrder + 1] = rId
         self:PruneRecentRolls()
     end
-    self:QueueHistoryCommit(rec, true)
+    local okCmp, cmpTbl = pcall(self.BuildComparison, self, rec.link, rec.itemID, cleanName, rec._compareSlotOverride)
+    rec.comparison = (okCmp and type(cmpTbl) == "table") and cmpTbl or { isEquippable = false, diffs = {} }
+    pcall(self.QueueHistoryCommit, self, rec, true)
 
     if not self:HasAnsweredPrompt() then
         ns:Emit("LOOT_ROLL_FIRST_PROMPT", rec)
     else
-        ns:Emit("LOOT_ROLL_UPDATED", rId, "NEW")
+        ns:Emit("LOOT_ROLL_UPDATED", rId, (wasPlaceholder and not needsFurtherMeta) and "HYDRATED" or "NEW")
     end
+end
+
+function LootRoll:EnsureRollTracked(rollID, rollTime)
+    local rId = Safe.Number(rollID)
+    if not rId or rId <= 0 then return false end
+    if not (self:IsEnabled() or not self:HasAnsweredPrompt()) then return false end
+    local existing = self.activeRolls and self.activeRolls[rId]
+    if existing and not existing.resolved and not existing.expired and not existing._cancelledWithoutChoice then
+        return false
+    end
+    if self._pendingStartRolls and self._pendingStartRolls[rId] then
+        return false
+    end
+    local rawRem = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or nil
+    local remMs = (rawRem and rawRem > 0) and rawRem or Safe.Number(rollTime)
+    if (not remMs or remMs <= 0) and IsOfficialRollFrameShownForID(rId) then
+        remMs = 60000
+    end
+    if not remMs or remMs <= 0 then
+        return false
+    end
+    self:OnStartLootRoll(rId, remMs)
+    return (self.activeRolls and self.activeRolls[rId] ~= nil) or (self._pendingStartRolls and self._pendingStartRolls[rId] ~= nil)
 end
 
 function LootRoll:RecoverActiveRolls()
     local seen = {}
     local recovered = 0
+    local function TryRecoverRollId(rId, allowShownFallback)
+        if not rId or rId <= 0 or seen[rId] then return end
+        seen[rId] = true
+        local existing = self.activeRolls and self.activeRolls[rId]
+        local alreadyActive = existing and not existing.resolved and not existing.expired and not existing._cancelledWithoutChoice
+        if alreadyActive then return end
+        local remMs = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or 0
+        if (not remMs or remMs <= 0) and allowShownFallback then
+            remMs = 60000
+        end
+        if remMs and remMs > 0 then
+            self:OnStartLootRoll(rId, remMs)
+            recovered = recovered + 1
+        end
+    end
+
     if _G.GetActiveLootRollIDs then
         local ok, ids = pcall(_G.GetActiveLootRollIDs)
         if ok and type(ids) == "table" then
             for _, rawId in ipairs(ids) do
-                local rId = Safe.Number(rawId)
-                if rId and rId > 0 and not seen[rId] then
-                    seen[rId] = true
-                    local remMs = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or 0
-                    if remMs and remMs > 0 and not self.activeRolls[rId] then
-                        self:OnStartLootRoll(rId, remMs)
-                        recovered = recovered + 1
-                    end
-                end
+                TryRecoverRollId(Safe.Number(rawId), false)
             end
         end
     end
     -- Fallback: inspect official GroupLootFrame1..8 safely (read-only) in case GetActiveLootRollIDs is absent.
-    local maxFrames = tonumber(_G.NUM_GROUP_LOOT_FRAMES) or 8
+    local maxFrames = Safe.Number(_G.NUM_GROUP_LOOT_FRAMES) or 8
     for i = 1, math.min(maxFrames, 8) do
         local gf = _G["GroupLootFrame" .. i]
         if gf then
             local okForb, isForb = pcall(gf.IsForbidden, gf)
             if okForb and not isForb then
                 local rId = Safe.Number(gf.rollID)
-                if rId and rId > 0 and not seen[rId] and not self.activeRolls[rId] then
-                    seen[rId] = true
-                    local remMs = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or 0
-                    if remMs and remMs > 0 then
-                        self:OnStartLootRoll(rId, remMs)
-                        recovered = recovered + 1
-                    end
+                local okSh, isSh = pcall(gf.IsShown, gf)
+                if rId and rId > 0 then
+                    TryRecoverRollId(rId, (okSh and isSh == true))
                 end
             end
         end
@@ -3214,7 +3532,11 @@ function LootRoll:ApplyChoiceUpdate(rec, opts)
         changed = true
     end
     if opts.choice and opts.choice ~= "WON" then
-        if opts.fromChat == true then
+        local lockNonPass = (prev.choice == "NEED" or prev.choice == "GREED" or prev.choice == "DE")
+            and (prev._confirmedChoice ~= nil or prev.roll ~= nil or (isSelf and rec._localMyChoice and rec._localMyChoice ~= "PASS") or rec.resolved == true)
+        if opts.choice == "PASS" and lockNonPass then
+            -- Never let stale/auto-pass signals overwrite a rolled or confirmed Need/Greed/DE choice.
+        elseif opts.fromChat == true then
             prev._confirmedChoice = opts.choice
             if prev.choice ~= opts.choice then
                 prev.choice = opts.choice
@@ -3277,7 +3599,10 @@ function LootRoll:ApplyChoiceUpdate(rec, opts)
         rec.winnerIsMe = (prev.isMe == true)
         if not rec.resolved then
             rec.resolved = true
+            rec.resolvedAt = rec.resolvedAt or time()
             becameResolved = true
+        elseif not rec.resolvedAt then
+            rec.resolvedAt = time()
         end
         if not rec._resolvedCountdownSet then
             local nowMono = GetTime and GetTime() or 0
@@ -3298,6 +3623,9 @@ function LootRoll:ApplyChoiceUpdate(rec, opts)
     if changed then
         prev.updatedAt = time()
         rec.choices[key] = prev
+        if opts.isWin == true and not rec.resolvedAt then
+            rec.resolvedAt = time()
+        end
         self:QueueHistoryCommit(rec, becameResolved or opts.isWin == true)
     end
     if becameResolved or (opts.isWin and not rec._winnerNotified) then
@@ -3338,44 +3666,85 @@ function LootRoll:SyncLootHistory()
     if not hist then return false end
     local anyChanged = false
     local touchedRolls = {}
+    self._boundHistoryKeys = self._boundHistoryKeys or {}
 
-    local function FindRecForHistory(encId, listId, itemLink, rollIdNum)
+    local function BindHistoryRecordKey(rec, encId, listId, legacyKey)
+        if not rec then return end
+        local hid = GenerateHistoryId(rec)
+        if encId and not rec.encounterID then
+            rec.encounterID = encId
+        end
+        if listId and not rec.lootListID then
+            rec.lootListID = listId
+        end
+        if encId and listId and hid and hid ~= "" then
+            self._boundHistoryKeys[tostring(encId) .. ":" .. tostring(listId)] = hid
+        end
+        if legacyKey and rec.resolved and hid and hid ~= "" then
+            self._boundHistoryKeys[legacyKey] = hid
+        end
+    end
+
+    local function FindRecForHistory(encId, listId, itemLink, rollIdNum, histOpts)
+        histOpts = histOpts or {}
         local itemIDHint = itemLink and ExtractItemIdFromLink(itemLink) or nil
-        if rollIdNum then
+        if rollIdNum and rollIdNum > 0 then
             local cand = self.activeRolls[rollIdNum] or self.recentRolls[rollIdNum]
-            if cand and not cand.isSimulated and (not itemIDHint or not cand.itemID or cand.itemID == itemIDHint) then
+            if cand and not cand.isSimulated
+                and (not itemIDHint or not cand.itemID or cand.itemID == itemIDHint)
+                and not IsRandomSuffixNameMismatch(cand, itemLink)
+            then
+                BindHistoryRecordKey(cand, encId, listId, histOpts.legacyDropKey)
                 return cand
             end
         end
         if encId and listId then
+            local bKey = tostring(encId) .. ":" .. tostring(listId)
+            local boundHid = self._boundHistoryKeys[bKey]
             for _, candidate in pairs(self.activeRolls) do
                 if candidate and not candidate.isSimulated and candidate.encounterID == encId and candidate.lootListID == listId
                     and (not itemIDHint or not candidate.itemID or candidate.itemID == itemIDHint)
                 then
+                    BindHistoryRecordKey(candidate, encId, listId, nil)
                     return candidate
                 end
             end
             for _, candidate in pairs(self.recentRolls) do
-                if candidate and not candidate.isSimulated and candidate.encounterID == encId and candidate.lootListID == listId
+                if candidate and not candidate.isSimulated
+                    and ((candidate.encounterID == encId and candidate.lootListID == listId) or (boundHid and candidate.historyId == boundHid))
                     and (not itemIDHint or not candidate.itemID or candidate.itemID == itemIDHint)
                 then
+                    BindHistoryRecordKey(candidate, encId, listId, nil)
                     return candidate
                 end
             end
+            if boundHid then
+                return nil
+            end
+        elseif histOpts.legacyDropKey and self._boundHistoryKeys[histOpts.legacyDropKey] then
+            local legHid = self._boundHistoryKeys[histOpts.legacyDropKey]
+            for _, candidate in pairs(self.recentRolls) do
+                if candidate and not candidate.isSimulated and candidate.historyId == legHid then
+                    return candidate
+                end
+            end
+            return nil
         end
         if itemLink then
             local matched = self:FindMatchingRollRecord(itemLink, {
+                fromHistorySync = true,
                 excludeBoundHistory = true,
                 encId = encId,
                 listId = listId,
+                exactRollID = rollIdNum,
+                isHistoryDone = histOpts.isHistoryDone == true,
+                historyWinnerName = histOpts.winnerName,
+                historyWinnerIsMe = histOpts.winnerIsMe == true,
+                historySelfChoice = histOpts.selfChoice,
+                legacyDropKey = histOpts.legacyDropKey,
             })
             if matched and not matched.isSimulated then
-                if encId and not matched.encounterID then
-                    matched.encounterID = encId
-                end
-                if listId and not matched.lootListID then
-                    matched.lootListID = listId
-                end
+                BindHistoryRecordKey(matched, encId, listId, histOpts.legacyDropKey)
                 return matched
             end
         end
@@ -3415,7 +3784,30 @@ function LootRoll:SyncLootHistory()
                                         end
                                     end
                                 end
-                                local rec = FindRecForHistory(encId, listId, itemLink, nil)
+                                local hintWinName = dropWinner and Safe.String(dropWinner.playerName) or nil
+                                local hintWinIsMe = dropWinner and (Safe.Value(dropWinner.isSelf) == true) or false
+                                local hintSelfChoice = (dropWinner and Safe.Value(dropWinner.isSelf) == true) and MapModernRollState(dropWinner.state) or nil
+                                local hasWinInfo = (dropWinner ~= nil) or (dropAllPassed == true)
+                                if type(rInfos) == "table" then
+                                    for _, ri in ipairs(rInfos) do
+                                        if type(ri) == "table" then
+                                            if Safe.Value(ri.isWinner) == true then
+                                                hasWinInfo = true
+                                                hintWinName = hintWinName or Safe.String(ri.playerName)
+                                                if Safe.Value(ri.isSelf) == true then hintWinIsMe = true end
+                                            end
+                                            if not hintSelfChoice and Safe.Value(ri.isSelf) == true then
+                                                hintSelfChoice = MapModernRollState(ri.state)
+                                            end
+                                        end
+                                    end
+                                end
+                                local rec = FindRecForHistory(encId, listId, itemLink, nil, {
+                                    isHistoryDone = hasWinInfo,
+                                    winnerName = hintWinName,
+                                    winnerIsMe = hintWinIsMe,
+                                    selfChoice = hintSelfChoice,
+                                })
                                 if rec then
                                     if type(rInfos) == "table" then
                                         for _, rInfo in ipairs(rInfos) do
@@ -3466,6 +3858,7 @@ function LootRoll:SyncLootHistory()
                                     elseif dropAllPassed and not rec.allPassed then
                                         rec.allPassed = true
                                         rec.resolved = true
+                                        rec.resolvedAt = rec.resolvedAt or time()
                                         if not rec._resolvedCountdownSet then
                                             local nowMono = GetTime and GetTime() or 0
                                             rec._resolvedCountdownSet = true
@@ -3474,6 +3867,9 @@ function LootRoll:SyncLootHistory()
                                         self:NotifyRollResolved(rec)
                                         anyChanged = true
                                         touchedRolls[rec.rollID] = true
+                                    end
+                                    if rec.resolved then
+                                        BindHistoryRecordKey(rec, encId, listId, nil)
                                     end
                                 end
                             end
@@ -3493,10 +3889,37 @@ function LootRoll:SyncLootHistory()
             if okItem then
                 local rIdNum = Safe.Number(lRollID)
                 local cleanLink = Safe.String(itemLink)
-                local rec = FindRecForHistory(nil, nil, cleanLink, rIdNum)
+                local doneFlag = (Safe.Value(isDone) == true)
+                local winIdxNum = Safe.Number(winnerIdx)
+                local pCount = math.min(Safe.Number(numPlayers) or 0, 40)
+                local typeMap = { [0] = "PASS", [1] = "NEED", [2] = "GREED", [3] = "DE" }
+                local legWinName, legWinIsMe, legWinRoll, legSelfChoice = nil, false, nil, nil
+                if hist.GetPlayerInfo then
+                    if winIdxNum and winIdxNum >= 1 and winIdxNum <= pCount then
+                        local okW, wNm, _, _, wRl, _, wMe = pcall(hist.GetPlayerInfo, itemIdx, winIdxNum)
+                        if okW then
+                            legWinName = Safe.String(wNm)
+                            legWinIsMe = (Safe.Value(wMe) == true)
+                            legWinRoll = Safe.Number(wRl)
+                        end
+                    end
+                    for pIdx = 1, pCount do
+                        local okS, _, _, sType, _, _, sIsMe = pcall(hist.GetPlayerInfo, itemIdx, pIdx)
+                        if okS and Safe.Value(sIsMe) == true then
+                            legSelfChoice = typeMap[Safe.Number(sType) or -1]
+                            break
+                        end
+                    end
+                end
+                local legacyKey = doneFlag and ("leg:" .. tostring(cleanLink or "") .. ":" .. tostring(rIdNum or 0) .. ":" .. tostring(legWinName or "ALLPASS") .. ":" .. tostring(legWinRoll or 0) .. ":" .. tostring(pCount)) or nil
+                local rec = FindRecForHistory(nil, nil, cleanLink, rIdNum, {
+                    isHistoryDone = doneFlag,
+                    winnerName = legWinName,
+                    winnerIsMe = legWinIsMe,
+                    selfChoice = legSelfChoice,
+                    legacyDropKey = legacyKey,
+                })
                 if rec then
-                    local pCount = math.min(Safe.Number(numPlayers) or 0, 40)
-                    local typeMap = { [0] = "PASS", [1] = "NEED", [2] = "GREED", [3] = "DE" }
                     local sawWinner = false
                     if hist.GetPlayerInfo then
                         for pIdx = 1, pCount do
@@ -3524,11 +3947,10 @@ function LootRoll:SyncLootHistory()
                             end
                         end
                     end
-                    local doneFlag = (Safe.Value(isDone) == true)
-                    local winIdxNum = Safe.Number(winnerIdx)
                     if doneFlag and (not winIdxNum or winIdxNum <= 0) and not sawWinner and not rec.winnerName and not rec.allPassed then
                         rec.allPassed = true
                         rec.resolved = true
+                        rec.resolvedAt = rec.resolvedAt or time()
                         if not rec._resolvedCountdownSet then
                             local nowMono = GetTime and GetTime() or 0
                             rec._resolvedCountdownSet = true
@@ -3537,6 +3959,9 @@ function LootRoll:SyncLootHistory()
                         self:NotifyRollResolved(rec)
                         anyChanged = true
                         touchedRolls[rec.rollID] = true
+                    end
+                    if rec.resolved and legacyKey then
+                        BindHistoryRecordKey(rec, nil, nil, legacyKey)
                     end
                 end
             end
@@ -3553,6 +3978,12 @@ end
 function LootRoll:OnCancelLootRoll(rollID)
     local rId = Safe.Number(rollID)
     if not rId then return end
+    if self._pendingStartRolls and self._pendingStartRolls[rId] then
+        local remCheck = GetLootRollTimeLeft and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or 0
+        if not remCheck or remCheck <= 0 then
+            self._pendingStartRolls[rId] = nil
+        end
+    end
     local rec = self.activeRolls[rId]
     if rec then
         local nowMono = GetTime and GetTime() or 0
@@ -3760,6 +4191,38 @@ function LootRoll:OnChatMsgLoot(rawMsg, rawGuid)
             end
             if (not rec) and link and isExplicitWin and inGroup then
                 local itemID = ExtractItemIdFromLink(link)
+                local nowWall = time()
+                local normWin = parsed.player and ResolveForeverDisplayName(NormalizePlayerToken(parsed.player), senderGuid) or nil
+                local alreadyResolvedRecent = false
+                for _, cand in pairs(self.recentRolls) do
+                    if cand and not cand.isSimulated and cand.resolved and (not itemID or cand.itemID == itemID)
+                        and not IsRandomSuffixNameMismatch(cand, link)
+                        and math.abs(nowWall - (cand.resolvedAt or cand.createdAt or 0)) <= 25
+                    then
+                        if pat.mode == "ALL_PASSED" and cand.allPassed then
+                            alreadyResolvedRecent = true
+                            break
+                        elseif pat.mode ~= "ALL_PASSED" and ((isSelf and cand.winnerIsMe == true) or (normWin and IsSameRollWinnerName(cand, normWin, isSelf))) then
+                            if parsed.roll and not cand.winnerRoll then
+                                self:ApplyChoiceUpdate(cand, {
+                                    name = normWin or cand.winnerName or "",
+                                    guid = senderGuid,
+                                    choice = pat.choice,
+                                    roll = parsed.roll,
+                                    isWin = true,
+                                    isSelf = isSelf,
+                                    fromChat = true,
+                                })
+                                ns:Emit("LOOT_ROLL_UPDATED", cand.rollID)
+                            end
+                            alreadyResolvedRecent = true
+                            break
+                        end
+                    end
+                end
+                if alreadyResolvedRecent then
+                    return
+                end
                 local iName, iQual, iTex
                 if itemID then
                     iName, iQual, iTex = ResolveSafeItemMeta(itemID)
@@ -3767,7 +4230,6 @@ function LootRoll:OnChatMsgLoot(rawMsg, rawGuid)
                 if not iName then
                     iName = link:match("%[(.-)%]") or "?"
                 end
-                local nowWall = time()
                 self._syntheticSeq = (self._syntheticSeq or 0) + 1
                 local synId = -(500000 + self._syntheticSeq)
                 local myFullName = (Compat and Compat.MyFullName and Compat.MyFullName()) or Safe.String(UnitName and UnitName("player")) or ""
@@ -4309,10 +4771,14 @@ end
 local function SanitizeSavedLootHistory()
     local hist = SocialCentralDB and SocialCentralDB.lootRollHistory
     if type(hist) ~= "table" then return end
+    LootRoll._boundHistoryKeys = LootRoll._boundHistoryKeys or {}
     for _, rec in ipairs(hist) do
         if type(rec) == "table" then
             -- Clean up any legacy leaked transient runtime flag from SavedVariables
             rec._isActive = nil
+            if rec.resolved and rec.encounterID and rec.lootListID and rec.id then
+                LootRoll._boundHistoryKeys[tostring(rec.encounterID) .. ":" .. tostring(rec.lootListID)] = rec.id
+            end
             if type(rec.choices) == "table" then
                 local ownerName = (type(rec.charName) == "string" and rec.charName ~= "") and rec.charName or nil
                 local selfIdx, pronounIdx = nil, nil
@@ -4411,18 +4877,33 @@ function LootRoll:SyncEventRegistration()
             end)
             ns.RegisterEvent(self, "GROUP_ROSTER_UPDATE", function()
                 if Compat and Compat.IsInGroup and not Compat.IsInGroup() and next(self.activeRolls) ~= nil then
+                    local liveIds = {}
+                    if _G.GetActiveLootRollIDs then
+                        local okIds, ids = pcall(_G.GetActiveLootRollIDs)
+                        if okIds and type(ids) == "table" then
+                            for _, rawId in ipairs(ids) do
+                                local n = Safe.Number(rawId)
+                                if n then liveIds[n] = true end
+                            end
+                        end
+                    end
                     local kept = {}
                     local keptOrder = {}
                     for _, rId in ipairs(self.rollOrder) do
                         local r = self.activeRolls[rId]
-                        if r and r.isSimulated then
-                            kept[rId] = r
-                            keptOrder[#keptOrder + 1] = rId
+                        if r then
+                            local rem = (not r.isSimulated and GetLootRollTimeLeft) and Safe.Number(Safe.Call(GetLootRollTimeLeft, rId)) or 0
+                            if r.isSimulated or liveIds[rId] or (rem and rem > 0) or IsOfficialRollFrameShownForID(rId) then
+                                kept[rId] = r
+                                keptOrder[#keptOrder + 1] = rId
+                            end
                         end
                     end
-                    self.activeRolls = kept
-                    self.rollOrder = keptOrder
-                    ns:Emit("LOOT_ROLL_UPDATED")
+                    if #keptOrder ~= #self.rollOrder then
+                        self.activeRolls = kept
+                        self.rollOrder = keptOrder
+                        ns:Emit("LOOT_ROLL_UPDATED")
+                    end
                 end
             end)
         end
@@ -4466,23 +4947,41 @@ function LootRoll:SyncEventRegistration()
                 self:SyncLootHistory()
             end)
             ns.RegisterEvent(self, "GET_ITEM_INFO_RECEIVED", function(_, _, itemID, success)
-                if Safe.Bool(success) ~= true or next(self.activeRolls) == nil then return end
+                if Safe.Bool(success) ~= true then return end
                 local idNum = Safe.Number(itemID)
                 if not idNum then return end
+                if self._pendingStartRolls and next(self._pendingStartRolls) ~= nil then
+                    local retryList = {}
+                    for rId, pInfo in pairs(self._pendingStartRolls) do
+                        if pInfo and (pInfo.itemID == idNum or not pInfo.itemID) then
+                            retryList[#retryList + 1] = { rId = rId, rollTime = pInfo.rollTime, attempt = math.max(1, (pInfo.retry or 0) + 1) }
+                        end
+                    end
+                    for _, entry in ipairs(retryList) do
+                        self:OnStartLootRoll(entry.rId, entry.rollTime, entry.attempt)
+                    end
+                end
+                if next(self.activeRolls) == nil then return end
                 local touched = false
                 for _, rec in pairs(self.activeRolls) do
-                    if rec and rec.itemID == idNum then
-                        if rec.isSimulated then
-                            local iName, iQual, iTex = ResolveSafeItemMeta(idNum)
-                            if iName and iName ~= "" then rec.name = iName end
-                            if iQual then rec.quality = iQual end
-                            if iTex then rec.texture = iTex end
+                    if rec and (rec.itemID == idNum or rec._awaitingItemMeta) then
+                        if rec._awaitingItemMeta and rec.rollID and not rec.isSimulated then
+                            self:OnStartLootRoll(rec.rollID, (rec.durationSec or 60) * 1000, 1)
+                            touched = true
+                        else
+                            if rec.isSimulated then
+                                local iName, iQual, iTex = ResolveSafeItemMeta(idNum)
+                                if iName and iName ~= "" then rec.name = iName end
+                                if iQual then rec.quality = iQual end
+                                if iTex then rec.texture = iTex end
+                            end
+                            if not rec._itemDataLoaded or rec.isSimulated then
+                                rec._itemDataLoaded = true
+                                local okCmp, cmpTbl = pcall(self.BuildComparison, self, rec.link, rec.itemID, rec.name, rec._compareSlotOverride)
+                                rec.comparison = (okCmp and type(cmpTbl) == "table") and cmpTbl or rec.comparison or { isEquippable = false, diffs = {} }
+                            end
+                            touched = true
                         end
-                        if not rec._itemDataLoaded or rec.isSimulated then
-                            rec._itemDataLoaded = true
-                            rec.comparison = self:BuildComparison(rec.link, rec.itemID, rec.name, rec._compareSlotOverride)
-                        end
-                        touched = true
                     end
                 end
                 if touched then
@@ -4567,6 +5066,78 @@ function LootRoll:InstallStaticPopupCancelHook()
     end)
 end
 
+function LootRoll:MarkPreexistingCompletedHistoryKeys()
+    local hist = _G.C_LootHistory
+    if not hist then return end
+    if self.HasUnresolvedRecentRolls and self:HasUnresolvedRecentRolls() then
+        self:SyncLootHistory()
+    end
+    self._boundHistoryKeys = self._boundHistoryKeys or {}
+    if hist.GetAllEncounterInfos and hist.GetSortedDropsForEncounter then
+        local okEnc, encounters = pcall(hist.GetAllEncounterInfos)
+        if okEnc and type(encounters) == "table" then
+            local totalEnc = #encounters
+            local startIdx = math.max(1, totalEnc - 5)
+            for eIdx = totalEnc, startIdx, -1 do
+                local enc = encounters[eIdx]
+                local encId = enc and Safe.Number(enc.encounterID)
+                if encId then
+                    local okDrops, drops = pcall(hist.GetSortedDropsForEncounter, encId)
+                    if okDrops and type(drops) == "table" then
+                        for _, drop in ipairs(drops) do
+                            if type(drop) == "table" then
+                                local listId = Safe.Number(drop.lootListID)
+                                if listId then
+                                    local bKey = tostring(encId) .. ":" .. tostring(listId)
+                                    if not self._boundHistoryKeys[bKey] then
+                                        local isDoneDrop = (type(drop.winner) == "table") or (Safe.Value(drop.allPassed) == true)
+                                        if (not isDoneDrop) and type(drop.rollInfos) == "table" then
+                                            for _, ri in ipairs(drop.rollInfos) do
+                                                if type(ri) == "table" and Safe.Value(ri.isWinner) == true then
+                                                    isDoneDrop = true
+                                                    break
+                                                end
+                                            end
+                                        end
+                                        if isDoneDrop then
+                                            self._boundHistoryKeys[bKey] = "__pre__" .. bKey
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if hist.GetNumItems and hist.GetItem and hist.GetPlayerInfo then
+        local okNum, rawCount = pcall(hist.GetNumItems)
+        local nItems = okNum and Safe.Number(rawCount) or 0
+        for itemIdx = 1, math.min(nItems, 30) do
+            local okItem, lRollID, itemLink, numPlayers, isDone, winnerIdx = pcall(hist.GetItem, itemIdx)
+            if okItem and Safe.Value(isDone) == true then
+                local rIdNum = Safe.Number(lRollID)
+                local cleanLink = Safe.String(itemLink)
+                local winIdxNum = Safe.Number(winnerIdx)
+                local pCount = math.min(Safe.Number(numPlayers) or 0, 40)
+                local legWinName, legWinRoll = nil, nil
+                if winIdxNum and winIdxNum >= 1 and winIdxNum <= pCount then
+                    local okW, wNm, _, _, wRl = pcall(hist.GetPlayerInfo, itemIdx, winIdxNum)
+                    if okW then
+                        legWinName = Safe.String(wNm)
+                        legWinRoll = Safe.Number(wRl)
+                    end
+                end
+                local legacyKey = "leg:" .. tostring(cleanLink or "") .. ":" .. tostring(rIdNum or 0) .. ":" .. tostring(legWinName or "ALLPASS") .. ":" .. tostring(legWinRoll or 0) .. ":" .. tostring(pCount)
+                if not self._boundHistoryKeys[legacyKey] then
+                    self._boundHistoryKeys[legacyKey] = "__pre__" .. legacyKey
+                end
+            end
+        end
+    end
+end
+
 function LootRoll:Init()
     SanitizeSavedLootHistory()
     LoadChatRollSessionsFromCharDB(self)
@@ -4578,8 +5149,12 @@ function LootRoll:Init()
         end
         LootRoll:UpdateInstancePresence(false)
         LootRoll:RecoverActiveRolls()
+        LootRoll:MarkPreexistingCompletedHistoryKeys()
         if C_Timer and C_Timer.After then
             C_Timer.After(0.6, function()
+                LootRoll:RecoverActiveRolls()
+            end)
+            C_Timer.After(2.0, function()
                 LootRoll:RecoverActiveRolls()
             end)
         end
@@ -4600,13 +5175,21 @@ function LootRoll:Init()
         end
     end)
     ns:On("SETTINGS_UPDATED", function()
+        local nowEnabled = LootRoll:IsEnabled()
+        local turnedOn = nowEnabled and (LootRoll._lastRollHelperEnabled ~= true)
+        LootRoll._lastRollHelperEnabled = nowEnabled
         LootRoll:SyncEventRegistration()
-        if LootRoll:IsEnabled() then
+        if nowEnabled then
             LootRoll:RecoverActiveRolls()
+            if turnedOn then
+                LootRoll:MarkPreexistingCompletedHistoryKeys()
+            end
         end
     end)
+    self._lastRollHelperEnabled = self:IsEnabled()
     self:UpdateInstancePresence(false)
     self:RecoverActiveRolls()
+    self:MarkPreexistingCompletedHistoryKeys()
 end
 
 function LootRoll:ClearSimulatedRolls()

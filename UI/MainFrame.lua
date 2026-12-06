@@ -4414,13 +4414,24 @@ local function CreateListRow(parent, _, rowHeight)
             if tab == "social" and item.lookupKey and ns.Store then
                 local meta = (ns.Store.GetResolvedSocialMeta and ns.Store:GetResolvedSocialMeta(item.lookupKey))
                     or (ns.Store.GetSocialMeta and ns.Store:GetSocialMeta(item.lookupKey))
+                local blockInfo = ns.Store.GetBlockDetails and ns.Store:GetBlockDetails(item.lookupKey, L, item.displayName) or nil
                 if meta and meta.folder and meta.folder ~= "" then
                     GameTooltip:AddDoubleLine(L["Social Folder"], meta.folder, 0.68, 0.78, 0.90, 0.96, 0.80, 0.36)
                 end
                 if meta and meta.flag == "GOOD" then
                     GameTooltip:AddLine(L["Good Partner (+)"], 0.35, 0.92, 0.50)
+                elseif blockInfo and blockInfo.isAccountIgnored then
+                    GameTooltip:AddLine("|cffff4d4d[!] " .. L["ACCOUNT IGNORED"] .. "|r", 1.0, 0.35, 0.35)
                 elseif meta and meta.flag == "AVOID" then
                     GameTooltip:AddLine(L["Flag: Avoid"], 1.0, 0.40, 0.40)
+                end
+                if blockInfo then
+                    if blockInfo.reasonAndNote and blockInfo.reasonAndNote ~= "" then
+                        GameTooltip:AddLine(L["Reason:"] .. " " .. blockInfo.reasonAndNote, 1.0, 0.82, 0.56, true)
+                    end
+                    if blockInfo.dateWithRelText and blockInfo.dateWithRelText ~= "" then
+                        GameTooltip:AddLine(L["Blocked on:"] .. " " .. blockInfo.dateWithRelText, 0.90, 0.74, 0.74, true)
+                    end
                 end
                 if meta and meta.mainName and meta.mainName ~= "" then
                     GameTooltip:AddDoubleLine(L["Main"], meta.mainName, 0.68, 0.78, 0.90, 0.85, 0.92, 1.0)
@@ -4429,7 +4440,7 @@ local function CreateListRow(parent, _, rowHeight)
                 if alts and #alts > 0 then
                     GameTooltip:AddDoubleLine(L["Linked Alts"], table.concat(alts, ", "), 0.68, 0.78, 0.90, 0.78, 0.86, 0.96)
                 end
-                if meta and meta.note and meta.note ~= "" then
+                if meta and meta.note and meta.note ~= "" and (not blockInfo or blockInfo.noteText ~= meta.note) then
                     GameTooltip:AddLine(L["Social Note:"] .. " " .. meta.note, 0.95, 0.85, 0.45, true)
                 end
                 if item.friendNote and item.friendNote ~= "" then
@@ -5523,13 +5534,25 @@ local function UpdateListRow(row, item, idx, palette)
         local sNick = (meta and meta.nickname and meta.nickname ~= "") and (" |cffffd24d(" .. meta.nickname .. ")|r") or ""
         local socialSub
         if item.isAccountIgnored and acctIgn then
+            local bInfo = (item.lookupKey and ns.Store and ns.Store.GetBlockDetails)
+                and ns.Store:GetBlockDetails(item.lookupKey, L, displayTitle)
+                or nil
+            local rTxt = (bInfo and bInfo.reasonAndNote and bInfo.reasonAndNote ~= "") and bInfo.reasonAndNote
+                or ((ns.Store and ns.Store.FormatIgnoreReason) and ns.Store:FormatIgnoreReason(acctIgn.reason, L))
+                or ""
+            local dTxt = (bInfo and bInfo.shortDateText and bInfo.shortDateText ~= "") and (" · " .. bInfo.shortDateText) or ""
             local remStr = (ns.Store and ns.Store.FormatIgnoreRemaining) and ns.Store:FormatIgnoreRemaining(acctIgn.expiresAt, L) or L["Permanent"]
             local chatTag = (acctIgn.hideChat ~= false) and L["Chat hidden"] or L["Chat visible"]
-            local notePart = (acctIgn.note and acctIgn.note ~= "") and (" · " .. acctIgn.note) or ""
-            socialSub = remStr .. " · " .. chatTag .. notePart
+            socialSub = rTxt .. dTxt .. " · " .. remStr .. " · " .. chatTag
         elseif socialFilter == "avoid" and meta and meta.flag == "AVOID" then
+            local bInfo = (item.lookupKey and ns.Store and ns.Store.GetBlockDetails)
+                and ns.Store:GetBlockDetails(item.lookupKey, L, displayTitle)
+                or nil
             local baseSub = FormatSocialSubline(item)
-            local notePart = (meta.note and meta.note ~= "") and ("|cffff9b42" .. meta.note .. "|r") or ("|cffff4d4d" .. L["Flag: Avoid"] .. "|r")
+            local noteStr = (bInfo and bInfo.reasonAndNote and bInfo.reasonAndNote ~= "") and bInfo.reasonAndNote
+                or ((meta.note and meta.note ~= "") and meta.note or L["Flag: Avoid"])
+            local dTxt = (bInfo and bInfo.shortDateText and bInfo.shortDateText ~= "") and (" · " .. bInfo.shortDateText) or ""
+            local notePart = "|cffff9b42" .. noteStr .. "|r" .. dTxt
             socialSub = (baseSub ~= "") and (notePart .. " · " .. baseSub) or notePart
         else
             socialSub = FormatSocialSubline(item)
