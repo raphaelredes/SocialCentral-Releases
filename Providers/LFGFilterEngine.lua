@@ -1447,7 +1447,8 @@ local function GetReverseLocaleMap()
     if type(ns.L) == "table" then
         for engKey, locVal in pairs(ns.L) do
             if type(engKey) == "string" and type(locVal) == "string" and locVal ~= "" then
-                local low = TrimText(locVal):lower()
+                local trimmed = TrimText(locVal)
+                local low = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(trimmed)) or trimmed:lower()
                 if #low >= 3 and #engKey <= 160 and not reverseLocaleMap[low] then
                     reverseLocaleMap[low] = engKey
                 end
@@ -1457,25 +1458,169 @@ local function GetReverseLocaleMap()
     return reverseLocaleMap
 end
 
+local _LOC_WING_SUFFIX_TO_EN = {
+    ["catedral"] = "Cathedral",
+    ["arsenal"] = "Armory",
+    ["armaria"] = "Armory",
+    ["armería"] = "Armory",
+    ["biblioteca"] = "Library",
+    ["librería"] = "Library",
+    ["cemitério"] = "Graveyard",
+    ["cementerio"] = "Graveyard",
+    ["leste"] = "East",
+    ["este"] = "East",
+    ["oeste"] = "West",
+    ["norte"] = "North",
+    ["cidade alta"] = "Upper City",
+    ["ciudad alta"] = "Upper City",
+    ["cidade baixa"] = "Lower City",
+    ["ciudad baja"] = "Lower City",
+    ["prisão"] = "Detention Block",
+    ["prisión"] = "Detention Block",
+    ["entrada principal"] = "Main Gate",
+    ["puerta principal"] = "Main Gate",
+    ["entrada dos fundos"] = "Service Entrance",
+    ["puerta trasera"] = "Service Entrance",
+    ["lado vivo"] = "Live",
+    ["lado morto"] = "Undead",
+    ["lado no muerto"] = "Undead",
+}
+
+local function TranslateLocalizedSuffixToEnglish(rawSuffix)
+    local clean = TrimText(rawSuffix or "")
+    if clean == "" then return "" end
+    local low = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(clean)) or clean:lower()
+    return _LOC_WING_SUFFIX_TO_EN[low] or clean
+end
+
 local function TranslateLocalizedActivityToEnglish(rawName)
     if type(rawName) ~= "string" or rawName == "" then return "" end
     local rMap = GetReverseLocaleMap()
     local clean = TrimText(rawName)
-    local exact = rMap[clean:lower()]
+    local lowClean = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(clean)) or clean:lower()
+    local zMap = Compat and Compat._LOC_ZONE_TO_EN or nil
+    local exact = rMap[lowClean] or rMap[clean:lower()] or (zMap and zMap[lowClean]) or nil
     if exact and exact ~= "" then
         return exact
     end
     local base, suffix = clean:match("^(.-)%s+%-%s+(.+)$")
     if base and suffix then
-        local engBase = rMap[TrimText(base):lower()] or TrimText(base)
-        return engBase .. " (" .. TrimText(suffix) .. ")"
+        local bClean = TrimText(base)
+        local bLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(bClean)) or bClean:lower()
+        local engBase = rMap[bLow] or rMap[bClean:lower()] or (zMap and zMap[bLow]) or bClean
+        return engBase .. " (" .. TranslateLocalizedSuffixToEnglish(suffix) .. ")"
     end
     local parenBase, parenWing = clean:match("^(.-)%s*%(([^)]+)%)%s*$")
     if parenBase and parenWing then
-        local engBase = rMap[TrimText(parenBase):lower()] or TrimText(parenBase)
-        return engBase .. " (" .. TrimText(parenWing) .. ")"
+        local pClean = TrimText(parenBase)
+        local pLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(pClean)) or pClean:lower()
+        local engBase = rMap[pLow] or rMap[pClean:lower()] or (zMap and zMap[pLow]) or pClean
+        return engBase .. " (" .. TranslateLocalizedSuffixToEnglish(parenWing) .. ")"
     end
     return clean
+end
+
+local _LOC_SPEC_TO_EN = {
+    ["armas"] = "Arms",
+    ["fúria"] = "Fury",
+    ["furia"] = "Fury",
+    ["proteção"] = "Protection",
+    ["protección"] = "Protection",
+    ["sagrado"] = "Holy",
+    ["sagrada"] = "Holy",
+    ["retribuição"] = "Retribution",
+    ["represión"] = "Retribution",
+    ["disciplina"] = "Discipline",
+    ["sombra"] = "Shadow",
+    ["sombras"] = "Shadow",
+    ["equilíbrio"] = "Balance",
+    ["equilibrio"] = "Balance",
+    ["feral"] = "Feral",
+    ["combate feral"] = "Feral Combat",
+    ["guardião"] = "Guardian",
+    ["guardián"] = "Guardian",
+    ["restauração"] = "Restoration",
+    ["restauración"] = "Restoration",
+    ["arcano"] = "Arcane",
+    ["fogo"] = "Fire",
+    ["fuego"] = "Fire",
+    ["gelo"] = "Frost",
+    ["escarcha"] = "Frost",
+    ["domínio das feras"] = "Beast Mastery",
+    ["bestias"] = "Beast Mastery",
+    ["precisão"] = "Marksmanship",
+    ["pontaria"] = "Marksmanship",
+    ["puntería"] = "Marksmanship",
+    ["feras"] = "Beast Mastery",
+    ["sobrevivência"] = "Survival",
+    ["supervivencia"] = "Survival",
+    ["assassinato"] = "Assassination",
+    ["asesinato"] = "Assassination",
+    ["combate"] = "Combat",
+    ["fora da lei"] = "Outlaw",
+    ["forajido"] = "Outlaw",
+    ["subterfúgio"] = "Subtlety",
+    ["sutileza"] = "Subtlety",
+    ["elemental"] = "Elemental",
+    ["aperfeiçoamento"] = "Enhancement",
+    ["aprimoramento"] = "Enhancement",
+    ["mejora"] = "Enhancement",
+    ["suplício"] = "Affliction",
+    ["aflicción"] = "Affliction",
+    ["demonologia"] = "Demonology",
+    ["demonología"] = "Demonology",
+    ["destruição"] = "Destruction",
+    ["destrucción"] = "Destruction",
+    ["sangue"] = "Blood",
+    ["sangre"] = "Blood",
+    ["profano"] = "Unholy",
+    ["profanação"] = "Unholy",
+    ["mestre cervejeiro"] = "Brewmaster",
+    ["maestro cervecero"] = "Brewmaster",
+    ["tecelão da névoa"] = "Mistweaver",
+    ["tejedor de niebla"] = "Mistweaver",
+    ["andarilho do vento"] = "Windwalker",
+    ["viajero del viento"] = "Windwalker",
+    ["devastação"] = "Havoc",
+    ["devastación"] = "Havoc",
+    ["vingança"] = "Vengeance",
+    ["venganza"] = "Vengeance",
+    ["preservação"] = "Preservation",
+    ["preservación"] = "Preservation",
+}
+
+local function TranslateSpecToEnglish(rawSpec)
+    if type(rawSpec) ~= "string" or rawSpec == "" then return "" end
+    local clean = TrimText(rawSpec)
+    local low = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(clean)) or clean:lower()
+    return _LOC_SPEC_TO_EN[low] or clean
+end
+
+local function IsEnglishLocaleActive()
+    local loc = ns.activeLocale or (GetLocale and GetLocale()) or "enUS"
+    return (loc ~= "ptBR" and loc ~= "ptPT" and loc ~= "esES" and loc ~= "esMX")
+end
+
+local function CombineBilingualLfgMessage(engText, locText, maxBytes)
+    local eng = TrimText(engText or "")
+    local loc = TrimText(locText or "")
+    local limit = maxBytes or 250
+    if eng == "" then return loc end
+    if loc == "" or eng == loc or eng:lower() == loc:lower() then
+        return eng
+    end
+    local combined = eng .. " // " .. loc
+    if #combined <= limit then
+        return combined
+    end
+    local avail = limit - #eng - 4
+    if avail >= 18 and Compat and Compat.TruncateUtf8 then
+        local cutLoc = TrimText(Compat.TruncateUtf8(loc, avail))
+        if cutLoc ~= "" then
+            return eng .. " // " .. cutLoc
+        end
+    end
+    return (Compat and Compat.TruncateUtf8 and Compat.TruncateUtf8(combined, limit)) or combined:sub(1, limit)
 end
 
 local function JoinDisplayList(names, maxCount)
@@ -1524,8 +1669,11 @@ local function SubstituteTemplateTokens(tmpl, vars)
     local tokens = {
         { "{level}", vars.level },
         { "{class}", vars.classLoc },
+        { "{class_en}", vars.classEn or vars.classLoc },
         { "{spec}", vars.spec },
+        { "{spec_en}", vars.specEn or vars.spec },
         { "{role}", vars.role },
+        { "{role_en}", vars.roleEn or vars.role },
         { "{ilvl}", vars.ilvlPart },
         { "{activity}", vars.activity },
         { "{activity_en}", vars.activityEn },
@@ -1542,7 +1690,10 @@ local function SubstituteTemplateTokens(tmpl, vars)
     return out
 end
 
-local function ResolveTemplateRoleLabel(item)
+local function ResolveTemplateRoleLabel(item, forceEnglish)
+    local lblT = forceEnglish and "Tank" or L["Tank"]
+    local lblH = forceEnglish and "Healer" or L["Healer"]
+    local lblD = "DPS"
     local ft = ns.LFGFrameTab
     local r = ft and ft.roles
     local capT, capH, capD = false, false, false
@@ -1556,21 +1707,21 @@ local function ResolveTemplateRoleLabel(item)
     end
     if item and item.mode ~= "LFG" and (item.needT ~= nil or item.needH ~= nil or item.needD ~= nil) then
         local matchParts = {}
-        if capT and (item.needT or 0) > 0 then matchParts[#matchParts + 1] = L["Tank"] end
-        if capH and (item.needH or 0) > 0 then matchParts[#matchParts + 1] = L["Healer"] end
-        if capD and (item.needD or 0) > 0 then matchParts[#matchParts + 1] = L["DPS"] end
+        if capT and (item.needT or 0) > 0 then matchParts[#matchParts + 1] = lblT end
+        if capH and (item.needH or 0) > 0 then matchParts[#matchParts + 1] = lblH end
+        if capD and (item.needD or 0) > 0 then matchParts[#matchParts + 1] = lblD end
         if #matchParts > 0 then
             return table.concat(matchParts, " / ")
         end
     end
     local parts = {}
-    if capT then parts[#parts + 1] = L["Tank"] end
-    if capH then parts[#parts + 1] = L["Healer"] end
-    if capD then parts[#parts + 1] = L["DPS"] end
+    if capT then parts[#parts + 1] = lblT end
+    if capH then parts[#parts + 1] = lblH end
+    if capD then parts[#parts + 1] = lblD end
     if #parts > 0 then
         return table.concat(parts, " / ")
     end
-    return L["DPS"]
+    return lblD
 end
 
 local function ResolveMatchingQuestsSummary(actStr, actEn)
@@ -1602,42 +1753,122 @@ function LFG:FormatApplyMessage(item, tmplOverride, allowWhenDisabled)
     if tmpl == nil then
         tmpl = (s and type(s.lfgWhisperTemplate) == "string") and s.lfgWhisperTemplate or ""
     end
-    local baseRole = ResolveTemplateRoleLabel(item)
+    local baseRole = ResolveTemplateRoleLabel(item, false)
+    local roleEn = ResolveTemplateRoleLabel(item, true)
     local sum = (ns.Clan and ns.Clan.GetPlayerGameSummary) and ns.Clan:GetPlayerGameSummary() or nil
     local ilvlVal = (sum and (sum.avgItemLevel or 0) > 0) and tostring(sum.avgItemLevel) or ""
     local ilvlPart = (ilvlVal ~= "") and ("iLvl " .. ilvlVal) or ""
     local lvlNum = Safe.Number(Safe.Call(UnitLevel, "player")) or 0
     local lvlStr = (lvlNum > 0) and tostring(lvlNum) or "60"
-    local rawClassLoc = Safe.Call(UnitClass, "player")
+    local rawClassLoc, rawClassFile = Safe.Call(UnitClass, "player")
     local classLoc = Safe.String(rawClassLoc) or ""
+    local classFile = Safe.String(rawClassFile)
+    local classEn = (Compat and Compat.EnglishClassName and Compat.EnglishClassName(classFile)) or classLoc
+    if classLoc == "" then classLoc = classEn end
     local spec = self:GetPrimarySpecName()
+    local specEn = TranslateSpecToEnglish(spec)
     local actStr = item and (item._canonicalActivityLabel or (item.activity and item.activity ~= "" and item.activity)) or L["Dungeon"]
     local activityEn = (item and type(item.activityIds) == "table" and self:ResolveEnglishActivitiesText(item.activityIds, true, 3)) or ""
     if activityEn == "" then activityEn = TranslateLocalizedActivityToEnglish(actStr) end
     if activityEn == "" then activityEn = actStr end
+    local actEnShort = (item and type(item.activityIds) == "table" and self:ResolveEnglishActivitiesText(item.activityIds, true, 2)) or activityEn
+    if actEnShort == "" then actEnShort = activityEn end
     local questsPart = ResolveMatchingQuestsSummary(actStr, activityEn)
+    local isEn = IsEnglishLocaleActive()
+    if (not isEn) and type(L) == "table" and actStr == activityEn and type(rawget(L, activityEn)) == "string" and rawget(L, activityEn) ~= "" then
+        actStr = rawget(L, activityEn)
+    end
+
+    local function BuildDefaultApplySide(useEnglish)
+        local rLbl = useEnglish and roleEn or baseRole
+        local cLbl = useEnglish and classEn or classLoc
+        local sLbl = useEnglish and specEn or spec
+        local aLbl = useEnglish and activityEn or actStr
+        local rFull = (ilvlPart ~= "") and (rLbl .. " · " .. ilvlPart) or rLbl
+        local cWithSpec = (sLbl ~= "" and cLbl ~= "") and (cLbl .. " " .. sLbl) or cLbl
+        if lvlNum > 0 and cWithSpec ~= "" then
+            if useEnglish then
+                return string.format("Hi! Lv %d %s (%s) available for %s", lvlNum, cWithSpec, rFull, aLbl)
+            end
+            return string.format(L["Hi! Lv %d %s (%s) available for %s"], lvlNum, cWithSpec, rFull, aLbl)
+        end
+        if useEnglish then
+            return string.format("Hi! Available (%s) for %s", rFull, aLbl)
+        end
+        return string.format(L["Hi! Available (%s) for %s"], rFull, aLbl)
+    end
 
     if type(tmpl) == "string" and tmpl:find("%S") then
-        local msg = SubstituteTemplateTokens(tmpl, {
+        local locMsg = SubstituteTemplateTokens(tmpl, {
             level = lvlStr,
             classLoc = classLoc,
+            classEn = classEn,
             spec = spec,
+            specEn = specEn,
             role = baseRole,
+            roleEn = roleEn,
             ilvlPart = ilvlPart,
             activity = actStr,
             activityEn = activityEn,
             quests = questsPart,
             need = "",
         })
-        if msg ~= "" then return msg end
+        if locMsg ~= "" then
+            if isEn or tmpl:find("//", 1, true) then
+                return locMsg
+            end
+            local engMsg = SubstituteTemplateTokens(tmpl, {
+                level = lvlStr,
+                classLoc = classEn,
+                classEn = classEn,
+                spec = specEn,
+                specEn = specEn,
+                role = roleEn,
+                roleEn = roleEn,
+                ilvlPart = ilvlPart,
+                activity = activityEn,
+                activityEn = activityEn,
+                quests = questsPart,
+                need = "",
+            })
+            if engMsg ~= "" and engMsg:lower() ~= locMsg:lower() then
+                return CombineBilingualLfgMessage(engMsg, locMsg, 250)
+            end
+            local tmplLow = tmpl:lower()
+            local looksEnCustom = tmplLow:find("{activity_en}", 1, true)
+                or tmplLow:find("{dungeon_en}", 1, true)
+                or tmplLow:find("{class_en}", 1, true)
+                or tmplLow:find("{spec_en}", 1, true)
+                or tmplLow:find("{role_en}", 1, true)
+                or tmplLow:find("hi!", 1, true)
+                or tmplLow:find("hello", 1, true)
+                or tmplLow:find("available", 1, true)
+                or tmplLow:find(" for ", 1, true)
+                or tmplLow:find("lfg", 1, true)
+                or tmplLow:find("inv", 1, true)
+            if not looksEnCustom then
+                return CombineBilingualLfgMessage(BuildDefaultApplySide(true), locMsg, 250)
+            end
+            return locMsg
+        end
     end
 
-    local roleFull = (ilvlPart ~= "") and (baseRole .. " · " .. ilvlPart) or baseRole
-    local classWithSpec = (spec ~= "" and classLoc ~= "") and (classLoc .. " " .. spec) or classLoc
-    if lvlNum > 0 and classWithSpec ~= "" then
-        return string.format(L["Hi! Lv %d %s (%s) available for %s"], lvlNum, classWithSpec, roleFull, actStr)
+    local engOut = BuildDefaultApplySide(true)
+    if isEn then
+        return engOut
     end
-    return string.format(L["Hi! Available (%s) for %s"], roleFull, actStr)
+    local locOut = BuildDefaultApplySide(false)
+    if (#engOut + 4 + #locOut) > 250 then
+        local roleFullEn = (ilvlPart ~= "") and (roleEn .. " · " .. ilvlPart) or roleEn
+        local roleFullLoc = (ilvlPart ~= "") and (baseRole .. " · " .. ilvlPart) or baseRole
+        local cEn = (specEn ~= "" and classEn ~= "") and (classEn .. " " .. specEn) or classEn
+        local cLoc = (spec ~= "" and classLoc ~= "") and (classLoc .. " " .. spec) or classLoc
+        if lvlNum > 0 and cEn ~= "" and cLoc ~= "" then
+            engOut = string.format("Hi! Lv %d %s (%s) for %s", lvlNum, cEn, roleFullEn, actEnShort)
+            locOut = string.format("%d %s (%s) — %s", lvlNum, cLoc, roleFullLoc, actStr)
+        end
+    end
+    return CombineBilingualLfgMessage(engOut, locOut, 250)
 end
 
 function LFG:FormatInviteMessage(item, tmplOverride, allowWhenDisabled)
@@ -1685,11 +1916,20 @@ function LFG:FormatInviteMessage(item, tmplOverride, allowWhenDisabled)
     local ilvlPart = (ilvlVal ~= "") and ("iLvl " .. ilvlVal) or ""
     local partySum = self:GetPartyMissingRolesSummary()
     local needPart = (partySum and partySum.inParty and partySum.shortLabel and partySum.shortLabel ~= "") and partySum.shortLabel or ""
+    local rawClassLoc, rawClassFile = Safe.Call(UnitClass, "player")
+    local classLoc = Safe.String(rawClassLoc) or ""
+    local classFile = Safe.String(rawClassFile)
+    local classEn = (Compat and Compat.EnglishClassName and Compat.EnglishClassName(classFile)) or classLoc
+    local specLoc = self:GetPrimarySpecName()
+    local specEn = TranslateSpecToEnglish(specLoc)
     local msg = SubstituteTemplateTokens(tmpl, {
         level = tostring(Safe.Number(Safe.Call(UnitLevel, "player")) or 60),
-        classLoc = Safe.String(Safe.Call(UnitClass, "player")) or "",
-        spec = self:GetPrimarySpecName(),
-        role = ResolveTemplateRoleLabel(item),
+        classLoc = classLoc,
+        classEn = classEn,
+        spec = specLoc,
+        specEn = specEn,
+        role = ResolveTemplateRoleLabel(item, false),
+        roleEn = ResolveTemplateRoleLabel(item, true),
         ilvlPart = ilvlPart,
         activity = actStr,
         activityEn = (activityEn ~= "") and activityEn or actStr,

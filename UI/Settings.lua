@@ -5599,7 +5599,7 @@ local function BuildLfgSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
         tplRow, tplBtn,
         L["Help: LFG Whisper Templates"],
         L["Customize both the Apply message sent/pre-filled when contacting group leaders and the optional Invite whisper sent to solo players across Group Finder (I) and Find Groups (LFG)."],
-        L["Supports {level}, {class}, {role}, {spec}, {ilvl}, {quests}, {need}, {activity}, {activity_en}, {dungeon}, and {dungeon_en}. Leave Apply blank to use SocialCentral's default automatic greeting."]
+        L["Supports {level}, {class}, {class_en}, {role}, {role_en}, {spec}, {spec_en}, {ilvl}, {quests}, {need}, {activity}, {activity_en}, {dungeon}, and {dungeon_en}. Leave Apply blank to send automatically in English and your game language separated by //."]
     )
     Search.Register({
         kind = "action",
@@ -5608,7 +5608,7 @@ local function BuildLfgSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
         widget = tplBtn,
         helpTitle = L["Help: LFG Whisper Templates"],
         description = L["Customize both the Apply message sent/pre-filled when contacting group leaders and the optional Invite whisper sent to solo players across Group Finder (I) and Find Groups (LFG)."],
-        howText = L["Supports {level}, {class}, {role}, {spec}, {ilvl}, {quests}, {need}, {activity}, {activity_en}, {dungeon}, and {dungeon_en}. Leave Apply blank to use SocialCentral's default automatic greeting."],
+        howText = L["Supports {level}, {class}, {class_en}, {role}, {role_en}, {spec}, {spec_en}, {ilvl}, {quests}, {need}, {activity}, {activity_en}, {dungeon}, and {dungeon_en}. Leave Apply blank to send automatically in English and your game language separated by //."],
         onTrigger = function() tplBtn:Click() end,
     })
 

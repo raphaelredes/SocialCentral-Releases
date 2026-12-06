@@ -4873,42 +4873,78 @@ local function FormatLfgTemplateText(templateText, activityName, allowDefaultWhe
     end
     local roleId = (LFGFrameTab.GetPrimaryListingRole and LFGFrameTab:GetPrimaryListingRole()) or "DPS"
     local baseRole = (roleId == "TANK" and L["Tank"]) or (roleId == "HEALER" and L["Healer"]) or L["DPS"]
+    local roleEn = (roleId == "TANK" and "Tank") or (roleId == "HEALER" and "Healer") or "DPS"
     local sum = ns.Clan and ns.Clan.GetPlayerGameSummary and ns.Clan:GetPlayerGameSummary() or nil
     local ilvlVal = (sum and (sum.avgItemLevel or 0) > 0) and tostring(sum.avgItemLevel) or ""
     local ilvlPart = (ilvlVal ~= "") and ("iLvl " .. ilvlVal) or ""
     local lvlNum = (UnitLevel and ns.Safe and ns.Safe.Number(ns.Safe.Call(UnitLevel, "player"))) or 0
     local lvlStr = (lvlNum > 0) and tostring(lvlNum) or "60"
-    local classLoc = UnitClass and ns.Safe and ns.Safe.String(ns.Safe.Call(UnitClass, "player")) or ""
+    local rawClassLoc, rawClassFile
+    if UnitClass and ns.Safe then
+        rawClassLoc, rawClassFile = ns.Safe.Call(UnitClass, "player")
+    end
+    local classLoc = (ns.Safe and ns.Safe.String(rawClassLoc)) or ""
+    local classFile = (ns.Safe and ns.Safe.String(rawClassFile)) or nil
+    local classEn = (Compat and Compat.EnglishClassName and Compat.EnglishClassName(classFile)) or classLoc
+    if classLoc == "" then classLoc = classEn end
     local actStr = (type(activityName) == "string" and activityName ~= "") and activityName or L["Dungeon"]
+    local actEn = actStr
+    local loc = ns.activeLocale or (GetLocale and GetLocale()) or "enUS"
+    local isEn = (loc ~= "ptBR" and loc ~= "ptPT" and loc ~= "esES" and loc ~= "esMX")
 
     if type(templateText) == "string" and templateText:match("%S") then
-        local msg = templateText
-        msg = msg:gsub("{level}", function() return lvlStr end)
-        msg = msg:gsub("{class}", function() return classLoc end)
-        msg = msg:gsub("{role}", function() return baseRole end)
-        msg = msg:gsub("{ilvl}", function() return ilvlPart end)
-        msg = msg:gsub("{activity}", function() return actStr end)
-        msg = msg:gsub("{spec}", function() return baseRole end)
-        msg = msg:gsub("{activity_en}", function() return actStr end)
-        msg = msg:gsub("{dungeon}", function() return actStr end)
-        msg = msg:gsub("{dungeon_en}", function() return actStr end)
-        msg = msg:gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
-        if msg ~= "" then
-            return msg
+        local function SubFallback(useEng)
+            local msg = templateText
+            msg = msg:gsub("{level}", function() return lvlStr end)
+            msg = msg:gsub("{class}", function() return useEng and classEn or classLoc end)
+            msg = msg:gsub("{class_en}", function() return classEn end)
+            msg = msg:gsub("{role}", function() return useEng and roleEn or baseRole end)
+            msg = msg:gsub("{role_en}", function() return roleEn end)
+            msg = msg:gsub("{ilvl}", function() return ilvlPart end)
+            msg = msg:gsub("{activity}", function() return useEng and actEn or actStr end)
+            msg = msg:gsub("{spec}", function() return useEng and roleEn or baseRole end)
+            msg = msg:gsub("{spec_en}", function() return roleEn end)
+            msg = msg:gsub("{activity_en}", function() return actEn end)
+            msg = msg:gsub("{dungeon}", function() return useEng and actEn or actStr end)
+            msg = msg:gsub("{dungeon_en}", function() return actEn end)
+            return msg:gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+        end
+        local locMsg = SubFallback(false)
+        if locMsg ~= "" then
+            if isEn or templateText:find("//", 1, true) then
+                return locMsg
+            end
+            local engMsg = SubFallback(true)
+            if engMsg ~= "" and engMsg ~= locMsg then
+                return engMsg .. " // " .. locMsg
+            end
+            return locMsg
         end
     end
 
-    local roleFull = (ilvlPart ~= "") and (baseRole .. " · " .. ilvlPart) or baseRole
+    local roleFullLoc = (ilvlPart ~= "") and (baseRole .. " · " .. ilvlPart) or baseRole
+    local roleFullEn = (ilvlPart ~= "") and (roleEn .. " · " .. ilvlPart) or roleEn
     if lvlNum > 0 and classLoc ~= "" then
         if activityName and activityName ~= "" then
-            return string.format(L["Hi! Lv %d %s (%s) available for %s"], lvlNum, classLoc, roleFull, activityName)
+            local locOut = string.format(L["Hi! Lv %d %s (%s) available for %s"], lvlNum, classLoc, roleFullLoc, activityName)
+            if isEn then return locOut end
+            local engOut = string.format("Hi! Lv %d %s (%s) available for %s", lvlNum, classEn, roleFullEn, actEn)
+            return (engOut ~= locOut) and (engOut .. " // " .. locOut) or engOut
         end
-        return string.format(L["Hi! Lv %d %s (%s) available!"], lvlNum, classLoc, roleFull)
+        local locOut = string.format(L["Hi! Lv %d %s (%s) available!"], lvlNum, classLoc, roleFullLoc)
+        if isEn then return locOut end
+        local engOut = string.format("Hi! Lv %d %s (%s) available!", lvlNum, classEn, roleFullEn)
+        return (engOut ~= locOut) and (engOut .. " // " .. locOut) or engOut
     end
     if activityName and activityName ~= "" then
-        return string.format(L["Hi! Available (%s) for %s"], roleFull, activityName)
+        local locOut = string.format(L["Hi! Available (%s) for %s"], roleFullLoc, activityName)
+        if isEn then return locOut end
+        local engOut = string.format("Hi! Available (%s) for %s", roleFullEn, actEn)
+        return (engOut ~= locOut) and (engOut .. " // " .. locOut) or engOut
     end
-    return allowDefaultWhenAutoOff and L["Hi! Available!"] or nil
+    if not allowDefaultWhenAutoOff then return nil end
+    if isEn then return "Hi! Available!" end
+    return "Hi! Available! // " .. L["Hi! Available!"]
 end
 
 local function BuildLfgApplyDraft(item)
@@ -4943,7 +4979,7 @@ function LFGFrameTab:OpenWhisperTemplateModal()
     if not m then
         m = CreateFrame("Frame", "SocialCentralLFGWhisperTemplateModal", UIParent, "BackdropTemplate")
         m:Hide()
-        m:SetSize(512, 448)
+        m:SetSize(512, 466)
         m:SetPoint("CENTER")
         m:SetClampedToScreen(true)
         m:EnableMouse(true)
@@ -4982,7 +5018,7 @@ function LFGFrameTab:OpenWhisperTemplateModal()
             m,
             L["Help: Apply & Invite Whisper Templates (/w)"],
             L["Customizes both messages used across Group Finder (I) and Main Window -> Group -> Find Groups: your Apply message when contacting leaders and the optional Invite whisper sent when inviting solo players."],
-            L["Available tokens: {level}, {class}, {role}, {spec}, {ilvl}, {quests}, {need}, {activity}/{dungeon} (game language), and {activity_en}/{dungeon_en} (English activity name for international realms). Click a preset or leave Apply blank for the built-in greeting."],
+            L["Available tokens: {level}, {class}, {class_en}, {role}, {role_en}, {spec}, {spec_en}, {ilvl}, {quests}, {need}, {activity}/{dungeon}, and {activity_en}/{dungeon_en}. Default Apply automatically sends both English and your game language separated by // so group leaders always understand."],
             16,
             { target = m }
         )
@@ -4994,7 +5030,7 @@ function LFGFrameTab:OpenWhisperTemplateModal()
         hintFs:SetJustifyH("LEFT")
         hintFs:SetWordWrap(true)
         hintFs:SetTextColor(0.84, 0.88, 0.94)
-        hintFs:SetText(L["Variables: {level}, {class}, {role}, {spec}, {ilvl}, {quests}, {need}, {activity}, {activity_en}, {dungeon}, {dungeon_en}"])
+        hintFs:SetText(L["Variables: {level}, {class}, {class_en}, {role}, {role_en}, {spec}, {spec_en}, {ilvl}, {quests}, {need}, {activity}, {activity_en}, {dungeon}, {dungeon_en}"])
         m.hintFs = hintFs
 
         local applySecLbl = m:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -5056,7 +5092,7 @@ function LFGFrameTab:OpenWhisperTemplateModal()
         local previewBox = CreateFrame("Frame", nil, m, "BackdropTemplate")
         previewBox:SetPoint("TOPLEFT", m.presetBtns[1], "BOTTOMLEFT", 0, -8)
         previewBox:SetPoint("RIGHT", m, "RIGHT", -16, 0)
-        previewBox:SetHeight(48)
+        previewBox:SetHeight(64)
         m.previewBox = previewBox
 
         local previewTitle = previewBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
