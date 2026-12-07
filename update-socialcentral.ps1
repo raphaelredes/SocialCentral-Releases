@@ -131,7 +131,26 @@ try {
     $runtimeFiles = @("SocialCentral.toc", "LICENSE")
     $runtimeDirs = @("Locales", "Core", "Providers", "UI", "Media")
 
-    $luaFiles = Get-ChildItem -LiteralPath $sourceRoot -Recurse -Filter "*.lua"
+    # Collect companion AddOn directories (either sibling folders in release zip or inside Modules/ in tarball).
+    $companionSources = @{}
+    $sourceModulesDir = Join-Path $sourceRoot "Modules"
+    if (Test-Path $sourceModulesDir) {
+        Get-ChildItem -LiteralPath $sourceModulesDir -Directory -Filter "SocialCentral_*" | ForEach-Object {
+            $companionSources[$_.Name] = $_.FullName
+        }
+    }
+    $sourceParentDir = Split-Path -Path $sourceRoot -Parent
+    if ($sourceParentDir -and (Test-Path $sourceParentDir)) {
+        Get-ChildItem -LiteralPath $sourceParentDir -Directory -Filter "SocialCentral_*" | ForEach-Object {
+            $companionSources[$_.Name] = $_.FullName
+        }
+    }
+
+    $luaFiles = @()
+    $luaFiles += Get-ChildItem -LiteralPath $sourceRoot -Recurse -Filter "*.lua"
+    foreach ($compDir in $companionSources.Values) {
+        $luaFiles += Get-ChildItem -LiteralPath $compDir -Recurse -Filter "*.lua"
+    }
     foreach ($lua in $luaFiles) {
         $luaText = Get-Content -LiteralPath $lua.FullName -Raw -Encoding UTF8
         foreach ($forbidden in @('\bhooksecurefunc\s*\(\s*"SetItemRef"', 'patreon\.com', 'paypal\.com', 'ko-fi\.com')) {
@@ -143,6 +162,11 @@ try {
 
     if (Test-Path $targetAddon) {
         Move-Item -LiteralPath $targetAddon -Destination $backupDir -Force
+    }
+    $companionBackupDir = Join-Path $tempRoot "companion_backup"
+    New-Item -ItemType Directory -Path $companionBackupDir -Force | Out-Null
+    Get-ChildItem -LiteralPath $AddOnsDir -Directory -Filter "SocialCentral_*" -ErrorAction SilentlyContinue | ForEach-Object {
+        Move-Item -LiteralPath $_.FullName -Destination (Join-Path $companionBackupDir $_.Name) -Force
     }
 
     try {
@@ -160,12 +184,24 @@ try {
                 Copy-Item -LiteralPath $srcDir -Destination (Join-Path $targetAddon $dir) -Recurse -Force
             }
         }
+        foreach ($compName in $companionSources.Keys) {
+            $dstComp = Join-Path $AddOnsDir $compName
+            Copy-Item -LiteralPath $companionSources[$compName] -Destination $dstComp -Recurse -Force
+        }
     } catch {
         if (Test-Path $targetAddon) {
             Remove-Item -LiteralPath $targetAddon -Recurse -Force -ErrorAction SilentlyContinue
         }
+        Get-ChildItem -LiteralPath $AddOnsDir -Directory -Filter "SocialCentral_*" -ErrorAction SilentlyContinue | ForEach-Object {
+            Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
         if (Test-Path $backupDir) {
             Move-Item -LiteralPath $backupDir -Destination $targetAddon -Force
+        }
+        if (Test-Path $companionBackupDir) {
+            Get-ChildItem -LiteralPath $companionBackupDir -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                Move-Item -LiteralPath $_.FullName -Destination (Join-Path $AddOnsDir $_.Name) -Force
+            }
         }
         throw
     }

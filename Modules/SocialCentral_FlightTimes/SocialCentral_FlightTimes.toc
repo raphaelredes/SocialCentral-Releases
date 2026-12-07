@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Flight Map & Arrival Timer|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Tempos de Voo e Barra|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Tiempos de Vuelo y Barra|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Tiempos de Vuelo y Barra|r
+## Notes: Enables estimated and recorded Flight Map tooltip durations plus live arrival countdown bar.
+## Notes-ptBR: Ativa a previsão de tempo no Mapa de Voo e a barra de contagem regressiva de chegada no topo.
+## Notes-esES: Activa la duración estimada en el Mapa de Vuelo y la barra de cuenta regresiva de llegada.
+## Notes-esMX: Activa la duración estimada en el Mapa de Vuelo y la barra de cuenta regresiva de llegada.
+## Author: raphaelredes
+## Version: 0.2.48
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+Module.lua

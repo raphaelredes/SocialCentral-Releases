@@ -677,22 +677,10 @@ local function RebuildPositiveIndex()
     end
 
     if allowFriends then
-        if C_FriendList and C_FriendList.GetNumFriends and C_FriendList.GetFriendInfoByIndex then
-            local nf = Safe.Number(Safe.Call(C_FriendList.GetNumFriends)) or 0
-            for i = 1, nf do
-                local info = Safe.Call(C_FriendList.GetFriendInfoByIndex, i)
-                if type(info) == "table" then
-                    AddPositiveCandidate(Safe.String(info.name), Safe.String(info.guid))
-                end
-            end
-        elseif GetNumFriends and GetFriendInfo then
-            local nf = Safe.Number(Safe.Call(GetNumFriends)) or 0
-            for i = 1, nf do
-                local name = Safe.String(Safe.Call(GetFriendInfo, i))
-                if name and name ~= "" then
-                    AddPositiveCandidate(name, nil)
-                end
-            end
+        if Compat and Compat.ForEachCharacterFriend then
+            Compat.ForEachCharacterFriend(function(rawName, fGuid)
+                AddPositiveCandidate(rawName, fGuid)
+            end)
         end
 
         if BNGetNumFriends and C_BattleNet and C_BattleNet.GetFriendAccountInfo then
@@ -2466,6 +2454,9 @@ local function EnqueueInspection(unit, isNameplate, fromTicker)
 end
 
 function Spotter:IsEnabled()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("radar") then
+        return false
+    end
     local s = ns.db and ns.db.settings
     return s ~= nil and s.spotterEnabled ~= false
 end
@@ -4553,6 +4544,9 @@ local function FlushPendingPlateRechecks()
 end
 
 function Spotter:Init()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("radar") then
+        return
+    end
     self:LoadPersistedSnoozes()
     self.lastScopeToken = ns.Clan and ns.Clan.GetActiveScopeToken and ns.Clan:GetActiveScopeToken() or ""
 

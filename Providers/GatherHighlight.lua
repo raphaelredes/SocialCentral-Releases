@@ -1337,6 +1337,11 @@ function Gather:Init()
     if self.initialized then
         return
     end
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather") then
+        self.initialized = true
+        RestoreSavedCVars(ns.db and ns.db.settings)
+        return
+    end
     self.initialized = true
 
     local evtFrame = CreateFrame("Frame")

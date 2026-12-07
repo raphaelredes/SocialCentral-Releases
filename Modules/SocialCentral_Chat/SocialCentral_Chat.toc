@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0SC Chat, Bubbles & Shield|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0SC Chat, Balões e Escudo|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0SC Chat, Burbujas y Escudo|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0SC Chat, Burbujas y Escudo|r
+## Notes: Enables floating SC Chat, Conversations, Private Rooms, Previews, Mentions, World Bubbles, and Anti-Spam Shield.
+## Notes-ptBR: Ativa SC Chat flutuante, Conversas, Salas Privadas, Previews, Menções, Balões no Mundo e Escudo Anti-Spam.
+## Notes-esES: Activa SC Chat flotante, Conversaciones, Salas Privadas, Vistas Previas, Menciones, Burbujas y Escudo Anti-Spam.
+## Notes-esMX: Activa SC Chat flotante, Conversaciones, Salas Privadas, Vistas Previas, Menciones, Burbujas y Escudo Anti-Spam.
+## Author: raphaelredes
+## Version: 0.2.48
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+Module.lua

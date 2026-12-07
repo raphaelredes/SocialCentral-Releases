@@ -81,6 +81,7 @@ local KIND_RGB = {
     WATCHLIST_ONLINE = { 0.40, 0.94, 0.48 },
     AVOID_ALERT      = { 1.00, 0.30, 0.30 },
     EARLY_LEAVER     = { 1.00, 0.56, 0.22 },
+    LOOT_TRACKER     = { 1.00, 0.78, 0.24 },
     MENTION          = { 1.00, 0.80, 0.24 },
     FOCUS_SUMMARY    = { 0.35, 0.78, 1.00 },
     VERSION_UPDATE   = { 1.00, 0.78, 0.20 },
@@ -93,7 +94,7 @@ local function ResolveIconForKind(kind)
         return ICON_ONLINE
     elseif kind == "RMI" or kind == "CLAN_LFG" then
         return ICON_PARTY
-    elseif kind == "WORLDBUFF" or kind == "SCOUT" or kind == "AVOID_ALERT" or kind == "EARLY_LEAVER" or kind == "VERSION_UPDATE" or kind == "REMINDER" then
+    elseif kind == "WORLDBUFF" or kind == "SCOUT" or kind == "AVOID_ALERT" or kind == "EARLY_LEAVER" or kind == "LOOT_TRACKER" or kind == "VERSION_UPDATE" or kind == "REMINDER" then
         return ICON_DEFAULT
     end
     return ICON_MAIL
@@ -122,6 +123,8 @@ local function GetToastTooltipHint(item)
         action = L["Click: open Group"]
     elseif k == "EARLY_LEAVER" then
         action = L["Click: view Dungeon & Raid Log"]
+    elseif k == "LOOT_TRACKER" then
+        action = L["Click: open Group Loot Tracker"]
     elseif k == "WORLDBUFF" then
         action = L["Click: view World Buffs"]
     elseif k == "CLAN_EVENT" or k == "CLAN_SIGNUP" then
@@ -308,6 +311,10 @@ local function NavigateForItem(item)
             ns.UI:OpenGroupRunsView()
         elseif ns.NavigateToModule then
             ns:NavigateToModule("group")
+        end
+    elseif k == "LOOT_TRACKER" then
+        if ns.LootTrackerUI and ns.LootTrackerUI.OpenWindow then
+            ns.LootTrackerUI:OpenWindow()
         end
     elseif k == "WATCHLIST_ONLINE" then
         if ns.NavigateToModule then
@@ -1092,7 +1099,7 @@ function Toast:EnsureFrame(index)
     f.markReadBtn = markReadBtn
 
     -- Left-aligned text stack directly beside circular emblem
-    local titleLbl = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    local titleLbl = f:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("heading"))
     titleLbl:SetPoint("TOPLEFT", f, "TOPLEFT", 54, -8)
     titleLbl:SetPoint("TOPRIGHT", f, "TOPRIGHT", -32, -8)
     titleLbl:SetJustifyH("LEFT")
@@ -1105,7 +1112,7 @@ function Toast:EnsureFrame(index)
     titleRule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -23)
     f.titleRule = titleRule
 
-    local bodyLbl = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local bodyLbl = f:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("body"))
     bodyLbl:SetPoint("TOPLEFT", f, "TOPLEFT", 54, -27)
     bodyLbl:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -27)
     bodyLbl:SetJustifyH("LEFT")
@@ -1114,7 +1121,7 @@ function Toast:EnsureFrame(index)
         bodyLbl:SetSpacing(2)
     end
     if bodyLbl.SetMaxLines then
-        bodyLbl:SetMaxLines(3)
+        bodyLbl:SetMaxLines(4)
     end
     f.bodyLbl = bodyLbl
 
@@ -1542,7 +1549,8 @@ local function RenderItemOnFrame(f, item, showNav)
 
     local canMuteItem = (item.kind ~= "FOCUS_SUMMARY")
     local showQuickRead = (not hasActionRow) and item.threadKey and item.threadKey ~= "" and ns.Chat and ns.Chat.MarkThreadRead
-    local layoutSig = tostring(showNav) .. ":" .. tostring(canMuteItem) .. ":" .. tostring(showQuickRead == true) .. ":" .. tostring(hasActionRow)
+    local fontRev = (Theme and Theme._fontScaleRev) or 0
+    local layoutSig = tostring(showNav) .. ":" .. tostring(canMuteItem) .. ":" .. tostring(showQuickRead == true) .. ":" .. tostring(hasActionRow) .. ":" .. tostring(fontRev)
     if f._layoutSig ~= layoutSig then
         f._layoutSig = layoutSig
         if f.iconBadge then
@@ -1589,22 +1597,27 @@ local function RenderItemOnFrame(f, item, showNav)
         f.titleLbl:SetPoint("TOPLEFT", f, "TOPLEFT", 55, -(8 + navOffset))
         f.titleLbl:SetPoint("TOPRIGHT", f, "TOPRIGHT", rightPad, -(8 + navOffset))
 
+        local titleH = math.max(14, math.ceil((f.titleLbl.GetStringHeight and f.titleLbl:GetStringHeight()) or 14))
+        local ruleY = -(10 + titleH + 2 + navOffset)
         if f.titleRule then
             f.titleRule:ClearAllPoints()
-            f.titleRule:SetPoint("TOPLEFT", f, "TOPLEFT", 55, -(23 + navOffset))
-            f.titleRule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -(23 + navOffset))
+            f.titleRule:SetPoint("TOPLEFT", f, "TOPLEFT", 55, ruleY)
+            f.titleRule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, ruleY)
         end
+        local bodyTop = 10 + titleH + 6 + navOffset
         if f.bodyLbl then
             f.bodyLbl:ClearAllPoints()
-            f.bodyLbl:SetPoint("TOPLEFT", f, "TOPLEFT", 55, -(26 + navOffset))
-            f.bodyLbl:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -(26 + navOffset))
+            f.bodyLbl:SetPoint("TOPLEFT", f, "TOPLEFT", 55, -bodyTop)
+            f.bodyLbl:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -bodyTop)
         end
+        f._lastBodyTopOffset = bodyTop
     end
 
+    local bodyTopNow = f._lastBodyTopOffset or (27 + navOffset)
     local measuredBodyH = (f.bodyLbl.GetStringHeight and f.bodyLbl:GetStringHeight()) or 13
     local minH = (hasActionRow and TOAST_H_INVITE or TOAST_H_DEFAULT) + navOffset
     local bottomReserve = hasActionRow and 37 or 11
-    local finalH = math.max(minH, math.ceil(27 + navOffset + measuredBodyH + bottomReserve))
+    local finalH = math.max(minH, math.ceil(bodyTopNow + measuredBodyH + bottomReserve))
     if f._lastToastH ~= finalH then
         f._lastToastH = finalH
         f:SetSize(TOAST_WIDTH, finalH)
@@ -2203,6 +2216,17 @@ local function DescribeDisableTarget(item)
                 EmitDisabledFeedback(L["Early Leaver Alerts"], function(it) return it and it.kind == "EARLY_LEAVER" end)
             end,
         }
+    elseif k == "LOOT_TRACKER" then
+        return {
+            label = L["Split Loot & Key Piece Alerts"],
+            desc = L["Stop showing floating toast alerts when combinable dungeon pieces or keys are picked up by teammates."],
+            disableFn = function()
+                if ns.db and ns.db.settings then
+                    ns.db.settings.lootTrackerAlertSplitToast = false
+                end
+                EmitDisabledFeedback(L["Split Loot & Key Piece Alerts"], function(it) return it and it.kind == "LOOT_TRACKER" end)
+            end,
+        }
     elseif k == "MENTION" then
         return {
             label = L["Mentions & Keywords Radar"],
@@ -2275,8 +2299,8 @@ function Toast:ShowConfirmDisablePopup(anchorToast, item)
         pop:SetFrameLevel(240)
         pop:SetClampedToScreen(true)
         pop:EnableMouse(true)
-        if pop.SetPropagateKeyboardInput then
-            pop:SetPropagateKeyboardInput(true)
+        if pop.SetPropagateKeyboardInput and not (InCombatLockdown and InCombatLockdown()) then
+            pcall(pop.SetPropagateKeyboardInput, pop, true)
         end
 
         local solidBg = pop:CreateTexture(nil, "BACKGROUND", nil, -8)
@@ -2322,7 +2346,7 @@ function Toast:ShowConfirmDisablePopup(anchorToast, item)
             Theme:MakeMovable(pop, { key = "toastConfirmPopup", skipAutoRestore = true })
         end
 
-        local subLbl = pop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        local subLbl = pop:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("body"))
         subLbl:SetPoint("TOPLEFT", 12, -31)
         subLbl:SetPoint("TOPRIGHT", -12, -31)
         subLbl:SetJustifyH("LEFT")
@@ -2564,6 +2588,10 @@ function Toast:PushNotification(item)
             end
         elseif item.kind == "EARLY_LEAVER" then
             if s and s.groupLeaverAlert == false then
+                return
+            end
+        elseif item.kind == "LOOT_TRACKER" then
+            if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("loottracker")) or (s and s.lootTrackerAlertSplitToast == false) then
                 return
             end
         elseif item.kind == "WATCHLIST_ONLINE" then
@@ -2977,6 +3005,7 @@ function Toast:Init()
             if it.kind == "MENTION" and (s.moduleChatEnabled == false or s.mentionAlertsEnabled == false) then return true end
             if it.kind == "AVOID_ALERT" and s.groupAvoidAlert == false then return true end
             if it.kind == "EARLY_LEAVER" and (s.groupLeaverAlert == false or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group"))) then return true end
+            if it.kind == "LOOT_TRACKER" and (s.lootTrackerAlertSplitToast == false or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("loottracker"))) then return true end
             if it.kind == "VERSION_UPDATE" and s.versionCheck == false then return true end
             if (it.kind == "DIRECT" or it.kind == "ROOM" or it.kind == "RMI" or it.kind == "ALLIANCE" or it.kind == "WHISPER" or it.kind == "BN_WHISPER" or it.kind == "PARTY" or it.kind == "GROUP" or it.kind == "RAID" or it.kind == "GUILD" or it.kind == "OFFICER") and s.moduleChatEnabled == false then return true end
             local isLfgWatcher = (it.kind == "CLAN_LFG" and tostring(it.id or ""):sub(1, 9) == "lfgwatch:")
@@ -3061,6 +3090,17 @@ function Toast:Init()
         end
     end)
 
+    ns:On("OFFICIAL_CHAT_FONT_CHANGED", function()
+        for _, f in ipairs(Toast.framePool) do
+            if f and f:IsShown() and f.itemData then
+                f._layoutSig = nil
+                ConfigureToastFrame(f, f.itemData)
+            end
+        end
+        if #Toast.activeItems > 0 then
+            Toast:LayoutStack()
+        end
+    end)
     if Theme and Theme.RegisterListener then
         Theme:RegisterListener(function()
             for _, f in ipairs(Toast.framePool) do

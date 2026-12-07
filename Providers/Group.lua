@@ -1106,9 +1106,9 @@ function Group:BuildLeaverAvoidNote(run, rec)
     local kills = (run and run.bossKills) or (rec and rec.lvBoss) or 0
     local expected = (run and run.expectedBosses) or (rec and rec.lvReq) or 0
     if expected and expected > 0 then
-        return L["Left %s early (%d/%d bosses)"]:format(zoneName, kills, expected)
+        return ((expected == 1) and L["Left %s early (%d/%d boss)"] or L["Left %s early (%d/%d bosses)"]):format(zoneName, kills, expected)
     elseif kills and kills > 0 then
-        return L["Left %s early (%d boss(es))"]:format(zoneName, kills)
+        return ((kills == 1) and L["Left %s early (%d boss)"] or L["Left %s early (%d bosses)"]):format(zoneName, kills)
     end
     return L["Left %s before final boss"]:format(zoneName)
 end
@@ -2710,7 +2710,7 @@ function Group:FinalizeActiveDungeonRun(reason, silent)
     if not silent then
         local durTxt = self:FormatRunDuration(duration)
         local kindLbl = (rec.t == "raid") and L["Raid"] or L["Dungeon"]
-        ns:Print(L["%s logged: %s — %s (%d members). View in /sc runs"]:format(kindLbl, rec.z, durTxt, rec.sz))
+        ns:Print(((rec.sz == 1) and L["%s logged: %s — %s (%d member). View in /sc runs"] or L["%s logged: %s — %s (%d members). View in /sc runs"]):format(kindLbl, rec.z, durTxt, rec.sz))
 
         local promptShown = ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("dungeonLogPromptShown")
         if not promptShown and ns.SocialPanels and ns.SocialPanels.ShowDungeonLogFirstRunPrompt then
@@ -3917,6 +3917,9 @@ function Group:SyncDungeonRunEvents()
 end
 
 function Group:Init()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("group") then
+        return
+    end
     for _, ev in ipairs({
         "GROUP_ROSTER_UPDATE",
         "PARTY_MEMBERS_CHANGED",

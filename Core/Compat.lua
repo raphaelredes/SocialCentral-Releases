@@ -66,6 +66,24 @@ function Safe.Call(fn, ...)
     return Safe.Value(a), Safe.Value(b), Safe.Value(c)
 end
 
+--- Invoke a Blizzard API expected to return a table, checking secret/table access without passing a table to scalar canaccessvalue.
+function Safe.TableCall(fn, ...)
+    if type(fn) ~= "function" then return nil end
+    local ok, tbl = pcall(fn, ...)
+    if not ok or tbl == nil then return nil end
+    if Safe.IsSecret(tbl) then return nil end
+    if _G.issecrettable ~= nil then
+        local okSt, isSecT = pcall(_G.issecrettable, tbl)
+        if okSt and isSecT == true then return nil end
+    end
+    if _G.canaccesstable ~= nil then
+        local okAt, accT = pcall(_G.canaccesstable, tbl)
+        if not okAt or accT ~= true then return nil end
+    end
+    if type(tbl) ~= "table" then return nil end
+    return tbl
+end
+
 local cachedRealm
 local cachedRealmIsLive = false
 
@@ -613,6 +631,22 @@ local function CopyForeverParsed(entry)
     }
 end
 
+local UTF8_LOWER_MAP = {
+    ["Á"] = "á", ["À"] = "à", ["Â"] = "â", ["Ã"] = "ã", ["Ä"] = "ä", ["Å"] = "å",
+    ["Æ"] = "æ", ["Ç"] = "ç", ["È"] = "è", ["É"] = "é", ["Ê"] = "ê", ["Ë"] = "ë",
+    ["Ì"] = "ì", ["Í"] = "í", ["Î"] = "î", ["Ï"] = "ï", ["Ð"] = "ð", ["Ñ"] = "ñ",
+    ["Ò"] = "ò", ["Ó"] = "ó", ["Ô"] = "ô", ["Õ"] = "õ", ["Ö"] = "ö", ["Ø"] = "ø",
+    ["Ù"] = "ù", ["Ú"] = "ú", ["Û"] = "û", ["Ü"] = "ü", ["Ý"] = "ý", ["Þ"] = "þ",
+    ["Ÿ"] = "ÿ", ["Œ"] = "œ", ["Š"] = "š", ["Ž"] = "ž",
+}
+
+local function LowerUtf8(text)
+    if type(text) ~= "string" or text == "" then return "" end
+    return (text:gsub("[\194-\244][\128-\191]+", UTF8_LOWER_MAP)):lower()
+end
+
+Compat.LowerUtf8 = LowerUtf8
+
 -- Capitalize the first UTF-8 letter of a WoW character name word (ASCII + Latin-1 accented letters).
 -- Preserves intentional inner casing (e.g. "McCree") while fixing manual lowercase input ("aiden" -> "Aiden", "álvaro" -> "Álvaro").
 local function CapitalizeNameWord(word)
@@ -640,7 +674,7 @@ local function StripForeverSuffixes(cleaned)
         cleaned = head
     end
     local f3, s3, t3 = cleaned:match("^([^%s%-]+)[%s%-]+([^%s%-]+)%-([^%s%-]+)$")
-    if f3 and s3 and t3 and (s3:lower() == t3:lower() or Compat.IsForeverShardLabel(t3)) then
+    if f3 and s3 and t3 and (LowerUtf8(s3) == LowerUtf8(t3) or Compat.IsForeverShardLabel(t3)) then
         cleaned = f3 .. " " .. s3
     end
     return cleaned
@@ -678,7 +712,7 @@ local function ParseCharInternal(raw)
                 firstName = capFirst,
                 surname = nil,
                 displayName = capFirst,
-                lookupKey = first:lower(),
+                lookupKey = LowerUtf8(first),
             }
         else
             local capFirst = CapitalizeNameWord(first)
@@ -687,7 +721,7 @@ local function ParseCharInternal(raw)
                 firstName = capFirst,
                 surname = capSecond,
                 displayName = capFirst .. " " .. capSecond,
-                lookupKey = (first .. "-" .. second):lower(),
+                lookupKey = LowerUtf8(first .. "-" .. second),
             }
         end
     else
@@ -697,7 +731,7 @@ local function ParseCharInternal(raw)
             firstName = capSingle,
             surname = nil,
             displayName = capSingle,
-            lookupKey = single:lower(),
+            lookupKey = LowerUtf8(single),
         }
     end
 
@@ -791,6 +825,109 @@ function Compat.ParseForeverFullName(raw)
     return cached and CopyForeverParsed(cached) or nil
 end
 
+--- Iterate in-game WoW Character Friends safely using Safe.TableCall and legacy fallback when needed.
+function Compat.ForEachCharacterFriend(callback)
+    if type(callback) ~= "function" then return 0 end
+    local yielded = 0
+    local hadCFL = (C_FriendList ~= nil and C_FriendList.GetNumFriends ~= nil and C_FriendList.GetFriendInfoByIndex ~= nil)
+    local count = 0
+    if hadCFL then
+        count = Safe.Number(Safe.Call(C_FriendList.GetNumFriends)) or 0
+        for i = 1, count do
+            local f = Safe.TableCall(C_FriendList.GetFriendInfoByIndex, i)
+            if f then
+                local rawName = Safe.String(f.name) or Safe.String(f.characterName)
+                if rawName and rawName ~= "" then
+                    yielded = yielded + 1
+                    local guid = Safe.String(f.guid)
+                    local conn = Safe.Value(f.connected)
+                    local isOnline = (conn == true or conn == 1)
+                    local lvl = Safe.Number(f.level)
+                    local classLoc = Safe.String(f.className)
+                    local area = Safe.String(f.area) or ""
+                    local notes = Safe.String(f.notes)
+                    local afkVal = Safe.Value(f.afk)
+                    local dndVal = Safe.Value(f.dnd)
+                    local cont = callback(
+                        rawName, guid, isOnline, lvl, classLoc, area, notes,
+                        (afkVal == true or afkVal == 1),
+                        (dndVal == true or dndVal == 1)
+                    )
+                    if cont == false then
+                        return yielded
+                    end
+                end
+            end
+        end
+    end
+    if (not hadCFL or (count > 0 and yielded == 0)) and GetNumFriends and GetFriendInfo then
+        local legacyCount = Safe.Number(Safe.Call(GetNumFriends)) or 0
+        for i = 1, legacyCount do
+            local okF, rawName, level, classLoc, area, connected, status, notes = pcall(GetFriendInfo, i)
+            if okF then
+                local sName = Safe.String(rawName)
+                if sName and sName ~= "" then
+                    yielded = yielded + 1
+                    local cleanStatus = Safe.String(status)
+                    local isAfk = (cleanStatus == "<AFK>" or (CHAT_FLAG_AFK and cleanStatus == CHAT_FLAG_AFK))
+                    local isDnd = (cleanStatus == "<DND>" or (CHAT_FLAG_DND and cleanStatus == CHAT_FLAG_DND))
+                    local connV = Safe.Value(connected)
+                    local cont = callback(
+                        sName, nil, (connV == true or connV == 1), Safe.Number(level),
+                        Safe.String(classLoc), Safe.String(area) or "", Safe.String(notes),
+                        isAfk, isDnd
+                    )
+                    if cont == false then
+                        return yielded
+                    end
+                end
+            end
+        end
+    end
+    return yielded
+end
+
+--- Return true when the player/GUID is on the active character's in-game WoW Friends list.
+function Compat.IsCharacterFriend(nameOrKey, guid)
+    local cleanGuid = Safe.String(guid)
+    if cleanGuid and C_FriendList and C_FriendList.IsFriend then
+        local okF, resF = pcall(C_FriendList.IsFriend, cleanGuid)
+        if okF and Safe.Bool(resF) == true then
+            return true
+        end
+    end
+    local targetKey
+    if type(nameOrKey) == "string" and nameOrKey ~= "" then
+        local parsed = ParseCharInternal(nameOrKey)
+        targetKey = (parsed and parsed.lookupKey) or LowerUtf8(nameOrKey)
+    end
+    local store = ns and ns.Store
+    if targetKey and store and store.socialDirectoryByLookup then
+        local dirRow = store.socialDirectoryByLookup[targetKey]
+        if dirRow and dirRow.sources and dirRow.sources.friend == true then
+            return true
+        end
+    end
+    if not targetKey and not cleanGuid then
+        return false
+    end
+    local found = false
+    Compat.ForEachCharacterFriend(function(rawName, fGuid)
+        if cleanGuid and fGuid and fGuid == cleanGuid then
+            found = true
+            return false
+        end
+        if targetKey and rawName then
+            local p = ParseCharInternal(rawName)
+            if p and p.lookupKey == targetKey then
+                found = true
+                return false
+            end
+        end
+    end)
+    return found
+end
+
 -- Resolve the active WoW Forever character's full "FirstName Surname" name using
 -- client APIs, Guild Roster (by player GUID), Friends list, or cached fullName.
 function Compat.ResolvePlayerFullName(existingFullName)
@@ -802,7 +939,7 @@ function Compat.ResolvePlayerFullName(existingFullName)
         return baseParsed
     end
 
-    local firstLower = (baseParsed and baseParsed.firstName or baseFirst):lower()
+    local firstLower = LowerUtf8(baseParsed and baseParsed.firstName or baseFirst)
     local myGuid = Safe.String(Safe.Call(UnitGUID, "player"))
 
     -- Check UnitFullName / GetUnitName in case the Forever client populates surname there.
@@ -838,21 +975,18 @@ function Compat.ResolvePlayerFullName(existingFullName)
     end
 
     -- Check Character Friends list (e.g., if the player added their own Forever character).
-    if C_FriendList and C_FriendList.GetNumFriends and C_FriendList.GetFriendInfoByIndex then
-        local numFriends = Safe.Number(Safe.Call(C_FriendList.GetNumFriends)) or 0
-        for i = 1, numFriends do
-            local info = Safe.Call(C_FriendList.GetFriendInfoByIndex, i)
-            if type(info) == "table" then
-                local fName = Safe.String(info.name)
-                local fGuid = Safe.String(info.guid)
-                if fName and myGuid and fGuid == myGuid then
-                    local parsed = Compat.ParseForeverFullName(fName)
-                    if parsed and parsed.surname and parsed.firstName:lower() == firstLower then
-                        return parsed
-                    end
-                end
+    local matchedSelfFriend
+    Compat.ForEachCharacterFriend(function(fName, fGuid)
+        if fName and myGuid and fGuid == myGuid then
+            local parsed = Compat.ParseForeverFullName(fName)
+            if parsed and parsed.surname and LowerUtf8(parsed.firstName) == firstLower then
+                matchedSelfFriend = parsed
+                return false
             end
         end
+    end)
+    if matchedSelfFriend then
+        return matchedSelfFriend
     end
 
     -- Preserve cached Forever surname if its first name still matches this character.
@@ -1265,27 +1399,19 @@ function Compat.SyncRosterForeverNames(force, friendsOnly)
         end
     end
 
-    if C_FriendList and C_FriendList.GetNumFriends and C_FriendList.GetFriendInfoByIndex then
-        local numFriends = Safe.Number(Safe.Call(C_FriendList.GetNumFriends)) or 0
-        for i = 1, numFriends do
-            local info = Safe.Call(C_FriendList.GetFriendInfoByIndex, i)
-            if type(info) == "table" and info.name then
-                local cleanGuid = Safe.String(info.guid)
-                local fName = Safe.String(info.name)
-                local parsed = fName and ParseForeverInternal(fName)
-                if parsed and parsed.surname then
-                    local rec = cleanGuid and MakeForeverRecord(parsed, cleanGuid) or parsed
-                    if cleanGuid then
-                        foreverNameByGuid, foreverNameByGuidCount = PutBoundedMap(foreverNameByGuid, foreverNameByGuidCount, GUID_CACHE_LIMIT, cleanGuid, rec)
-                        foreverLookupMissAt[cleanGuid] = nil
-                    end
-                    if rec.firstName then
-                        StoreFirstNameSurnameCandidate(rec.firstName:lower(), rec, cleanGuid)
-                    end
-                end
+    Compat.ForEachCharacterFriend(function(fName, cleanGuid)
+        local parsed = fName and ParseForeverInternal(fName)
+        if parsed and parsed.surname then
+            local rec = cleanGuid and MakeForeverRecord(parsed, cleanGuid) or parsed
+            if cleanGuid then
+                foreverNameByGuid, foreverNameByGuidCount = PutBoundedMap(foreverNameByGuid, foreverNameByGuidCount, GUID_CACHE_LIMIT, cleanGuid, rec)
+                foreverLookupMissAt[cleanGuid] = nil
+            end
+            if rec.firstName then
+                StoreFirstNameSurnameCandidate(LowerUtf8(rec.firstName), rec, cleanGuid)
             end
         end
-    end
+    end)
 end
 
 local function CleanForeverUnitRealm(resolvedParsed, rawRealm)
@@ -1426,7 +1552,7 @@ function Compat.IsMe(rawName, guid)
     end
     if not parsed or not cachedMyParsed then return false end
     if parsed.lookupKey == cachedMyParsed.lookupKey then return true end
-    if not parsed.surname and parsed.firstName:lower() == cachedMyParsed.firstName:lower() then
+    if not parsed.surname and LowerUtf8(parsed.firstName) == LowerUtf8(cachedMyParsed.firstName) then
         return true
     end
     return false
@@ -1976,6 +2102,19 @@ local function IsInCombatNow()
     return (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
 end
 
+local function RefreshFriendsAfterEdit()
+    if not IsInCombatNow() then
+        if C_FriendList and C_FriendList.ShowFriends then
+            pcall(C_FriendList.ShowFriends)
+        elseif ShowFriends then
+            pcall(ShowFriends)
+        end
+    end
+    if ns and ns.Social and ns.Social.QueueScan then
+        ns.Social:QueueScan(0.2, true)
+    end
+end
+
 function Compat.AddCharacterFriend(targetName, noteText)
     if IsInCombatNow() then return false end
     local clean = Compat.FormatForeverTarget(targetName)
@@ -1983,11 +2122,17 @@ function Compat.AddCharacterFriend(targetName, noteText)
     local cleanNote = Compat.CleanPayloadField(noteText or "", 48)
     if C_FriendList and C_FriendList.AddFriend then
         local ok = pcall(C_FriendList.AddFriend, clean, cleanNote)
-        if ok then return true end
+        if ok then
+            RefreshFriendsAfterEdit()
+            return true
+        end
     end
     if AddFriend then
         local ok = pcall(AddFriend, clean)
-        if ok then return true end
+        if ok then
+            RefreshFriendsAfterEdit()
+            return true
+        end
     end
     return false
 end
@@ -1998,11 +2143,17 @@ function Compat.RemoveCharacterFriend(targetName)
     if not clean or clean == "" then return false end
     if C_FriendList and C_FriendList.RemoveFriend then
         local ok, removed = pcall(C_FriendList.RemoveFriend, clean)
-        if ok and removed ~= false then return true end
+        if ok and removed ~= false then
+            RefreshFriendsAfterEdit()
+            return true
+        end
     end
     if RemoveFriend then
         local ok = pcall(RemoveFriend, clean)
-        if ok then return true end
+        if ok then
+            RefreshFriendsAfterEdit()
+            return true
+        end
     end
     return false
 end
@@ -2014,11 +2165,17 @@ function Compat.SetCharacterFriendNote(targetName, noteText)
     local cleanNote = Compat.CleanPayloadField(noteText or "", 48)
     if C_FriendList and C_FriendList.SetFriendNotes then
         local ok, updated = pcall(C_FriendList.SetFriendNotes, clean, cleanNote)
-        if ok and updated ~= false then return true end
+        if ok and updated ~= false then
+            RefreshFriendsAfterEdit()
+            return true
+        end
     end
     if SetFriendNotes then
         local ok = pcall(SetFriendNotes, clean, cleanNote)
-        if ok then return true end
+        if ok then
+            RefreshFriendsAfterEdit()
+            return true
+        end
     end
     return false
 end
@@ -2649,26 +2806,190 @@ function Compat.IsOfficialChatMode()
     return Compat.GetChatUiMode() == "official"
 end
 
+local ADDON_MODULE_MAP = {
+    alts = "SocialCentral_Alts",
+    c = "SocialCentral_Alts",
+    character = "SocialCentral_Alts",
+    mail = "SocialCentral_Alts",
+    sendmail = "SocialCentral_Alts",
+    tradeskill = "SocialCentral_Alts",
+    profession = "SocialCentral_Alts",
+    professions = "SocialCentral_Alts",
+    chat = "SocialCentral_Chat",
+    rooms = "SocialCentral_Chat",
+    chatframe = "SocialCentral_Chat",
+    officialchat = "SocialCentral_Chat",
+    worldbubbles = "SocialCentral_Chat",
+    mentions = "SocialCentral_Chat",
+    chromie = "SocialCentral_Chromie",
+    guides = "SocialCentral_Chromie",
+    flighttimes = "SocialCentral_FlightTimes",
+    flight = "SocialCentral_FlightTimes",
+    gather = "SocialCentral_Gather",
+    gatherhighlight = "SocialCentral_Gather",
+    group = "SocialCentral_Group",
+    runs = "SocialCentral_Group",
+    clan = "SocialCentral_Guild",
+    guild = "SocialCentral_Guild",
+    diplomacy = "SocialCentral_Guild",
+    j = "SocialCentral_Guild",
+    keeptracking = "SocialCentral_KeepTracking",
+    tracking = "SocialCentral_KeepTracking",
+    lfg = "SocialCentral_LFG",
+    i = "SocialCentral_LFG",
+    lootroll = "SocialCentral_LootRoll",
+    roll = "SocialCentral_LootRoll",
+    loottracker = "SocialCentral_LootTracker",
+    drops = "SocialCentral_LootTracker",
+    saques = "SocialCentral_LootTracker",
+    quempegou = "SocialCentral_LootTracker",
+    heldloot = "SocialCentral_LootTracker",
+    keyitems = "SocialCentral_LootTracker",
+    quickbar = "SocialCentral_QuickBar",
+    radar = "SocialCentral_Radar",
+    spotter = "SocialCentral_Radar",
+    targets = "SocialCentral_Radar",
+    skillcombo = "SocialCentral_SkillCombo",
+    combo = "SocialCentral_SkillCombo",
+    social = "SocialCentral_Social",
+    o = "SocialCentral_Social",
+    watchlist = "SocialCentral_Social",
+    watch = "SocialCentral_Social",
+    nearby = "SocialCentral_Social",
+    socialmemory = "SocialCentral_Social",
+}
+
+local addonModulesSettled = false
+local addonSettlerFrame = CreateFrame("Frame")
+addonSettlerFrame:RegisterEvent("PLAYER_LOGIN")
+addonSettlerFrame:SetScript("OnEvent", function(self)
+    addonModulesSettled = true
+    self:UnregisterAllEvents()
+end)
+
+function Compat.GetAddonModuleFolder(modKey)
+    local m = type(modKey) == "string" and modKey:lower() or ""
+    return ADDON_MODULE_MAP[m]
+end
+
+function Compat.DoesAddonModuleExist(modKey)
+    local folder = Compat.GetAddonModuleFolder(modKey)
+    if not folder then return false end
+    if C_AddOns and C_AddOns.DoesAddOnExist then
+        local ok, exists = pcall(C_AddOns.DoesAddOnExist, folder)
+        if ok then return exists == true end
+    end
+    return false
+end
+
+function Compat.IsAddonModuleEnabledInList(modKey)
+    local folder = Compat.GetAddonModuleFolder(modKey)
+    if not folder then return true end
+    if C_AddOns and C_AddOns.DoesAddOnExist then
+        local okEx, exists = pcall(C_AddOns.DoesAddOnExist, folder)
+        if okEx and not exists then
+            return true
+        end
+    end
+    if C_AddOns and C_AddOns.GetAddOnEnableState then
+        local pName = UnitName and UnitName("player")
+        local ok, state
+        if pName and pName ~= "" then
+            ok, state = pcall(C_AddOns.GetAddOnEnableState, folder, pName)
+        else
+            ok, state = pcall(C_AddOns.GetAddOnEnableState, folder)
+        end
+        if ok and type(state) == "number" then
+            return state > 0
+        end
+    elseif GetAddOnEnableState then
+        local pName = UnitName and UnitName("player")
+        local ok, state = pcall(GetAddOnEnableState, pName, folder)
+        if ok and type(state) == "number" then
+            return state > 0
+        end
+    end
+    return true
+end
+
+function Compat.IsAddonModuleLoaded(modKey)
+    local folder = Compat.GetAddonModuleFolder(modKey)
+    if not folder then return true end
+    if C_AddOns and C_AddOns.DoesAddOnExist then
+        local okEx, exists = pcall(C_AddOns.DoesAddOnExist, folder)
+        if okEx and not exists then
+            return true
+        end
+    end
+    if addonModulesSettled then
+        if C_AddOns and C_AddOns.IsAddOnLoaded then
+            local okL, loaded = pcall(C_AddOns.IsAddOnLoaded, folder)
+            if okL and loaded ~= nil then
+                return loaded == true
+            end
+        elseif IsAddOnLoaded then
+            local okL, loaded = pcall(IsAddOnLoaded, folder)
+            if okL and loaded ~= nil then
+                return loaded == true
+            end
+        end
+    end
+    return Compat.IsAddonModuleEnabledInList(modKey)
+end
+
+function Compat.SetAddonModuleEnabledInList(modKey, enabled)
+    local folder = Compat.GetAddonModuleFolder(modKey)
+    if not folder then return false end
+    local pName = UnitName and UnitName("player")
+    if enabled then
+        if C_AddOns and C_AddOns.EnableAddOn then
+            if pName and pName ~= "" then
+                return pcall(C_AddOns.EnableAddOn, folder, pName)
+            end
+            return pcall(C_AddOns.EnableAddOn, folder)
+        elseif EnableAddOn then
+            return pcall(EnableAddOn, folder, pName)
+        end
+    else
+        if C_AddOns and C_AddOns.DisableAddOn then
+            if pName and pName ~= "" then
+                return pcall(C_AddOns.DisableAddOn, folder, pName)
+            end
+            return pcall(C_AddOns.DisableAddOn, folder)
+        elseif DisableAddOn then
+            return pcall(DisableAddOn, folder, pName)
+        end
+    end
+    return false
+end
+
 function Compat.IsWindowIntegrationEnabled(winKey)
     local s = ns.db and ns.db.settings
     if winKey == "O" or winKey == "social" or winKey == "watchlist" or winKey == "nearby" then
+        if not Compat.IsAddonModuleLoaded("social") then return false end
         return not s or s.embedSocialWindow ~= false
     elseif winKey == "I" or winKey == "lfg" then
+        if not Compat.IsAddonModuleLoaded("lfg") then return false end
         return not s or s.embedLfgWindow ~= false
     elseif winKey == "J" or winKey == "clan" or winKey == "guild" or winKey == "diplomacy" then
+        if not Compat.IsAddonModuleLoaded("guild") then return false end
         if s and s.embedGuildWindow == false then
             return false
         end
         return Compat.ShouldShowGuildFeatures()
     elseif winKey == "C" or winKey == "alts" or winKey == "character" then
+        if not Compat.IsAddonModuleLoaded("alts") then return false end
         return not s or s.embedCharacterWindow ~= false
     elseif winKey == "M" or winKey == "buffs" or winKey == "map" then
         return false
     elseif winKey == "chatframe" or winKey == "officialchat" then
+        if not Compat.IsAddonModuleLoaded("chat") then return false end
         return Compat.IsOfficialChatMode() and (not s or s.embedOfficialChat ~= false)
     elseif winKey == "mail" or winKey == "sendmail" then
+        if not Compat.IsAddonModuleLoaded("alts") then return false end
         return not s or (s.embedCharacterWindow ~= false and s.embedMailPicker ~= false)
     elseif winKey == "tradeskill" or winKey == "profession" or winKey == "professions" then
+        if not Compat.IsAddonModuleLoaded("alts") then return false end
         return not s or s.embedProfessionWindow ~= false
     end
     return true
@@ -2677,16 +2998,41 @@ end
 function Compat.IsModuleEnabled(modKey)
     local s = ns.db and ns.db.settings
     local m = type(modKey) == "string" and modKey:lower() or ""
-    if m == "watchlist" then
+    if ADDON_MODULE_MAP[m] and not Compat.IsAddonModuleLoaded(m) then
+        return false
+    end
+    if m == "watchlist" or m == "watch" then
         return not s or s.moduleWatchlistEnabled ~= false
     elseif m == "nearby" then
         return not s or s.moduleNearbyEnabled ~= false
+    elseif m == "socialmemory" then
+        return not s or s.socialMemoryEnabled ~= false
     elseif m == "chat" or m == "rooms" then
         return Compat.IsAddonChatMode() and (not s or s.moduleChatEnabled ~= false)
-    elseif m == "group" then
+    elseif m == "worldbubbles" then
+        return (not s or s.moduleChatEnabled ~= false) and (not s or s.worldChatBubblesStyled ~= false)
+    elseif m == "mentions" then
+        return Compat.IsAddonChatMode() and (not s or s.moduleChatEnabled ~= false) and (not s or s.mentionAlertsEnabled ~= false)
+    elseif m == "group" or m == "runs" then
         return not s or s.moduleGroupEnabled ~= false
+    elseif m == "lootroll" or m == "roll" then
+        return Compat.IsAddonModuleLoaded("lootroll")
+    elseif m == "loottracker" or m == "drops" or m == "saques" or m == "quempegou" or m == "heldloot" or m == "keyitems" then
+        return (s ~= nil) and s.lootTrackerEnabled == true
     elseif m == "radar" or m == "spotter" or m == "targets" then
         return not s or s.spotterEnabled ~= false
+    elseif m == "gather" or m == "gatherhighlight" then
+        return (s ~= nil) and s.gatherHighlightEnabled == true
+    elseif m == "keeptracking" or m == "tracking" then
+        return not s or s.keepTrackingEnabled ~= false
+    elseif m == "flighttimes" or m == "flight" then
+        return not s or (s.flightMapTimesEnabled ~= false or s.flightTimerBarEnabled ~= false)
+    elseif m == "skillcombo" or m == "combo" then
+        return not s or s.skillComboEnabled ~= false
+    elseif m == "quickbar" then
+        return not s or s.quickBarEnabled ~= false
+    elseif m == "chromie" or m == "guides" then
+        return not s or s.tutorialDismissAll ~= true
     elseif m == "alts" or m == "c" then
         return not s or s.embedCharacterWindow ~= false
     elseif m == "buffs" or m == "m" then
@@ -2731,9 +3077,11 @@ local function EmitFocusEndedSummary()
     if unread <= 0 then
         return
     end
-    local msgFmt = L["Focus Mode ended — you have %d unread messages."] or "Focus Mode ended — you have %d unread messages."
+    local msgTxt = (unread == 1)
+        and (L["Focus Mode ended — you have 1 unread message."] or "Focus Mode ended — you have 1 unread message.")
+        or (L["Focus Mode ended — you have %d unread messages."] or "Focus Mode ended — you have %d unread messages."):format(unread)
     if ns.Print then
-        ns:Print("%s", msgFmt:format(unread))
+        ns:Print("%s", msgTxt)
     end
     if ns.Emit then
         ns:Emit("ADDON_MESSAGE_NOTIFY", {
@@ -2741,7 +3089,9 @@ local function EmitFocusEndedSummary()
             kind = "FOCUS_SUMMARY",
             sourceTag = L["Focus Mode"] or "Focus Mode",
             sender = L["Focus Mode Ended"] or "Focus Mode Ended",
-            text = (L["You have %d unread messages."] or "You have %d unread messages."):format(unread),
+            text = (unread == 1)
+                and (L["You have 1 unread message."] or "You have 1 unread message.")
+                or (L["You have %d unread messages."] or "You have %d unread messages."):format(unread),
             ts = time(),
             priority = 2,
         })
@@ -3068,20 +3418,6 @@ function Compat.TruncateUtf8(text, maxBytes)
         end
     end
     return ""
-end
-
-local UTF8_LOWER_MAP = {
-    ["Á"] = "á", ["À"] = "à", ["Â"] = "â", ["Ã"] = "ã", ["Ä"] = "ä", ["Å"] = "å",
-    ["Æ"] = "æ", ["Ç"] = "ç", ["È"] = "è", ["É"] = "é", ["Ê"] = "ê", ["Ë"] = "ë",
-    ["Ì"] = "ì", ["Í"] = "í", ["Î"] = "î", ["Ï"] = "ï", ["Ð"] = "ð", ["Ñ"] = "ñ",
-    ["Ò"] = "ò", ["Ó"] = "ó", ["Ô"] = "ô", ["Õ"] = "õ", ["Ö"] = "ö", ["Ø"] = "ø",
-    ["Ù"] = "ù", ["Ú"] = "ú", ["Û"] = "û", ["Ü"] = "ü", ["Ý"] = "ý", ["Þ"] = "þ",
-    ["Ÿ"] = "ÿ", ["Œ"] = "œ", ["Š"] = "š", ["Ž"] = "ž",
-}
-
-function Compat.LowerUtf8(text)
-    if type(text) ~= "string" or text == "" then return "" end
-    return (text:gsub("[\194-\244][\128-\191]+", UTF8_LOWER_MAP)):lower()
 end
 
 function Compat.GuildName()
@@ -3420,4 +3756,45 @@ function Compat.EnglishZoneName()
         end
     end
     return curZone or ""
+end
+
+function Compat.GetEquippedAverageItemLevel()
+    local detailFn = (_G.C_Item and _G.C_Item.GetDetailedItemLevelInfo) or _G.GetDetailedItemLevelInfo
+    local slots = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 }
+    local sum, count, seenEquipped = 0, 0, 0
+    if detailFn and (GetInventoryItemLink or GetInventoryItemID) then
+        for _, slot in ipairs(slots) do
+            local link = GetInventoryItemLink and Safe.String(Safe.Call(GetInventoryItemLink, "player", slot)) or nil
+            local itemId = ((not link or link == "") and GetInventoryItemID) and Safe.Number(Safe.Call(GetInventoryItemID, "player", slot)) or nil
+            local ref = (link and link ~= "") and link or ((itemId and itemId > 0) and itemId or nil)
+            if ref then
+                seenEquipped = seenEquipped + 1
+                local ok, eff, _, base = pcall(detailFn, ref)
+                if ok then
+                    local lvl = Safe.Number(eff) or Safe.Number(base)
+                    if lvl and lvl > 0 then
+                        sum = sum + lvl
+                        count = count + 1
+                    end
+                end
+            end
+        end
+    end
+    if count > 0 then
+        local avg = sum / count
+        return math.floor(avg + 0.5), avg
+    end
+    if seenEquipped == 0 and (GetInventoryItemLink or GetInventoryItemID) then
+        return 0, 0
+    end
+    if GetAverageItemLevel then
+        local okAvg, tot, eq = pcall(GetAverageItemLevel)
+        if okAvg then
+            local val = Safe.Number(eq) or Safe.Number(tot)
+            if val and val > 0 then
+                return math.floor(val + 0.5), val
+            end
+        end
+    end
+    return 0, 0
 end

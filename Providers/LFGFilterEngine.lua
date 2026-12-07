@@ -1077,7 +1077,7 @@ function LFG:GetActiveFilterChips()
         end
         chips[#chips + 1] = {
             id = "langs",
-            label = L["+%d lang"]:format(#extraLangs),
+            label = (#extraLangs == 1) and L["+1 lang"] or L["+%d langs"]:format(#extraLangs),
             onClear = function() LFG:SetAllLanguages(false) end,
         }
     end
@@ -1755,9 +1755,13 @@ function LFG:FormatApplyMessage(item, tmplOverride, allowWhenDisabled)
     end
     local baseRole = ResolveTemplateRoleLabel(item, false)
     local roleEn = ResolveTemplateRoleLabel(item, true)
-    local sum = (ns.Clan and ns.Clan.GetPlayerGameSummary) and ns.Clan:GetPlayerGameSummary() or nil
-    local ilvlVal = (sum and (sum.avgItemLevel or 0) > 0) and tostring(sum.avgItemLevel) or ""
-    local ilvlPart = (ilvlVal ~= "") and ("iLvl " .. ilvlVal) or ""
+    local needIlvl = type(tmpl) == "string" and tmpl:find("{ilvl}", 1, true) ~= nil
+    local ilvlPart = ""
+    if needIlvl then
+        local sum = (ns.Clan and ns.Clan.GetPlayerGameSummary) and ns.Clan:GetPlayerGameSummary() or nil
+        local ilvlVal = (sum and (sum.avgItemLevel or 0) > 0) and tostring(sum.avgItemLevel) or ""
+        ilvlPart = (ilvlVal ~= "") and ("iLvl " .. ilvlVal) or ""
+    end
     local lvlNum = Safe.Number(Safe.Call(UnitLevel, "player")) or 0
     local lvlStr = (lvlNum > 0) and tostring(lvlNum) or "60"
     local rawClassLoc, rawClassFile = Safe.Call(UnitClass, "player")
@@ -1784,18 +1788,17 @@ function LFG:FormatApplyMessage(item, tmplOverride, allowWhenDisabled)
         local cLbl = useEnglish and classEn or classLoc
         local sLbl = useEnglish and specEn or spec
         local aLbl = useEnglish and activityEn or actStr
-        local rFull = (ilvlPart ~= "") and (rLbl .. " · " .. ilvlPart) or rLbl
         local cWithSpec = (sLbl ~= "" and cLbl ~= "") and (cLbl .. " " .. sLbl) or cLbl
         if lvlNum > 0 and cWithSpec ~= "" then
             if useEnglish then
-                return string.format("Hi! Lv %d %s (%s) available for %s", lvlNum, cWithSpec, rFull, aLbl)
+                return string.format("Hi! Lv %d %s (%s) available for %s", lvlNum, cWithSpec, rLbl, aLbl)
             end
-            return string.format(L["Hi! Lv %d %s (%s) available for %s"], lvlNum, cWithSpec, rFull, aLbl)
+            return string.format(L["Hi! Lv %d %s (%s) available for %s"], lvlNum, cWithSpec, rLbl, aLbl)
         end
         if useEnglish then
-            return string.format("Hi! Available (%s) for %s", rFull, aLbl)
+            return string.format("Hi! Available (%s) for %s", rLbl, aLbl)
         end
-        return string.format(L["Hi! Available (%s) for %s"], rFull, aLbl)
+        return string.format(L["Hi! Available (%s) for %s"], rLbl, aLbl)
     end
 
     if type(tmpl) == "string" and tmpl:find("%S") then
@@ -1859,13 +1862,11 @@ function LFG:FormatApplyMessage(item, tmplOverride, allowWhenDisabled)
     end
     local locOut = BuildDefaultApplySide(false)
     if (#engOut + 4 + #locOut) > 250 then
-        local roleFullEn = (ilvlPart ~= "") and (roleEn .. " · " .. ilvlPart) or roleEn
-        local roleFullLoc = (ilvlPart ~= "") and (baseRole .. " · " .. ilvlPart) or baseRole
         local cEn = (specEn ~= "" and classEn ~= "") and (classEn .. " " .. specEn) or classEn
         local cLoc = (spec ~= "" and classLoc ~= "") and (classLoc .. " " .. spec) or classLoc
         if lvlNum > 0 and cEn ~= "" and cLoc ~= "" then
-            engOut = string.format("Hi! Lv %d %s (%s) for %s", lvlNum, cEn, roleFullEn, actEnShort)
-            locOut = string.format("%d %s (%s) — %s", lvlNum, cLoc, roleFullLoc, actStr)
+            engOut = string.format("Hi! Lv %d %s (%s) for %s", lvlNum, cEn, roleEn, actEnShort)
+            locOut = string.format("%d %s (%s) — %s", lvlNum, cLoc, baseRole, actStr)
         end
     end
     return CombineBilingualLfgMessage(engOut, locOut, 250)
@@ -2629,7 +2630,8 @@ local function OpenGroupQuestsContextMenu(anchorBtn)
     local tab = LFG._sideDrawerHost or ns.LFGFrameTab
     local gQuests = (ns.Clan and ns.Clan.GetActiveGroupQuests) and ns.Clan:GetActiveGroupQuests() or {}
     MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
-        root:CreateTitle(L["Active Group Quests"])
+        local t = root:CreateTitle(L["Active Group Quests"])
+        if ns.Theme and ns.Theme.AttachMenuElevationInitializer then ns.Theme:AttachMenuElevationInitializer(t, anchorBtn) end
         if #gQuests == 0 then
             local noneBtn = root:CreateButton(L["No group quests currently in your quest log."], function() end)
             if noneBtn and noneBtn.SetEnabled then pcall(noneBtn.SetEnabled, noneBtn, false) end
@@ -2655,7 +2657,8 @@ end
 local function OpenExcludeClassesContextMenu(anchorBtn)
     if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
     MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
-        root:CreateTitle(L["Exclude Classes in Group"])
+        local t = root:CreateTitle(L["Exclude Classes in Group"])
+        if ns.Theme and ns.Theme.AttachMenuElevationInitializer then ns.Theme:AttachMenuElevationInitializer(t, anchorBtn) end
         local myCf = LFG:GetMyClassFile()
         if myCf and myCf ~= "" and root.CreateCheckbox then
             root:CreateCheckbox("|cffffd24d" .. L["Exclude My Class"] .. " (" .. LFG:GetClassName(myCf) .. ")|r", function()
@@ -2687,7 +2690,8 @@ end
 local function OpenSoloSortContextMenu(anchorBtn)
     if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
     MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
-        root:CreateTitle(L["Sort Players By"])
+        local t = root:CreateTitle(L["Sort Players By"])
+        if ns.Theme and ns.Theme.AttachMenuElevationInitializer then ns.Theme:AttachMenuElevationInitializer(t, anchorBtn) end
         for _, ord in ipairs(LFG.SOLO_SORT_ORDERS) do
             local oid = ord.id
             root:CreateRadio(L[ord.labelKey], function()
@@ -2705,7 +2709,8 @@ local function OpenLanguagesContextMenu(anchorBtn)
     local langs = LFG:GetAvailableLanguages()
     local locked = LFG:GetLockedLanguages()
     MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
-        root:CreateTitle(L["Search Languages"])
+        local t = root:CreateTitle(L["Search Languages"])
+        if ns.Theme and ns.Theme.AttachMenuElevationInitializer then ns.Theme:AttachMenuElevationInitializer(t, anchorBtn) end
         root:CreateButton(L["Select All"], function()
             LFG:SetAllLanguages(true)
             LFG:NotifySideDrawerChange(true)
@@ -2739,7 +2744,8 @@ local function OpenPresetsContextMenu(anchorBtn)
     if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
     local presets = LFG:GetPresets()
     MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
-        root:CreateTitle(L["My Filter Presets"])
+        local t = root:CreateTitle(L["My Filter Presets"])
+        if ns.Theme and ns.Theme.AttachMenuElevationInitializer then ns.Theme:AttachMenuElevationInitializer(t, anchorBtn) end
         root:CreateButton(L["Save Current Filters..."], function()
             LFG:OpenSavePresetModal(function() LFG:NotifySideDrawerChange(false) end)
         end)
@@ -3364,7 +3370,8 @@ local function BuildDrawerSocialMode(drawer, parent)
         local cat = (tab.categoryFilter and tab.categoryFilter ~= "ALL") and tab.categoryFilter or "DUNGEONS"
         local opts = tab:GetBrowseActivityOptions(cat)
         MenuUtil.CreateContextMenu(selfBtn, function(_, root)
-            root:CreateTitle((tab.GetCategoryLabel and tab:GetCategoryLabel(cat)) or L["Favorite Activities"])
+            local t = root:CreateTitle((tab.GetCategoryLabel and tab:GetCategoryLabel(cat)) or L["Favorite Activities"])
+            if ns.Theme and ns.Theme.AttachMenuElevationInitializer then ns.Theme:AttachMenuElevationInitializer(t, selfBtn) end
             for _, opt in ipairs(opts) do
                 if root.CreateCheckbox then
                     root:CreateCheckbox(opt.label, function()

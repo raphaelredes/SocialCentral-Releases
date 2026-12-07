@@ -7,6 +7,7 @@ ns.Theme = Theme
 local WHITE8X8 = "Interface\\Buttons\\WHITE8X8"
 local listeners = {}
 local decoratedHeaders = setmetatable({}, { __mode = "k" })
+local autoFitButtons = setmetatable({}, { __mode = "k" })
 
 function Theme:HasAtlas(atlasName)
     return C_Texture and C_Texture.GetAtlasInfo and atlasName and C_Texture.GetAtlasInfo(atlasName) ~= nil
@@ -248,14 +249,541 @@ end
 --- Notify registered UI views to re-apply the current palette.
 function Theme:NotifyChanged()
     local pal = self:GetPalette()
+    local errHandler = geterrorhandler and geterrorhandler()
     for sep in pairs(decoratedHeaders) do
         if sep and sep._refreshRuleFn then
-            pcall(sep._refreshRuleFn, sep, pal)
+            local ok, err = pcall(sep._refreshRuleFn, sep, pal)
+            if (not ok) and errHandler then
+                errHandler(err)
+            end
         end
     end
     for _, fn in ipairs(listeners) do
-        pcall(fn, pal)
+        local ok, err = pcall(fn, pal)
+        if (not ok) and errHandler then
+            errHandler(err)
+        end
     end
+end
+
+local addonFonts = {}
+local fontSyncHookFrame
+
+local ROLE_FONT_SPECS = {
+    title = { name = "SocialCentralFontTitle", fallback = "GameFontNormalLarge", defaultSize = 16, r = 1.0, g = 0.82, b = 0.0 },
+    heading = { name = "SocialCentralFontHeading", fallback = "GameFontNormal", defaultSize = 14, r = 1.0, g = 0.82, b = 0.0 },
+    highlight = { name = "SocialCentralFontHighlight", fallback = "GameFontHighlight", defaultSize = 13, r = 1.0, g = 1.0, b = 1.0 },
+    body = { name = "SocialCentralFontBody", fallback = "GameFontHighlightSmall", defaultSize = 12, r = 0.95, g = 0.97, b = 1.0 },
+    caption = { name = "SocialCentralFontCaption", fallback = "GameFontNormalSmall", defaultSize = 12, r = 1.0, g = 0.82, b = 0.0 },
+    meta = { name = "SocialCentralFontMuted", fallback = "GameFontDisableSmall", defaultSize = 11, r = 0.64, g = 0.68, b = 0.75 },
+    control = { name = "SocialCentralFontControl", fallback = "GameFontHighlightSmall", defaultSize = 12, r = 1.0, g = 1.0, b = 1.0 },
+    chat = { name = "SocialCentralFontChat", fallback = "ChatFontNormal", defaultSize = 14, r = 1.0, g = 1.0, b = 1.0 },
+}
+
+local function ResolveNonSecretFallbackString(v)
+    if issecretvalue and issecretvalue(v) then
+        return nil
+    end
+    if canaccessvalue and not canaccessvalue(v) then
+        return nil
+    end
+    return type(v) == "string" and v or nil
+end
+
+local function ResolveNonSecretFallbackNumber(v)
+    if issecretvalue and issecretvalue(v) then
+        return nil
+    end
+    if canaccessvalue and not canaccessvalue(v) then
+        return nil
+    end
+    return type(v) == "number" and v or nil
+end
+
+--- Return the player's current official WoW Chat (ChatFrame1) font path, size, and flags safely.
+function Theme:GetOfficialChatFontSpec()
+    local SafeRef = ns and ns.Safe or nil
+    local SafeStr = SafeRef and SafeRef.String or nil
+    local SafeNum = SafeRef and SafeRef.Number or nil
+    local fPath, fSize, fFlags = nil, nil, ""
+    local cf = _G.ChatFrame1
+    if cf and cf.GetFont then
+        local ok, p, sz, fl = pcall(cf.GetFont, cf)
+        local sP = SafeStr and SafeStr(p) or ((not SafeStr) and ResolveNonSecretFallbackString(p) or nil)
+        local sSz = SafeNum and SafeNum(sz) or ((not SafeNum) and ResolveNonSecretFallbackNumber(sz) or nil)
+        local sFl = SafeStr and SafeStr(fl) or ((not SafeStr) and ResolveNonSecretFallbackString(fl) or "")
+        if ok and sP and sP ~= "" then
+            fPath = sP
+        end
+        if ok and sSz and sSz > 0 then
+            fSize = sSz
+        end
+        if ok and sFl then
+            fFlags = sFl
+        end
+    end
+    if (not fSize) and _G.GetChatWindowInfo then
+        local okW, _, wSz = pcall(_G.GetChatWindowInfo, 1)
+        local sSz = SafeNum and SafeNum(wSz) or ((not SafeNum) and ResolveNonSecretFallbackNumber(wSz) or nil)
+        if okW and sSz and sSz > 0 then
+            fSize = sSz
+        end
+    end
+    if ((not fPath) or (not fSize)) and _G.ChatFontNormal and _G.ChatFontNormal.GetFont then
+        local okC, p, sz, fl = pcall(_G.ChatFontNormal.GetFont, _G.ChatFontNormal)
+        local sP = SafeStr and SafeStr(p) or ((not SafeStr) and ResolveNonSecretFallbackString(p) or nil)
+        local sSz = SafeNum and SafeNum(sz) or ((not SafeNum) and ResolveNonSecretFallbackNumber(sz) or nil)
+        local sFl = SafeStr and SafeStr(fl) or ((not SafeStr) and ResolveNonSecretFallbackString(fl) or "")
+        if okC and sP and sP ~= "" and (not fPath) then
+            fPath = sP
+        end
+        if okC and sSz and sSz > 0 and (not fSize) then
+            fSize = sSz
+        end
+        if okC and sFl and fFlags == "" then
+            fFlags = sFl
+        end
+    end
+    local stdPath = (type(_G.STANDARD_TEXT_FONT) == "string" and _G.STANDARD_TEXT_FONT ~= "")
+        and _G.STANDARD_TEXT_FONT
+        or "Fonts\\FRIZQT__.TTF"
+    if not fPath or fPath == "" then
+        fPath = stdPath
+    end
+    local cleanSz = math.floor((tonumber(fSize) or 14) + 0.5)
+    if cleanSz < 8 then cleanSz = 8 end
+    if cleanSz > 32 then cleanSz = 32 end
+    return fPath, cleanSz, fFlags or ""
+end
+
+--- Return the player's current official WoW Chat font size (default 14).
+function Theme:GetOfficialChatFontSize()
+    local _, sz = self:GetOfficialChatFontSpec()
+    return sz or 14
+end
+
+local function CreateIsolatedRoleFont(spec)
+    if type(spec) ~= "table" or not CreateFont then
+        return nil
+    end
+    local inheritObj = _G[spec.fallback]
+    local fo = _G[spec.name]
+    if not fo then
+        local okC, created = pcall(CreateFont, spec.name)
+        fo = okC and created or nil
+    end
+    if not fo then
+        return nil
+    end
+    _G[spec.name] = fo
+    if inheritObj and fo.SetFontObject then
+        pcall(fo.SetFontObject, fo, inheritObj)
+    end
+    local basePath = (_G.STANDARD_TEXT_FONT and _G.STANDARD_TEXT_FONT ~= "") and _G.STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+    local baseFlags = ""
+    if inheritObj and inheritObj.GetFont then
+        local ok, p, _, fl = pcall(inheritObj.GetFont, inheritObj)
+        if ok and type(p) == "string" and p ~= "" then
+            basePath = p
+        end
+        if ok and type(fl) == "string" then
+            baseFlags = fl
+        end
+    end
+    fo._scBasePath = basePath
+    fo._scBaseFlags = baseFlags
+    if fo.SetFont then
+        pcall(fo.SetFont, fo, basePath, spec.defaultSize or 13, baseFlags or "")
+    end
+    if fo.SetTextColor and spec.r then
+        pcall(fo.SetTextColor, fo, spec.r, spec.g, spec.b, 1)
+    end
+    if fo.SetShadowColor then
+        pcall(fo.SetShadowColor, fo, 0, 0, 0, 0.92)
+    end
+    if fo.SetShadowOffset then
+        pcall(fo.SetShadowOffset, fo, 1, -1)
+    end
+    local valid = false
+    if fo.GetFont then
+        local okChk, chkPath = pcall(fo.GetFont, fo)
+        valid = (okChk and type(chkPath) == "string" and chkPath ~= "")
+    end
+    fo._scValidFont = valid
+    return fo
+end
+
+local function EnsureAddonFontObjects()
+    if addonFonts._ready then
+        return addonFonts
+    end
+    for role, spec in pairs(ROLE_FONT_SPECS) do
+        addonFonts[role] = CreateIsolatedRoleFont(spec)
+    end
+    addonFonts._ready = true
+    return addonFonts
+end
+
+--- Return saved SocialCentral window text size (0 = Auto sync with Official Chat, 11..22 = explicit pt).
+function Theme:GetUiFontSize()
+    local raw = ns and ns.db and ns.db.settings and ns.db.settings.uiFontSize
+    if raw == nil and SocialCentralDB and SocialCentralDB.settings then
+        raw = SocialCentralDB.settings.uiFontSize
+    end
+    local n = tonumber(raw) or 0
+    if n <= 0 then
+        return 0
+    end
+    n = math.floor(n + 0.5)
+    if n < 11 then n = 11 end
+    if n > 22 then n = 22 end
+    return n
+end
+
+--- Return effective base window text size (uses explicit uiFontSize or Official Chat size).
+function Theme:GetEffectiveUiBaseFontSize()
+    local custom = self:GetUiFontSize()
+    if custom > 0 then
+        return custom
+    end
+    local chatSz = self:GetOfficialChatFontSize() or 14
+    return math.max(11, math.min(22, chatSz))
+end
+
+--- Return addon font spec respecting explicit Window Text Size override when set.
+function Theme:GetAddonChatFontSpec()
+    local chatPath, chatSz, chatFlags = self:GetOfficialChatFontSpec()
+    local custom = self:GetUiFontSize()
+    if custom > 0 then
+        return chatPath, custom, chatFlags
+    end
+    return chatPath, chatSz, chatFlags
+end
+
+--- Set SocialCentral window text size (0 = Auto, or 11..22 pt) and immediately scale all UI typography.
+function Theme:SetUiFontSize(sizeVal, opts)
+    local n
+    if sizeVal == nil or sizeVal == "auto" or sizeVal == "default" then
+        n = 0
+    else
+        n = math.floor((tonumber(sizeVal) or 0) + 0.5)
+        if n <= 0 then
+            n = 0
+        elseif n < 11 then
+            n = 11
+        elseif n > 22 then
+            n = 22
+        end
+    end
+    local prev = self:GetUiFontSize()
+    if ns and ns.db and ns.db.settings then
+        ns.db.settings.uiFontSize = n
+    elseif SocialCentralDB and SocialCentralDB.settings then
+        SocialCentralDB.settings.uiFontSize = n
+    end
+    self:SyncOfficialFontScale(true)
+    if prev ~= n and not (opts and opts.silent) and ns and ns.Emit then
+        ns:Emit("SETTINGS_UPDATED")
+    end
+    return n
+end
+
+--- Increment or decrement SocialCentral window text size cleanly within 11..22 pt.
+function Theme:StepUiFontSize(delta, opts)
+    local step = tonumber(delta) or 0
+    local curEff = self:GetEffectiveUiBaseFontSize()
+    local nextVal = math.max(11, math.min(22, math.floor(curEff + step + 0.5)))
+    return self:SetUiFontSize(nextVal, opts)
+end
+
+--- Populate a Blizzard MenuUtil menu/submenu with quick Window Text Size presets and A-/A+ steppers.
+function Theme:PopulateUiTextSizeMenu(root, opts)
+    if not root then
+        return
+    end
+    local onPick = opts and opts.onPick
+    local curUi = self:GetUiFontSize()
+    local offSz = self:GetOfficialChatFontSize() or 14
+    local effSz = self:GetEffectiveUiBaseFontSize()
+    local statusLabel = (curUi > 0)
+        and (tostring(curUi) .. "pt")
+        or (L["Auto (Chat)"] .. " · " .. tostring(effSz) .. "pt")
+
+    if (not opts) or (opts.showHeader ~= false) then
+        if root.CreateTitle then
+            local titleDesc = root:CreateTitle(L["Window Text Size"] .. ": " .. statusLabel)
+            if self.AttachMenuElevationInitializer then
+                self:AttachMenuElevationInitializer(titleDesc, opts and opts.owner)
+            end
+        end
+    end
+
+    local function NotifyPick()
+        if type(onPick) == "function" then
+            pcall(onPick)
+        end
+    end
+
+    if root.CreateButton then
+        local decLbl = (effSz <= 11)
+            and ("|cff8892a0A-  " .. L["Decrease Text Size"] .. " (11pt)|r")
+            or ("A-  " .. L["Decrease Text Size"])
+        local decDesc = root:CreateButton(decLbl, function()
+            self:StepUiFontSize(-1)
+            NotifyPick()
+        end)
+        if self.AttachMenuElevationInitializer then
+            self:AttachMenuElevationInitializer(decDesc, opts and opts.owner)
+        end
+        local incLbl = (effSz >= 22)
+            and ("|cff8892a0A+  " .. L["Increase Text Size"] .. " (22pt)|r")
+            or ("A+  " .. L["Increase Text Size"])
+        root:CreateButton(incLbl, function()
+            self:StepUiFontSize(1)
+            NotifyPick()
+        end)
+    end
+    if root.CreateDivider then
+        root:CreateDivider()
+    end
+
+    local presets = {
+        { val = 0, label = L["Auto (Sync with Official Chat)"] .. " (" .. tostring(offSz) .. "pt)" },
+        { val = 12, label = L["Small"] .. " (12pt)" },
+        { val = 14, label = L["Medium"] .. " (14pt)" },
+        { val = 16, label = L["Large"] .. " (16pt)" },
+        { val = 18, label = L["Extra Large"] .. " (18pt)" },
+        { val = 20, label = "20pt" },
+        { val = 22, label = "22pt" },
+    }
+    local addRadio = root.CreateRadio or root.CreateCheckbox
+    for _, opt in ipairs(presets) do
+        local pVal = opt.val
+        if addRadio then
+            addRadio(root, opt.label, function()
+                return self:GetUiFontSize() == pVal
+            end, function()
+                self:SetUiFontSize(pVal)
+                NotifyPick()
+            end)
+        elseif root.CreateButton then
+            root:CreateButton(opt.label, function()
+                self:SetUiFontSize(pVal)
+                NotifyPick()
+            end)
+        end
+    end
+
+    if (not opts) or (opts.showSettingsLink ~= false) then
+        if root.CreateDivider then
+            root:CreateDivider()
+        end
+        if root.CreateButton then
+            root:CreateButton(L["Text Size in Settings..."], function()
+                NotifyPick()
+                if ns and ns.Settings and ns.Settings.Open then
+                    ns.Settings:Open("general", "textSize")
+                end
+            end)
+        end
+    end
+end
+
+--- Create a crisp, auto-fitted 'Aa' header button that opens the shared Window Text Size menu.
+function Theme:CreateHeaderTextSizeButton(parent, opts)
+    if not (parent and self.CreateButton) then
+        return nil
+    end
+    local h = (opts and opts.height) or 22
+    local minW = (opts and opts.minWidth) or 26
+    local maxW = (opts and opts.maxWidth) or 42
+    local tipAnchor = (opts and opts.tooltipAnchor) or "ANCHOR_BOTTOMLEFT"
+    local onPick = opts and opts.onPick
+    local btn = self:CreateButton(parent, minW, h, "Aa", "default")
+    btn._scCenterLabel = true
+    if self.AutoFitButton then
+        self:AutoFitButton(btn, minW, 8, maxW)
+    end
+    btn:SetHeight(h)
+    btn:SetScript("OnClick", function(selfBtn)
+        if MenuUtil and MenuUtil.CreateContextMenu and self.PopulateUiTextSizeMenu then
+            local menuObj = MenuUtil.CreateContextMenu(selfBtn, function(_, root)
+                self:PopulateUiTextSizeMenu(root, { onPick = onPick, owner = selfBtn })
+            end)
+            if self.ElevateMenuObject then
+                self:ElevateMenuObject(menuObj, selfBtn)
+            end
+        elseif ns and ns.Settings and ns.Settings.Open then
+            ns.Settings:Open("general", "textSize")
+        end
+    end)
+    btn:HookScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, tipAnchor)
+        GameTooltip:ClearLines()
+        local curUi = self.GetUiFontSize and self:GetUiFontSize() or 0
+        local effUi = self.GetEffectiveUiBaseFontSize and self:GetEffectiveUiBaseFontSize() or 14
+        local curTxt = (curUi > 0) and (tostring(curUi) .. "pt") or (L["Auto (Chat)"] .. " · " .. tostring(effUi) .. "pt")
+        GameTooltip:SetText(L["Window Text Size"] .. ": " .. curTxt, 1.0, 0.85, 0.25)
+        GameTooltip:AddLine(L["Click to adjust text size across all SocialCentral windows (A- / A+, presets, or Auto)."], 0.90, 0.94, 0.98, true)
+        GameTooltip:Show()
+    end)
+    btn:HookScript("OnLeave", function(selfBtn)
+        if GameTooltip and (not GameTooltip.IsOwned or GameTooltip:IsOwned(selfBtn)) then
+            GameTooltip:Hide()
+        end
+    end)
+    return btn
+end
+
+--- Recalculate SocialCentral's private typography hierarchy from Official WoW Chat or custom UI text size.
+function Theme:SyncOfficialFontScale(force)
+    local fonts = EnsureAddonFontObjects()
+    local chatPath, chatSz, chatFlags = self:GetOfficialChatFontSpec()
+    local customUi = self:GetUiFontSize()
+    local sig = tostring(chatPath) .. ":" .. tostring(chatSz) .. ":" .. tostring(chatFlags) .. ":u" .. tostring(customUi)
+    if (not force) and self._lastFontSyncSig == sig then
+        return false
+    end
+    self._lastFontSyncSig = sig
+    self._fontScaleRev = (self._fontScaleRev or 0) + 1
+
+    local effectiveChatSz = (customUi > 0) and customUi or (tonumber(chatSz) or 14)
+    local uiBase = math.max(11, math.min(22, effectiveChatSz))
+    local specSizes = {
+        title = math.max(14, math.min(24, math.floor(uiBase + 2 + 0.5))),
+        heading = math.max(12, math.min(21, math.floor(uiBase + 0.5))),
+        highlight = math.max(11, math.min(20, math.floor((uiBase * 0.94) + 0.5))),
+        body = math.max(11, math.min(19, math.floor((uiBase * 0.90) + 0.5))),
+        caption = math.max(11, math.min(18, math.floor((uiBase * 0.86) + 0.5))),
+        meta = math.max(10, math.min(17, math.floor((uiBase * 0.82) + 0.5))),
+        control = math.max(10, math.min(15, math.floor((uiBase * 0.80) + 0.5))),
+    }
+    self._roleSizes = specSizes
+    self._roleSizes.chat = effectiveChatSz
+
+    for role, targetSz in pairs(specSizes) do
+        local fo = fonts[role]
+        if fo and fo.SetFont and role ~= "chat" then
+            local p = fo._scBasePath or chatPath
+            local fl = fo._scBaseFlags or ""
+            pcall(fo.SetFont, fo, p, targetSz, fl)
+        end
+    end
+    if fonts.chat and fonts.chat.SetFont then
+        pcall(fonts.chat.SetFont, fonts.chat, chatPath, effectiveChatSz, chatFlags)
+    end
+
+    if self.AutoFitButton then
+        for btn in pairs(autoFitButtons) do
+            if btn and btn._scAutoFit then
+                btn._scLastAutoFontRev = nil
+                if btn.IsVisible and btn:IsVisible() then
+                    pcall(self.AutoFitButton, self, btn)
+                end
+            end
+        end
+    end
+    if self.npcGuidePopup and self.npcGuidePopup:IsShown() and self.npcGuidePopup.RenderCurrentStep then
+        pcall(self.npcGuidePopup.RenderCurrentStep)
+    end
+    if self.themeModal and self.themeModal:IsShown() and self.themeModal.Refresh then
+        pcall(self.themeModal.Refresh)
+    end
+    if ns and ns.Emit then
+        ns:Emit("OFFICIAL_CHAT_FONT_CHANGED", effectiveChatSz, self._fontScaleRev)
+    end
+    return true
+end
+
+local function EnsureOfficialFontSyncInstalled()
+    if fontSyncHookFrame then
+        return
+    end
+    if CreateFrame then
+        fontSyncHookFrame = CreateFrame("Frame")
+        if ns and ns.RegisterEvent then
+            local function OnChatFontEnvEvent()
+                Theme:SyncOfficialFontScale(false)
+            end
+            ns.RegisterEvent(fontSyncHookFrame, "PLAYER_ENTERING_WORLD", OnChatFontEnvEvent)
+            ns.RegisterEvent(fontSyncHookFrame, "UPDATE_CHAT_WINDOWS", OnChatFontEnvEvent)
+            ns.RegisterEvent(fontSyncHookFrame, "UI_SCALE_CHANGED", OnChatFontEnvEvent)
+        end
+    end
+    if type(_G.FCF_SetChatWindowFontSize) == "function" and type(hooksecurefunc) == "function" and not Theme._fcfFontHooked then
+        Theme._fcfFontHooked = true
+        hooksecurefunc("FCF_SetChatWindowFontSize", function(_, chatFrame)
+            if (not chatFrame) or chatFrame == _G.ChatFrame1 then
+                Theme:SyncOfficialFontScale(false)
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0.05, function()
+                        Theme:SyncOfficialFontScale(false)
+                    end)
+                end
+            end
+        end)
+    end
+    if type(_G.FCF_ResetChatWindows) == "function" and type(hooksecurefunc) == "function" and not Theme._fcfResetHooked then
+        Theme._fcfResetHooked = true
+        hooksecurefunc("FCF_ResetChatWindows", function()
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.05, function()
+                    Theme:SyncOfficialFontScale(false)
+                end)
+            else
+                Theme:SyncOfficialFontScale(false)
+            end
+        end)
+    end
+end
+
+--- Return SocialCentral's registered font-template name string for a given semantic UI role.
+function Theme:GetFontObject(role)
+    EnsureOfficialFontSyncInstalled()
+    local fonts = EnsureAddonFontObjects()
+    if not self._lastFontSyncSig then
+        self:SyncOfficialFontScale(false)
+    end
+    local resolvedRole = ROLE_FONT_SPECS[role] and role or "body"
+    local spec = ROLE_FONT_SPECS[resolvedRole]
+    local fo = fonts[resolvedRole]
+    if fo and fo._scValidFont and spec and _G[spec.name] == fo then
+        return spec.name
+    end
+    if spec and spec.fallback and _G[spec.fallback] then
+        return spec.fallback
+    end
+    return "GameFontHighlightSmall"
+end
+
+--- Return SocialCentral's live addon-private Font userdata instance for a semantic role.
+function Theme:GetFontInstance(role)
+    EnsureOfficialFontSyncInstalled()
+    local fonts = EnsureAddonFontObjects()
+    if not self._lastFontSyncSig then
+        self:SyncOfficialFontScale(false)
+    end
+    local resolvedRole = ROLE_FONT_SPECS[role] and role or "body"
+    local spec = ROLE_FONT_SPECS[resolvedRole]
+    return fonts[resolvedRole] or (spec and _G[spec.fallback]) or _G.GameFontHighlightSmall
+end
+
+--- Create a FontString typed strictly via SocialCentral's semantic role registry.
+function Theme:CreateFontString(parent, drawLayer, role, name)
+    if not (parent and parent.CreateFontString) then
+        return nil
+    end
+    local validLayer = (drawLayer == "BACKGROUND" or drawLayer == "BORDER" or drawLayer == "ARTWORK" or drawLayer == "OVERLAY" or drawLayer == "HIGHLIGHT")
+        and drawLayer
+        or "OVERLAY"
+    return parent:CreateFontString(name, validLayer, self:GetFontObject(role))
+end
+
+--- Return numeric font point size for a given SocialCentral semantic font role.
+function Theme:GetRoleFontSize(role)
+    self:GetFontObject(role)
+    return (self._roleSizes and self._roleSizes[role]) or self:GetOfficialChatFontSize() or 13
 end
 
 local function ApplyBackdropSpec(frame, spec, bg, border, forceOpaque)
@@ -710,8 +1238,10 @@ local function MeasureLabelWidth(btn)
     end
     local fontObj = (btn.label.GetFontObject and btn.label:GetFontObject()) or GameFontHighlightSmall
     local scale = (btn.GetEffectiveScale and btn:GetEffectiveScale()) or 1
+    local fontRev = Theme._fontScaleRev or 0
     if btn._scMeasuredText == prevText
         and btn._scMeasuredFont == fontObj
+        and btn._scMeasuredFontRev == fontRev
         and btn._scMeasuredScale == scale
         and btn._scMeasuredW
         and btn._scMeasuredW > 0
@@ -735,7 +1265,7 @@ local function MeasureLabelWidth(btn)
     end
     local probeW = 0
     if sharedMeasureProbe then
-        sharedMeasureProbe:SetFontObject(fontObj)
+        pcall(sharedMeasureProbe.SetFontObject, sharedMeasureProbe, fontObj)
         sharedMeasureProbe:SetText(prevText)
         local uW = sharedMeasureProbe.GetUnboundedStringWidth and math.ceil(sharedMeasureProbe:GetUnboundedStringWidth() or 0) or 0
         local sW = math.ceil(sharedMeasureProbe:GetStringWidth() or 0)
@@ -745,6 +1275,7 @@ local function MeasureLabelWidth(btn)
     if measured > 0 then
         btn._scMeasuredText = prevText
         btn._scMeasuredFont = fontObj
+        btn._scMeasuredFontRev = fontRev
         btn._scMeasuredScale = scale
         btn._scMeasuredW = measured
     end
@@ -1320,6 +1851,8 @@ function Theme:AutoFitButton(btn, minWidth, padding, maxWidth)
         btn._scAutoMax = maxWidth
     end
     btn._scAutoFit = true
+    autoFitButtons[btn] = true
+    local fontRev = self._fontScaleRev or 0
     local pal = self:GetPalette()
     local curText = btn.label:GetText() or ""
     local curScale = (btn.GetEffectiveScale and btn:GetEffectiveScale()) or 1
@@ -1327,6 +1860,7 @@ function Theme:AutoFitButton(btn, minWidth, padding, maxWidth)
         and btn._scLastAutoText == curText
         and btn._scLastAutoTheme == (pal and pal.key or "dark")
         and btn._scLastAutoScale == curScale
+        and btn._scLastAutoFontRev == fontRev
         and btn._scLastAutoMin == btn._scAutoMin
         and btn._scLastAutoPad == (btn._scAutoPadCustom or -1)
         and btn._scLastAutoMax == (btn._scAutoMax or -1)
@@ -1339,6 +1873,7 @@ function Theme:AutoFitButton(btn, minWidth, padding, maxWidth)
     btn._scLastAutoText = curText
     btn._scLastAutoTheme = pal and pal.key or "dark"
     btn._scLastAutoScale = curScale
+    btn._scLastAutoFontRev = fontRev
     btn._scLastAutoMin = btn._scAutoMin
     btn._scLastAutoPad = btn._scAutoPadCustom or -1
     btn._scLastAutoMax = btn._scAutoMax or -1
@@ -1518,6 +2053,10 @@ function Theme:ResolveThreadIcon(kind, classFile, generalTarget)
         return "Interface\\Icons\\INV_Misc_Note_01", TC_SPELL_ICON, 1, 1, 1
     elseif kind == "MENTIONS" then
         return "Interface\\AddOns\\SocialCentral\\Media\\bell-on", TC_BELL_ICON, 1.0, 0.84, 0.28
+    elseif kind == "ADDONS" then
+        return "Interface\\Icons\\INV_Misc_Gear_01", TC_SPELL_ICON, 1.0, 0.86, 0.45
+    elseif kind == "WORLD" then
+        return "Interface\\Icons\\INV_Misc_Note_01", TC_SPELL_ICON, 0.45, 0.90, 0.78
     elseif kind == "LOCAL_YELL" or (kind == "GENERAL" and generalTarget and generalTarget.isYell) then
         return "Interface\\Icons\\Ability_Warrior_BattleShout", TC_SPELL_ICON, 1.0, 0.68, 0.68
     elseif kind == "PUB_CHANNEL" or (kind == "GENERAL" and generalTarget and generalTarget.channelId) then
@@ -1793,7 +2332,7 @@ function Theme:CreateButton(parent, width, height, text, variant)
     btn._textLayer:SetAllPoints()
     btn._textLayer._scIsInternalBtnLayer = true
     btn._textLayer:SetFrameLevel(math.max(1, btn:GetFrameLevel() + 4))
-    btn.label = btn._textLayer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    btn.label = btn._textLayer:CreateFontString(nil, "OVERLAY", self:GetFontObject("control"))
     btn.label:SetText(text or "")
     self:StyleButton(btn, variant)
     return btn
@@ -2164,8 +2703,8 @@ function Theme:PopulateGroupSnapshotTooltip(owner, snap, hintLines)
     local refTs = snap.startedAt or snap.msgTs
     local whenStr = (refTs and ns.Chat and ns.Chat.FormatWhenLabel) and ns.Chat:FormatWhenLabel(refTs, true) or ""
     local hdr = (whenStr ~= "")
-        and string.format(L["Group · %s (%d players)"], whenStr, count)
-        or string.format(L["Group (%d players)"], count)
+        and ((count == 1) and string.format(L["Group · %s (1 player)"], whenStr) or string.format(L["Group · %s (%d players)"], whenStr, count))
+        or ((count == 1) and L["Group (1 player)"] or string.format(L["Group (%d players)"], count))
     if snap.roster.zone and snap.roster.zone ~= "" then
         hdr = hdr .. " · " .. snap.roster.zone
     end
@@ -2290,8 +2829,8 @@ function Theme:ShowHyperlinkTooltip(owner, link)
         if entry and entry.groupRosterId and ns.Chat and ns.Chat.GetThreadGroupSnapshot then
             local gSnap = ns.Chat:GetThreadGroupSnapshot(tKey, tonumber(idxStr))
             if gSnap and gSnap.roster then
-                local gCnt = gSnap.roster.size or (gSnap.roster.members and #gSnap.roster.members) or 0
-                local gInfoLine = string.format(L["%d players in group"], math.max(1, gCnt))
+                local gCnt = math.max(1, gSnap.roster.size or (gSnap.roster.members and #gSnap.roster.members) or 0)
+                local gInfoLine = (gCnt == 1) and L["1 player in group"] or string.format(L["%d players in group"], gCnt)
                 if gSnap.roster.zone and gSnap.roster.zone ~= "" then
                     gInfoLine = gSnap.roster.zone .. " · " .. gInfoLine
                 end
@@ -2472,12 +3011,15 @@ function Theme:OpenGroupSnapshotMenu(owner, threadKey, msgIdx)
         local refTs = snap.startedAt or snap.msgTs
         local whenStr = (refTs and ns.Chat and ns.Chat.FormatWhenLabel) and ns.Chat:FormatWhenLabel(refTs, true) or ""
         local hdr = (whenStr ~= "")
-            and string.format(L["Group · %s (%d players)"], whenStr, count)
-            or string.format(L["Group (%d players)"], count)
+            and ((count == 1) and string.format(L["Group · %s (1 player)"], whenStr) or string.format(L["Group · %s (%d players)"], whenStr, count))
+            or ((count == 1) and L["Group (1 player)"] or string.format(L["Group (%d players)"], count))
         if snap.roster.zone and snap.roster.zone ~= "" then
             hdr = hdr .. " · " .. snap.roster.zone
         end
-        root:CreateTitle(hdr)
+        local titleDesc = root:CreateTitle(hdr)
+        if self.AttachMenuElevationInitializer then
+            self:AttachMenuElevationInitializer(titleDesc, owner)
+        end
         for _, mem in ipairs(snap.roster.members) do
             if mem.n and mem.n ~= "" then
                 local isSelf = ns.Compat and ns.Compat.IsMe and ns.Compat.IsMe(mem.n)
@@ -3357,6 +3899,10 @@ local function SaveWindowCenterOffset(win, posKey, opts)
     end
 end
 
+function Theme:SaveWindowPosition(win, posKey, opts)
+    SaveWindowCenterOffset(win, posKey, opts)
+end
+
 function Theme:RestoreWindowPosition(win, posKey, combatLock, opts)
     if not win or (win._scLocked and not (opts and opts.allowLockedRestore)) then
         return false
@@ -3441,6 +3987,48 @@ local function ShouldStartInstantDragOnMouseDown(obj)
         return false
     end
     return true
+end
+
+function Theme:AttachWheelForwarder(widget, scrollTarget)
+    if not widget or not scrollTarget or not widget.EnableMouseWheel then
+        return
+    end
+    local enableNow = (scrollTarget._mouseEnabled ~= false)
+    if enableNow and scrollTarget.IsMouseWheelEnabled then
+        local okW, wEn = pcall(scrollTarget.IsMouseWheelEnabled, scrollTarget)
+        if okW and (wEn == false or wEn == 0) then
+            enableNow = false
+        end
+    end
+    pcall(widget.EnableMouseWheel, widget, enableNow)
+    widget._scWheelEnabledState = enableNow
+    if widget._scWheelFwdTarget == scrollTarget then
+        return
+    end
+    widget._scWheelFwdTarget = scrollTarget
+    local function ForwardWheel(_, delta)
+        if scrollTarget._mouseEnabled == false then
+            return
+        end
+        if scrollTarget.IsMouseWheelEnabled then
+            local okW, wEn = pcall(scrollTarget.IsMouseWheelEnabled, scrollTarget)
+            if okW and (wEn == false or wEn == 0) then
+                return
+            end
+        end
+        local fn = scrollTarget.GetScript and scrollTarget:GetScript("OnMouseWheel")
+        if fn then
+            fn(scrollTarget, delta)
+        end
+    end
+    local existing = widget.GetScript and widget:GetScript("OnMouseWheel") or nil
+    if existing and widget.HookScript then
+        widget:HookScript("OnMouseWheel", ForwardWheel)
+    elseif widget.SetScript then
+        widget:SetScript("OnMouseWheel", ForwardWheel)
+    elseif widget.HookScript then
+        widget:HookScript("OnMouseWheel", ForwardWheel)
+    end
 end
 
 function Theme:AttachDragHandle(handle, win)
@@ -3836,10 +4424,12 @@ function Theme:ResetAllWindowPositions()
         self:ResetWindowPosition(key, true)
     end
     if ns.MinimapPreview and ns.MinimapPreview.ResetPosition then
-        pcall(ns.MinimapPreview.ResetPosition, ns.MinimapPreview, true)
+        local okMp, errMp = pcall(ns.MinimapPreview.ResetPosition, ns.MinimapPreview, true)
+        if not okMp and geterrorhandler then geterrorhandler()(errMp) end
     end
     if ns.Minimap and ns.Minimap.Update then
-        pcall(ns.Minimap.Update, ns.Minimap)
+        local okMm, errMm = pcall(ns.Minimap.Update, ns.Minimap)
+        if not okMm and geterrorhandler then geterrorhandler()(errMm) end
     end
     ns:Print(L["All window positions reset to center."])
     return true
@@ -4758,7 +5348,7 @@ local function EnsureNpcGuidePopup()
     topCloseBtn:SetScript("OnClick", function() m:Hide() end)
     m.topCloseBtn = topCloseBtn
 
-    local stepPill = bubble:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local stepPill = bubble:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("meta"))
     stepPill:SetPoint("RIGHT", topCloseBtn, "LEFT", -8, 0)
     stepPill:SetJustifyH("RIGHT")
     stepPill:SetShadowColor(0, 0, 0, 0)
@@ -4774,7 +5364,7 @@ local function EnsureNpcGuidePopup()
         m.stepDots[dIdx] = dot
     end
 
-    m.title = bubble:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    m.title = bubble:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("heading"))
     m.title:SetPoint("TOPLEFT", 18, -12)
     m.title:SetPoint("RIGHT", stepPill, "LEFT", -6, 0)
     m.title:SetJustifyH("LEFT")
@@ -4787,15 +5377,15 @@ local function EnsureNpcGuidePopup()
     m.textFadeLayer = textFadeLayer
     m.textFadeAg = CreateGuideAlphaPulseAg(textFadeLayer, 0.0, 1.0, 0.16, nil)
 
-    local tagFs = textFadeLayer:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    tagFs:SetPoint("TOPLEFT", bubble, "TOPLEFT", 18, -32)
-    tagFs:SetPoint("TOPRIGHT", bubble, "TOPRIGHT", -18, -32)
+    local tagFs = textFadeLayer:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("caption"))
+    tagFs:SetPoint("TOPLEFT", m.title, "BOTTOMLEFT", 0, -4)
+    tagFs:SetPoint("RIGHT", bubble, "RIGHT", -18, 0)
     tagFs:SetJustifyH("LEFT")
     tagFs:SetWordWrap(false)
     tagFs:SetShadowColor(0, 0, 0, 0)
     m.tagFs = tagFs
 
-    m.body = textFadeLayer:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    m.body = textFadeLayer:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("highlight"))
     m.body:SetPoint("TOPLEFT", tagFs, "BOTTOMLEFT", 0, -5)
     m.body:SetPoint("RIGHT", bubble, "RIGHT", -18, 0)
     m.body:SetWidth(356)
@@ -5068,7 +5658,7 @@ local function EnsureNpcGuidePopup()
             m.tagFs:SetText("")
             m.tagFs:Hide()
             m.body:ClearAllPoints()
-            m.body:SetPoint("TOPLEFT", m.bubble, "TOPLEFT", 18, -34)
+            m.body:SetPoint("TOPLEFT", m.title, "BOTTOMLEFT", 0, -6)
             m.body:SetPoint("RIGHT", m.bubble, "RIGHT", -18, 0)
         end
         local hasSkip = (not inDetail) and ((idx < total) or (spec.showSkipOnLast == true) or (type(st.skipLabel or spec.skipLabel) == "string"))
@@ -5098,9 +5688,12 @@ local function EnsureNpcGuidePopup()
         end
         m.backBtn:ClearAllPoints()
         if inDetail then
+            local backSummaryText = (type(spec.detailBackLabel) == "string" and spec.detailBackLabel ~= "")
+                and spec.detailBackLabel
+                or L["< Back to options"]
             m.backBtn:SetPoint("BOTTOMLEFT", bubble, "BOTTOMLEFT", 16, 12)
-            Theme:SetButtonText(m.backBtn, (idx == 1) and L["< Back to options"] or L["< Previous"])
-            Theme:SetButtonText(m.nextBtn, (idx < total) and L["Next >"] or L["< Back to options"])
+            Theme:SetButtonText(m.backBtn, (idx == 1) and backSummaryText or L["< Previous"])
+            Theme:SetButtonText(m.nextBtn, (idx < total) and L["Next >"] or backSummaryText)
         else
             m.backBtn:SetPoint("RIGHT", m.nextBtn, "LEFT", -6, 0)
             Theme:SetButtonText(m.backBtn, L["Back"])
@@ -5110,12 +5703,15 @@ local function EnsureNpcGuidePopup()
                 Theme:SetButtonText(m.nextBtn, st.nextLabel or L["Next"])
             end
         end
-        local skipW = hasSkip and Theme:AutoFitButton(m.skipBtn, 64, 14, 210) or 0
-        local skipAllW = (hasSkip and hasSkipAll) and (m.skipAllBtn:GetWidth() or 160) or 0
+        local skipW = hasSkip and Theme:AutoFitButton(m.skipBtn, 64, 16, 280) or 0
+        local skipAllW = 0
+        if hasSkip and hasSkipAll then
+            skipAllW = m.skipAllBtn._scAutoFitW or m.skipAllBtn:GetWidth() or 160
+        end
         local actionW = 0
         if hasAction then
             Theme:SetButtonText(m.actionBtn, actLbl)
-            actionW = Theme:AutoFitButton(m.actionBtn, 110, 16, 240)
+            actionW = Theme:AutoFitButton(m.actionBtn, 110, 16, 290)
             m.actionBtn:ClearAllPoints()
             if hasSkip and hasSkipAll then
                 m.actionBtn:SetPoint("LEFT", m.skipAllBtn, "RIGHT", 6, 0)
@@ -5130,29 +5726,32 @@ local function EnsureNpcGuidePopup()
             m.midActionBtn._scNpcVariant = midActVariant
             Theme:StyleButton(m.midActionBtn, midActVariant)
             Theme:SetButtonText(m.midActionBtn, midActLbl)
-            midActionW = Theme:AutoFitButton(m.midActionBtn, 96, 16, 225)
+            midActionW = Theme:AutoFitButton(m.midActionBtn, 96, 16, 290)
         end
         local moreInfoW = 0
         if showMoreInfo then
             Theme:StyleButton(m.moreInfoBtn, "default")
             Theme:SetButtonText(m.moreInfoBtn, spec.moreInfoLabel or st.moreInfoLabel or L["Continue reading more info >"])
-            moreInfoW = Theme:AutoFitButton(m.moreInfoBtn, 160, 14, 340)
+            moreInfoW = Theme:AutoFitButton(m.moreInfoBtn, 160, 16, 360)
             m.moreInfoBtn:SetHeight(20)
         end
         local disableAllW = 0
         if showDisableAll and m.disableAllBtn then
             Theme:StyleButton(m.disableAllBtn, "default")
             Theme:SetButtonText(m.disableAllBtn, L["Disable all tips"])
-            disableAllW = Theme:AutoFitButton(m.disableAllBtn, 140, 14, 250)
+            disableAllW = Theme:AutoFitButton(m.disableAllBtn, 140, 16, 280)
             m.disableAllBtn:SetHeight(20)
         end
-        local backW = showBack and Theme:AutoFitButton(m.backBtn, 64, 14, 190) or 0
-        local nextW = Theme:AutoFitButton(m.nextBtn, 86, 16, 225)
+        local backW = showBack and Theme:AutoFitButton(m.backBtn, 64, 16, 220) or 0
+        local nextW = Theme:AutoFitButton(m.nextBtn, 86, 16, 280)
         local leftGroupW = inDetail and backW or (skipW
             + ((skipW > 0 and skipAllW > 0) and (6 + skipAllW) or 0)
             + ((actionW > 0) and (((skipW > 0 or skipAllW > 0) and 6 or 0) + actionW) or 0))
         local rightGroupW = nextW + (((not inDetail) and backW > 0) and (6 + backW) or 0)
-        local midNeedW = (midActionW > 0) and (midActionW + 16) or 0
+        local midNeedW = (midActionW > 0) and (midActionW + 18) or 0
+        local singleRowBottomNeed = leftGroupW + midNeedW + rightGroupW + 52
+        local wrapMidRow = hasMidAction and (singleRowBottomNeed > 684)
+        local bottomRowNeedW = wrapMidRow and math.max(leftGroupW + rightGroupW + 52, midActionW + 46) or singleRowBottomNeed
         local utilityRowNeedW = 0
         if showMoreInfo and showDisableAll then
             utilityRowNeedW = moreInfoW + 14 + disableAllW + 40
@@ -5161,15 +5760,28 @@ local function EnsureNpcGuidePopup()
         elseif showDisableAll then
             utilityRowNeedW = disableAllW + 46
         end
-        local neededBubbleW = math.max(396, leftGroupW + midNeedW + rightGroupW + 52, utilityRowNeedW)
-        local popupW = math.max(520, math.min(790, neededBubbleW + ((midActionW > 0) and 126 or 122)))
+        local neededBubbleW = math.max(396, bottomRowNeedW, utilityRowNeedW)
+        local popupW = math.max(520, math.min(880, neededBubbleW + ((midActionW > 0) and 126 or 122)))
         m:SetWidth(popupW)
+        local utilBottomY = wrapMidRow and 72 or 46
+        if m.moreInfoBtn then
+            m.moreInfoBtn:ClearAllPoints()
+            m.moreInfoBtn:SetPoint("BOTTOMLEFT", bubble, "BOTTOMLEFT", 16, utilBottomY)
+        end
+        if m.disableAllBtn then
+            m.disableAllBtn:ClearAllPoints()
+            m.disableAllBtn:SetPoint("BOTTOMRIGHT", bubble, "BOTTOMRIGHT", -16, utilBottomY)
+        end
         if hasMidAction then
-            local leftUsed = 16 + leftGroupW
-            local rightUsed = 16 + rightGroupW
-            local centerOffsetX = math.floor(((leftUsed - rightUsed) * 0.5) + 0.5)
             m.midActionBtn:ClearAllPoints()
-            m.midActionBtn:SetPoint("BOTTOM", bubble, "BOTTOM", centerOffsetX, 12)
+            if wrapMidRow then
+                m.midActionBtn:SetPoint("BOTTOMLEFT", bubble, "BOTTOMLEFT", 16, 42)
+            else
+                local leftUsed = 16 + leftGroupW
+                local rightUsed = 16 + rightGroupW
+                local centerOffsetX = math.floor(((leftUsed - rightUsed) * 0.5) + 0.5)
+                m.midActionBtn:SetPoint("BOTTOM", bubble, "BOTTOM", centerOffsetX, 12)
+            end
         end
         local bodyW = popupW - 164
         m.body:SetWidth(bodyW)
@@ -5180,13 +5792,15 @@ local function EnsureNpcGuidePopup()
         end
         m.body:SetText(bodyStr)
         local bodyH = math.ceil((m.body.GetStringHeight and m.body:GetStringHeight()) or 60)
-        local extraTop = (st.tag and st.tag ~= "") and 52 or 38
-        local moreInfoH = (showMoreInfo or showDisableAll) and 30 or 0
-        local bubbleNeedH = math.max(146, math.min(410, extraTop + bodyH + moreInfoH + 52))
+        local titleH = math.max(14, math.ceil((m.title.GetStringHeight and m.title:GetStringHeight()) or 16))
+        local tagH = (st.tag and st.tag ~= "") and (math.max(12, math.ceil((m.tagFs.GetStringHeight and m.tagFs:GetStringHeight()) or 14)) + 9) or 6
+        local extraTop = math.max(38, 12 + titleH + tagH + 4)
+        local moreInfoH = ((showMoreInfo or showDisableAll) and 30 or 0) + (wrapMidRow and 28 or 0)
+        local bubbleNeedH = math.max(146, math.min(520, extraTop + bodyH + moreInfoH + 52))
         local totalH = math.max(154, bubbleNeedH + 8)
         m:SetHeight(totalH)
         if m.ruledLines then
-            local maxLineY = bubbleNeedH - ((showMoreInfo or showDisableAll) and 72 or 46)
+            local maxLineY = bubbleNeedH - ((showMoreInfo or showDisableAll) and (wrapMidRow and 98 or 72) or (wrapMidRow and 72 or 46))
             for i = 1, #m.ruledLines do
                 m.ruledLines[i]:SetShown((26 + i * 24) < maxLineY)
             end
@@ -5560,7 +6174,14 @@ function Theme:HideNpcGuide(key)
     end
 end
 
+function Theme:IsChromieAddonEnabled()
+    return (not ns.Compat or not ns.Compat.IsAddonModuleLoaded) or ns.Compat.IsAddonModuleLoaded("chromie")
+end
+
 function Theme:IsTutorialsDismissedAll()
+    if not self:IsChromieAddonEnabled() then
+        return true
+    end
     return (ns.db and ns.db.settings and ns.db.settings.tutorialDismissAll == true)
         or (ns._accountSettings and ns._accountSettings.tutorialDismissAll == true)
         or (SocialCentralDB and SocialCentralDB.settings and SocialCentralDB.settings.tutorialDismissAll == true)
@@ -5748,7 +6369,7 @@ end
 
 --- Display Chromie NPC speech-bubble guide with smart multi-target spotlight pointing (never during combat).
 function Theme:ShowNpcGuide(spec, opts)
-    if IsNpcGuideInCombat() then
+    if IsNpcGuideInCombat() or not self:IsChromieAddonEnabled() then
         return nil
     end
     if type(spec) ~= "table" or type(spec.steps) ~= "table" or #spec.steps == 0 then
@@ -5914,8 +6535,174 @@ function Theme:PromptWindowTutorial(spec)
     })
 end
 
+--- Show a friendly Chromie speech-bubble tip explaining how to re-enable a bar, tab, button, or window
+--- whenever the player hides/disables it — strictly respecting Chromie tips (`tutorialDismissAll`) and combat lockdown.
+function Theme:NotifyElementHiddenByChromie(opts)
+    if type(opts) ~= "table" or not opts.howText or opts.howText == "" then
+        return false
+    end
+    if self.IsTutorialsDismissedAll and self:IsTutorialsDismissedAll() then
+        return false
+    end
+    if self.IsChromieAddonEnabled and not self:IsChromieAddonEnabled() then
+        return false
+    end
+    local key = opts.key or ("hidden_tip_" .. tostring(opts.title or "panel"))
+    local elemTitle = opts.title or "SocialCentral"
+    local stepTitle = string.format(L["%s Hidden"], elemTitle)
+    local targetRef = opts.target
+    if targetRef == nil then
+        targetRef = function()
+            local mb = _G.SocialCentralMinimapButton
+            if mb and mb.IsShown and mb:IsShown() then
+                return mb
+            end
+            return nil
+        end
+    end
+    local spec = {
+        key = key,
+        title = string.format(L["Chromie — %s"], elemTitle),
+        doneLabel = L["Got it!"],
+        defaultTarget = targetRef,
+        isStillValid = function()
+            if Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then
+                return false
+            end
+            if type(opts.isStillHidden) == "function" then
+                local okH, stillHid = pcall(opts.isStillHidden)
+                if okH and stillHid == false then
+                    return false
+                end
+            end
+            return true
+        end,
+        steps = {
+            {
+                title = stepTitle,
+                tag = "|cff1d4ed8" .. L["How to Re-enable"] .. "|r",
+                text = opts.howText,
+                target = targetRef,
+            },
+        },
+    }
+    if type(opts.onReenable) == "function" then
+        spec.skipLabel = L["Restore Now"]
+        spec.showSkipOnLast = true
+        spec.onSkip = function()
+            pcall(opts.onReenable)
+        end
+    end
+    if opts.settingsTab and ns.Settings and ns.Settings.Open then
+        local stTab = opts.settingsTab
+        local stSec = opts.settingsSection
+        spec.midActionLabel = L["Open Settings"]
+        spec.midActionVariant = "default"
+        spec.onMidAction = function()
+            if ns.Settings and ns.Settings.Open then
+                ns.Settings:Open(stTab, stSec)
+            end
+        end
+    end
+    local function DispatchTip()
+        if Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then
+            return
+        end
+        if Theme.IsChromieAddonEnabled and not Theme:IsChromieAddonEnabled() then
+            return
+        end
+        if type(opts.isStillHidden) == "function" then
+            local okH, stillHid = pcall(opts.isStillHidden)
+            if okH and stillHid == false then
+                return
+            end
+        end
+        Theme:QueueNpcIntervention(spec)
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.06, DispatchTip)
+    else
+        DispatchTip()
+    end
+    return true
+end
+
 --- Display interactive Chromie speech-bubble help card with smart spotlight pointing.
+local staticHelpBox
+
+local function ShowStaticHelpBox(title, whatText, howText)
+    if not staticHelpBox then
+        local box = CreateFrame("Frame", "SocialCentralStaticHelpBox", UIParent, "BackdropTemplate")
+        box:SetSize(390, 220)
+        box:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
+        box:SetClampedToScreen(true)
+        box:Hide()
+        tinsert(UISpecialFrames, "SocialCentralStaticHelpBox")
+
+        local titleLbl = box:CreateFontString(nil, "ARTWORK", Theme:GetFontObject("heading"))
+        titleLbl:SetPoint("TOPLEFT", box, "TOPLEFT", 14, -12)
+        titleLbl:SetPoint("TOPRIGHT", box, "TOPRIGHT", -36, -12)
+        titleLbl:SetJustifyH("LEFT")
+        titleLbl:SetWordWrap(true)
+        box.titleLbl = titleLbl
+
+        local closeBtn = Theme:CreateButton(box, 22, 20, "X", "default")
+        closeBtn:SetPoint("TOPRIGHT", box, "TOPRIGHT", -10, -10)
+        closeBtn:SetScript("OnClick", function() box:Hide() end)
+        box.closeBtn = closeBtn
+
+        local bodyLbl = box:CreateFontString(nil, "ARTWORK", Theme:GetFontObject("body"))
+        bodyLbl:SetPoint("TOPLEFT", titleLbl, "BOTTOMLEFT", 0, -10)
+        bodyLbl:SetPoint("RIGHT", box, "RIGHT", -14, 0)
+        bodyLbl:SetJustifyH("LEFT")
+        bodyLbl:SetWordWrap(true)
+        box.bodyLbl = bodyLbl
+
+        local noteLbl = box:CreateFontString(nil, "ARTWORK", Theme:GetFontObject("meta"))
+        noteLbl:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", 14, 14)
+        noteLbl:SetPoint("RIGHT", box, "RIGHT", -104, 0)
+        noteLbl:SetJustifyH("LEFT")
+        noteLbl:SetWordWrap(true)
+        box.noteLbl = noteLbl
+
+        local okBtn = Theme:CreateButton(box, 78, 22, L["OK"] or "OK", "primary")
+        okBtn:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -14, 12)
+        okBtn:SetScript("OnClick", function() box:Hide() end)
+        box.okBtn = okBtn
+
+        Theme:MakeMovable(box, { handles = { box }, key = "static_help_box" })
+        staticHelpBox = box
+    end
+
+    Theme:PrepareTopOverlayModal(staticHelpBox, 865)
+    Theme:ApplyBackdrop(staticHelpBox, "window")
+    Theme:StyleButton(staticHelpBox.closeBtn, "default")
+    Theme:StyleButton(staticHelpBox.okBtn, "primary")
+
+    staticHelpBox.titleLbl:SetText(title or L["Help"])
+    local parts = {}
+    if type(whatText) == "string" and whatText ~= "" then
+        parts[#parts + 1] = "|cff58a6ff" .. L["What it does:"] .. "|r " .. whatText
+    end
+    if type(howText) == "string" and howText ~= "" then
+        parts[#parts + 1] = "|cff4ade80" .. L["How to use:"] .. "|r " .. howText
+    end
+    staticHelpBox.bodyLbl:SetText(table.concat(parts, "\n\n"))
+    staticHelpBox.noteLbl:SetText("|cff9da7b5" .. L["Chromie is disabled in WoW's AddOn list."] .. "|r")
+
+    local th = staticHelpBox.titleLbl:GetStringHeight() or 18
+    local bh = staticHelpBox.bodyLbl:GetStringHeight() or 40
+    local nh = staticHelpBox.noteLbl:GetStringHeight() or 14
+    staticHelpBox:SetHeight(math.max(150, math.ceil(th + bh + nh + 56)))
+    staticHelpBox:Show()
+    if staticHelpBox.Raise then staticHelpBox:Raise() end
+    return staticHelpBox
+end
+
 function Theme:ShowHelpPopup(title, whatText, howText, opts)
+    if not self:IsChromieAddonEnabled() then
+        return ShowStaticHelpBox(title, whatText, howText)
+    end
     local guideSteps = opts and opts.steps
     if type(guideSteps) ~= "table" or #guideSteps == 0 then
         guideSteps = {}
@@ -5953,6 +6740,9 @@ function Theme:ShowHelpPopup(title, whatText, howText, opts)
         title = title or L["Help"],
         defaultTarget = opts and opts.target or nil,
         steps = guideSteps,
+        detailSteps = opts and opts.detailSteps or nil,
+        moreInfoLabel = opts and opts.moreInfoLabel or nil,
+        detailBackLabel = opts and opts.detailBackLabel or nil,
     })
 end
 
@@ -6064,6 +6854,8 @@ local function HelpBtn_OnEnter(selfBtn)
     GameTooltip:AddLine(" ")
     if IsNpcGuideInCombat() then
         GameTooltip:AddLine("|cffff7b72" .. L["In Combat"] .. ":|r " .. L["Chromie's interactive guide pauses during combat."], 1.0, 0.72, 0.68, true)
+    elseif not Theme:IsChromieAddonEnabled() then
+        GameTooltip:AddLine(L["Click ? to view help details."], 0.58, 0.65, 0.74, true)
     else
         GameTooltip:AddLine(L["Click ? to ask Chromie and highlight this control."], 0.58, 0.65, 0.74, true)
     end
@@ -6184,6 +6976,7 @@ function Theme:ShowUpdatePopup(localVer, remoteVer, url)
 
     if not updatePopup then
         local m = CreateFrame("Frame", "SocialCentralUpdatePopup", UIParent, "BackdropTemplate")
+        m:Hide()
         m:SetSize(470, 225)
         m:SetPoint("CENTER")
         self:PrepareTopOverlayModal(m, 865)
@@ -6286,6 +7079,7 @@ local reloadPopup
 function Theme:ShowReloadPrompt(langLabel)
     if not reloadPopup then
         local m = CreateFrame("Frame", "SocialCentralReloadPopup", UIParent, "BackdropTemplate")
+        m:Hide()
         m:SetSize(410, 160)
         m:SetPoint("CENTER")
         self:PrepareTopOverlayModal(m, 870)
@@ -6757,7 +7551,9 @@ function Theme:ShowWelcomeSetupMenu(fromFirstLoad)
                     onCnt = onCnt + 1
                 end
             end
-            countLbl:SetText(string.format(L["%d of %d active"], onCnt, #WELCOME_FEATURE_ITEMS))
+            countLbl:SetText((onCnt == 1)
+                and string.format(L["1 of %d active"], #WELCOME_FEATURE_ITEMS)
+                or string.format(L["%d of %d active"], onCnt, #WELCOME_FEATURE_ITEMS))
         end
 
         local list = self:CreateScrollList(m, 38, function(vp)
@@ -6967,6 +7763,7 @@ local themeWelcomePopup
 function Theme:ShowThemeWelcomePicker()
     if not themeWelcomePopup then
         local m = CreateFrame("Frame", "SocialCentralThemePicker", UIParent, "BackdropTemplate")
+        m:Hide()
         m:SetSize(928, 480)
         m:SetPoint("CENTER")
         self:PrepareTopOverlayModal(m, 880)
@@ -7587,7 +8384,7 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
     emptyRule:Hide()
     list.emptyRule = emptyRule
 
-    local emptyLabel = viewport:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local emptyLabel = viewport:CreateFontString(nil, "OVERLAY", self:GetFontObject("body"))
     emptyLabel:SetPoint("TOPLEFT", viewport, "TOPLEFT", 12, -12)
     emptyLabel:SetPoint("TOPRIGHT", viewport, "TOPRIGHT", -12, -12)
     emptyLabel:SetJustifyH("LEFT")
@@ -7703,6 +8500,22 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
                 rSep:SetColorTexture(sepR, sepG, sepB, sepA)
                 row._scRowSep = rSep
             end
+            if not (row.GetScript and row:GetScript("OnMouseWheel")) then
+                Theme:AttachWheelForwarder(row, viewport)
+            end
+            if row.GetChildren then
+                local kids = { row:GetChildren() }
+                for ci = 1, #kids do
+                    local ch = kids[ci]
+                    if ch then
+                        local okF, isF = true, false
+                        if ch.IsForbidden then okF, isF = pcall(ch.IsForbidden, ch) end
+                        if okF and not isF and ch.EnableMouseWheel and not (ch.GetScript and ch:GetScript("OnMouseWheel")) then
+                            Theme:AttachWheelForwarder(ch, viewport)
+                        end
+                    end
+                end
+            end
             list.rows[idx] = row
         end
     end
@@ -7801,6 +8614,7 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
                 local y = -((poolIdx - 1) * self.rowHeight) + subOffset
                 if row._scRenderedY ~= y then
                     row._scRenderedY = y
+                    row:ClearAllPoints()
                     row:SetPoint("TOPLEFT", viewport, "TOPLEFT", 0, y)
                     row:SetPoint("TOPRIGHT", viewport, "TOPRIGHT", 0, y)
                 end
@@ -7849,6 +8663,9 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
         self.emptyText = emptyText
         if resetScroll then
             self.offset = 0
+            for _, r in ipairs(self.rows) do
+                r._scRenderedY = nil
+            end
         end
         self:Render()
     end
@@ -8139,6 +8956,30 @@ local BADGE_TONES = {
         cardBgBot = { 0.14, 0.08, 0.08, 1.0 },
         cardBorder = { 0.96, 0.68, 0.68, 1.0 },
     },
+    addons = {
+        rimTop = { 1.00, 0.82, 0.36, 1.0 },
+        rimBot = { 0.72, 0.52, 0.16, 1.0 },
+        coreTop = { 0.96, 0.74, 0.28, 1.0 },
+        coreBot = { 0.68, 0.46, 0.12, 1.0 },
+        lobe = { 0.98, 0.78, 0.34 },
+        halo = { 1.00, 0.82, 0.40 },
+        accent = { 0.98, 0.78, 0.38 },
+        cardBgTop = { 0.24, 0.17, 0.08, 1.0 },
+        cardBgBot = { 0.14, 0.09, 0.04, 1.0 },
+        cardBorder = { 0.92, 0.70, 0.28, 1.0 },
+    },
+    world = {
+        rimTop = { 0.42, 0.90, 0.76, 1.0 },
+        rimBot = { 0.18, 0.58, 0.48, 1.0 },
+        coreTop = { 0.36, 0.84, 0.70, 1.0 },
+        coreBot = { 0.14, 0.50, 0.40, 1.0 },
+        lobe = { 0.44, 0.90, 0.78 },
+        halo = { 0.50, 0.94, 0.82 },
+        accent = { 0.44, 0.90, 0.76 },
+        cardBgTop = { 0.09, 0.20, 0.18, 1.0 },
+        cardBgBot = { 0.05, 0.12, 0.11, 1.0 },
+        cardBorder = { 0.36, 0.80, 0.68, 1.0 },
+    },
 }
 
 Theme.CHAT_TONES = BADGE_TONES
@@ -8168,6 +9009,10 @@ function Theme:GetChatToneForKind(kind)
         return "say"
     elseif k == "LOCAL_YELL" then
         return "alert"
+    elseif k == "ADDONS" then
+        return "addons"
+    elseif k == "WORLD" then
+        return "world"
     elseif k == "WHISPER" or k == "DIRECT" then
         return "whisper"
     end
@@ -9017,9 +9862,15 @@ function Theme:CreateOfficialQuickButton(parent, opts)
             GameTooltip:Hide()
         end
         if MenuUtil and MenuUtil.CreateContextMenu and type(opts.buildMenu) == "function" then
-            MenuUtil.CreateContextMenu(selfBtn, function(_, root)
+            local menuObj = MenuUtil.CreateContextMenu(selfBtn, function(_, root)
                 opts.buildMenu(root, selfBtn, mouseBtn)
+                if Theme.AttachMenuElevationToRoot then
+                    Theme:AttachMenuElevationToRoot(root, selfBtn)
+                end
             end)
+            if Theme.ElevateMenuObject then
+                Theme:ElevateMenuObject(menuObj, selfBtn)
+            end
         elseif type(opts.onFallbackClick) == "function" then
             opts.onFallbackClick(selfBtn, mouseBtn)
         elseif ns.Settings and ns.Settings.Open then
@@ -9038,26 +9889,47 @@ end
 
 local hookedBlizzMenuFrames = setmetatable({}, { __mode = "k" })
 
+local function IsSocialCentralFrame(frame)
+    if not frame then
+        return false
+    end
+    if frame.IsForbidden then
+        local okF, forb = pcall(frame.IsForbidden, frame)
+        if not okF or forb then
+            return false
+        end
+    end
+    if Theme._overlayModals and Theme._overlayModals[frame] == true then
+        return true
+    end
+    if frame.GetName then
+        local okN, name = pcall(frame.GetName, frame)
+        if okN and type(name) == "string" and name:sub(1, 13) == "SocialCentral" then
+            return true
+        end
+    end
+    if frame == _G.SocialCentralFrame
+        or frame == _G.SocialCentralQuickReplyFrame
+        or frame == _G.SocialCentralLFGStandaloneHost
+        or frame == _G.SocialCentralSettingsFrame
+    then
+        return true
+    end
+    return false
+end
+
 local function IsSocialCentralMenuOwner(owner)
     local cur = owner
     local depth = 0
     while cur and depth < 16 do
         depth = depth + 1
-        if cur.IsForbidden and cur:IsForbidden() then
-            return false
+        if cur.IsForbidden then
+            local okF, forb = pcall(cur.IsForbidden, cur)
+            if not okF or forb then
+                return false
+            end
         end
-        if Theme._overlayModals and Theme._overlayModals[cur] == true then
-            return true
-        end
-        local name = cur.GetName and cur:GetName() or nil
-        if type(name) == "string" and name:sub(1, 13) == "SocialCentral" then
-            return true
-        end
-        if cur == _G.SocialCentralFrame
-            or cur == _G.SocialCentralQuickReplyFrame
-            or cur == _G.SocialCentralLFGStandaloneHost
-            or cur == _G.SocialCentralSettingsFrame
-        then
+        if IsSocialCentralFrame(cur) then
             return true
         end
         cur = cur.GetParent and cur:GetParent() or nil
@@ -9095,18 +9967,85 @@ local function IsSafeFrameShown(frame, allowProtected)
     return false
 end
 
-function Theme:GetHighestShownOverlayLevel()
-    local best = 0
-    if not self._overlayModals then
-        return 0
+local function IsRealUiFrame(obj)
+    if type(obj) ~= "table" or not obj.GetObjectType then
+        return false
     end
-    for m in pairs(self._overlayModals) do
-        if IsSafeFrameShown(m, true) and m.GetFrameStrata and m.GetFrameLevel then
-            local okSt, strata = pcall(m.GetFrameStrata, m)
-            if okSt and strata == "FULLSCREEN_DIALOG" then
-                local okLvl, lvl = pcall(m.GetFrameLevel, m)
+    local okT, objType = pcall(obj.GetObjectType, obj)
+    return okT and type(objType) == "string" and objType ~= ""
+end
+
+local function ExtractRealMenuFrame(obj)
+    if not obj then
+        return nil
+    end
+    if IsRealUiFrame(obj) then
+        return obj
+    end
+    if type(obj) == "table" then
+        if type(obj.GetMenu) == "function" then
+            local okM, m = pcall(obj.GetMenu, obj)
+            if okM and IsRealUiFrame(m) then
+                return m
+            end
+        end
+        if type(obj.GetFrame) == "function" then
+            local okF, f = pcall(obj.GetFrame, obj)
+            if okF and IsRealUiFrame(f) then
+                return f
+            end
+        end
+        for _, key in ipairs({ "menu", "frame", "rootMenu", "menuFrame" }) do
+            local okV, cand = pcall(function() return obj[key] end)
+            if okV and IsRealUiFrame(cand) then
+                return cand
+            end
+        end
+    end
+    return nil
+end
+
+local function GetOwnerOverlayLevel(owner)
+    local cur = owner
+    local depth = 0
+    local best = 0
+    while cur and depth < 16 do
+        depth = depth + 1
+        if cur.IsForbidden then
+            local okF, forb = pcall(cur.IsForbidden, cur)
+            if not okF or forb then
+                break
+            end
+        end
+        if cur.IsShown and cur.GetFrameStrata and cur.GetFrameLevel then
+            local okSh, sh = pcall(cur.IsShown, cur)
+            local okSt, st = pcall(cur.GetFrameStrata, cur)
+            if okSh and sh and okSt and st == "FULLSCREEN_DIALOG" then
+                local okLvl, lvl = pcall(cur.GetFrameLevel, cur)
                 if okLvl and type(lvl) == "number" and lvl > best then
                     best = lvl
+                end
+            end
+        end
+        if cur == _G.UIParent then
+            break
+        end
+        cur = cur.GetParent and cur:GetParent() or nil
+    end
+    return best
+end
+
+function Theme:GetHighestShownOverlayLevel(owner)
+    local best = owner and GetOwnerOverlayLevel(owner) or 0
+    if self._overlayModals then
+        for m in pairs(self._overlayModals) do
+            if IsSafeFrameShown(m, true) and m.GetFrameStrata and m.GetFrameLevel then
+                local okSt, strata = pcall(m.GetFrameStrata, m)
+                if okSt and strata == "FULLSCREEN_DIALOG" then
+                    local okLvl, lvl = pcall(m.GetFrameLevel, m)
+                    if okLvl and type(lvl) == "number" and lvl > best then
+                        best = lvl
+                    end
                 end
             end
         end
@@ -9114,21 +10053,273 @@ function Theme:GetHighestShownOverlayLevel()
     return best
 end
 
-local function ElevateSingleMenuFrame(mf, minLevel)
+local function IsAnyBlizzardMenuOpenNow()
+    local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
+    if mgr then
+        if mgr.IsAnyMenuOpen then
+            local okA, anyOpen = pcall(mgr.IsAnyMenuOpen, mgr)
+            if okA and anyOpen == true then
+                return true
+            end
+        end
+        if mgr.GetOpenMenu then
+            local okG, om = pcall(mgr.GetOpenMenu, mgr)
+            if okG and om ~= nil then
+                return true
+            end
+        end
+    end
+    if Theme._knownBlizzMenuFrames then
+        for mf in pairs(Theme._knownBlizzMenuFrames) do
+            if IsSafeFrameShown(mf, true) then
+                return true
+            end
+        end
+    end
+    for i = 1, 3 do
+        local ddl = _G["DropDownList" .. i]
+        if IsSafeFrameShown(ddl, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function RestoreYieldedOverlayModals()
+    local yielded = Theme._yieldedOverlayModals
+    if not yielded then
+        return
+    end
+    if Theme._menuYieldWatcher and Theme._menuYieldWatcher.SetScript then
+        Theme._menuYieldWatcher:SetScript("OnUpdate", nil)
+        Theme._menuYieldWatcher:Hide()
+    end
+    local inCombat = _G.InCombatLockdown and _G.InCombatLockdown()
+    if inCombat then
+        return
+    end
+    for m, saved in pairs(yielded) do
+        yielded[m] = nil
+        if IsSafeAccessibleMenuFrame(m, false) then
+            if saved.strata and m.SetFrameStrata then
+                pcall(m.SetFrameStrata, m, saved.strata)
+            end
+            if saved.level and m.SetFrameLevel then
+                pcall(m.SetFrameLevel, m, saved.level)
+            end
+        end
+    end
+end
+
+local function YieldOverlayModalsForOpaqueMenu(owner, targetYieldStrata)
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        return false
+    end
+    if not Theme._yieldedOverlayModals then
+        Theme._yieldedOverlayModals = setmetatable({}, { __mode = "k" })
+    end
+    local yieldStrata = targetYieldStrata or "HIGH"
+    local yieldedAny = false
+    local function YieldOne(m)
+        if not (m and IsSafeFrameShown(m, false)) then
+            return
+        end
+        if m == _G.WorldMapFrame or m == _G.UIParent then
+            return
+        end
+        local okSt, st = pcall(m.GetFrameStrata, m)
+        if not (okSt and st == "FULLSCREEN_DIALOG") then
+            return
+        end
+        local okLvl, lvl = pcall(m.GetFrameLevel, m)
+        if not Theme._yieldedOverlayModals[m] then
+            Theme._yieldedOverlayModals[m] = {
+                strata = st,
+                level = (okLvl and type(lvl) == "number") and lvl or 850,
+            }
+        end
+        if m.SetFrameStrata then
+            pcall(m.SetFrameStrata, m, yieldStrata)
+        end
+        if m.SetFrameLevel then
+            pcall(m.SetFrameLevel, m, 500)
+        end
+        yieldedAny = true
+    end
+
+    if Theme._overlayModals then
+        for m in pairs(Theme._overlayModals) do
+            YieldOne(m)
+        end
+    end
+    if owner then
+        local cur = owner
+        local depth = 0
+        while cur and depth < 16 do
+            depth = depth + 1
+            if cur.IsForbidden then
+                local okF, forb = pcall(cur.IsForbidden, cur)
+                if not okF or forb then break end
+            end
+            local parent = cur.GetParent and cur:GetParent() or nil
+            if parent == _G.UIParent then
+                if IsSocialCentralFrame(cur) then
+                    YieldOne(cur)
+                end
+                break
+            end
+            cur = parent
+        end
+    end
+
+    if yieldedAny then
+        if not Theme._menuYieldWatcher and _G.CreateFrame and _G.UIParent then
+            local wf = _G.CreateFrame("Frame", nil, _G.UIParent)
+            wf:SetSize(1, 1)
+            wf:SetPoint("TOPLEFT", _G.UIParent, "TOPLEFT", -10, 10)
+            wf:Hide()
+            Theme._menuYieldWatcher = wf
+        end
+        local wf = Theme._menuYieldWatcher
+        if wf then
+            local startedAt = (_G.GetTime and _G.GetTime()) or 0
+            local acc = 0
+            wf:Show()
+            wf:SetScript("OnUpdate", function(_, elapsed)
+                acc = acc + (elapsed or 0)
+                if acc < 0.06 then
+                    return
+                end
+                acc = 0
+                local now = (_G.GetTime and _G.GetTime()) or 0
+                if (now - startedAt) > 12 or (_G.InCombatLockdown and _G.InCombatLockdown()) or (not IsAnyBlizzardMenuOpenNow()) then
+                    RestoreYieldedOverlayModals()
+                end
+            end)
+        end
+    end
+    return yieldedAny
+end
+
+local function RestoreElevatedMenuFrame(mf)
+    if not (mf and mf._scMenuElevated) then
+        return
+    end
+    mf._scMenuElevated = nil
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        return
+    end
+    if not IsSafeAccessibleMenuFrame(mf, false) then
+        return
+    end
+    if mf._scMenuOrigFixedStrata ~= nil and mf.SetFixedFrameStrata then
+        pcall(mf.SetFixedFrameStrata, mf, mf._scMenuOrigFixedStrata)
+    end
+    if mf._scMenuOrigFixedLevel ~= nil and mf.SetFixedFrameLevel then
+        pcall(mf.SetFixedFrameLevel, mf, mf._scMenuOrigFixedLevel)
+    end
+    if mf._scMenuOrigStrata and mf.SetFrameStrata then
+        pcall(mf.SetFrameStrata, mf, mf._scMenuOrigStrata)
+    end
+    if type(mf._scMenuOrigLevel) == "number" and mf.SetFrameLevel then
+        pcall(mf.SetFrameLevel, mf, mf._scMenuOrigLevel)
+    end
+    mf._scMenuOrigStrata = nil
+    mf._scMenuOrigLevel = nil
+    mf._scMenuOrigFixedStrata = nil
+    mf._scMenuOrigFixedLevel = nil
+end
+
+local function ElevateDirectMenuChildrenVararg(minLevel, ...)
+    local n = select("#", ...)
+    for i = 1, n do
+        local child = select(i, ...)
+        if child and IsSafeFrameShown(child, false) and child.GetFrameLevel and child.SetFrameLevel then
+            local okL, lvl = pcall(child.GetFrameLevel, child)
+            if okL and type(lvl) == "number" and lvl < minLevel then
+                if child.SetFixedFrameLevel then
+                    pcall(child.SetFixedFrameLevel, child, false)
+                end
+                pcall(child.SetFrameLevel, child, minLevel + 1)
+            end
+        end
+    end
+end
+
+local function ElevateSingleMenuFrame(mf, minLevel, topOverlay, depth)
     if not IsSafeFrameShown(mf, false) then
         return false
     end
-    if mf.GetFrameStrata and mf:GetFrameStrata() ~= "FULLSCREEN_DIALOG" and mf.SetFrameStrata then
-        pcall(mf.SetFrameStrata, mf, "FULLSCREEN_DIALOG")
+    if IsSocialCentralFrame(mf) then
+        return false
     end
-    local okCur, curLvl = pcall(mf.GetFrameLevel, mf)
-    curLvl = (okCur and type(curLvl) == "number") and curLvl or 0
-    if curLvl < minLevel and mf.SetFrameLevel then
-        pcall(mf.SetFrameLevel, mf, minLevel)
+    if not Theme._knownBlizzMenuFrames then
+        Theme._knownBlizzMenuFrames = setmetatable({}, { __mode = "k" })
     end
-    if mf.Raise then
-        pcall(mf.Raise, mf)
+    Theme._knownBlizzMenuFrames[mf] = true
+
+    if not mf._scMenuElevated then
+        local okSt, origSt = pcall(mf.GetFrameStrata, mf)
+        local okLvl, origLvl = pcall(mf.GetFrameLevel, mf)
+        mf._scMenuOrigStrata = okSt and origSt or nil
+        mf._scMenuOrigLevel = (okLvl and type(origLvl) == "number") and origLvl or nil
+        if mf.HasFixedFrameStrata then
+            local okFs, fs = pcall(mf.HasFixedFrameStrata, mf)
+            mf._scMenuOrigFixedStrata = okFs and fs or nil
+        end
+        if mf.HasFixedFrameLevel then
+            local okFl, fl = pcall(mf.HasFixedFrameLevel, mf)
+            mf._scMenuOrigFixedLevel = okFl and fl or nil
+        end
     end
+    mf._scMenuElevated = true
+
+    if mf.SetFixedFrameStrata then
+        pcall(mf.SetFixedFrameStrata, mf, false)
+    end
+    if mf.SetFixedFrameLevel then
+        pcall(mf.SetFixedFrameLevel, mf, false)
+    end
+
+    local useTooltipStrata = (topOverlay or 0) >= 9450
+    if not useTooltipStrata then
+        if mf.SetFrameStrata then
+            pcall(mf.SetFrameStrata, mf, "FULLSCREEN_DIALOG")
+        end
+        if mf.SetFrameLevel then
+            pcall(mf.SetFrameLevel, mf, minLevel)
+        end
+        if mf.SetToplevel then
+            pcall(mf.SetToplevel, mf, true)
+        end
+        if mf.Raise then
+            pcall(mf.Raise, mf)
+        end
+        if mf.GetChildren then
+            ElevateDirectMenuChildrenVararg(minLevel, mf:GetChildren())
+        end
+        local okSt2, curSt = pcall(mf.GetFrameStrata, mf)
+        local okL2, curLvl = pcall(mf.GetFrameLevel, mf)
+        if not (okSt2 and curSt == "FULLSCREEN_DIALOG" and okL2 and type(curLvl) == "number" and curLvl > (topOverlay or 0)) then
+            useTooltipStrata = true
+        end
+    end
+
+    if useTooltipStrata then
+        if mf.SetFrameStrata then
+            pcall(mf.SetFrameStrata, mf, "TOOLTIP")
+        end
+        if mf.SetFrameLevel then
+            pcall(mf.SetFrameLevel, mf, 1 + ((depth or 0) * 5))
+        end
+        if mf.Raise then
+            pcall(mf.Raise, mf)
+        end
+        if _G.GameTooltip and IsSafeFrameShown(_G.GameTooltip, false) and _G.GameTooltip.Raise then
+            pcall(_G.GameTooltip.Raise, _G.GameTooltip)
+        end
+    end
+
     if not hookedBlizzMenuFrames[mf] and mf.HookScript then
         hookedBlizzMenuFrames[mf] = true
         mf:HookScript("OnShow", function(selfMf)
@@ -9138,100 +10329,297 @@ local function ElevateSingleMenuFrame(mf, minLevel)
                 Theme:ElevateOpenBlizzardMenus()
             end
         end)
+        mf:HookScript("OnHide", function(selfMf)
+            RestoreElevatedMenuFrame(selfMf)
+            if Theme._yieldedOverlayModals and not IsAnyBlizzardMenuOpenNow() then
+                RestoreYieldedOverlayModals()
+            end
+        end)
     end
-    return true
+
+    local okVfSt, vfSt = pcall(mf.GetFrameStrata, mf)
+    local okVfL, vfLvl = pcall(mf.GetFrameLevel, mf)
+    if okVfSt and vfSt == "TOOLTIP" then
+        return true
+    end
+    return okVfSt and vfSt == "FULLSCREEN_DIALOG" and okVfL and type(vfLvl) == "number" and vfLvl > (topOverlay or 0)
 end
 
 local function LooksLikeBlizzardMenuContainer(frame, openMenu)
     if not IsSafeAccessibleMenuFrame(frame, false) then
         return false
     end
+    if IsSocialCentralFrame(frame) then
+        return false
+    end
+    if Theme._knownBlizzMenuFrames and Theme._knownBlizzMenuFrames[frame] == true then
+        return true
+    end
     if openMenu and frame == openMenu then
         return true
     end
-    if type(frame.GetMenuDescription) == "function" or frame.menuDescription ~= nil or type(frame.SetMenuDescription) == "function" then
+    if type(frame.GetMenuDescription) == "function"
+        or frame.menuDescription ~= nil
+        or type(frame.SetMenuDescription) == "function"
+        or type(frame.SendMenuClosed) == "function"
+        or type(frame.ReinitializeAll) == "function"
+        or type(frame.GetOwnerRegion) == "function"
+        or type(frame.GetRootMenu) == "function"
+        or type(frame.OpenSubmenu) == "function"
+        or type(frame.CloseSubmenu) == "function"
+        or (frame.compositor ~= nil and type(frame.Close) == "function")
+    then
         return true
     end
     if frame.GetName then
         local okN, name = pcall(frame.GetName, frame)
-        if okN and type(name) == "string" and name:match("^DropDownList%d+$") then
-            return true
+        if okN and type(name) == "string" then
+            if name:match("^DropDownList%d+$") then
+                return true
+            end
+            return false
+        end
+        if okN and name == nil and frame.ScrollBox ~= nil and (frame.Background ~= nil or type(frame.Close) == "function") then
+            local okSt, st = pcall(frame.GetFrameStrata, frame)
+            if okSt and (st == "FULLSCREEN_DIALOG" or st == "DIALOG" or st == "TOOLTIP") then
+                return true
+            end
         end
     end
     return false
 end
 
-local function ElevateMenuSubtree(rootFrame, baseLevel, depth, seen)
+local function ElevateMenuSubtree(rootFrame, baseLevel, topOverlay, depth, seen)
     if not IsSafeAccessibleMenuFrame(rootFrame, false) or seen[rootFrame] or depth > 6 then
-        return
+        return 0
     end
     seen[rootFrame] = true
-    ElevateSingleMenuFrame(rootFrame, baseLevel + (depth * 20))
+    local count = ElevateSingleMenuFrame(rootFrame, baseLevel + (depth * 25), topOverlay, depth) and 1 or 0
     if rootFrame.GetChildren then
         local okC, children = pcall(function() return { rootFrame:GetChildren() } end)
         if okC and type(children) == "table" then
             for _, child in ipairs(children) do
                 if child and not seen[child] and IsSafeFrameShown(child, false) and LooksLikeBlizzardMenuContainer(child, nil) then
-                    ElevateMenuSubtree(child, baseLevel, depth + 1, seen)
+                    count = count + ElevateMenuSubtree(child, baseLevel, topOverlay, depth + 1, seen)
                 end
             end
         end
     end
+    return count
 end
 
-local function ElevateUiParentChildrenVararg(seen, openMenu, baseLevel, depth, ...)
+local function ElevateUiParentChildrenVararg(seen, openMenu, baseLevel, topOverlay, depth, ...)
     local n = select("#", ...)
+    local count = 0
     for i = 1, n do
         local child = select(i, ...)
         if child and not seen[child] and IsSafeFrameShown(child, false) and LooksLikeBlizzardMenuContainer(child, openMenu) then
-            ElevateMenuSubtree(child, baseLevel, depth, seen)
+            count = count + ElevateMenuSubtree(child, baseLevel, topOverlay, depth, seen)
             depth = depth + 1
         end
     end
+    return count
+end
+
+--- Walk up from any live Blizzard Menu child widget (from AddInitializer) to its top-level menu container and elevate it.
+function Theme:ElevateMenuFromChild(childFrame, owner)
+    if not childFrame then
+        return false
+    end
+    local cur = childFrame
+    local container = nil
+    local depth = 0
+    while cur and depth < 18 do
+        depth = depth + 1
+        if cur.IsForbidden then
+            local okF, forb = pcall(cur.IsForbidden, cur)
+            if not okF or forb then
+                return false
+            end
+        end
+        local parent = cur.GetParent and cur:GetParent() or nil
+        if parent == _G.UIParent or parent == nil then
+            container = cur
+            break
+        end
+        cur = parent
+    end
+    if not (container and IsRealUiFrame(container) and not IsSocialCentralFrame(container)) then
+        return false
+    end
+    if not self._knownBlizzMenuFrames then
+        self._knownBlizzMenuFrames = setmetatable({}, { __mode = "k" })
+    end
+    self._knownBlizzMenuFrames[container] = true
+    local topOverlay = self:GetHighestShownOverlayLevel(owner)
+    if topOverlay <= 0 then
+        return false
+    end
+    local baseLevel = math.min(9750, math.max(9500, topOverlay + 150))
+    local ok = ElevateSingleMenuFrame(container, baseLevel, topOverlay, 0)
+    if _G.C_Timer and _G.C_Timer.After then
+        _G.C_Timer.After(0, function()
+            if IsSafeFrameShown(container, false) then
+                local liveTop = Theme:GetHighestShownOverlayLevel(owner)
+                if liveTop > 0 then
+                    ElevateSingleMenuFrame(container, math.min(9750, math.max(9500, liveTop + 150)), liveTop, 0)
+                end
+            end
+        end)
+    end
+    return ok
+end
+
+--- Attach a zero-taint Blizzard_Menu initializer so the live menu container is discovered and elevated directly.
+function Theme:AttachMenuElevationInitializer(elemDesc, owner)
+    if not (elemDesc and type(elemDesc.AddInitializer) == "function") then
+        return
+    end
+    pcall(elemDesc.AddInitializer, elemDesc, function(frame, _desc, menuObj)
+        if frame then
+            Theme:ElevateMenuFromChild(frame, owner)
+        end
+        if menuObj then
+            local realMenu = ExtractRealMenuFrame(menuObj)
+            if realMenu then
+                Theme:ElevateMenuFromChild(realMenu, owner)
+            end
+        end
+    end)
+end
+
+--- Attach elevation initializer directly to a MenuUtil rootDescription when supported.
+function Theme:AttachMenuElevationToRoot(root, owner)
+    if not root then
+        return
+    end
+    if type(root.AddInitializer) == "function" then
+        self:AttachMenuElevationInitializer(root, owner)
+    end
+    if type(root.EnumerateElementDescriptions) == "function" then
+        local okE, firstElem = pcall(function()
+            for _, elem in root:EnumerateElementDescriptions() do
+                return elem
+            end
+            return nil
+        end)
+        if okE and firstElem then
+            self:AttachMenuElevationInitializer(firstElem, owner)
+        end
+    end
+end
+
+--- Elevate a menu object returned by MenuUtil.CreateContextMenu and run the full menu pass.
+function Theme:ElevateMenuObject(menuObj, owner)
+    local realMenu = ExtractRealMenuFrame(menuObj)
+    if realMenu then
+        if not self._knownBlizzMenuFrames then
+            self._knownBlizzMenuFrames = setmetatable({}, { __mode = "k" })
+        end
+        self._knownBlizzMenuFrames[realMenu] = true
+    end
+    self:ElevateOpenBlizzardMenus(owner)
 end
 
 --- Raise open Blizzard Menu / DropDownList popups (and submenus) above all SocialCentral modals.
-function Theme:ElevateOpenBlizzardMenus()
-    local topOverlay = self:GetHighestShownOverlayLevel()
-    local baseLevel = math.min(9700, math.max(9500, topOverlay + 120))
-    local seen = {}
-    local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
-    local openMenu = (mgr and mgr.GetOpenMenu and mgr:GetOpenMenu()) or nil
-
-    if IsSafeFrameShown(openMenu, false) then
-        ElevateMenuSubtree(openMenu, baseLevel, 0, seen)
+function Theme:ElevateOpenBlizzardMenus(owner)
+    local topOverlay = self:GetHighestShownOverlayLevel(owner)
+    if topOverlay <= 0 then
+        return 0
     end
-    if mgr and type(mgr.openMenus) == "table" then
-        for idx, om in ipairs(mgr.openMenus) do
-            if IsSafeFrameShown(om, false) then
-                ElevateMenuSubtree(om, baseLevel, math.max(0, idx - 1), seen)
+    local baseLevel = math.min(9750, math.max(9500, topOverlay + 150))
+    local seen = {}
+    local elevatedCount = 0
+    local detectedMenuStrata = nil
+    local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
+    local rawOpenMenu = (mgr and mgr.GetOpenMenu and mgr:GetOpenMenu()) or nil
+    local openMenu = ExtractRealMenuFrame(rawOpenMenu)
+    local rawMgrField = mgr and mgr.openMenu or nil
+    local mgrFieldMenu = ExtractRealMenuFrame(rawMgrField)
+    local rawRootMenu = (mgr and mgr.GetOpenRootMenu and mgr:GetOpenRootMenu()) or nil
+    local rootMenu = ExtractRealMenuFrame(rawRootMenu)
+
+    local function RecordStrataIfKnown(f)
+        if detectedMenuStrata or not (f and IsSafeFrameShown(f, true) and f.GetFrameStrata) then
+            return
+        end
+        local okSt, st = pcall(f.GetFrameStrata, f)
+        if okSt and type(st) == "string" then
+            detectedMenuStrata = st
+        end
+    end
+
+    if self._knownBlizzMenuFrames then
+        local depth = 0
+        for mf in pairs(self._knownBlizzMenuFrames) do
+            if IsSafeFrameShown(mf, false) and not seen[mf] then
+                elevatedCount = elevatedCount + ElevateMenuSubtree(mf, baseLevel, topOverlay, depth, seen)
+                depth = depth + 1
+            else
+                RecordStrataIfKnown(mf)
             end
         end
     end
-    if _G.UIParent and _G.UIParent.GetChildren then
-        local depth = (openMenu and 1) or 0
-        ElevateUiParentChildrenVararg(seen, openMenu, baseLevel, depth, _G.UIParent:GetChildren())
-    end
-    for i = 1, 3 do
-        local ddl = _G["DropDownList" .. i]
-        if IsSafeFrameShown(ddl, false) then
-            ElevateSingleMenuFrame(ddl, baseLevel + ((i - 1) * 20))
+
+    for _, cand in ipairs({ openMenu, mgrFieldMenu, rootMenu }) do
+        if cand then
+            if IsSafeFrameShown(cand, false) and not seen[cand] then
+                elevatedCount = elevatedCount + ElevateMenuSubtree(cand, baseLevel, topOverlay, 0, seen)
+            else
+                RecordStrataIfKnown(cand)
+            end
         end
     end
+
+    if mgr and type(mgr.openMenus) == "table" then
+        for idx, rawOm in ipairs(mgr.openMenus) do
+            local om = ExtractRealMenuFrame(rawOm)
+            if om and IsSafeFrameShown(om, false) and not seen[om] then
+                elevatedCount = elevatedCount + ElevateMenuSubtree(om, baseLevel, topOverlay, math.max(0, idx - 1), seen)
+            elseif om then
+                RecordStrataIfKnown(om)
+            end
+        end
+    end
+
+    if _G.UIParent and _G.UIParent.GetChildren then
+        local depth = (elevatedCount > 0 and 1) or 0
+        elevatedCount = elevatedCount + ElevateUiParentChildrenVararg(seen, openMenu or mgrFieldMenu or rootMenu, baseLevel, topOverlay, depth, _G.UIParent:GetChildren())
+    end
+
+    for i = 1, 3 do
+        local ddl = _G["DropDownList" .. i]
+        if IsSafeFrameShown(ddl, false) and not seen[ddl] then
+            if ElevateSingleMenuFrame(ddl, baseLevel + ((i - 1) * 25), topOverlay, i - 1) then
+                elevatedCount = elevatedCount + 1
+            end
+        end
+    end
+
+    -- Tier-2 fail-safe: if a Blizzard menu is open over our FULLSCREEN_DIALOG modal and could not be raised
+    -- (e.g., protected/opaque MenuProxy frame), temporarily yield our unprotected modal below the menu until it closes.
+    if elevatedCount == 0 and IsAnyBlizzardMenuOpenNow() then
+        local yieldStrata = (detectedMenuStrata == "FULLSCREEN_DIALOG") and "FULLSCREEN" or "HIGH"
+        YieldOverlayModalsForOpaqueMenu(owner, yieldStrata)
+    elseif elevatedCount > 0 and self._yieldedOverlayModals then
+        RestoreYieldedOverlayModals()
+    end
+
+    return elevatedCount
 end
 
 local function OnBlizzardMenuTriggered(owner)
-    local isSC = IsSocialCentralMenuOwner(owner) or (Theme:GetHighestShownOverlayLevel() > 0)
+    local isSC = IsSocialCentralMenuOwner(owner) or (Theme:GetHighestShownOverlayLevel(owner) > 0)
     Theme._lastMenuWasSocialCentral = isSC and true or false
     if not isSC then
         return
     end
-    Theme._menuElevationUntil = ((_G.GetTime and _G.GetTime()) or 0) + 2.0
-    Theme:ElevateOpenBlizzardMenus()
+    Theme._menuElevationUntil = ((_G.GetTime and _G.GetTime()) or 0) + 2.5
+    Theme:ElevateOpenBlizzardMenus(owner)
     if _G.C_Timer and _G.C_Timer.After then
         _G.C_Timer.After(0, function()
-            if Theme._lastMenuWasSocialCentral or Theme:GetHighestShownOverlayLevel() > 0 then
-                Theme:ElevateOpenBlizzardMenus()
+            if Theme._lastMenuWasSocialCentral or Theme:GetHighestShownOverlayLevel(owner) > 0 then
+                Theme:ElevateOpenBlizzardMenus(owner)
             end
         end)
     end
@@ -9305,6 +10693,11 @@ if ns.RegisterEvent then
     end)
     ns.RegisterEvent(Theme, "UI_SCALE_CHANGED", function()
         Theme:QueueViewportChanged()
+    end)
+    ns.RegisterEvent(Theme, "PLAYER_REGEN_ENABLED", function()
+        if Theme._yieldedOverlayModals and not IsAnyBlizzardMenuOpenNow() then
+            RestoreYieldedOverlayModals()
+        end
     end)
 end
 
@@ -9698,17 +11091,20 @@ do
         vp._onBubbleDoubleClick = opts.onBubbleDoubleClick
         vp._onHoverUpdate = opts.onHoverUpdate
         vp._onLayoutChanged = opts.onLayoutChanged
+        vp._onWheelScroll = opts.onWheelScroll
         vp._dragScrollEnabled = (opts.dragScroll == true)
         vp._onDragScrollUpdate = opts.onDragScrollUpdate
         vp._palette = self:GetPalette()
 
-        local baseFontObj = opts.fontObj or _G.ChatFontNormal or _G.GameFontHighlightSmall
+        local baseFontObj = opts.fontObj
         local initPath, initSize, initFlags
         if baseFontObj and baseFontObj.GetFont then
             initPath, initSize, initFlags = baseFontObj:GetFont()
+        else
+            initPath, initSize, initFlags = self:GetOfficialChatFontSpec()
         end
         vp._fontPath = initPath or "Fonts\\FRIZQT__.TTF"
-        vp._fontSize = initSize or 12
+        vp._fontSize = initSize or 14
         vp._fontFlags = initFlags or ""
 
         local measureFs = vp:CreateFontString(nil, "ARTWORK")
@@ -9881,6 +11277,9 @@ do
             if vp._dragWin and Theme and Theme.AttachDragHandle then
                 Theme:AttachDragHandle(obj, vp._dragWin)
             end
+            if Theme and Theme.AttachWheelForwarder then
+                Theme:AttachWheelForwarder(obj, vp)
+            end
             if not obj._scStreamHooked then
                 obj._scStreamHooked = true
                 obj:HookScript("OnMouseDown", function(selfObj, btn)
@@ -9916,12 +11315,16 @@ do
 
         if opts.handleWheel == true then
             vp:SetScript("OnMouseWheel", function(selfVp, delta)
+                local mult = math.max(1, math.min(6, math.abs(tonumber(delta) or 1)))
                 if IsShiftKeyDown and IsShiftKeyDown() then
                     if delta > 0 then selfVp:ScrollToTop() else selfVp:ScrollToBottom() end
                 elseif IsControlKeyDown and IsControlKeyDown() then
                     if delta > 0 then selfVp:PageUp() else selfVp:PageDown() end
                 else
-                    if delta > 0 then selfVp:ScrollUp() else selfVp:ScrollDown() end
+                    if delta > 0 then selfVp:ScrollUp(mult) else selfVp:ScrollDown(mult) end
+                end
+                if type(vp._onWheelScroll) == "function" then
+                    vp._onWheelScroll(delta)
                 end
                 if type(vp._onLayoutChanged) == "function" then
                     vp._onLayoutChanged()
@@ -10035,6 +11438,10 @@ do
             pill:SetHeight(14)
             pill:SetWidth(42)
             pill:SetFrameLevel((block:GetFrameLevel() or 3) + 4)
+            pill:EnableMouse(false)
+            if pill.EnableMouseWheel then
+                pcall(pill.EnableMouseWheel, pill, false)
+            end
             pill:SetBackdrop({
                 bgFile = WHITE8X8,
                 edgeFile = WHITE8X8,
@@ -10201,6 +11608,11 @@ do
                     if it.kind == "TURN" then
                         usedTurns = usedTurns + 1
                         local block = AcquireTurnBlock(usedTurns)
+                        local wantWheelNow = (self._mouseEnabled ~= false)
+                        if block._scWheelEnabledState ~= wantWheelNow and block.EnableMouseWheel then
+                            block._scWheelEnabledState = wantWheelNow
+                            pcall(block.EnableMouseWheel, block, wantWheelNow)
+                        end
                         if (block:GetFrameLevel() or 0) ~= (baseLvl + 1) then
                             block:SetFrameLevel(baseLvl + 1)
                         end
@@ -10241,6 +11653,10 @@ do
                         for li = 1, #lines do
                             local ln = lines[li]
                             local lf = EnsureLineFrame(block, li)
+                            if lf._scWheelEnabledState ~= wantWheelNow and lf.EnableMouseWheel then
+                                lf._scWheelEnabledState = wantWheelNow
+                                pcall(lf.EnableMouseWheel, lf, wantWheelNow)
+                            end
                             if (lf:GetFrameLevel() or 0) ~= (baseLvl + 2) then
                                 lf:SetFrameLevel(baseLvl + 2)
                             end
@@ -10293,6 +11709,11 @@ do
                     else
                         usedDividers = usedDividers + 1
                         local row = AcquireDividerRow(usedDividers)
+                        local wantDivWheel = (self._mouseEnabled ~= false)
+                        if row._scWheelEnabledState ~= wantDivWheel and row.EnableMouseWheel then
+                            row._scWheelEnabledState = wantDivWheel
+                            pcall(row.EnableMouseWheel, row, wantDivWheel)
+                        end
                         if (row:GetFrameLevel() or 0) ~= (baseLvl + 1) then
                             row:SetFrameLevel(baseLvl + 1)
                         end
@@ -10670,12 +12091,14 @@ do
             self:SetScrollOffset(self:GetMaxScrollRange())
         end
 
-        function vp:ScrollUp()
-            self:ScrollByPixels(36)
+        function vp:ScrollUp(mult)
+            local step = math.max(54, math.floor(((self._fontSize or 14) * 4.2) + 0.5)) * math.max(1, tonumber(mult) or 1)
+            self:ScrollByPixels(step)
         end
 
-        function vp:ScrollDown()
-            self:ScrollByPixels(-36)
+        function vp:ScrollDown(mult)
+            local step = math.max(54, math.floor(((self._fontSize or 14) * 4.2) + 0.5)) * math.max(1, tonumber(mult) or 1)
+            self:ScrollByPixels(-step)
         end
 
         function vp:PageUp()
@@ -10755,9 +12178,13 @@ do
         end
 
         function vp:SetFontObject(fontObj)
-            local obj = fontObj or _G.ChatFontNormal or _G.GameFontHighlightSmall
-            if obj and obj.GetFont then
-                local p, s, f = obj:GetFont()
+            if (not fontObj) or fontObj == _G.ChatFontNormal then
+                local p, s, f = Theme:GetOfficialChatFontSpec()
+                self:SetFont(p, s, f or "")
+                return
+            end
+            if fontObj and fontObj.GetFont then
+                local p, s, f = fontObj:GetFont()
                 self:SetFont(p, s, f or "")
             end
         end
@@ -10923,12 +12350,26 @@ do
             for i = 1, #self._turnPool do
                 local blk = self._turnPool[i]
                 pcall(blk.EnableMouse, blk, mouseOn)
+                if blk.EnableMouseWheel then
+                    blk._scWheelEnabledState = mouseOn
+                    pcall(blk.EnableMouseWheel, blk, mouseOn)
+                end
                 for j = 1, #blk.linePool do
-                    pcall(blk.linePool[j].EnableMouse, blk.linePool[j], mouseOn)
+                    local lf = blk.linePool[j]
+                    pcall(lf.EnableMouse, lf, mouseOn)
+                    if lf.EnableMouseWheel then
+                        lf._scWheelEnabledState = mouseOn
+                        pcall(lf.EnableMouseWheel, lf, mouseOn)
+                    end
                 end
             end
             for i = 1, #self._dividerPool do
-                pcall(self._dividerPool[i].EnableMouse, self._dividerPool[i], mouseOn)
+                local row = self._dividerPool[i]
+                pcall(row.EnableMouse, row, mouseOn)
+                if row.EnableMouseWheel then
+                    row._scWheelEnabledState = mouseOn
+                    pcall(row.EnableMouseWheel, row, mouseOn)
+                end
             end
         end
 
@@ -11863,7 +13304,7 @@ function Theme:CreateInlineNoticeOverlay(parentFrame, opts)
     end)
     card._closeBtn = closeBtn
 
-    local title = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    local title = card:CreateFontString(nil, "OVERLAY", self:GetFontObject("caption"))
     title:SetPoint("LEFT", ico, "RIGHT", 6, 0)
     title:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
     title:SetJustifyH("LEFT")
@@ -11886,7 +13327,7 @@ function Theme:CreateInlineNoticeOverlay(parentFrame, opts)
     end
     card._textClip = textClip
 
-    local txt = textClip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local txt = textClip:CreateFontString(nil, "OVERLAY", self:GetFontObject("body"))
     txt:SetPoint("TOPLEFT", textClip, "TOPLEFT", 0, 0)
     txt:SetJustifyH("LEFT")
     txt:SetJustifyV("TOP")
@@ -11900,7 +13341,7 @@ function Theme:CreateInlineNoticeOverlay(parentFrame, opts)
     txt:SetTextColor(0.96, 0.97, 0.99)
     overlay._txt = txt
 
-    local hint = card:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    local hint = card:CreateFontString(nil, "OVERLAY", self:GetFontObject("meta"))
     hint:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 7)
     hint:SetPoint("RIGHT", card, "RIGHT", -12, 0)
     hint:SetJustifyH("LEFT")
@@ -12058,4 +13499,59 @@ function Theme:GetBubbleStyleSpec(opts)
     end
 
     return fr, fg, fb, sr, sg, sb, sheenA
+end
+
+--- Quarantine and clean up an aborted frame construction so zombie empty windows never persist.
+function Theme:QuarantineAbortedFrame(candidate, globalName)
+    if candidate then
+        pcall(candidate.Hide, candidate)
+        if candidate.EnableMouse then
+            pcall(candidate.EnableMouse, candidate, false)
+        end
+        if candidate.EnableKeyboard then
+            pcall(candidate.EnableKeyboard, candidate, false)
+        end
+        if candidate.ClearAllPoints then
+            pcall(candidate.ClearAllPoints, candidate)
+        end
+        candidate._scBuiltOk = nil
+    end
+    if type(globalName) == "string" and globalName ~= "" then
+        if candidate == nil or _G[globalName] == candidate then
+            _G[globalName] = nil
+        end
+        if type(UISpecialFrames) == "table" then
+            for i = #UISpecialFrames, 1, -1 do
+                if UISpecialFrames[i] == globalName then
+                    table.remove(UISpecialFrames, i)
+                end
+            end
+        end
+    end
+end
+
+--- Transactional UI frame builder enforcing the Strong Exception Guarantee (all-or-nothing commit).
+function Theme:BuildAtomicFrame(globalName, createFn, buildFn, rollbackFn)
+    if type(createFn) ~= "function" or type(buildFn) ~= "function" then
+        return nil
+    end
+    local errHandler = (geterrorhandler and geterrorhandler()) or print
+    local okCreate, candidate = xpcall(createFn, errHandler)
+    if (not okCreate) or not candidate then
+        return nil
+    end
+    pcall(candidate.Hide, candidate)
+    candidate._scBuiltOk = nil
+    local okBuild = xpcall(function()
+        buildFn(candidate)
+    end, errHandler)
+    if okBuild then
+        candidate._scBuiltOk = true
+        return candidate
+    end
+    self:QuarantineAbortedFrame(candidate, globalName)
+    if type(rollbackFn) == "function" then
+        pcall(rollbackFn, candidate)
+    end
+    return nil
 end

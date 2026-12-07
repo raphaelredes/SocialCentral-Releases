@@ -386,6 +386,50 @@ local ACTION_CATALOG = {
         end,
     },
     {
+        id = "skill_combos",
+        nameKey = "Skill Combiner & Class Advisor",
+        descKey = "Combine 2 to 8 abilities, items & actions into 1 smart shortcut or view WoW Forever class suggestions.",
+        icon = "Interface\\Icons\\Spell_Holy_BlessedRecovery",
+        onClick = function()
+            if ns.SkillComboUI and ns.SkillComboUI.OpenManager then
+                ns.SkillComboUI:OpenManager({ tab = "suggest" })
+            end
+        end,
+        getState = function()
+            local cnt = (ns.SkillCombo and ns.SkillCombo.GetCombos) and #(ns.SkillCombo:GetCombos() or {}) or 0
+            return cnt > 0, cnt, COL_CONV
+        end,
+    },
+    {
+        id = "keep_tracking",
+        isToggle = true,
+        nameKey = "Keep Tracking",
+        descKey = "Opens the Keep Tracking selector to keep Find Herbs, Find Minerals, or Hunter tracks always active.",
+        icon = "Interface\\Icons\\INV_Misc_Map_01",
+        onClick = function()
+            if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("keeptracking") then
+                ns:PrintDisabledModuleNotice("radar", "keepTracking")
+                return
+            end
+            if ns.KeepTracking and ns.KeepTracking.TogglePicker then
+                ns.KeepTracking:TogglePicker()
+            end
+        end,
+        getState = function()
+            local enabled = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("keeptracking"))
+                and (not ns.db or not ns.db.settings or ns.db.settings.keepTrackingEnabled ~= false)
+            local items = (enabled and ns.KeepTracking and ns.KeepTracking.GetStatusSummary) and ns.KeepTracking:GetStatusSummary() or {}
+            local anyActive = false
+            for _, it in ipairs(items) do
+                if it.active then
+                    anyActive = true
+                    break
+                end
+            end
+            return enabled and anyActive, #items, COL_GATHER
+        end,
+    },
+    {
         id = "streamer_mode",
         isToggle = true,
         nameKey = "Streamer / Privacy Mode",
@@ -402,6 +446,42 @@ local ACTION_CATALOG = {
         getState = function()
             local active = ns.db and ns.db.settings and ns.db.settings.streamerMode == true
             return active, 0, COL_PRIVACY
+        end,
+    },
+    {
+        id = "loot_tracker",
+        isToggle = true,
+        nameKey = "Group Loot Tracker",
+        descKey = "Shows who holds every dungeon drop, chest pickup, quest piece & key, and warns immediately when combinable items split.",
+        icon = "Interface\\Icons\\INV_Misc_Bag_10_Blue",
+        onClick = function()
+            if ns.Compat and ns.Compat.IsAddonModuleLoaded and not ns.Compat.IsAddonModuleLoaded("loottracker") then
+                if ns.PrintDisabledModuleNotice then
+                    ns:PrintDisabledModuleNotice("general", "loottracker")
+                else
+                    OpenSettingsSafe("general", "loottracker")
+                end
+                return
+            end
+            if ns.LootTrackerUI and ns.LootTrackerUI.ToggleWindow then
+                ns.LootTrackerUI:ToggleWindow()
+            end
+        end,
+        getState = function()
+            local loaded = not ns.Compat or not ns.Compat.IsAddonModuleLoaded or ns.Compat.IsAddonModuleLoaded("loottracker")
+            if not loaded then
+                return false, 0, COL_LOOT
+            end
+            local shown = ns.LootTrackerUI and ns.LootTrackerUI.frame and ns.LootTrackerUI.frame:IsShown() or false
+            local splitCnt = 0
+            if ns.LootTracker and ns.LootTracker.IsEnabled and ns.LootTracker:IsEnabled() and ns.LootTracker.GetSplitSetStatuses then
+                for _, st in ipairs(ns.LootTracker:GetSplitSetStatuses()) do
+                    if st and st.state == "SPLIT" then
+                        splitCnt = splitCnt + 1
+                    end
+                end
+            end
+            return (shown or splitCnt > 0), splitCnt, COL_LOOT
         end,
     },
     {
@@ -678,6 +758,22 @@ local function PopulateBarControlsMenu(menuRoot)
         else
             ns:Print("%s", L["Quick Access Bar hidden. Re-enable anytime in Settings or Minimap menu."])
         end
+        if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+            ns.Theme:NotifyElementHiddenByChromie({
+                key = "hidden_quickbar",
+                title = L["Quick Access Bar"],
+                howText = L["To bring the Quick Access Bar back anytime, right-click the SocialCentral Minimap button -> Quick Access Bar -> Show Quick Access Bar, or turn it back on in Settings -> Summary & Windows."],
+                settingsTab = "overview",
+                settingsSection = "quickbar",
+                isStillHidden = function()
+                    local st = GetSettingsTable()
+                    return st and st.quickBarEnabled == false
+                end,
+                onReenable = function()
+                    QuickBar:SetEnabled(true)
+                end,
+            })
+        end
     end)
     menuRoot:CreateDivider()
     menuRoot:CreateCheckbox(L["Show Chromie first-time tutorial prompts automatically"], IsChromieAutoGuidesEnabled, function()
@@ -930,6 +1026,43 @@ local function PopulateActionSpecificMenu(root, act)
         end
         root:CreateButton(L["All Loot Roll Settings..."], function()
             OpenSettingsSafe("general", "lootroll")
+        end)
+
+    elseif id == "loot_tracker" then
+        root:CreateButton(L["Open Group Loot Tracker"], function()
+            if ns.LootTrackerUI and ns.LootTrackerUI.OpenWindow then
+                ns.LootTrackerUI:OpenWindow()
+            end
+        end)
+        root:CreateCheckbox(L["Enable Group Loot & Key Item Tracker (Who Has What)"], function()
+            return IsSettingOn("lootTrackerEnabled", false)
+        end, function()
+            local s = GetSettingsTable()
+            if s then s.lootTrackerPromptAnswered = true end
+            if SocialCentralDB and SocialCentralDB.settings then
+                SocialCentralDB.settings.lootTrackerPromptAnswered = true
+            end
+            ToggleSimpleSetting("lootTrackerEnabled", false, "LOOT_TRACKER_UPDATED")
+        end)
+        root:CreateCheckbox(L["Show floating alert on split combinable pieces or key drops"], function()
+            return IsSettingOn("lootTrackerAlertSplitToast", true)
+        end, function() ToggleSimpleSetting("lootTrackerAlertSplitToast", true, "LOOT_TRACKER_UPDATED") end)
+        root:CreateCheckbox(L["Auto-open Group Loot Tracker window when combinable pieces split"], function()
+            return IsSettingOn("lootTrackerAutoOpenOnSplit", false)
+        end, function() ToggleSimpleSetting("lootTrackerAutoOpenOnSplit", false, "LOOT_TRACKER_UPDATED") end)
+        root:CreateCheckbox(L["Filter important drops by default (Quest pieces, Keys, Green+)"], function()
+            return IsSettingOn("lootTrackerImportantOnlyDefault", true)
+        end, function()
+            ToggleSimpleSetting("lootTrackerImportantOnlyDefault", true, "LOOT_TRACKER_UPDATED")
+            if ns.LootTrackerUI then
+                ns.LootTrackerUI.filterMode = IsSettingOn("lootTrackerImportantOnlyDefault", true) and "important" or "all"
+                if ns.LootTrackerUI.Refresh then
+                    ns.LootTrackerUI:Refresh()
+                end
+            end
+        end)
+        root:CreateButton(L["Open Settings"], function()
+            OpenSettingsSafe("general", "loottracker")
         end)
 
     elseif id == "hub" then
@@ -1591,6 +1724,12 @@ function QuickBar:EnsureBarFrame()
 end
 
 function QuickBar:Refresh()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("quickbar") then
+        if self.frame and self.frame:IsShown() then
+            self.frame:Hide()
+        end
+        return
+    end
     local s = GetSettingsTable()
     local enabled = (not s) or (s.quickBarEnabled ~= false)
     if not enabled then
@@ -2269,6 +2408,10 @@ function QuickBar:Init()
     if self.initialized then
         return
     end
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("quickbar") then
+        self.initialized = true
+        return
+    end
     self.initialized = true
 
     if not self._regenFrame then
@@ -2318,10 +2461,12 @@ function QuickBar:Init()
     end)
     ns:On("CHAT_UPDATED", QueueRefresh)
     ns:On("LOOT_ROLL_UPDATED", QueueRefresh)
+    ns:On("LOOT_TRACKER_UPDATED", QueueRefresh)
     ns:On("LOOT_ROLL_WINNER", QueueRefresh)
     ns:On("LOOT_ROLL_RESULTS_READ", QueueRefresh)
     ns:On("SPOTTER_UPDATED", QueueRefresh)
     ns:On("WATCHLIST_UPDATED", QueueRefresh)
+    ns:On("SKILL_COMBO_UPDATED", QueueRefresh)
     if ns.Theme and ns.Theme.RegisterListener then
         ns.Theme:RegisterListener(QueueRefresh)
     end

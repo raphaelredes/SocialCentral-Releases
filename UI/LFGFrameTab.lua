@@ -1681,6 +1681,27 @@ local function CreateRightSideTab(parent, name, lastNative, tooltipTitle, toolti
                         else
                             ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
                         end
+                        if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                            local disabledSetting = winSettingKey
+                            ns.Theme:NotifyElementHiddenByChromie({
+                                key = "hidden_embed_" .. tostring(disabledSetting),
+                                title = L["Window Integration"],
+                                howText = L["To show the SocialCentral side tab in this Blizzard window again anytime, open Settings -> Summary & Windows (or type /sc)."],
+                                settingsTab = "overview",
+                                settingsSection = "windows",
+                                isStillHidden = function()
+                                    return ns.db and ns.db.settings and ns.db.settings[disabledSetting] == false
+                                end,
+                                onReenable = function()
+                                    if ns.db and ns.db.settings then ns.db.settings[disabledSetting] = true end
+                                    if LFGFrameTab.SyncAllEmbeddedTabStates then LFGFrameTab:SyncAllEmbeddedTabStates() end
+                                    ns:Emit("SETTINGS_UPDATED")
+                                    ns:Emit("CLAN_UPDATED")
+                                    if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+                                    if ns.UI and ns.UI.QueueRefresh then ns.UI:QueueRefresh(false) end
+                                end,
+                            })
+                        end
                     end)
                 end
                 root:CreateButton(L["Settings"], function()
@@ -1690,6 +1711,9 @@ local function CreateRightSideTab(parent, name, lastNative, tooltipTitle, toolti
             return
         end
         if onClickFn then
+            if ns.UI and ns.UI.MarkMapHostInteracted and parent then
+                ns.UI:MarkMapHostInteracted(parent)
+            end
             onClickFn(selfBtn, mouseBtn)
         end
     end)
@@ -4063,6 +4087,9 @@ local function EnsureStandaloneLfgHost()
             table.insert(UISpecialFrames, "SocialCentralLFGStandaloneHost")
         end
     end
+    if ns.UI and ns.UI.HookMapHost then
+        ns.UI:HookMapHost(host)
+    end
 
     local headerBar = CreateFrame("Frame", nil, host)
     headerBar:SetPoint("TOPLEFT", host, "TOPLEFT", 2, -2)
@@ -4336,6 +4363,7 @@ function LFGFrameTab:ShowSubPanel(customHost)
             targetHost._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
         end
         if combatOverlayLfg then
+            targetHost:SetAlpha(1)
             targetHost._combatOverlay = true
             targetHost._combatLfgHost = lfgHost
             targetHost._scLocked = true
@@ -4381,10 +4409,14 @@ function LFGFrameTab:ShowSubPanel(customHost)
                 targetHost.closeBtn:Show()
                 Theme:StyleButton(targetHost.closeBtn, "default")
             end
+            targetHost:SetAlpha(1)
             if targetHost == LFGFrameTab.standaloneHost then
                 targetHost:SetFrameStrata("DIALOG")
                 if targetHost.SetToplevel then
                     targetHost:SetToplevel(true)
+                end
+                if ns.UI and ns.UI.MarkMapHostInteracted then
+                    ns.UI:MarkMapHostInteracted(targetHost)
                 end
             end
         end
@@ -4874,9 +4906,13 @@ local function FormatLfgTemplateText(templateText, activityName, allowDefaultWhe
     local roleId = (LFGFrameTab.GetPrimaryListingRole and LFGFrameTab:GetPrimaryListingRole()) or "DPS"
     local baseRole = (roleId == "TANK" and L["Tank"]) or (roleId == "HEALER" and L["Healer"]) or L["DPS"]
     local roleEn = (roleId == "TANK" and "Tank") or (roleId == "HEALER" and "Healer") or "DPS"
-    local sum = ns.Clan and ns.Clan.GetPlayerGameSummary and ns.Clan:GetPlayerGameSummary() or nil
-    local ilvlVal = (sum and (sum.avgItemLevel or 0) > 0) and tostring(sum.avgItemLevel) or ""
-    local ilvlPart = (ilvlVal ~= "") and ("iLvl " .. ilvlVal) or ""
+    local needIlvl = type(templateText) == "string" and templateText:find("{ilvl}", 1, true) ~= nil
+    local ilvlPart = ""
+    if needIlvl then
+        local sum = ns.Clan and ns.Clan.GetPlayerGameSummary and ns.Clan:GetPlayerGameSummary() or nil
+        local ilvlVal = (sum and (sum.avgItemLevel or 0) > 0) and tostring(sum.avgItemLevel) or ""
+        ilvlPart = (ilvlVal ~= "") and ("iLvl " .. ilvlVal) or ""
+    end
     local lvlNum = (UnitLevel and ns.Safe and ns.Safe.Number(ns.Safe.Call(UnitLevel, "player"))) or 0
     local lvlStr = (lvlNum > 0) and tostring(lvlNum) or "60"
     local rawClassLoc, rawClassFile
@@ -4922,8 +4958,8 @@ local function FormatLfgTemplateText(templateText, activityName, allowDefaultWhe
         end
     end
 
-    local roleFullLoc = (ilvlPart ~= "") and (baseRole .. " · " .. ilvlPart) or baseRole
-    local roleFullEn = (ilvlPart ~= "") and (roleEn .. " · " .. ilvlPart) or roleEn
+    local roleFullLoc = baseRole
+    local roleFullEn = roleEn
     if lvlNum > 0 and classLoc ~= "" then
         if activityName and activityName ~= "" then
             local locOut = string.format(L["Hi! Lv %d %s (%s) available for %s"], lvlNum, classLoc, roleFullLoc, activityName)
@@ -6424,7 +6460,8 @@ local function CreateLfgRow(parent)
             GameTooltip:AddLine(string.format(L["Saved Lockout: %s (%s · %s)"], lk.name or "?", prog, resetStr), 1.0, 0.62, 0.24, true)
         end
         if it.isCompanion then
-            GameTooltip:AddLine(L["Recent companion (%d runs)"]:format(it.companionRuns or 1), 0.43, 0.76, 0.90, true)
+            local runs = it.companionRuns or 1
+            GameTooltip:AddLine((runs == 1) and L["Recent companion (1 run)"] or L["Recent companion (%d runs)"]:format(runs), 0.43, 0.76, 0.90, true)
         end
         GameTooltip:AddLine(L["Double-click: Whisper  |  Right-click: More actions"], 0.60, 0.66, 0.74)
         GameTooltip:Show()
@@ -6505,8 +6542,9 @@ local function BuildLfgRowBadgeSpecs(item, sMeta)
         cnt = PushBadgeSpec(cnt, nil, "Interface\\FriendsFrame\\UI-Toast-FriendOnlineIcon", TC_FRIEND, TINT_FRIEND, L["FRIEND"], fDesc, TINT_FRIEND)
     end
     if (sMeta and sMeta.flag == "GOOD") or item.hasGoodPartnerSignup or item.isCompanion then
+        local runs = item.companionRuns or 1
         local gpDesc = (item.goodPartnerNames and item.goodPartnerNames ~= "") and item.goodPartnerNames
-            or (item.isCompanion and L["Recent companion (%d runs)"]:format(item.companionRuns or 1) or "")
+            or (item.isCompanion and ((runs == 1) and L["Recent companion (1 run)"] or L["Recent companion (%d runs)"]:format(runs)) or "")
         cnt = PushBadgeSpec(cnt, nil, "Interface\\Buttons\\UI-CheckBox-Check", TC_FULL, TINT_GOOD, L["Good Partner (+)"], gpDesc, TINT_GOOD)
     end
     if item.newPlayerFriendly and cnt < 6 then
@@ -8209,7 +8247,10 @@ function LFGFrameTab:ComputeBrowseRows()
 
     local emptyMsg
     if totalAvailable > 0 and #rows == 0 and #reasons > 0 then
-        emptyMsg = "|cffffd24d" .. L["%d active listings are hidden by your current filters (%s)."]:format(totalAvailable, table.concat(reasons, " · ")) .. "|r"
+        local hiddenTxt = (totalAvailable == 1)
+            and L["1 active listing is hidden by your current filters (%s)."]:format(table.concat(reasons, " · "))
+            or L["%d active listings are hidden by your current filters (%s)."]:format(totalAvailable, table.concat(reasons, " · "))
+        emptyMsg = "|cffffd24d" .. hiddenTxt .. "|r"
     elseif isSearchingOfficial and #rows == 0 then
         emptyMsg = L["Searching official Blizzard, guild & public groups..."]
     elseif #rows == 0 and #reasons > 0 then
@@ -8442,6 +8483,13 @@ function LFGFrameTab:RefreshData()
     if c.browseQuickBtn and c.browseQuickBtn.RefreshTheme then
         c.browseQuickBtn:RefreshTheme()
     end
+    if c.textSizeBtn and Theme and Theme.StyleButton then
+        Theme:StyleButton(c.textSizeBtn, "default")
+        if Theme.AutoFitButton then
+            Theme:AutoFitButton(c.textSizeBtn, 24, 8, 34)
+        end
+        c.textSizeBtn:SetHeight(20)
+    end
     if self.UpdateQuickMicroBarVisuals then
         self:UpdateQuickMicroBarVisuals()
     end
@@ -8661,6 +8709,26 @@ local function BuildLfgQuickOptionsMenu(root, includeMirrorOption)
             ns:Print("%s %s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."], ns:BuildSettingsLink("overview", "windows"))
         else
             ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
+        end
+        if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+            ns.Theme:NotifyElementHiddenByChromie({
+                key = "hidden_embed_lfg",
+                title = L["Group Finder (I)"],
+                howText = L["To show SocialCentral inside Group Finder (I) again anytime, open Settings -> Summary & Windows (or type /sc)."],
+                settingsTab = "overview",
+                settingsSection = "windows",
+                isStillHidden = function()
+                    return ns.db and ns.db.settings and ns.db.settings.embedLfgWindow == false
+                end,
+                onReenable = function()
+                    if ns.db and ns.db.settings then ns.db.settings.embedLfgWindow = true end
+                    LFGFrameTab:UpdateNativeBridgeBar()
+                    if LFGFrameTab.SyncAllEmbeddedTabStates then LFGFrameTab:SyncAllEmbeddedTabStates() end
+                    ns:Emit("SETTINGS_UPDATED")
+                    ns:Emit("CLAN_UPDATED")
+                    if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+                end,
+            })
         end
     end)
     root:CreateButton(L["Settings"], function()
@@ -9085,6 +9153,17 @@ local function CreateBrowseHeaderControls(selfObj, body)
     end)
     selfObj.controls.refreshBtn = refreshBtn
 
+    local textSizeBtn = Theme.CreateHeaderTextSizeButton and Theme:CreateHeaderTextSizeButton(browseHeader, {
+        minWidth = 24,
+        height = 20,
+        maxWidth = 34,
+        tooltipAnchor = "ANCHOR_RIGHT",
+    }) or nil
+    if textSizeBtn then
+        textSizeBtn:SetPoint("RIGHT", refreshBtn, "LEFT", -3, 0)
+        selfObj.controls.textSizeBtn = textSizeBtn
+    end
+
     local activityDropdown = CreateNativeDropdown(
         browseHeader,
         "SocialCentralLFGBrowseActivityDropdown",
@@ -9098,7 +9177,7 @@ local function CreateBrowseHeaderControls(selfObj, body)
         end
     )
     activityDropdown:SetPoint("LEFT", catDropdown, "RIGHT", 3, 0)
-    activityDropdown:SetPoint("RIGHT", refreshBtn, "LEFT", -3, 0)
+    activityDropdown:SetPoint("RIGHT", textSizeBtn or refreshBtn, "LEFT", -3, 0)
     activityDropdown:HookScript("OnEnter", function(selfBtn)
         GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
         GameTooltip:SetText(L["Activity Filter"], 1.0, 0.85, 0.20)
@@ -9433,17 +9512,7 @@ local function BuildSubPanelChromeArt(controls, panel, useLfgHost)
     ApplySubPanelChromeLayout(controls, useLfgHost, -98, 76)
 end
 
-function LFGFrameTab:BuildSubPanel(hostFrame)
-    local parent = hostFrame or _G.LFGParentFrame or EnsureStandaloneLfgHost()
-    if self.subPanel or not parent then return end
-
-    local artInfo = HarvestLfgListingArt(true)
-    local useLfgHost = (_G.LFGParentFrame ~= nil and parent == _G.LFGParentFrame)
-
-    local okTpl, panel = pcall(CreateFrame, "Frame", "SocialCentralLFGSubPanel", parent, "PortraitFrameTemplateNoCloseButton")
-    if not okTpl or not panel then
-        panel = CreateFrame("Frame", "SocialCentralLFGSubPanel", parent)
-    end
+local function BuildSubPanelUnsafe(self, parent, panel, useLfgHost, artInfo)
     panel:ClearAllPoints()
     panel:SetAllPoints(parent)
     panel:SetFrameLevel(math.max(2, ((parent.GetFrameLevel and parent:GetFrameLevel()) or 1) + 5))
@@ -9455,9 +9524,7 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
         panel._useBackdropFallback = true
     end
     SyncSubPanelTemplateChrome(panel, useLfgHost)
-    panel:Hide()
 
-    self.subPanel = panel
     panel:HookScript("OnHide", function()
         if ns.LFG and ns.LFG.HideSideDrawer then
             ns.LFG:HideSideDrawer()
@@ -10501,9 +10568,34 @@ function LFGFrameTab:BuildSubPanel(hostFrame)
     listHelpBtn:SetPoint("RIGHT", listSelfBtn, "LEFT", -6, 0)
     listHelpBtn:Hide()
     self.controls.listHelpBtn = listHelpBtn
+end
 
-    self:UpdateViewLayout()
-    self:RefreshTheme()
+function LFGFrameTab:BuildSubPanel(hostFrame)
+    local parent = hostFrame or _G.LFGParentFrame or EnsureStandaloneLfgHost()
+    if (self.subPanel and self.subPanel._scBuiltOk) or not parent then
+        return self.subPanel
+    end
+    local artInfo = HarvestLfgListingArt(true)
+    local useLfgHost = (_G.LFGParentFrame ~= nil and parent == _G.LFGParentFrame)
+    local ThemeRef = ns.Theme
+    local built = ThemeRef and ThemeRef.BuildAtomicFrame and ThemeRef:BuildAtomicFrame("SocialCentralLFGSubPanel", function()
+        local okTpl, p = pcall(CreateFrame, "Frame", "SocialCentralLFGSubPanel", parent, "PortraitFrameTemplateNoCloseButton")
+        if not okTpl or not p then
+            p = CreateFrame("Frame", "SocialCentralLFGSubPanel", parent)
+        end
+        return p
+    end, function(candidate)
+        BuildSubPanelUnsafe(self, parent, candidate, useLfgHost, artInfo)
+    end, function()
+        self.subPanel = nil
+        wipe(self.controls)
+    end)
+    if built then
+        self.subPanel = built
+        self:UpdateViewLayout()
+        self:RefreshTheme()
+    end
+    return built
 end
 
 function LFGFrameTab:EnsureNativeBridgeBar()
@@ -10871,7 +10963,7 @@ function LFGFrameTab:UpdateNativeBridgeBar()
         else
             local grpPart = (offCnt > 0)
                 and (L["Off: %d · SC: %d"]:format(offCnt, tot))
-                or (L["SC: %d groups"]:format(tot))
+                or ((tot == 1) and L["SC: 1 group"] or L["SC: %d groups"]:format(tot))
             local instPart = L["Inst: %d/%d"]:format(usedH, maxH)
             local lfgColor = (dispCnt > 0) and "|cff4be878" or "|cffdce2ec"
             local instColor = (usedH >= maxH) and "|cffff5555" or ((usedH == maxH - 1) and "|cffffb833" or "|cff9eb2c8")
@@ -12145,6 +12237,24 @@ function LFGFrameTab:PopulateOfficialChatMenu(root, opts)
             else
                 ns:Print("%s", L["Official Chat [SC] button hidden. Re-enable anytime in Settings (/sc)."])
             end
+            if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                ns.Theme:NotifyElementHiddenByChromie({
+                    key = "hidden_official_chat_btn",
+                    title = L["Official Chat [SC] Button"],
+                    howText = L["To show the quick [SC] button on Official Chat again anytime, open Settings -> General & Tools (or type /sc)."],
+                    settingsTab = "general",
+                    settingsSection = "official",
+                    isStillHidden = function()
+                        return ns.db and ns.db.settings and ns.db.settings.officialChatQuickButton == false
+                    end,
+                    onReenable = function()
+                        if ns.db and ns.db.settings then ns.db.settings.officialChatQuickButton = true end
+                        LFGFrameTab:RefreshOfficialChatQuickButton()
+                        ns:Emit("SETTINGS_UPDATED")
+                        if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+                    end,
+                })
+            end
         end)
         root:CreateButton(L["Disable Official Chat Enhancements"], function()
             if ns.db and ns.db.settings then
@@ -12158,6 +12268,25 @@ function LFGFrameTab:PopulateOfficialChatMenu(root, opts)
                 ns:Print("%s %s", L["Official Chat enhancements disabled. Re-enable anytime in Settings (/sc)."], ns:BuildSettingsLink("general", "official"))
             else
                 ns:Print("%s", L["Official Chat enhancements disabled. Re-enable anytime in Settings (/sc)."])
+            end
+            if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                ns.Theme:NotifyElementHiddenByChromie({
+                    key = "hidden_official_chat_enh",
+                    title = L["Official Chat Enhancements"],
+                    howText = L["To re-enable Official Chat enhancements anytime, open Settings -> General & Tools (or type /sc)."],
+                    settingsTab = "general",
+                    settingsSection = "official",
+                    isStillHidden = function()
+                        return ns.db and ns.db.settings and ns.db.settings.embedOfficialChat == false
+                    end,
+                    onReenable = function()
+                        if ns.db and ns.db.settings then ns.db.settings.embedOfficialChat = true end
+                        LFGFrameTab:RefreshOfficialChatQuickButton()
+                        ns:Emit("SETTINGS_UPDATED")
+                        ns:Emit("CHAT_UPDATED")
+                        if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+                    end,
+                })
             end
         end)
         root:CreateButton(L["Settings"], function()
@@ -12461,9 +12590,15 @@ function LFGFrameTab:AttachProfessionButton()
                 local s = ns.db and ns.db.settings
                 local onLbl = "|cff3fb950" .. L["On"] .. "|r"
                 local offLbl = "|cff8b949e" .. L["Off"] .. "|r"
+                myCnt = myCnt or 0
+                uniqCnt = uniqCnt or 0
+                altCnt = altCnt or 0
+                local myRecTxt = (myCnt == 1) and L["1 recipe"] or L["%d recipes"]:format(myCnt)
+                local uniqRecTxt = (uniqCnt == 1) and L["1 recipe"] or L["%d recipes"]:format(uniqCnt)
+                local altCntTxt = (altCnt == 1) and L["1 alt"] or L["%d alts"]:format(altCnt)
                 return {
-                    { left = L["This Character"], right = L["%d recipes"]:format(myCnt or 0) },
-                    { left = L["Account Catalog"], right = L["%d recipes (%d alts)"]:format(uniqCnt or 0, altCnt or 0) },
+                    { left = L["This Character"], right = myRecTxt },
+                    { left = L["Account Catalog"], right = uniqRecTxt .. " (" .. altCntTxt .. ")" },
                     { left = L["Craftable Tooltips"], right = (not s or s.tooltipRecipeAlts ~= false) and onLbl or offLbl },
                     { left = L["Guild Recipe Replies"], right = (not s or s.guildRecipeReply ~= false) and onLbl or offLbl },
                 }
@@ -12515,6 +12650,24 @@ function LFGFrameTab:AttachProfessionButton()
         else
             ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
         end
+                    if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                        ns.Theme:NotifyElementHiddenByChromie({
+                            key = "hidden_embed_prof",
+                            title = L["Professions"],
+                            howText = L["To show the SocialCentral [SC] helper inside your Profession windows again anytime, open Settings -> Summary & Windows (or type /sc)."],
+                            settingsTab = "overview",
+                            settingsSection = "windows",
+                            isStillHidden = function()
+                                return ns.db and ns.db.settings and ns.db.settings.embedProfessionWindow == false
+                            end,
+                            onReenable = function()
+                                if ns.db and ns.db.settings then ns.db.settings.embedProfessionWindow = true end
+                                LFGFrameTab:RefreshProfessionQuickButton()
+                                ns:Emit("SETTINGS_UPDATED")
+                                if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+                            end,
+                        })
+                    end
                 end)
                 root:CreateButton(L["Settings"], function()
                     if ns.Settings and ns.Settings.Open then ns.Settings:Open("overview") end
@@ -12718,6 +12871,9 @@ function LFGFrameTab:ActivateAddonTabForShortcut(winKey, hostFrame)
     end
     if not (hostFrame and hostFrame.IsShown and hostFrame:IsShown()) then
         return false
+    end
+    if ns.UI and ns.UI.MarkMapHostInteracted then
+        ns.UI:MarkMapHostInteracted(hostFrame)
     end
     if winKey == "I" then
         if self.active then
@@ -13330,6 +13486,17 @@ function LFGFrameTab:Init()
             end
         end)
     end
+
+    ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
+        local sh = LFGFrameTab.standaloneHost
+        local lfgHost = _G.LFGParentFrame
+        if LFGFrameTab.active and sh and sh._combatOverlay and sh:IsShown() and lfgHost and lfgHost.IsShown and lfgHost:IsShown() then
+            LFGFrameTab:ShowSubPanel()
+        end
+        if ns.UI and ns.UI.SyncWorldMapHostCoexistence and (_G.WorldMapFrame and _G.WorldMapFrame.IsShown and _G.WorldMapFrame:IsShown()) then
+            ns.UI:SyncWorldMapHostCoexistence()
+        end
+    end)
 
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
         LFGFrameTab._hadOfficialActiveEntry = (C_LFGList and C_LFGList.HasActiveEntryInfo and Safe.Value(Safe.Call(C_LFGList.HasActiveEntryInfo))) == true

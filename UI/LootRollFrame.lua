@@ -119,10 +119,18 @@ end
 
 local function ShowItemHoverTooltip(owner, itemLink, allowCompare)
     if not (owner and GameTooltip and itemLink and itemLink ~= "") then return end
+    local nowMono = (GetTime and GetTime()) or 0
+    if GameTooltip.IsOwned and GameTooltip:IsOwned(owner) and GameTooltip.IsShown and GameTooltip:IsShown()
+        and owner._scLastTipLink == itemLink and (nowMono - (owner._scLastTipAt or 0)) < 0.35
+    then
+        return
+    end
+    owner._scLastTipLink = itemLink
+    owner._scLastTipAt = nowMono
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     GameTooltip:ClearLines()
     local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, itemLink)
-    local hasLines = ok or (GameTooltip.NumLines and (GameTooltip:NumLines() or 0) > 0)
+    local hasLines = ok and ((not GameTooltip.NumLines) or ((GameTooltip:NumLines() or 0) > 0))
     if hasLines then
         local autoCmp = (not ns.db or not ns.db.settings or ns.db.settings.lootRollShowTooltipsCompare ~= false)
         local modCmp = (IsShiftKeyDown and IsShiftKeyDown()) or (IsModifiedClick and IsModifiedClick("COMPAREITEMS"))
@@ -131,12 +139,25 @@ local function ShowItemHoverTooltip(owner, itemLink, allowCompare)
         end
         GameTooltip:Show()
     else
+        owner._scLastTipLink = nil
+        owner._scLastTipAt = nil
         GameTooltip:Hide()
     end
 end
 
-local function HideItemHoverTooltip()
-    if GameTooltip then GameTooltip:Hide() end
+local function HideItemHoverTooltip(owner)
+    if owner then
+        owner._scLastTipLink = nil
+        owner._scLastTipAt = nil
+    end
+    if GameTooltip then
+        local curOwner = GameTooltip.GetOwner and GameTooltip:GetOwner()
+        if curOwner then
+            curOwner._scLastTipLink = nil
+            curOwner._scLastTipAt = nil
+        end
+        GameTooltip:Hide()
+    end
     if _G.ShoppingTooltip1 and _G.ShoppingTooltip1.Hide then _G.ShoppingTooltip1:Hide() end
     if _G.ShoppingTooltip2 and _G.ShoppingTooltip2.Hide then _G.ShoppingTooltip2:Hide() end
 end
@@ -431,7 +452,8 @@ local function FormatNonGearComparisonNote(comp)
         bits[#bits + 1] = "|cff9da7b5" .. string.format(L["Known by alt: %s"], comp.recipeKnownAlts[1]) .. "|r"
     end
     if comp.smallestBagSlots ~= nil then
-        bits[#bits + 1] = "|cff9da7b5" .. string.format(L["Smallest equipped bag: %d slots"], comp.smallestBagSlots) .. "|r"
+        local bagStr = (comp.smallestBagSlots == 1) and L["Smallest equipped bag: 1 slot"] or string.format(L["Smallest equipped bag: %d slots"], comp.smallestBagSlots)
+        bits[#bits + 1] = "|cff9da7b5" .. bagStr .. "|r"
     end
     if (comp.ownedCount or 0) > 0 then
         bits[#bits + 1] = "|cff58a6ff" .. string.format(L["In bag/bank: x%d"], comp.ownedCount) .. "|r"
@@ -447,7 +469,7 @@ end
 local function ApplyDefaultLootRollPlacement(win)
     if not (win and UIParent) then return end
     win:ClearAllPoints()
-    win:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -110, 148)
+    win:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -110, -240)
 end
 
 local function ApplyAdaptiveLootRollHeight(win, newHeight, newWidth)
@@ -458,11 +480,10 @@ local function ApplyAdaptiveLootRollHeight(win, newHeight, newWidth)
     local isDragging = (win._scDragging == true)
     local left = (wasShown and not isDragging and win.GetLeft) and win:GetLeft() or nil
     local right = (wasShown and not isDragging and win.GetRight) and win:GetRight() or nil
-    local bottom = (wasShown and not isDragging and win.GetBottom) and win:GetBottom() or nil
     local top = (wasShown and not isDragging and win.GetTop) and win:GetTop() or nil
-    local cx, cy
+    local cx
     if wasShown and not isDragging and win.GetCenter then
-        cx, cy = win:GetCenter()
+        cx = win:GetCenter()
     end
     local uw, uh
     if UIParent and UIParent.GetSize then
@@ -472,26 +493,17 @@ local function ApplyAdaptiveLootRollHeight(win, newHeight, newWidth)
         win:SetWidth(ww)
     end
     win:SetHeight(h)
-    if wasShown and not isDragging and left and right and bottom and top and uw and uh and uw > 0 and uh > 0 then
+    -- Pin the top edge (TOPLEFT / TOPRIGHT) so dynamic comparisons, voter tallies, and tabs only expand/collapse downward.
+    if wasShown and not isDragging and left and right and top and uw and uh and uw > 0 and uh > 0 then
         local anchorRight = (cx ~= nil and cx >= (uw * 0.5))
-        local anchorTop = (cy ~= nil and cy >= (uh * 0.5))
+        local clampedTop = math.max(math.min(uh, h), math.min(uh, top))
         win:ClearAllPoints()
-        if anchorRight and anchorTop then
+        if anchorRight then
             local clampedRight = math.max(ww, math.min(uw, right))
-            local clampedTop = math.max(h, math.min(uh, top))
             win:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", clampedRight - uw, clampedTop - uh)
-        elseif anchorRight then
-            local clampedRight = math.max(ww, math.min(uw, right))
-            local clampedBottom = math.max(0, math.min(math.max(0, uh - h), bottom))
-            win:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", clampedRight - uw, clampedBottom)
-        elseif anchorTop then
-            local clampedLeft = math.max(0, math.min(math.max(0, uw - ww), left))
-            local clampedTop = math.max(h, math.min(uh, top))
-            win:SetPoint("TOPLEFT", UIParent, "TOPLEFT", clampedLeft, clampedTop - uh)
         else
             local clampedLeft = math.max(0, math.min(math.max(0, uw - ww), left))
-            local clampedBottom = math.max(0, math.min(math.max(0, uh - h), bottom))
-            win:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", clampedLeft, clampedBottom)
+            win:SetPoint("TOPLEFT", UIParent, "TOPLEFT", clampedLeft, clampedTop - uh)
         end
     end
 end
@@ -692,6 +704,21 @@ local function OpenLootRollQuickConfigMenu(anchorBtn)
                     return ((ns.db and ns.db.settings and ns.db.settings.lootRollResultsButtonMode) or "when_enabled") == mId
                 end, function()
                     SaveRollOpt("lootRollResultsButtonMode", mId)
+                    if mId == "hidden" and ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                        ns.Theme:NotifyElementHiddenByChromie({
+                            key = "hidden_lootroll_btn",
+                            title = L["Group Loot Roll"],
+                            howText = L["You can still open Loot Roll Results anytime via the Quick Access Bar, typing /sc roll, right-clicking the Minimap button -> Group Loot Roll -> Button Visibility, or in Settings -> General & Tools -> Group Loot Roll."],
+                            settingsTab = "general",
+                            settingsSection = "lootroll",
+                            isStillHidden = function()
+                                return ns.db and ns.db.settings and ns.db.settings.lootRollResultsButtonMode == "hidden"
+                            end,
+                            onReenable = function()
+                                SaveRollOpt("lootRollResultsButtonMode", "when_enabled")
+                            end,
+                        })
+                    end
                 end)
             end
         end
@@ -701,6 +728,13 @@ local function OpenLootRollQuickConfigMenu(anchorBtn)
                 ns.Theme:ResetWindowPosition("loot_roll_helper")
             end
         end)
+        if not ns.Compat or not ns.Compat.IsAddonModuleLoaded or ns.Compat.IsAddonModuleLoaded("loottracker") then
+            root:CreateButton(L["Group Loot Tracker (Who Has What)"], function()
+                if ns.LootTrackerUI and ns.LootTrackerUI.OpenWindow then
+                    ns.LootTrackerUI:OpenWindow()
+                end
+            end)
+        end
         root:CreateButton(L["All Loot Roll Settings..."], function()
             if ns.Settings and ns.Settings.Open then
                 ns.Settings:Open("general", "lootroll")
@@ -949,7 +983,8 @@ local function BuildActiveComparisonSection(f, itemCard)
     botDiv:SetVertexColor(0.35, 0.32, 0.24, 0.45)
     compBox._botDiv = botDiv
 
-    local slotSwapBtn = Theme:CreateButton(compBox, 34, 17, "1/2", "default")
+    local slotSwapBtn = Theme:CreateButton(compBox, 36, 17, "1/2", "default")
+    Theme:AutoFitButton(slotSwapBtn, 36, 10, 64)
     slotSwapBtn:SetPoint("TOPRIGHT", compBox, "TOPRIGHT", -10, -5)
     slotSwapBtn:SetScript("OnClick", function()
         if LootRollUI.selectedRollID and ns.LootRoll and ns.LootRoll.SwapComparisonSlot then
@@ -1292,6 +1327,9 @@ function LootRollUI:EnsureFrame()
     ApplyDefaultLootRollPlacement(f)
     f:SetFrameStrata("DIALOG")
     f:SetFrameLevel(540)
+    if f.SetToplevel then
+        f:SetToplevel(true)
+    end
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
 
@@ -1466,6 +1504,7 @@ function LootRollUI:EnsureFrame()
     f._scLocked = (ns.db and ns.db.settings and ns.db.settings.lootRollCardLock == true) and true or false
     Theme:MakeMovable(f, {
         key = "loot_roll_helper",
+        anchor = "TOP",
         handles = { hdr, f },
         allowLockedRestore = true,
         onReset = ApplyDefaultLootRollPlacement,
@@ -1500,10 +1539,8 @@ function LootRollUI:EnsureFrame()
     stackBox.moreFs = stackMoreFs
     f.stackBox = stackBox
 
-    -- Multi-item selector strip (sleek borderless dark strip + item chips + pending counter)
+    -- Multi-item selector strip (sleek borderless dark strip + item chips + pending counter; anchored below actRow)
     local tabsRow = CreateFrame("Frame", nil, f)
-    tabsRow:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 0, 0)
-    tabsRow:SetPoint("TOPRIGHT", hdr, "BOTTOMRIGHT", 0, 0)
     tabsRow:SetHeight(27)
     tabsRow:Hide()
     local tabsBg = tabsRow:CreateTexture(nil, "BACKGROUND", nil, -1)
@@ -1566,6 +1603,8 @@ function LootRollUI:EnsureFrame()
         Theme:AttachDragHandle(actRow, f)
     end
     f.actRow = actRow
+    tabsRow:SetPoint("TOPLEFT", actRow, "BOTTOMLEFT", 0, 0)
+    tabsRow:SetPoint("TOPRIGHT", actRow, "BOTTOMRIGHT", 0, 0)
 
     local btnNeed = Theme:CreateButton(actRow, 86, 34, "", "default")
     ApplyIconOnlyLootButton(btnNeed, CHOICE_ICONS.NEED, 18, L["RollBtnNeed"], "NEED")
@@ -1860,7 +1899,7 @@ function LootRollUI:EnsureFrame()
         if not selfFrame._nextRollCheckAt or nowMono >= selfFrame._nextRollCheckAt then
             selfFrame._nextRollCheckAt = nowMono + 0.5
             local curPending = (ns.LootRoll and ns.LootRoll.GetUnvotedCount) and ns.LootRoll:GetUnvotedCount() or 0
-            if curPending == 0 or curPending ~= (selfFrame._prevActiveCount or 0) then
+            if curPending ~= (selfFrame._prevActiveCount or 0) then
                 LootRollUI:Refresh()
                 return
             end
@@ -1924,6 +1963,10 @@ function LootRollUI:EnsureFrame()
         WakeLootFrame(selfFrame)
         if Theme and Theme.HasSavedWindowPosition and Theme:HasSavedWindowPosition("loot_roll_helper") then
             Theme:RestoreWindowPosition(selfFrame, "loot_roll_helper", false, { allowLockedRestore = true })
+            local savedPos = Theme.GetSavedWindowPosition and Theme:GetSavedWindowPosition("loot_roll_helper")
+            if savedPos and savedPos.anchor ~= "TOP" and Theme.SaveWindowPosition then
+                Theme:SaveWindowPosition(selfFrame, "loot_roll_helper", { anchor = "TOP" })
+            end
         end
         ApplyAdaptiveLootRollHeight(selfFrame, selfFrame:GetHeight() or 200)
         LootRollUI:SyncCardLockVisual()
@@ -3015,7 +3058,8 @@ function LootRollUI:ShowEpicWinRec(rec)
         totalRolls = totalRolls + 1
     end
     if totalRolls > 1 then
-        subParts[#subParts + 1] = string.format(L["Won against %d players"], totalRolls - 1)
+        local oppCount = totalRolls - 1
+        subParts[#subParts + 1] = (oppCount == 1) and L["Won against 1 player"] or string.format(L["Won against %d players"], oppCount)
     elseif rec.bindOnPickUp then
         subParts[#subParts + 1] = L["BoP"]
     end
@@ -3232,6 +3276,24 @@ function LootRollUI:EnsureResultsButton()
                                 if SocialCentralDB and SocialCentralDB.settings then SocialCentralDB.settings.lootRollResultsButtonMode = modeId end
                                 ns:Emit("SETTINGS_UPDATED")
                                 LootRollUI:SyncResultsButton()
+                                if modeId == "hidden" and ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                                    ns.Theme:NotifyElementHiddenByChromie({
+                                        key = "hidden_lootroll_btn",
+                                        title = L["Group Loot Roll"],
+                                        howText = L["You can still open Loot Roll Results anytime via the Quick Access Bar, typing /sc roll, right-clicking the Minimap button -> Group Loot Roll -> Button Visibility, or in Settings -> General & Tools -> Group Loot Roll."],
+                                        settingsTab = "general",
+                                        settingsSection = "lootroll",
+                                        isStillHidden = function()
+                                            return ns.db and ns.db.settings and ns.db.settings.lootRollResultsButtonMode == "hidden"
+                                        end,
+                                        onReenable = function()
+                                            if ns.db and ns.db.settings then ns.db.settings.lootRollResultsButtonMode = "when_enabled" end
+                                            if SocialCentralDB and SocialCentralDB.settings then SocialCentralDB.settings.lootRollResultsButtonMode = "when_enabled" end
+                                            ns:Emit("SETTINGS_UPDATED")
+                                            LootRollUI:SyncResultsButton()
+                                        end,
+                                    })
+                                end
                             end)
                         end
                     end
@@ -3272,8 +3334,12 @@ function LootRollUI:EnsureResultsButton()
         GameTooltip:AddLine("|cffffd24dSocialCentral|r — " .. L["Loot Roll Results"], 1, 1, 1)
         local runSum = (ns.LootRoll and ns.LootRoll.GetLatestRunSummary) and ns.LootRoll:GetLatestRunSummary() or nil
         if runSum and (runSum.total or 0) > 0 then
+            local rsTot = runSum.total or 0
+            local rsWon = runSum.won or 0
+            local dropsTxt = (rsTot == 1) and L["1 drop"] or string.format(L["%d drops"], rsTot)
+            local wonTxt = (rsWon == 1) and L["1 won"] or string.format(L["%d won"], rsWon)
             GameTooltip:AddLine(
-                string.format(L["Last Group: %s (%d drops · %d won)"], tostring(runSum.zone or L["Group"]), runSum.total or 0, runSum.won or 0),
+                string.format(L["Last Group: %s (%s · %s)"], tostring(runSum.zone or L["Group"]), dropsTxt, wonTxt),
                 0.85, 0.90, 0.96
             )
         else
@@ -3423,8 +3489,8 @@ function LootRollUI:ConfirmClearHistory()
         ns.UI:OpenConfirmModal({
             title = L["Clear Roll History"],
             message = isChatRollTab
-                and string.format(L["Are you sure you want to clear all %d recorded Group /roll rounds?"], count)
-                or string.format(L["Are you sure you want to clear all %d recorded Loot Roll results?"], count),
+                and ((count == 1) and L["Are you sure you want to clear this 1 recorded Group /roll round?"] or string.format(L["Are you sure you want to clear all %d recorded Group /roll rounds?"], count))
+                or ((count == 1) and L["Are you sure you want to clear this 1 recorded Loot Roll result?"] or string.format(L["Are you sure you want to clear all %d recorded Loot Roll results?"], count)),
             confirmText = L["Clear"],
             confirmVariant = "danger",
             onConfirm = DoClear,
@@ -3898,16 +3964,17 @@ local function UpdateChatRollSessionRow(row, sess, _, pal)
     end
 
     local nRolls = #(sess.rolls or {})
+    local rollUnit = (nRolls == 1) and L["roll"] or L["rolls"]
     if sess.leaderName and sess.leaderRoll then
         local wHex = (sess.leaderClass and Compat and Compat.ClassHex and Compat.ClassHex(sess.leaderClass)) or "|cffe6edf3"
-        row.subFs:SetText(string.format("%s %s (%d) · %d %s", FormatChoiceIconTag("WON", 12), wHex .. sess.leaderName .. "|r", sess.leaderRoll, nRolls, L["rolls"]))
+        row.subFs:SetText(string.format("%s %s (%d) · %d %s", FormatChoiceIconTag("WON", 12), wHex .. sess.leaderName .. "|r", sess.leaderRoll, nRolls, rollUnit))
     elseif sess.osLeaderName and sess.osLeaderRoll then
         local wHex = (sess.osLeaderClass and Compat and Compat.ClassHex and Compat.ClassHex(sess.osLeaderClass)) or "|cffe6edf3"
-        row.subFs:SetText(string.format("|cff58b8ffOS|r %s (%d) · %d %s", wHex .. sess.osLeaderName .. "|r", sess.osLeaderRoll, nRolls, L["rolls"]))
+        row.subFs:SetText(string.format("|cff58b8ffOS|r %s (%d) · %d %s", wHex .. sess.osLeaderName .. "|r", sess.osLeaderRoll, nRolls, rollUnit))
     elseif isLive and nRolls == 0 then
         row.subFs:SetText("|cff47ef66" .. L["Waiting for /roll..."] .. "|r")
     else
-        row.subFs:SetText(string.format("%d %s", nRolls, L["rolls"]))
+        row.subFs:SetText(string.format("%d %s", nRolls, rollUnit))
     end
 end
 
@@ -4487,8 +4554,8 @@ local function BuildChatRollsPane(parent)
     end)
     pane.winChatBtn = winChatBtn
 
-    local copyBtn = Theme:CreateButton(actBar, 70, 22, L["Copy"], "default")
-    Theme:AutoFitButton(copyBtn, 58, 14, 92)
+    local copyBtn = Theme:CreateButton(actBar, 74, 22, L["Copy"], "default")
+    Theme:AutoFitButton(copyBtn, 60, 14, 128)
     copyBtn:SetPoint("LEFT", winChatBtn, "RIGHT", 5, 0)
     copyBtn:SetScript("OnClick", function()
         if pane._selectedSess and ns.LootRoll and ns.UI and ns.UI.OpenCopyModal then
@@ -4761,8 +4828,13 @@ function LootRollUI:EnsureResultsWindow()
         GameTooltip:SetOwner(selfBar, "ANCHOR_TOP")
         GameTooltip:ClearLines()
         if rs and (rs.total or 0) > 0 then
+            local rsTot = rs.total or 0
+            local rsWon = rs.won or 0
             GameTooltip:AddLine("|cffffd24d" .. L["Last Group Summary"] .. "|r — " .. tostring(rs.zone or L["Group"]), 1, 1, 1)
-            GameTooltip:AddLine(string.format(L["%d drops · %d won"], rs.total or 0, rs.won or 0), 0.85, 0.90, 0.96)
+            GameTooltip:AddLine(
+                ((rsTot == 1) and L["1 drop"] or string.format(L["%d drops"], rsTot)) .. " · " .. ((rsWon == 1) and L["1 won"] or string.format(L["%d won"], rsWon)),
+                0.85, 0.90, 0.96
+            )
         else
             GameTooltip:AddLine("|cff58a6ff" .. L["Full History"] .. "|r — " .. L["Loot Analytics"], 1, 1, 1)
         end
@@ -4777,7 +4849,8 @@ function LootRollUI:EnsureResultsWindow()
                     local pp = an.perPlayer[i]
                     local cHex = (pp.classFile and Compat and Compat.ClassHex and Compat.ClassHex(pp.classFile)) or "|cffe6edf3"
                     local meTag = pp.isMe and (" |cffffea70(" .. L["You"] .. ")|r") or ""
-                    GameTooltip:AddDoubleLine(cHex .. tostring(pp.name or "?") .. "|r" .. meTag, string.format(L["%d won"], pp.wins or 0), 1, 1, 1, 1.0, 0.88, 0.35)
+                    local wCnt = pp.wins or 0
+                    GameTooltip:AddDoubleLine(cHex .. tostring(pp.name or "?") .. "|r" .. meTag, (wCnt == 1) and L["1 won"] or string.format(L["%d won"], wCnt), 1, 1, 1, 1.0, 0.88, 0.35)
                 end
             end
         end
@@ -5179,7 +5252,8 @@ function LootRollUI:RefreshResultsWindow()
         if curScope == "latest_run" then
             local rTot = runSum and runSum.total or 0
             local rWon = runSum and runSum.won or 0
-            win.statsFs:SetText(string.format(L["|cff9da7b5%d drops · |cffffea70%d won|r"], rTot, rWon))
+            local rDropsTxt = "|cff9da7b5" .. ((rTot == 1) and L["1 drop"] or string.format(L["%d drops"], rTot)) .. " · |cffffea70" .. ((rWon == 1) and L["1 won"] or string.format(L["%d won"], rWon)) .. "|r"
+            win.statsFs:SetText(rDropsTxt)
             if win.summaryBar then
                 win.summaryBar._runSum = runSum
                 win.summaryBar._analytics = analytics
@@ -5193,19 +5267,20 @@ function LootRollUI:RefreshResultsWindow()
                         bits[#bits + 1] = "|cff9da7b5" .. string.format(L["%d players"], runSum.participantCount) .. "|r"
                     end
                     win.summaryLeftFs:SetText(table.concat(bits, " · "))
-                    win.summaryRightFs:SetText(string.format(L["|cff9da7b5%d drops · |cffffea70%d won|r"], rTot, rWon) .. luckStr)
+                    win.summaryRightFs:SetText(rDropsTxt .. luckStr)
                 else
                     win.summaryLeftFs:SetText("|cff9da7b5" .. L["Showing only your latest dungeon, raid, or group session."] .. "|r")
                     win.summaryRightFs:SetText("")
                 end
             end
         else
-            win.statsFs:SetText(string.format(L["|cff9da7b5%d drops · |cffffea70%d won|r"], tot, won))
+            local totDropsTxt = "|cff9da7b5" .. ((tot == 1) and L["1 drop"] or string.format(L["%d drops"], tot)) .. " · |cffffea70" .. ((won == 1) and L["1 won"] or string.format(L["%d won"], won)) .. "|r"
+            win.statsFs:SetText(totDropsTxt)
             if win.summaryBar then
                 win.summaryBar._runSum = nil
                 win.summaryBar._analytics = analytics
                 win.summaryLeftFs:SetText("|cff58a6ff" .. L["Full History"] .. ":|r |cff9da7b5" .. L["Showing all saved drops and previous groups."] .. "|r")
-                win.summaryRightFs:SetText(string.format(L["|cff9da7b5%d drops · |cffffea70%d won|r"], tot, won) .. luckStr)
+                win.summaryRightFs:SetText(totDropsTxt .. luckStr)
             end
         end
 
@@ -5241,13 +5316,13 @@ function LootRollUI:RefreshResultsWindow()
         for _, s in ipairs(sessions) do
             if s.isTied then tiedCount = tiedCount + 1 end
         end
-        win.statsFs:SetText(string.format(L["|cff9da7b5%d /roll rounds|r"], #sessions))
+        win.statsFs:SetText((#sessions == 1) and L["|cff9da7b51 /roll round|r"] or string.format(L["|cff9da7b5%d /roll rounds|r"], #sessions))
         if win.summaryBar then
             win.summaryBar._runSum = nil
             win.summaryBar._analytics = nil
             win.summaryLeftFs:SetText("|cffffd24d" .. L["Raid Leader /roll Console:"] .. "|r |cff9da7b5" .. L["MS (1-100) · OS (1-50) · Automatic duplicate & tie detection"] .. "|r")
             if tiedCount > 0 then
-                win.summaryRightFs:SetText(string.format("|cffff9b3d%d %s|r", tiedCount, L["tied rounds"]))
+                win.summaryRightFs:SetText(string.format("|cffff9b3d%d %s|r", tiedCount, (tiedCount == 1) and L["tied round"] or L["tied rounds"]))
             else
                 win.summaryRightFs:SetText(string.format("|cff9da7b5%d / %d|r", #sessions, totalChatSess))
             end
@@ -5657,10 +5732,11 @@ local function RefreshStackedMode(f, active, unvotedCount)
                 sr.bopBtn:Hide()
                 sr.statusFs:Hide()
                 local showDE = (r.canDisenchant == true)
+                local reserveDESlot = showDE or (LootRollUI._sessionHasDE == true)
                 sr.btnPass:Show()
-                sr.btnDE:SetShown(showDE)
+                sr.btnDE:SetShown(reserveDESlot)
                 sr.btnGreed:ClearAllPoints()
-                if showDE then
+                if reserveDESlot then
                     sr.btnGreed:SetPoint("RIGHT", sr.btnDE, "LEFT", -4, 0)
                 else
                     sr.btnGreed:SetPoint("RIGHT", sr.btnPass, "LEFT", -4, 0)
@@ -5688,7 +5764,10 @@ local function RefreshStackedMode(f, active, unvotedCount)
 
     local stackH = (shownCards * rowH)
     if overflowCards > 0 then
-        f.stackBox.moreFs:SetText("|cff9da7b5" .. string.format(L["+%d more drops — click layout icon to browse all tabs"], overflowCards) .. "|r")
+        local moreTxt = (overflowCards == 1)
+            and L["+1 more drop — click layout icon to browse all tabs"]
+            or string.format(L["+%d more drops — click layout icon to browse all tabs"], overflowCards)
+        f.stackBox.moreFs:SetText("|cff9da7b5" .. moreTxt .. "|r")
         f.stackBox.moreFs:Show()
         stackH = stackH + 18
     else
@@ -5748,6 +5827,7 @@ function LootRollUI:Refresh(eventArgId, eventReason)
     end
     if not (ns.LootRoll and ns.LootRoll.IsEnabled and ns.LootRoll:IsEnabled()) and not hasSimActive then
         self._knownPendingRollIds = {}
+        self._sessionHasDE = nil
         if self.frame and self.frame:IsShown() then
             self.frame:Hide()
         end
@@ -5763,6 +5843,7 @@ function LootRollUI:Refresh(eventArgId, eventReason)
         self._inCompactPostVote = false
         self._inStackedCompactToggle = false
         self._knownPendingRollIds = {}
+        self._sessionHasDE = nil
         if self.frame and self.frame:IsShown() then
             self.frame:Hide()
         end
@@ -5777,6 +5858,9 @@ function LootRollUI:Refresh(eventArgId, eventReason)
         for _, r in ipairs(active) do
             if r and r.rollID then
                 nextKnown[r.rollID] = true
+                if r.canDisenchant == true then
+                    self._sessionHasDE = true
+                end
                 if not known[r.rollID] then
                     hasNewPending = true
                 end
@@ -5882,13 +5966,14 @@ function LootRollUI:Refresh(eventArgId, eventReason)
     local showTabs = hasMulti
     f.tabsRow:SetShown(showTabs)
     f.actRow:ClearAllPoints()
+    f.actRow:SetPoint("TOPLEFT", f.header, "BOTTOMLEFT", 0, 0)
+    f.actRow:SetPoint("TOPRIGHT", f.header, "BOTTOMRIGHT", 0, 0)
     if showTabs then
-        f.actRow:SetPoint("TOPLEFT", f.tabsRow, "BOTTOMLEFT", 0, 0)
-        f.actRow:SetPoint("TOPRIGHT", f.tabsRow, "BOTTOMRIGHT", 0, 0)
 
         if f.tabsCountFs then
             if unvotedCount > 0 then
-                f.tabsCountFs:SetText("|cffffd24d" .. string.format(L["%d pending"], unvotedCount) .. "|r")
+                local pendTxt = (unvotedCount == 1) and L["1 pending"] or string.format(L["%d pending"], unvotedCount)
+                f.tabsCountFs:SetText("|cffffd24d" .. pendTxt .. "|r")
             else
                 f.tabsCountFs:SetText(string.format("|cff8b949e%d / %d|r", selectedIdx, #active))
             end
@@ -6046,12 +6131,7 @@ function LootRollUI:Refresh(eventArgId, eventReason)
     else
         f.tabPrevBtn:Hide()
         f.tabNextBtn:Hide()
-        f.actRow:SetPoint("TOPLEFT", f.header, "BOTTOMLEFT", 0, 0)
-        f.actRow:SetPoint("TOPRIGHT", f.header, "BOTTOMRIGHT", 0, 0)
     end
-    f.itemCard:ClearAllPoints()
-    f.itemCard:SetPoint("TOPLEFT", f.actRow, "BOTTOMLEFT", 0, 0)
-    f.itemCard:SetPoint("TOPRIGHT", f.actRow, "BOTTOMRIGHT", 0, 0)
 
     -- Hero Item Row
     f.iconBtn._itemLink = selectedRec.link
@@ -6144,6 +6224,11 @@ function LootRollUI:Refresh(eventArgId, eventReason)
     if isCompactPostVote then
         f.actRow:Hide()
         f.compBox:Hide()
+        if showTabs then
+            f.tabsRow:ClearAllPoints()
+            f.tabsRow:SetPoint("TOPLEFT", f.header, "BOTTOMLEFT", 0, 0)
+            f.tabsRow:SetPoint("TOPRIGHT", f.header, "BOTTOMRIGHT", 0, 0)
+        end
         f.itemCard:ClearAllPoints()
         if showTabs then
             f.itemCard:SetPoint("TOPLEFT", f.tabsRow, "BOTTOMLEFT", 0, 0)
@@ -6169,9 +6254,19 @@ function LootRollUI:Refresh(eventArgId, eventReason)
     else
         f.actRow:Show()
         f.compBox:Show()
+        if showTabs then
+            f.tabsRow:ClearAllPoints()
+            f.tabsRow:SetPoint("TOPLEFT", f.actRow, "BOTTOMLEFT", 0, 0)
+            f.tabsRow:SetPoint("TOPRIGHT", f.actRow, "BOTTOMRIGHT", 0, 0)
+        end
         f.itemCard:ClearAllPoints()
-        f.itemCard:SetPoint("TOPLEFT", f.actRow, "BOTTOMLEFT", 0, 0)
-        f.itemCard:SetPoint("TOPRIGHT", f.actRow, "BOTTOMRIGHT", 0, 0)
+        if showTabs then
+            f.itemCard:SetPoint("TOPLEFT", f.tabsRow, "BOTTOMLEFT", 0, 0)
+            f.itemCard:SetPoint("TOPRIGHT", f.tabsRow, "BOTTOMRIGHT", 0, 0)
+        else
+            f.itemCard:SetPoint("TOPLEFT", f.actRow, "BOTTOMLEFT", 0, 0)
+            f.itemCard:SetPoint("TOPRIGHT", f.actRow, "BOTTOMRIGHT", 0, 0)
+        end
         f.itemCard:SetHeight(66)
         f.iconBtn:SetSize(44, 44)
         f.timerNumFs:ClearAllPoints()
@@ -6265,14 +6360,15 @@ function LootRollUI:Refresh(eventArgId, eventReason)
         SyncIconButtonState(f.btnGreed, selectedRec.canGreed == true)
         SyncIconButtonState(f.btnPass, true)
         local showDE = (selectedRec.canDisenchant == true)
-        f.btnDE:SetShown(showDE)
+        local reserveDESlot = showDE or (self._sessionHasDE == true)
+        f.btnDE:SetShown(reserveDESlot)
         SyncIconButtonState(f.btnDE, showDE)
         f.btnNeed:Show()
         f.btnGreed:Show()
         f.btnPass:Show()
 
-        local rowBtns = showDE and { f.btnNeed, f.btnGreed, f.btnDE, f.btnPass } or { f.btnNeed, f.btnGreed, f.btnPass }
-        local bGap = showDE and 5 or 6
+        local rowBtns = reserveDESlot and { f.btnNeed, f.btnGreed, f.btnDE, f.btnPass } or { f.btnNeed, f.btnGreed, f.btnPass }
+        local bGap = reserveDESlot and 5 or 6
         local bW = math.floor((CARD_INNER_W - ((#rowBtns - 1) * bGap)) / #rowBtns)
         local totalW = (#rowBtns * bW) + ((#rowBtns - 1) * bGap)
         local startX = math.floor(((CARD_WIDTH - 4) - totalW) * 0.5)
@@ -6488,6 +6584,9 @@ function LootRollUI:Refresh(eventArgId, eventReason)
 end
 
 function LootRollUI:Init()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("lootroll") then
+        return
+    end
     local function ScheduleSuppressWonToast(recHint)
         if not self:ShouldSuppressOfficialRollBar() then return end
         self:SyncOfficialRollBarVisibility()

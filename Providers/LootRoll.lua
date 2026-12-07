@@ -868,6 +868,9 @@ local function MapModernRollState(stateVal)
 end
 
 function LootRoll:IsEnabled()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("lootroll") then
+        return false
+    end
     return (ns.db and ns.db.settings and ns.db.settings.lootRollHelperEnabled == true) and true or false
 end
 
@@ -1671,7 +1674,9 @@ function LootRoll:NotifyRollResolved(rec)
     rec._winnerNotified = true
     self.unreadResultsCount = (self.unreadResultsCount or 0) + 1
 
-    self:PlayWinnerChime(rec.winnerIsMe == true, rec.quality)
+    if not rec.allPassed and (rec.winnerIsMe == true or rec.myChoice ~= "PASS") then
+        self:PlayWinnerChime(rec.winnerIsMe == true, rec.quality)
+    end
     ns:Emit("LOOT_ROLL_WINNER", rec)
     ns:Emit("LOOT_ROLL_UPDATED", rec.rollID)
 
@@ -4854,6 +4859,17 @@ local LOOT_GROUP_CHAT_EVENTS = {
 }
 
 function LootRoll:SyncEventRegistration()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("lootroll") then
+        if self._lootCoreEventsOn then
+            self._lootCoreEventsOn = false
+            ns.UnregisterEvent(self, "START_LOOT_ROLL")
+            ns.UnregisterEvent(self, "CANCEL_LOOT_ROLL")
+            ns.UnregisterEvent(self, "CONFIRM_LOOT_ROLL")
+            ns.UnregisterEvent(self, "CONFIRM_DISENCHANT_ROLL")
+            ns.UnregisterEvent(self, "GROUP_ROSTER_UPDATE")
+        end
+        return
+    end
     local s = ns.db and ns.db.settings
     local rollOn = (s ~= nil and s.lootRollHelperEnabled == true)
     local needsPrompt = (not s) or (s.lootRollPromptAnswered ~= true)
@@ -5139,6 +5155,9 @@ function LootRoll:MarkPreexistingCompletedHistoryKeys()
 end
 
 function LootRoll:Init()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("lootroll") then
+        return
+    end
     SanitizeSavedLootHistory()
     LoadChatRollSessionsFromCharDB(self)
     self:SyncEventRegistration()

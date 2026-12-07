@@ -2,6 +2,7 @@ local _, ns = ...
 
 local L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
 local Safe = ns.Safe
+local Compat = ns.Compat
 local Theme = ns.Theme
 
 local GatherUI = {
@@ -604,6 +605,27 @@ local function OpenToggleBtnContextMenu(anchorBtn)
             else
                 ns:Print("%s", L["Collectibles Highlight disabled."])
             end
+            if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                ns.Theme:NotifyElementHiddenByChromie({
+                    key = "hidden_gather_highlight",
+                    title = L["Collectibles Highlight"],
+                    howText = L["To re-enable Collectibles Highlight and its floating button anytime, open Settings -> Radar & Map -> Collectibles Highlight (or toggle it from the Quick Access Bar)."],
+                    settingsTab = "radar",
+                    settingsSection = "gather",
+                    isStillHidden = function()
+                        return ns.db and ns.db.settings and ns.db.settings.gatherHighlightEnabled == false
+                    end,
+                    onReenable = function()
+                        if ns.GatherHighlight and ns.GatherHighlight.SetEnabled then
+                            ns.GatherHighlight:SetEnabled(true, true)
+                        elseif ns.db and ns.db.settings then
+                            ns.db.settings.gatherHighlightEnabled = true
+                            ns.db.settings.gatherHighlightQuickButton = true
+                            ns:Emit("SETTINGS_UPDATED")
+                        end
+                    end,
+                })
+            end
         end)
         root:CreateDivider()
         root:CreateCheckbox(L["Lock button position"], function()
@@ -626,6 +648,25 @@ local function OpenToggleBtnContextMenu(anchorBtn)
             end
             GatherUI:SyncToggleButton()
             ns:Emit("SETTINGS_UPDATED")
+            if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                ns.Theme:NotifyElementHiddenByChromie({
+                    key = "hidden_gather_btn",
+                    title = L["Collectibles Highlight"],
+                    howText = L["Collectibles Highlight stays active in the background. To show its floating button again anytime, open Settings -> Radar & Map -> Collectibles Highlight."],
+                    settingsTab = "radar",
+                    settingsSection = "gather",
+                    isStillHidden = function()
+                        return ns.db and ns.db.settings and ns.db.settings.gatherHighlightQuickButton == false
+                    end,
+                    onReenable = function()
+                        if ns.db and ns.db.settings then
+                            ns.db.settings.gatherHighlightQuickButton = true
+                        end
+                        GatherUI:SyncToggleButton()
+                        ns:Emit("SETTINGS_UPDATED")
+                    end,
+                })
+            end
         end)
         root:CreateButton(L["Open Settings"], function()
             if ns.Settings and ns.Settings.Open then
@@ -821,6 +862,12 @@ function GatherUI:ToggleClassicSparklesFromButton()
 end
 
 function GatherUI:SyncToggleButton()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather") then
+        if self.toggleBtnFrame and self.toggleBtnFrame:IsShown() then
+            self.toggleBtnFrame:Hide()
+        end
+        return
+    end
     local s = ns.db and ns.db.settings
     local shouldShow = (s ~= nil) and (s.gatherHighlightEnabled == true) and (s.gatherHighlightQuickButton ~= false)
     if not shouldShow then
@@ -1584,6 +1631,10 @@ end
 
 function GatherUI:Init()
     if self.initialized then
+        return
+    end
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather") then
+        self.initialized = true
         return
     end
     self.initialized = true

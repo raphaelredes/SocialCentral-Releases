@@ -1,0 +1,1721 @@
+local ADDON_NAME, ns = ...
+local L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
+local Safe = ns.Safe
+local Compat = ns.Compat
+
+-- Group Loot & Split-Piece Tracker engine for WoW: Forever (16001).
+-- Records who looted, won, crafted, or received via trade each item in your group:
+--   * Captures white/quest/chest items (e.g. Uldaman's Shaft of Tsol + Gni'kiv Medallion)
+--     that bypass Blizzard's Need/Greed roll bar, alongside rolled gear and dungeon keys.
+--   * Detects split combinable pieces held by different party members and emits local alerts
+--     + 1-click polite /p draft builders (never automated chat spam).
+--   * Fully opt-in via Esc -> AddOns (SocialCentral_LootTracker), Chromie intro prompt,
+--     and Settings -> General & Tools -> Group Loot Tracker.
+local LootTracker = {
+    initialized = false,
+    _eventsActive = false,
+    _lootPatterns = nil,
+    _pendingFirstPromptBuffer = {},
+    _pendingPromptQueued = false,
+    _sessionCache = nil,
+    _bagScanQueued = false,
+    _lastBagScanAt = 0,
+    _lastBossName = nil,
+    _lastBossAt = 0,
+    _notifiedStates = {},
+    _activeTrade = nil,
+    _pendingClosingTrade = nil,
+    _bagHeldMap = {},
+    _bagResultsMap = {},
+}
+ns.LootTracker = LootTracker
+table.insert(ns.modules, LootTracker)
+
+local CItemInstantFn = C_Item and C_Item.GetItemInfoInstant
+local CItemNameFn = C_Item and C_Item.GetItemNameByID
+local CItemIconFn = C_Item and C_Item.GetItemIconByID
+local CItemQualityFn = C_Item and C_Item.GetItemQualityByID
+local CItemReqLoadFn = C_Item and C_Item.RequestLoadItemDataByID
+
+local GetContNumSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+local GetContItemID = (C_Container and C_Container.GetContainerItemID) or GetContainerItemID
+local GetContItemLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
+
+local ITEM_CLASS_QUEST = (Enum and Enum.ItemClass and Enum.ItemClass.Questitem) or 12
+local ITEM_CLASS_KEY = (Enum and Enum.ItemClass and Enum.ItemClass.Key) or 13
+local MAX_SESSION_ITEMS = 180
+local MAX_PENDING_BUFFER = 24
+local BAG_SCAN_MIN_INTERVAL = 0.75
+
+-- Curated catalog of split combinable dungeon quest sets & single-holder keys.
+local SPLIT_SET_DEFS = {
+    {
+        id = "uldaman_prehistoria",
+        titleKey = "Uldaman: Staff of Prehistoria",
+        zoneKey = "Uldaman",
+        purposeKey = "Awakens Ironaya and opens the Hidden Chamber.",
+        resultItemID = 7733,
+        resultNameKey = "Staff of Prehistoria",
+        resultNameHints = {
+            "staff of prehistoria",
+            "cajado da pre-historia",
+            "cajado da pré-história",
+            "cetro de la prehistoria",
+            "baston de prehistoria",
+            "bastón de prehistoria",
+        },
+        samePlayerRequired = true,
+        parts = {
+            {
+                itemID = 7741,
+                nameKey = "The Shaft of Tsol",
+                sourceKey = "Revelosh",
+                nameHints = { "shaft of tsol", "haste de tsol", "vara de tsol", "baston de tsol", "bastón de tsol" },
+            },
+            {
+                itemID = 7740,
+                nameKey = "Gni'kiv Medallion",
+                sourceKey = "Baelog's Chest",
+                nameHints = { "gni'kiv medallion", "medalhao de gni'kiv", "medalhão de gni'kiv", "medallon de gni'kiv", "medallón de gni'kiv", "amulet of gni'kiv" },
+            },
+        },
+    },
+    {
+        id = "maraudon_scepter",
+        titleKey = "Maraudon: Scepter of Celebras",
+        zoneKey = "Maraudon",
+        purposeKey = "Unlocks the direct portal shortcut to Earth Song Falls.",
+        resultItemID = 17191,
+        resultNameKey = "Scepter of Celebras",
+        resultNameHints = { "scepter of celebras", "cetro de celebras" },
+        samePlayerRequired = true,
+        parts = {
+            {
+                itemID = 17702,
+                nameKey = "Celebrian Rod",
+                sourceKey = "Noxxion",
+                nameHints = { "celebrian rod", "bastao celebriano", "bastão celebriano", "vara celedrina" },
+            },
+            {
+                itemID = 17703,
+                nameKey = "Celebrian Diamond",
+                sourceKey = "Lord Vyletongue",
+                nameHints = { "celebrian diamond", "diamante celebriano", "diamante celedrino" },
+            },
+        },
+    },
+    {
+        id = "ubrs_seal",
+        titleKey = "Blackrock Spire: Seal of Ascension",
+        zoneKey = "Blackrock Spire",
+        purposeKey = "Attunes and opens the doors into Upper Blackrock Spire.",
+        resultItemID = 12344,
+        resultNameKey = "Seal of Ascension",
+        resultNameHints = { "seal of ascension", "selo da ascensao", "selo da ascensão", "sello de ascension", "sello de ascensión" },
+        samePlayerRequired = true,
+        parts = {
+            {
+                itemID = 12219,
+                nameKey = "Unadorned Seal of Ascension",
+                sourceKey = "LBRS Enemies",
+                nameHints = { "unadorned seal of ascension", "selo da ascensao desadornado", "selo da ascensão desadornado", "sello de ascension sin adornos", "sello de ascensión sin adornos" },
+            },
+            {
+                itemID = 12336,
+                nameKey = "Gemstone of Spirestone",
+                sourceKey = "Highlord Omokk",
+                nameHints = { "gemstone of spirestone", "gem of spirestone", "gema de pico da lanca", "gema de cumbrerroca" },
+            },
+            {
+                itemID = 12335,
+                nameKey = "Gemstone of Smolderthorn",
+                sourceKey = "War Master Voone",
+                nameHints = { "gemstone of smolderthorn", "gem of smolderthorn", "gema de espinhorubra", "gema de ardiente" },
+            },
+            {
+                itemID = 12337,
+                nameKey = "Gemstone of Bloodaxe",
+                sourceKey = "Overlord Wyrmthalak",
+                nameHints = { "gemstone of bloodaxe", "gem of bloodaxe", "gema do machado sangrento", "gema de hacha de sangre" },
+            },
+        },
+    },
+    {
+        id = "uldaman_necklace",
+        titleKey = "Uldaman: Shattered Necklace",
+        zoneKey = "Uldaman",
+        purposeKey = "Collects the necklace and all three gems for the restoration chain.",
+        resultItemID = nil,
+        samePlayerRequired = false,
+        parts = {
+            { itemID = 7666, nameKey = "Shattered Necklace", sourceKey = "Uldaman Drops", nameHints = { "shattered necklace", "colar estilhacado", "colar estilhaçado", "collar destrozado" } },
+            { itemID = 7669, nameKey = "Shattered Necklace Ruby", sourceKey = "Shadowforge Cache", nameHints = { "shattered necklace ruby" } },
+            { itemID = 7670, nameKey = "Shattered Necklace Sapphire", sourceKey = "Grimlok", nameHints = { "shattered necklace sapphire" } },
+            { itemID = 7671, nameKey = "Shattered Necklace Topaz", sourceKey = "Conspicuous Urn", nameHints = { "shattered necklace topaz" } },
+        },
+    },
+    {
+        id = "diremaul_gordok",
+        titleKey = "Dire Maul North: Gordok Keys",
+        zoneKey = "Dire Maul",
+        purposeKey = "Unlocks inner doors and knot shackles during Tribute runs.",
+        resultItemID = nil,
+        samePlayerRequired = false,
+        parts = {
+            { itemID = 18266, nameKey = "Gordok Courtyard Key", sourceKey = "Fengus's Chest", nameHints = { "gordok courtyard key" } },
+            { itemID = 18268, nameKey = "Gordok Inner Door Key", sourceKey = "Guard Mol'dar", nameHints = { "gordok inner door key" } },
+            { itemID = 18250, nameKey = "Gordok Shackle Key", sourceKey = "Gordok Ogres", nameHints = { "gordok shackle key" } },
+        },
+    },
+    {
+        id = "tbc_arcatraz_key",
+        titleKey = "Tempest Keep: Key to the Arcatraz",
+        zoneKey = "Tempest Keep",
+        purposeKey = "Unlocks the Arcatraz wing inside Tempest Keep.",
+        resultItemID = 31084,
+        resultNameKey = "Key to the Arcatraz",
+        resultNameHints = { "key to the arcatraz" },
+        samePlayerRequired = true,
+        parts = {
+            { itemID = 31085, nameKey = "Top Shard of the Arcatraz Key", sourceKey = "The Botanica", nameHints = { "top shard of the arcatraz key" } },
+            { itemID = 31086, nameKey = "Bottom Shard of the Arcatraz Key", sourceKey = "The Mechanar", nameHints = { "bottom shard of the arcatraz key" } },
+        },
+    },
+}
+
+local SINGLE_KEY_DEFS = {
+    [4631] = { nameKey = "Tablet of Ryun'eh", zoneKey = "Uldaman", noteKey = "Ancient Chest quest item (Solution to Doom)" },
+    [6893] = { nameKey = "Workshop Key", zoneKey = "Gnomeregan", noteKey = "Opens Gnomeregan back entrance shortcut" },
+    [7146] = { nameKey = "The Scarlet Key", zoneKey = "Scarlet Monastery", noteKey = "Opens Armory, Cathedral & Stratholme Live" },
+    [9240] = { nameKey = "Mallet of Zul'Farrak", zoneKey = "Zul'Farrak", noteKey = "Summons Gahz'rilla at the Gong" },
+    [9241] = { nameKey = "Sacred Mallet", zoneKey = "The Hinterlands", noteKey = "Charge at Jintha'Alor altar for Zul'Farrak" },
+    [10818] = { nameKey = "Yeh'kinya's Scroll", zoneKey = "Sunken Temple", noteKey = "Summons Avatar of Hakkar" },
+    [11000] = { nameKey = "Shadowforge Key", zoneKey = "Blackrock Depths", noteKey = "Opens main inner gates & shortcuts in BRD" },
+    [11078] = { nameKey = "Relic Coffer Key", zoneKey = "Blackrock Depths", noteKey = "Unlocks Black Vault coffers in BRD" },
+    [11140] = { nameKey = "Prison Cell Key", zoneKey = "Blackrock Depths", noteKey = "Opens prison doors inside BRD" },
+    [12382] = { nameKey = "Key to the City", zoneKey = "Stratholme", noteKey = "Opens Service Gate to Undead Stratholme" },
+    [13523] = { nameKey = "Blood of Innocents", zoneKey = "Scholomance", noteKey = "Summons Kirtonos the Herald at the brazier" },
+    [13704] = { nameKey = "Skeleton Key", zoneKey = "Scholomance", noteKey = "Unlocks Scholomance front entrance gate" },
+    [13873] = { nameKey = "Viewing Room Key", zoneKey = "Scholomance", noteKey = "Dropped by Rattlegore to unlock Viewing Room" },
+    [18249] = { nameKey = "Crescent Key", zoneKey = "Dire Maul", noteKey = "Opens Dire Maul West and North doors" },
+    [28395] = { nameKey = "Shattered Halls Key", zoneKey = "Hellfire Citadel", noteKey = "Unlocks Shattered Halls front gate" },
+}
+
+local PART_BY_ITEM_ID = {}
+local RESULT_SET_BY_ITEM_ID = {}
+local SET_BY_ID = {}
+local PART_HINT_TO_DEF = {}
+local RESULT_HINT_TO_SET = {}
+
+for _, setDef in ipairs(SPLIT_SET_DEFS) do
+    SET_BY_ID[setDef.id] = setDef
+    if setDef.resultItemID then
+        RESULT_SET_BY_ITEM_ID[setDef.resultItemID] = setDef
+    end
+    if type(setDef.resultNameHints) == "table" then
+        for _, hint in ipairs(setDef.resultNameHints) do
+            RESULT_HINT_TO_SET[hint] = setDef
+        end
+    end
+    for _, part in ipairs(setDef.parts) do
+        PART_BY_ITEM_ID[part.itemID] = { set = setDef, part = part }
+        if type(part.nameHints) == "table" then
+            for _, hint in ipairs(part.nameHints) do
+                PART_HINT_TO_DEF[hint] = { set = setDef, part = part }
+            end
+        end
+    end
+end
+
+local function LowerUtf8Safe(text)
+    if not text or text == "" then return "" end
+    if Compat and Compat.LowerUtf8 then
+        return Compat.LowerUtf8(text)
+    end
+    return string.lower(text)
+end
+
+local function EscapeLuaPattern(text)
+    return (text:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"))
+end
+
+local function TrimText(text)
+    local clean = Safe.String(text)
+    if not clean then return "" end
+    return (clean:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function ExtractFirstItemLink(msg)
+    if not msg then return nil end
+    return msg:match("(|c%x%x%x%x%x%x%x%x|Hitem:[^|]+|h.-|h|r)")
+        or msg:match("(|cn[^|]+:|Hitem:[^|]+|h.-|h|r)")
+        or msg:match("(|Hitem:[^|]+|h.-|h)")
+end
+
+local function ExtractItemIdFromLink(link)
+    if not link then return nil end
+    local idStr = link:match("|Hitem:(%d+)")
+    return idStr and tonumber(idStr) or nil
+end
+
+local function ExtractQualityFromLink(link)
+    if not link then return nil end
+    local hex = link:match("|cff(%x%x%x%x%x%x)|Hitem:")
+    if not hex then return nil end
+    local low = string.lower(hex)
+    if low == "9d9d9d" then return 0
+    elseif low == "ffffff" then return 1
+    elseif low == "1eff00" then return 2
+    elseif low == "0070dd" then return 3
+    elseif low == "a335ee" then return 4
+    elseif low == "ff8000" then return 5
+    elseif low == "e6cc80" or low == "00ccff" then return 6
+    end
+    return nil
+end
+
+local function ResolveSafeItemMeta(itemRef)
+    if not itemRef then return nil, nil, nil, nil, nil end
+    local idNum, iconTex, classID, subClassID
+    if CItemInstantFn then
+        local ok, rId, _, _, _, rIcon, rClass, rSub = pcall(CItemInstantFn, itemRef)
+        if ok then
+            idNum = Safe.Number(rId)
+            iconTex = Safe.Value(rIcon)
+            classID = Safe.Number(rClass)
+            subClassID = Safe.Number(rSub)
+        end
+    end
+    if not idNum then
+        local strRef = Safe.String(itemRef)
+        if strRef then
+            idNum = ExtractItemIdFromLink(strRef)
+        end
+    end
+    local name, quality
+    if idNum and CItemNameFn then
+        local okN, nVal = pcall(CItemNameFn, idNum)
+        if okN then name = Safe.String(nVal) end
+    end
+    if idNum and CItemQualityFn then
+        local okQ, qVal = pcall(CItemQualityFn, idNum)
+        if okQ then quality = Safe.Number(qVal) end
+    end
+    if idNum and not iconTex and CItemIconFn then
+        local okI, tVal = pcall(CItemIconFn, idNum)
+        if okI then iconTex = Safe.Value(tVal) end
+    end
+    local linkStr = Safe.String(itemRef)
+    if linkStr then
+        if not name or name == "" then
+            name = linkStr:match("%[(.-)%]")
+        end
+        if quality == nil then
+            quality = ExtractQualityFromLink(linkStr)
+        end
+    end
+    if idNum and (not name or name == "") and CItemReqLoadFn then
+        pcall(CItemReqLoadFn, idNum)
+    end
+    return idNum, name, quality, iconTex, classID, subClassID
+end
+
+local function BuildItemStackKey(itemLink, itemID, itemName)
+    if itemLink then
+        local idPart, sufPart = itemLink:match("|Hitem:(%d+):[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:([^:|]*)")
+        if idPart then
+            local suf = (sufPart and sufPart ~= "" and sufPart ~= "0") and (":" .. sufPart) or ""
+            return "id:" .. idPart .. suf
+        end
+    end
+    if itemID and itemID > 0 then
+        return "id:" .. tostring(itemID)
+    end
+    return "nm:" .. LowerUtf8Safe(itemName or "?")
+end
+
+local function IsSelfPronounToken(name)
+    if not name or name == "" then return false end
+    if _G.YOU and name == _G.YOU then return true end
+    local low = LowerUtf8Safe(name)
+    return low == "you" or low == "você" or low == "voce" or low == "tú" or low == "tu"
+end
+
+local function NormalizePlayerToken(rawName)
+    local clean = Safe.String(rawName)
+    if not clean then return nil end
+    local hp = clean:match("|Hplayer:([^:|]+)")
+    if hp and hp ~= "" then
+        clean = hp
+    end
+    clean = clean:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^|]+:", ""):gsub("|r", "")
+    clean = clean:gsub("%[", ""):gsub("%]", "")
+    return (clean:gsub("^%s+", ""):gsub("[%s%.%!%,]+$", ""))
+end
+
+local function ResolveForeverDisplayName(rawName, guid)
+    if not rawName or rawName == "" then return rawName end
+    if Compat and Compat.ParseForeverFullName then
+        local pf = Compat.ParseForeverFullName(rawName)
+        if pf and pf.fullName and pf.fullName ~= "" then
+            if not pf.surname or pf.surname == "" then
+                if Compat.LookupForeverFullName then
+                    local looked = Compat.LookupForeverFullName(pf.firstName, guid)
+                    if looked and looked.fullName and looked.fullName ~= "" then
+                        return looked.fullName
+                    end
+                end
+                if ns.Group and type(ns.Group.members) == "table" then
+                    local fLow = LowerUtf8Safe(pf.firstName)
+                    local foundFull, foundCount = nil, 0
+                    for _, m in ipairs(ns.Group.members) do
+                        local mName = (type(m) == "table") and (m.fullName or m.displayName or m.name) or nil
+                        if mName and mName ~= "" then
+                            local mPf = Compat.ParseForeverFullName(mName)
+                            if mPf and LowerUtf8Safe(mPf.firstName or "") == fLow then
+                                foundFull = mPf.fullName
+                                foundCount = foundCount + 1
+                            end
+                        end
+                    end
+                    if foundCount == 1 and foundFull then
+                        return foundFull
+                    end
+                end
+            end
+            return pf.fullName
+        end
+    end
+    return rawName
+end
+
+local function MakePlayerLookupKey(displayName)
+    if not displayName or displayName == "" then return "" end
+    if Compat and Compat.ParseCharacterFields then
+        local lk = Compat.ParseCharacterFields(displayName)
+        if lk and lk ~= "" then return lk end
+    end
+    return LowerUtf8Safe(displayName)
+end
+
+local function LookupGroupMemberClass(displayName, lk, guid)
+    if guid and _G.GetPlayerInfoByGUID then
+        local okG, _, gCls = pcall(_G.GetPlayerInfoByGUID, guid)
+        if okG then
+            local cleanG = Safe.String(gCls)
+            if cleanG then return cleanG end
+        end
+    end
+    if Compat and Compat.IsMe and Compat.IsMe(displayName, guid) then
+        local _, rawCls = Safe.Call(UnitClass, "player")
+        return Safe.String(rawCls)
+    end
+    if lk and ns.Store and ns.Store.socialByLookup and ns.Store.socialByLookup[lk] then
+        local sCls = ns.Store.socialByLookup[lk].classFile
+        if sCls and sCls ~= "" then return sCls end
+    end
+    if ns.Group and type(ns.Group.members) == "table" then
+        local dispLow = displayName and LowerUtf8Safe(displayName) or nil
+        for _, m in ipairs(ns.Group.members) do
+            if type(m) == "table" and m.classFile and m.classFile ~= "" then
+                local mLk = m.lookupKey or (m.fullName and MakePlayerLookupKey(m.fullName))
+                if (lk and mLk == lk) or (dispLow and m.fullName and LowerUtf8Safe(m.fullName) == dispLow) or (dispLow and m.name and LowerUtf8Safe(m.name) == dispLow) then
+                    return m.classFile
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function GetMyFullNameAndClass()
+    local myName = (Compat and Compat.MyFullName and Compat.MyFullName())
+        or Safe.String(Safe.Call(UnitName, "player"))
+        or "Player"
+    local _, rawCls = Safe.Call(UnitClass, "player")
+    return myName, Safe.String(rawCls)
+end
+
+local function FormatGlobalToPattern(globalFmt, defaultOrder)
+    local fmt = Safe.String(globalFmt)
+    if not fmt then return nil, defaultOrder end
+    local actualOrder = {}
+    local strFields = {}
+    local numFields = {}
+    if defaultOrder then
+        for _, f in ipairs(defaultOrder) do
+            if f == "count" or f == "roll" then
+                numFields[#numFields + 1] = f
+            else
+                strFields[#strFields + 1] = f
+            end
+        end
+    end
+    local prepared = fmt:gsub("|HlootHistory:%%%d*%$?[du]|h", "\5")
+    prepared = prepared:gsub("%%%%", "\4")
+    local seqIdx = 0
+    local strCursor = 0
+    local numCursor = 0
+    local token = prepared:gsub("%%(%d*)%$?([sdu])", function(posStr, conv)
+        seqIdx = seqIdx + 1
+        local idx = tonumber(posStr)
+        local fieldName
+        local isNumConv = (conv == "d" or conv == "u")
+        if idx and defaultOrder and defaultOrder[idx] then
+            fieldName = defaultOrder[idx]
+        elseif isNumConv and defaultOrder then
+            numCursor = numCursor + 1
+            fieldName = numFields[numCursor] or defaultOrder[seqIdx] or ("num" .. tostring(#actualOrder + 1))
+        elseif conv == "s" and defaultOrder then
+            strCursor = strCursor + 1
+            fieldName = strFields[strCursor] or defaultOrder[seqIdx] or ("cap" .. tostring(#actualOrder + 1))
+        else
+            fieldName = (defaultOrder and defaultOrder[seqIdx]) or ("cap" .. tostring(#actualOrder + 1))
+        end
+        local isNumField = (fieldName == "count" or fieldName == "roll")
+        if isNumConv and not isNumField then
+            numCursor = numCursor + 1
+            fieldName = numFields[numCursor] or "count"
+            isNumField = true
+        elseif (not isNumConv) and isNumField then
+            strCursor = strCursor + 1
+            fieldName = strFields[strCursor] or "player"
+            isNumField = false
+        end
+        actualOrder[#actualOrder + 1] = fieldName
+        if isNumField then
+            return "\2"
+        elseif fieldName == "link" then
+            return "\3"
+        end
+        return "\1"
+    end)
+
+    token = EscapeLuaPattern(token)
+    token = token:gsub("%%%.$", "%%.?")
+    token = token:gsub("\5", "|HlootHistory:%%d+|h")
+    token = token:gsub("\4", "%%%%")
+    token = token:gsub("\2", "(%%d+)")
+    token = token:gsub("\3", "(.-|Hitem:[^|]+|h%%[.-%%]|h|?r?)")
+    token = token:gsub("\1", "(.+)")
+    return "^" .. token .. "%s*$", actualOrder
+end
+
+local function BuildLootPatterns(self)
+    if self._lootPatterns then return self._lootPatterns end
+    local defs = {
+        { key = "LOOT_ITEM_CREATED_SELF_MULTIPLE", source = "CREATED", isSelf = true, order = { "link", "count" } },
+        { key = "LOOT_ITEM_CREATED_SELF", source = "CREATED", isSelf = true, order = { "link" } },
+        { key = "LOOT_ITEM_CREATED_MULTIPLE", source = "CREATED", isSelf = false, order = { "player", "link", "count" } },
+        { key = "LOOT_ITEM_CREATED", source = "CREATED", isSelf = false, order = { "player", "link" } },
+        { key = "LOOT_ROLL_YOU_WON_NO_SPAM_NEED_ROLE_BONUS", source = "WON", isSelf = true, order = { "roll", "link" } },
+        { key = "LOOT_ROLL_YOU_WON_NO_SPAM_NEED", source = "WON", isSelf = true, order = { "roll", "link" } },
+        { key = "LOOT_ROLL_YOU_WON_NO_SPAM_GREED", source = "WON", isSelf = true, order = { "roll", "link" } },
+        { key = "LOOT_ROLL_YOU_WON_NO_SPAM_DE", source = "WON", isSelf = true, order = { "roll", "link" } },
+        { key = "LOOT_ROLL_YOU_WON_NO_SPAM_DISENCHANT", source = "WON", isSelf = true, order = { "roll", "link" } },
+        { key = "LOOT_ROLL_YOU_WON_NO_SPAM_TRANSMOG", source = "WON", isSelf = true, order = { "roll", "link" } },
+        { key = "LOOT_ROLL_WON_NO_SPAM_NEED_ROLE_BONUS", source = "WON", isSelf = false, order = { "player", "roll", "link" } },
+        { key = "LOOT_ROLL_WON_NO_SPAM_NEED", source = "WON", isSelf = false, order = { "player", "roll", "link" } },
+        { key = "LOOT_ROLL_WON_NO_SPAM_GREED", source = "WON", isSelf = false, order = { "player", "roll", "link" } },
+        { key = "LOOT_ROLL_WON_NO_SPAM_DE", source = "WON", isSelf = false, order = { "player", "roll", "link" } },
+        { key = "LOOT_ROLL_WON_NO_SPAM_DISENCHANT", source = "WON", isSelf = false, order = { "player", "roll", "link" } },
+        { key = "LOOT_ROLL_WON_NO_SPAM_TRANSMOG", source = "WON", isSelf = false, order = { "player", "roll", "link" } },
+        { key = "LOOT_ROLL_YOU_WON", source = "WON", isSelf = true, order = { "link" } },
+        { key = "LOOT_ROLL_WON", source = "WON", isSelf = false, order = { "player", "link" } },
+        { key = "LOOT_ITEM_PUSHED_SELF_MULTIPLE", source = "LOOT", isSelf = true, order = { "link", "count" } },
+        { key = "LOOT_ITEM_PUSHED_SELF", source = "LOOT", isSelf = true, order = { "link" } },
+        { key = "LOOT_ITEM_SELF_MULTIPLE", source = "LOOT", isSelf = true, order = { "link", "count" } },
+        { key = "LOOT_ITEM_SELF", source = "LOOT", isSelf = true, order = { "link" } },
+        { key = "LOOT_ITEM_PUSHED_MULTIPLE", source = "LOOT", isSelf = false, order = { "player", "link", "count" } },
+        { key = "LOOT_ITEM_PUSHED", source = "LOOT", isSelf = false, order = { "player", "link" } },
+        { key = "LOOT_ITEM_MULTIPLE", source = "LOOT", isSelf = false, order = { "player", "link", "count" } },
+        { key = "LOOT_ITEM", source = "LOOT", isSelf = false, order = { "player", "link" } },
+    }
+    local out = {}
+    for _, def in ipairs(defs) do
+        local gVal = _G[def.key]
+        local pat, resolvedOrder = FormatGlobalToPattern(gVal, def.order)
+        if pat then
+            out[#out + 1] = {
+                pattern = pat,
+                source = def.source,
+                isSelf = def.isSelf == true,
+                order = resolvedOrder,
+            }
+        end
+    end
+    self._lootPatterns = out
+    return out
+end
+
+local function MatchCatalogInfo(itemID, itemName, classID)
+    local partInfo = itemID and PART_BY_ITEM_ID[itemID] or nil
+    local resultSet = itemID and RESULT_SET_BY_ITEM_ID[itemID] or nil
+    local keyInfo = itemID and SINGLE_KEY_DEFS[itemID] or nil
+    if not (partInfo or resultSet or keyInfo) and itemName and itemName ~= "" then
+        local low = LowerUtf8Safe(itemName)
+        partInfo = PART_HINT_TO_DEF[low]
+        if not partInfo then
+            resultSet = RESULT_HINT_TO_SET[low]
+        end
+    end
+    local isQuestOrKey = (classID == ITEM_CLASS_QUEST) or (classID == ITEM_CLASS_KEY)
+    return partInfo, resultSet, keyInfo, isQuestOrKey
+end
+
+local function ResolveZoneLabel()
+    local cur = (Compat and Compat.CurrentZoneName and Compat.CurrentZoneName()) or ""
+    if cur == "" and GetRealZoneText then
+        cur = Safe.String(Safe.Call(GetRealZoneText)) or ""
+    end
+    return cur
+end
+
+local function BuildCurrentGroupSignature()
+    if not (Compat and Compat.IsInGroup and Compat.IsInGroup()) then
+        return "SOLO", 1
+    end
+    local keys = {}
+    local function addUnit(u)
+        if not (UnitExists and Safe.Bool(Safe.Call(UnitExists, u)) == true) then return end
+        local uGuid = UnitGUID and Safe.String(Safe.Call(UnitGUID, u)) or nil
+        local resolved = Compat and Compat.ResolveUnitFullName and Compat.ResolveUnitFullName(u, uGuid, nil, true)
+        local nm = (resolved and resolved.fullName) or (UnitName and Safe.String(Safe.Call(UnitName, u)))
+        if nm and nm ~= "" then
+            keys[#keys + 1] = MakePlayerLookupKey(nm)
+        end
+    end
+    addUnit("player")
+    local isRaid = Compat and Compat.IsInRaid and Compat.IsInRaid()
+    local count = (GetNumGroupMembers and Safe.Number(Safe.Call(GetNumGroupMembers))) or 0
+    if isRaid then
+        for i = 1, math.min(count, 40) do
+            addUnit("raid" .. i)
+        end
+    else
+        for i = 1, 4 do
+            addUnit("party" .. i)
+        end
+    end
+    table.sort(keys)
+    return table.concat(keys, ","), math.max(1, #keys)
+end
+
+local function EnsureCharSession(self)
+    if self._sessionCache and type(_G.SocialCentralCharDB) == "table" and _G.SocialCentralCharDB.lootTrackerSession == self._sessionCache then
+        return self._sessionCache
+    end
+    if type(_G.SocialCentralCharDB) ~= "table" then
+        if not self._sessionCache then
+            self._sessionCache = {
+                startedAt = time(),
+                zone = ResolveZoneLabel(),
+                groupSig = "SOLO",
+                items = {},
+                byKey = {},
+            }
+        end
+        return self._sessionCache
+    end
+    local sess = _G.SocialCentralCharDB.lootTrackerSession
+    if type(sess) ~= "table" then
+        sess = {
+            startedAt = time(),
+            zone = ResolveZoneLabel(),
+            groupSig = "SOLO",
+            items = {},
+            byKey = {},
+        }
+        _G.SocialCentralCharDB.lootTrackerSession = sess
+    end
+    if type(sess.items) ~= "table" then sess.items = {} end
+    if type(sess.byKey) ~= "table" then sess.byKey = {} end
+    -- Rebuild O(1) index cleanly if loaded after reload
+    if #sess.items > 0 and next(sess.byKey) == nil then
+        for idx, rec in ipairs(sess.items) do
+            if type(rec) == "table" and rec.entryKey then
+                sess.byKey[rec.entryKey] = rec
+            end
+            if idx >= MAX_SESSION_ITEMS then break end
+        end
+    end
+    self._sessionCache = sess
+    return sess
+end
+
+local function RebuildByKeyIndex(sess)
+    local map = {}
+    for _, rec in ipairs(sess.items) do
+        if type(rec) == "table" and rec.entryKey then
+            map[rec.entryKey] = rec
+        end
+    end
+    sess.byKey = map
+end
+
+local function PruneSessionItems(sess)
+    while #sess.items > MAX_SESSION_ITEMS do
+        table.remove(sess.items, #sess.items)
+    end
+    RebuildByKeyIndex(sess)
+end
+
+function LootTracker:IsFeatureAddonLoaded()
+    if Compat and Compat.IsAddonModuleLoaded then
+        return Compat.IsAddonModuleLoaded("loottracker")
+    end
+    return true
+end
+
+function LootTracker:HasAnsweredPrompt()
+    if ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("lootTrackerPromptAnswered") then
+        return true
+    end
+    return (ns.db and ns.db.settings and ns.db.settings.lootTrackerPromptAnswered == true) and true or false
+end
+
+function LootTracker:IsEnabled()
+    if not self:IsFeatureAddonLoaded() then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    return (s ~= nil and s.lootTrackerEnabled == true) and true or false
+end
+
+function LootTracker:SetEnabled(enabled, markPromptAnswered)
+    local isOn = enabled and true or false
+    if markPromptAnswered ~= false then
+        if ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown("lootTrackerPromptAnswered", true)
+        end
+        if ns.db and ns.db.settings then
+            ns.db.settings.lootTrackerPromptAnswered = true
+        end
+        if SocialCentralDB and SocialCentralDB.settings then
+            SocialCentralDB.settings.lootTrackerPromptAnswered = true
+        end
+    end
+    if ns.db and ns.db.settings then
+        ns.db.settings.lootTrackerEnabled = isOn
+    end
+    if SocialCentralDB and SocialCentralDB.settings then
+        SocialCentralDB.settings.lootTrackerEnabled = isOn
+    end
+    if isOn and #self._pendingFirstPromptBuffer > 0 then
+        local pending = self._pendingFirstPromptBuffer
+        self._pendingFirstPromptBuffer = {}
+        for _, pArgs in ipairs(pending) do
+            self:RecordItemAcquisition(pArgs, true)
+        end
+    else
+        self._pendingFirstPromptBuffer = {}
+    end
+    self._pendingPromptQueued = false
+    if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+        ns.Theme:DismissNpcGuideSilently("loot_tracker_prompt")
+    end
+    self:SyncEvents()
+    if isOn then
+        self:ScanOwnBags(true)
+    end
+    if ns.Emit then
+        ns:Emit("SETTINGS_UPDATED")
+        ns:Emit("LOOT_TRACKER_UPDATED", isOn and "ENABLED" or "DISABLED")
+    end
+end
+
+function LootTracker:SetEnabledFromPrompt(enabled)
+    self:SetEnabled(enabled, true)
+    if enabled and ns.LootTrackerUI and ns.LootTrackerUI.OpenWindow then
+        ns.LootTrackerUI:OpenWindow()
+    end
+end
+
+function LootTracker:ClearSession()
+    local sess = EnsureCharSession(self)
+    sess.items = {}
+    sess.byKey = {}
+    sess.startedAt = time()
+    sess.zone = ResolveZoneLabel()
+    local sig = BuildCurrentGroupSignature()
+    sess.groupSig = sig
+    self._notifiedStates = {}
+    if self:IsEnabled() then
+        self:ScanOwnBags(true)
+    end
+    if ns.Emit then
+        ns:Emit("LOOT_TRACKER_UPDATED", "CLEARED")
+    end
+end
+
+local function CheckAutoSessionReset(self, reason)
+    if not self:IsEnabled() then return end
+    local sess = EnsureCharSession(self)
+    local curSig, curCnt = BuildCurrentGroupSignature()
+    local inInst, instType
+    if IsInInstance then
+        local okI, rIn, rType = pcall(IsInInstance)
+        if okI then
+            inInst = (Safe.Bool(rIn) == true)
+            instType = Safe.String(rType)
+        end
+    end
+    local curZone = ResolveZoneLabel()
+    if reason == "RESET_INSTANCE" then
+        self:ClearSession()
+        return
+    end
+    if reason == "GROUP_JOINED_OR_CHANGED" then
+        if sess.groupSig == "SOLO" and curSig ~= "SOLO" and curCnt >= 2 then
+            if (time() - (sess.startedAt or 0)) > 180 or #(sess.items or {}) == 0 then
+                self:ClearSession()
+                return
+            end
+            sess.groupSig = curSig
+        elseif curSig ~= "SOLO" then
+            sess.groupSig = curSig
+        end
+    elseif inInst and (instType == "party" or instType == "raid") and curZone ~= "" then
+        if sess.instanceZone and sess.instanceZone ~= "" and sess.instanceZone ~= curZone then
+            self:ClearSession()
+            sess = EnsureCharSession(self)
+        end
+        sess.instanceZone = curZone
+        sess.zone = curZone
+    elseif sess.zone == "" and curZone ~= "" then
+        sess.zone = curZone
+    end
+end
+
+local function MaybePromptOnDungeonEntry(self)
+    if not self:IsFeatureAddonLoaded() then return end
+    if self:IsEnabled() or self:HasAnsweredPrompt() or self._pendingPromptQueued then
+        return
+    end
+    if not (Compat and Compat.IsInGroup and Compat.IsInGroup()) then
+        return
+    end
+    local inInst, instType
+    if IsInInstance then
+        local okI, rIn, rType = pcall(IsInInstance)
+        if okI then
+            inInst = (Safe.Bool(rIn) == true)
+            instType = Safe.String(rType)
+        end
+    end
+    if not (inInst and (instType == "party" or instType == "raid")) then
+        return
+    end
+    local zoneName = ResolveZoneLabel()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(2.5, function()
+            if not LootTracker:IsFeatureAddonLoaded() then return end
+            if LootTracker:IsEnabled() or LootTracker:HasAnsweredPrompt() or LootTracker._pendingPromptQueued then return end
+            if not (Compat and Compat.IsInGroup and Compat.IsInGroup()) then return end
+            LootTracker._pendingPromptQueued = true
+            ns:Emit("LOOT_TRACKER_FIRST_PROMPT", {
+                zoneName = zoneName,
+                fromDungeonEntry = true,
+            })
+        end)
+    end
+end
+
+local function FindSplitStatusesAndMaybeAlert(self, silent)
+    local statuses = self:GetSplitSetStatuses()
+    if silent then
+        return statuses
+    end
+    local s = ns.db and ns.db.settings
+    local allowToast = (not s) or (s.lootTrackerAlertSplitToast ~= false)
+    local allowAutoOpen = (s ~= nil and s.lootTrackerAutoOpenOnSplit == true)
+    local myName = GetMyFullNameAndClass()
+    for _, st in ipairs(statuses) do
+        if st.state == "SPLIT" or (st.state == "PARTIAL" and st.samePlayerRequired) then
+            local notifyKey = st.id .. ":" .. st.state .. ":" .. tostring(st.signature or "")
+            if not self._notifiedStates[notifyKey] then
+                self._notifiedStates[notifyKey] = true
+                if st.state == "SPLIT" then
+                    local partsSummary = st.shortBreakdown or ""
+                    local msg = string.format(L["%s — pieces are held by different players! (%s)"], L[st.titleKey] or st.id, partsSummary)
+                    if ns.Print then
+                        ns:Print("|cffff9b3d%s|r", msg)
+                    end
+                    if allowToast and ns.NotificationToast and ns.NotificationToast.PushNotification then
+                        ns.NotificationToast:PushNotification({
+                            id = "loottracker:split:" .. notifyKey,
+                            kind = "LOOT_TRACKER",
+                            sourceTag = L["Split Loot Alert"],
+                            sender = L[st.zoneKey] or st.zone or "SocialCentral",
+                            text = msg,
+                            priority = 2,
+                            minDuration = 10,
+                            customIcon = st.alertIcon or "Interface\\Icons\\INV_Misc_QuestionMark",
+                        })
+                    end
+                    if allowAutoOpen and not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
+                        if ns.LootTrackerUI and ns.LootTrackerUI.OpenWindow then
+                            ns.LootTrackerUI:OpenWindow()
+                        end
+                    end
+                elseif st.state == "PARTIAL" and allowToast and ns.NotificationToast and ns.NotificationToast.PushNotification then
+                    local soleHolder = st.soleHolderName or myName
+                    local missingTxt = table.concat(st.missingNames or {}, ", ")
+                    local msg = string.format(L["%s holds %s — let them pick up %s too!"], soleHolder, table.concat(st.heldNames or {}, ", "), missingTxt)
+                    if ns.Print then
+                        ns:Print("|cffffd24d%s:|r %s", L[st.titleKey] or st.id, msg)
+                    end
+                    ns.NotificationToast:PushNotification({
+                        id = "loottracker:part:" .. notifyKey,
+                        kind = "LOOT_TRACKER",
+                        sourceTag = L["Key Piece"],
+                        sender = soleHolder,
+                        senderClass = st.soleHolderClass,
+                        text = msg,
+                        priority = 1,
+                        minDuration = 8,
+                        customIcon = st.alertIcon or "Interface\\Icons\\INV_Misc_QuestionMark",
+                    })
+                end
+            end
+        end
+    end
+    return statuses
+end
+
+function LootTracker:RecordItemAcquisition(info, suppressAlerts)
+    if type(info) ~= "table" then return false end
+    local itemLink = Safe.String(info.itemLink)
+    local itemID, itemName, quality, iconTex, classID = ResolveSafeItemMeta(itemLink or info.itemID)
+    if not itemID and info.itemID then
+        itemID = tonumber(info.itemID)
+    end
+    if not itemName or itemName == "" then
+        itemName = Safe.String(info.itemName)
+    end
+    if not (itemName and itemName ~= "") and not (itemLink and itemLink ~= "") then
+        return false
+    end
+    quality = (info.quality ~= nil and tonumber(info.quality)) or quality or 1
+    local partInfo, resultSet, keyInfo, isQuestOrKey = MatchCatalogInfo(itemID, itemName, classID)
+    local isImportant = (partInfo ~= nil) or (resultSet ~= nil) or (keyInfo ~= nil) or isQuestOrKey or (quality >= 2)
+    -- Skip pure vendor gray trash unless explicitly cataloged/quest item.
+    if quality == 0 and not isImportant then
+        return false
+    end
+
+    local holderName = Safe.String(info.holderName)
+    local isSelf = (info.isSelf == true)
+    if isSelf or IsSelfPronounToken(holderName) then
+        local myFull, myCls = GetMyFullNameAndClass()
+        holderName = myFull
+        info.holderClass = info.holderClass or myCls
+        isSelf = true
+    else
+        holderName = ResolveForeverDisplayName(NormalizePlayerToken(holderName or "?"), Safe.String(info.holderGuid))
+    end
+    if not holderName or holderName == "" then
+        holderName = "?"
+    end
+    local holderLk = MakePlayerLookupKey(holderName)
+    local holderClass = Safe.String(info.holderClass) or LookupGroupMemberClass(holderName, holderLk, Safe.String(info.holderGuid))
+
+    if not self:IsEnabled() then
+        if self:IsFeatureAddonLoaded() and not self:HasAnsweredPrompt() and info.fromLiveGroup == true then
+            local inGrp = Compat and Compat.IsInGroup and Compat.IsInGroup()
+            if inGrp then
+                if #self._pendingFirstPromptBuffer >= MAX_PENDING_BUFFER then
+                    table.remove(self._pendingFirstPromptBuffer, 1)
+                end
+                local copy = {}
+                for k, v in pairs(info) do copy[k] = v end
+                copy.itemID = itemID
+                copy.itemLink = itemLink
+                copy.itemName = itemName
+                copy.quality = quality
+                copy.holderName = holderName
+                copy.holderClass = holderClass
+                copy.isSelf = isSelf
+                self._pendingFirstPromptBuffer[#self._pendingFirstPromptBuffer + 1] = copy
+                if not self._pendingPromptQueued then
+                    self._pendingPromptQueued = true
+                    ns:Emit("LOOT_TRACKER_FIRST_PROMPT", {
+                        itemID = itemID,
+                        itemLink = itemLink,
+                        itemName = itemName or "?",
+                        quality = quality,
+                        texture = iconTex or "Interface\\Icons\\INV_Misc_QuestionMark",
+                        holderName = holderName,
+                        holderClass = holderClass,
+                        isSpecial = (partInfo ~= nil or resultSet ~= nil or keyInfo ~= nil),
+                    })
+                end
+            end
+        end
+        return false
+    end
+
+    local sess = EnsureCharSession(self)
+    local stackKey = BuildItemStackKey(itemLink, itemID, itemName)
+    local entryKey = holderLk .. "::" .. stackKey
+    local nowWall = tonumber(info.ts) or time()
+    local addCount = math.max(1, tonumber(info.count) or 1)
+    local sourceKind = Safe.String(info.source) or "LOOT"
+
+    local existing = sess.byKey[entryKey]
+    if existing then
+        -- Deduplicate overlapping LOOT_ITEM / ENCOUNTER_LOOT_RECEIVED / LOOT_ROLL_WON within 8 seconds
+        local prevTs = tonumber(existing.lastEventAt) or 0
+        local isDupRollOrEnc = (math.abs(nowWall - prevTs) <= 8)
+            and ((existing._lastRawSource ~= sourceKind) or info.dedupSameWindow == true)
+        if isDupRollOrEnc then
+            if info.rollChoice and info.rollChoice ~= "" then
+                existing.rollChoice = info.rollChoice
+            end
+            if sourceKind == "WON" or sourceKind == "MASTER" or sourceKind == "CREATED" then
+                existing.source = sourceKind
+            end
+            if itemLink and (not existing.itemLink or existing.itemLink == "") then
+                existing.itemLink = itemLink
+            end
+        else
+            if sourceKind ~= "BAG" then
+                existing.count = (tonumber(existing.count) or 1) + addCount
+                existing.ts = nowWall
+                existing.lastEventAt = nowWall
+                existing._lastRawSource = sourceKind
+            else
+                existing.count = math.max(tonumber(existing.count) or 1, addCount)
+            end
+        end
+        existing.holderName = holderName
+        existing.holderClass = holderClass or existing.holderClass
+        existing.isImportant = isImportant or existing.isImportant
+        existing.isQuest = isQuestOrKey or existing.isQuest
+        existing.isSpecial = (partInfo ~= nil) or (resultSet ~= nil) or (keyInfo ~= nil)
+        if partInfo then existing.splitSetId = partInfo.set.id end
+        if resultSet then existing.resultSetId = resultSet.id end
+        if keyInfo then existing.keyZone = L[keyInfo.zoneKey] end
+        -- Move refreshed pickup near top
+        for idx, rec in ipairs(sess.items) do
+            if rec == existing then
+                if idx > 1 and sourceKind ~= "BAG" then
+                    table.remove(sess.items, idx)
+                    table.insert(sess.items, 1, existing)
+                end
+                break
+            end
+        end
+    else
+        local bossHint = Safe.String(info.bossName)
+        if (not bossHint or bossHint == "") and (nowWall - (self._lastBossAt or 0)) <= 120 then
+            bossHint = self._lastBossName
+        end
+        local rec = {
+            entryKey = entryKey,
+            stackKey = stackKey,
+            itemID = itemID,
+            itemLink = itemLink,
+            itemName = itemName or "?",
+            quality = quality,
+            texture = iconTex or "Interface\\Icons\\INV_Misc_QuestionMark",
+            classID = classID,
+            count = addCount,
+            holderName = holderName,
+            holderLk = holderLk,
+            holderClass = holderClass,
+            isSelf = isSelf,
+            source = sourceKind,
+            rollChoice = Safe.String(info.rollChoice),
+            _lastRawSource = sourceKind,
+            zone = ResolveZoneLabel(),
+            bossName = bossHint,
+            ts = nowWall,
+            lastEventAt = nowWall,
+            isImportant = isImportant,
+            isQuest = isQuestOrKey,
+            isSpecial = (partInfo ~= nil) or (resultSet ~= nil) or (keyInfo ~= nil),
+            splitSetId = partInfo and partInfo.set.id or nil,
+            resultSetId = resultSet and resultSet.id or nil,
+            keyNote = keyInfo and L[keyInfo.noteKey] or (partInfo and L[partInfo.set.purposeKey] or nil),
+            keyZone = keyInfo and L[keyInfo.zoneKey] or (partInfo and L[partInfo.set.zoneKey] or nil),
+        }
+        table.insert(sess.items, 1, rec)
+        sess.byKey[entryKey] = rec
+        PruneSessionItems(sess)
+    end
+
+    if (partInfo or resultSet or keyInfo) and not suppressAlerts then
+        FindSplitStatusesAndMaybeAlert(self, false)
+    end
+    if ns.Emit then
+        ns:Emit("LOOT_TRACKER_UPDATED", "ITEM")
+    end
+    return true
+end
+
+function LootTracker:ScanOwnBags(silent)
+    if not self:IsEnabled() then return end
+    if not (GetContNumSlots and (GetContItemID or GetContItemLink)) then return end
+    local nowMono = (GetTime and GetTime()) or 0
+    if not silent and (nowMono - (self._lastBagScanAt or 0)) < BAG_SCAN_MIN_INTERVAL then
+        return
+    end
+    self._lastBagScanAt = nowMono
+
+    local foundParts = {}
+    local foundResults = {}
+    local inGroup = Compat and Compat.IsInGroup and Compat.IsInGroup()
+    local myName, myCls = GetMyFullNameAndClass()
+    local myLk = MakePlayerLookupKey(myName)
+
+    for bag = 0, 4 do
+        local okN, numSlots = pcall(GetContNumSlots, bag)
+        local n = okN and Safe.Number(numSlots) or 0
+        for slot = 1, n do
+            local itemID, link
+            if GetContItemID then
+                local okI, rId = pcall(GetContItemID, bag, slot)
+                if okI then itemID = Safe.Number(rId) end
+            end
+            if GetContItemLink then
+                local okL, rL = pcall(GetContItemLink, bag, slot)
+                if okL then link = Safe.String(rL) end
+            end
+            if not itemID and link then
+                itemID = ExtractItemIdFromLink(link)
+            end
+            if itemID then
+                local partInfo, resultSet, keyInfo = MatchCatalogInfo(itemID, nil, nil)
+                if resultSet then
+                    foundResults[resultSet.id] = { itemID = itemID, itemLink = link, holderName = myName, holderClass = myCls, holderLk = myLk }
+                end
+                if partInfo or keyInfo or resultSet then
+                    foundParts[itemID] = (foundParts[itemID] or 0) + 1
+                    if inGroup then
+                        self:RecordItemAcquisition({
+                            itemID = itemID,
+                            itemLink = link,
+                            holderName = myName,
+                            holderClass = myCls,
+                            isSelf = true,
+                            source = "BAG",
+                            count = 1,
+                        }, true)
+                    end
+                end
+            end
+        end
+    end
+
+    self._bagHeldMap = foundParts
+    self._bagResultsMap = foundResults
+    if inGroup and not silent then
+        FindSplitStatusesAndMaybeAlert(self, true)
+    end
+    if ns.Emit then
+        ns:Emit("LOOT_TRACKER_UPDATED", "BAG")
+    end
+end
+
+function LootTracker:ApplyTradeTransfer(fromName, fromLk, toName, toLk, toCls, itemLink, itemID, count)
+    if not self:IsEnabled() then return false end
+    local sess = EnsureCharSession(self)
+    local cleanLink = Safe.String(itemLink)
+    local idNum = tonumber(itemID) or (cleanLink and ExtractItemIdFromLink(cleanLink))
+    local resolvedId, resolvedName, quality, iconTex, classID = ResolveSafeItemMeta(cleanLink or idNum)
+    idNum = resolvedId or idNum
+    if not (idNum or (resolvedName and resolvedName ~= "")) then return false end
+    local stackKey = BuildItemStackKey(cleanLink, idNum, resolvedName)
+    local oldEntryKey = (fromLk or "") .. "::" .. stackKey
+    local oldRec = sess.byKey[oldEntryKey]
+    local moveQty = math.max(1, tonumber(count) or 1)
+    if oldRec then
+        local rem = (tonumber(oldRec.count) or 1) - moveQty
+        if rem <= 0 then
+            for i = #sess.items, 1, -1 do
+                if sess.items[i] == oldRec then
+                    table.remove(sess.items, i)
+                    break
+                end
+            end
+            sess.byKey[oldEntryKey] = nil
+        else
+            oldRec.count = rem
+        end
+    end
+    return self:RecordItemAcquisition({
+        itemID = idNum,
+        itemLink = cleanLink,
+        itemName = resolvedName,
+        quality = quality,
+        holderName = toName,
+        holderClass = toCls,
+        isSelf = (Compat and Compat.IsMe and Compat.IsMe(toName)) == true,
+        source = "TRADE",
+        count = moveQty,
+    }, false)
+end
+
+function LootTracker:GetSessionItems(filterMode, searchQuery, playerFilterLk)
+    local sess = EnsureCharSession(self)
+    local items = sess.items or {}
+    local mode = filterMode or "important"
+    local q = TrimText(searchQuery)
+    local qLow = q ~= "" and LowerUtf8Safe(q) or nil
+    local pFilter = (playerFilterLk and playerFilterLk ~= "") and playerFilterLk or nil
+    local out = {}
+    for _, rec in ipairs(items) do
+        if type(rec) == "table" then
+            local passMode = (mode ~= "important") or (rec.isImportant == true)
+            local passPlayer = (not pFilter) or (rec.holderLk == pFilter)
+            local passQuery = true
+            if qLow then
+                local iLow = LowerUtf8Safe(rec.itemName or "")
+                local hLow = LowerUtf8Safe(rec.holderName or "")
+                local zLow = LowerUtf8Safe(rec.keyZone or rec.zone or "")
+                passQuery = (iLow:find(qLow, 1, true) ~= nil)
+                    or (hLow:find(qLow, 1, true) ~= nil)
+                    or (zLow:find(qLow, 1, true) ~= nil)
+            end
+            if passMode and passPlayer and passQuery then
+                out[#out + 1] = rec
+            end
+        end
+    end
+    return out
+end
+
+function LootTracker:GetPlayerSummaries(filterMode, searchQuery)
+    local filtered = self:GetSessionItems(filterMode, searchQuery, nil)
+    local byPlayer = {}
+    local list = {}
+    for _, rec in ipairs(filtered) do
+        local pLk = rec.holderLk or MakePlayerLookupKey(rec.holderName or "?")
+        local grp = byPlayer[pLk]
+        if not grp then
+            grp = {
+                holderLk = pLk,
+                holderName = rec.holderName or "?",
+                holderClass = rec.holderClass,
+                isSelf = rec.isSelf == true,
+                totalItems = 0,
+                specialCount = 0,
+                questCount = 0,
+                rarePlusCount = 0,
+                latestTs = 0,
+                items = {},
+            }
+            byPlayer[pLk] = grp
+            list[#list + 1] = grp
+        end
+        grp.items[#grp.items + 1] = rec
+        grp.totalItems = grp.totalItems + 1
+        if rec.isSpecial then grp.specialCount = grp.specialCount + 1 end
+        if rec.isQuest then grp.questCount = grp.questCount + 1 end
+        if (rec.quality or 1) >= 3 then grp.rarePlusCount = grp.rarePlusCount + 1 end
+        if (rec.ts or 0) > grp.latestTs then grp.latestTs = rec.ts or 0 end
+    end
+    for _, grp in ipairs(list) do
+        table.sort(grp.items, function(a, b)
+            if (a.isSpecial == true) ~= (b.isSpecial == true) then return a.isSpecial == true end
+            if (a.isQuest == true) ~= (b.isQuest == true) then return a.isQuest == true end
+            if (a.quality or 1) ~= (b.quality or 1) then return (a.quality or 1) > (b.quality or 1) end
+            if (a.ts or 0) ~= (b.ts or 0) then return (a.ts or 0) > (b.ts or 0) end
+            return tostring(a.itemName or "") < tostring(b.itemName or "")
+        end)
+    end
+    table.sort(list, function(a, b)
+        if a.specialCount ~= b.specialCount then return a.specialCount > b.specialCount end
+        if a.questCount ~= b.questCount then return a.questCount > b.questCount end
+        if a.totalItems ~= b.totalItems then return a.totalItems > b.totalItems end
+        return tostring(a.holderName or "") < tostring(b.holderName or "")
+    end)
+    return list
+end
+
+function LootTracker:GetSplitSetStatuses()
+    local sess = EnsureCharSession(self)
+    local byItemId = {}
+    for _, rec in ipairs(sess.items or {}) do
+        if type(rec) == "table" and rec.itemID then
+            byItemId[rec.itemID] = byItemId[rec.itemID] or {}
+            byItemId[rec.itemID][#byItemId[rec.itemID] + 1] = rec
+        end
+    end
+
+    local out = {}
+    for _, setDef in ipairs(SPLIT_SET_DEFS) do
+        local heldParts = {}
+        local missingParts = {}
+        local holderMap = {}
+        local holderList = {}
+        local breakdownParts = {}
+        local sigBits = {}
+        local firstIcon = nil
+
+        for _, part in ipairs(setDef.parts) do
+            local recs = byItemId[part.itemID]
+            local partName = (CItemNameFn and Safe.String(Safe.Call(CItemNameFn, part.itemID))) or L[part.nameKey]
+            local partIcon = (CItemIconFn and Safe.Value(Safe.Call(CItemIconFn, part.itemID))) or nil
+            if recs and #recs > 0 then
+                local primary = recs[1]
+                local hName = primary.holderName or "?"
+                local hLk = primary.holderLk or MakePlayerLookupKey(hName)
+                if not firstIcon then firstIcon = primary.texture or partIcon end
+                if not holderMap[hLk] then
+                    holderMap[hLk] = { name = hName, classFile = primary.holderClass, lk = hLk }
+                    holderList[#holderList + 1] = holderMap[hLk]
+                end
+                heldParts[#heldParts + 1] = {
+                    itemID = part.itemID,
+                    itemLink = primary.itemLink,
+                    name = partName,
+                    source = L[part.sourceKey],
+                    holderName = hName,
+                    holderClass = primary.holderClass,
+                    holderLk = hLk,
+                    texture = primary.texture or partIcon,
+                }
+                breakdownParts[#breakdownParts + 1] = (partName .. " -> " .. hName)
+                sigBits[#sigBits + 1] = tostring(part.itemID) .. "=" .. hLk
+            else
+                missingParts[#missingParts + 1] = {
+                    itemID = part.itemID,
+                    name = partName,
+                    source = L[part.sourceKey],
+                    texture = partIcon,
+                }
+            end
+        end
+
+        local resRecs = setDef.resultItemID and byItemId[setDef.resultItemID] or nil
+        local bagRes = (self._bagResultsMap and self._bagResultsMap[setDef.id]) or nil
+        if (resRecs and #resRecs > 0) or bagRes then
+            local winHolder = (resRecs and resRecs[1] and resRecs[1].holderName) or (bagRes and bagRes.holderName) or "?"
+            local winClass = (resRecs and resRecs[1] and resRecs[1].holderClass) or (bagRes and bagRes.holderClass)
+            local resIcon = (setDef.resultItemID and CItemIconFn and Safe.Value(Safe.Call(CItemIconFn, setDef.resultItemID))) or firstIcon
+            local resName = (setDef.resultItemID and CItemNameFn and Safe.String(Safe.Call(CItemNameFn, setDef.resultItemID))) or (setDef.resultNameKey and L[setDef.resultNameKey]) or L[setDef.titleKey]
+            out[#out + 1] = {
+                id = setDef.id,
+                titleKey = setDef.titleKey,
+                zoneKey = setDef.zoneKey,
+                purposeKey = setDef.purposeKey,
+                samePlayerRequired = setDef.samePlayerRequired == true,
+                state = "COMBINED",
+                resultName = resName,
+                resultLink = (resRecs and resRecs[1] and resRecs[1].itemLink) or (bagRes and bagRes.itemLink),
+                soleHolderName = winHolder,
+                soleHolderClass = winClass,
+                heldParts = heldParts,
+                missingParts = missingParts,
+                holders = holderList,
+                alertIcon = resIcon,
+                signature = "COMBINED:" .. tostring(winHolder),
+            }
+        elseif #heldParts > 0 then
+            local state = "PARTIAL"
+            if setDef.samePlayerRequired and #holderList >= 2 then
+                state = "SPLIT"
+            elseif #missingParts == 0 then
+                state = "READY"
+            end
+            local heldNames = {}
+            for _, hp in ipairs(heldParts) do heldNames[#heldNames + 1] = hp.name end
+            local missingNames = {}
+            for _, mp in ipairs(missingParts) do missingNames[#missingNames + 1] = mp.name end
+            out[#out + 1] = {
+                id = setDef.id,
+                titleKey = setDef.titleKey,
+                zoneKey = setDef.zoneKey,
+                purposeKey = setDef.purposeKey,
+                samePlayerRequired = setDef.samePlayerRequired == true,
+                state = state,
+                totalParts = #setDef.parts,
+                heldParts = heldParts,
+                missingParts = missingParts,
+                heldNames = heldNames,
+                missingNames = missingNames,
+                holders = holderList,
+                soleHolderName = (#holderList == 1) and holderList[1].name or nil,
+                soleHolderClass = (#holderList == 1) and holderList[1].classFile or nil,
+                shortBreakdown = table.concat(breakdownParts, " · "),
+                alertIcon = firstIcon,
+                signature = table.concat(sigBits, "|"),
+            }
+        end
+    end
+
+    -- Also expose important single-holder dungeon keys held during this run
+    for itemID, keyDef in pairs(SINGLE_KEY_DEFS) do
+        local recs = byItemId[itemID]
+        if recs and #recs > 0 then
+            local rec = recs[1]
+            local kIcon = (CItemIconFn and Safe.Value(Safe.Call(CItemIconFn, itemID))) or rec.texture
+            out[#out + 1] = {
+                id = "key:" .. tostring(itemID),
+                isSingleKey = true,
+                titleKey = keyDef.nameKey,
+                zoneKey = keyDef.zoneKey,
+                purposeKey = keyDef.noteKey,
+                state = "KEY_HELD",
+                soleHolderName = rec.holderName or "?",
+                soleHolderClass = rec.holderClass,
+                heldParts = {
+                    {
+                        itemID = itemID,
+                        itemLink = rec.itemLink,
+                        name = rec.itemName or L[keyDef.nameKey],
+                        holderName = rec.holderName or "?",
+                        holderClass = rec.holderClass,
+                        holderLk = rec.holderLk,
+                        texture = kIcon,
+                    },
+                },
+                missingParts = {},
+                holders = { { name = rec.holderName or "?", classFile = rec.holderClass, lk = rec.holderLk } },
+                alertIcon = kIcon,
+            }
+        end
+    end
+
+    table.sort(out, function(a, b)
+        local rank = { SPLIT = 1, PARTIAL = 2, READY = 3, KEY_HELD = 4, COMBINED = 5 }
+        local ra, rb = rank[a.state] or 9, rank[b.state] or 9
+        if ra ~= rb then return ra < rb end
+        return tostring(a.id or "") < tostring(b.id or "")
+    end)
+    return out
+end
+
+function LootTracker:GetCounts()
+    local sess = EnsureCharSession(self)
+    local total = #(sess.items or {})
+    local important, special = 0, 0
+    for _, rec in ipairs(sess.items or {}) do
+        if rec.isImportant then important = important + 1 end
+        if rec.isSpecial then special = special + 1 end
+    end
+    return total, important, special
+end
+
+function LootTracker:BuildPartyNoticeDraft(setStatus)
+    if type(setStatus) ~= "table" then return nil end
+    local slash = (Compat and Compat.IsInRaid and Compat.IsInRaid()) and "/ra " or "/p "
+    if Compat and Compat.IsInGroup and not Compat.IsInGroup() then
+        slash = ""
+    end
+    local zoneTitle = L[setStatus.titleKey] or setStatus.id
+    if setStatus.state == "SPLIT" then
+        local bits = {}
+        for _, hp in ipairs(setStatus.heldParts or {}) do
+            bits[#bits + 1] = (hp.itemLink or hp.name) .. " -> " .. tostring(hp.holderName or "?")
+        end
+        return slash .. "[SC] " .. string.format(L["%s is split! %s"], zoneTitle, table.concat(bits, " | "))
+    elseif setStatus.state == "PARTIAL" then
+        local sole = setStatus.soleHolderName or "?"
+        local heldTxt = table.concat(setStatus.heldNames or {}, ", ")
+        local missTxt = table.concat(setStatus.missingNames or {}, ", ")
+        return slash .. "[SC] " .. string.format(L["%s has %s — let %s pick up %s to combine!"], sole, heldTxt, sole, missTxt)
+    elseif setStatus.state == "KEY_HELD" then
+        local hp = setStatus.heldParts and setStatus.heldParts[1]
+        return slash .. "[SC] " .. string.format(L["%s has %s"], tostring(setStatus.soleHolderName or "?"), (hp and (hp.itemLink or hp.name)) or zoneTitle)
+    elseif setStatus.state == "COMBINED" then
+        return slash .. "[SC] " .. string.format(L["%s is ready with %s!"], setStatus.resultLink or setStatus.resultName or zoneTitle, tostring(setStatus.soleHolderName or "?"))
+    end
+    return nil
+end
+
+function LootTracker:OpenChatDraft(text)
+    if not text or text == "" then return false end
+    if ns.QuickReply and ns.QuickReply.OpenPrefilledDraft then
+        ns.QuickReply:OpenPrefilledDraft(text)
+        return true
+    end
+    if ChatFrameUtil and ChatFrameUtil.OpenChat then
+        pcall(ChatFrameUtil.OpenChat, text)
+        return true
+    elseif ChatFrame_OpenChat then
+        pcall(ChatFrame_OpenChat, text)
+        return true
+    end
+    return false
+end
+
+function LootTracker:OnChatMsgLoot(rawMsg, rawGuid)
+    if not self:IsFeatureAddonLoaded() then return end
+    local msg = Safe.String(rawMsg)
+    if not msg or not msg:find("|Hitem:", 1, true) then return end
+    local inGroup = Compat and Compat.IsInGroup and Compat.IsInGroup()
+    if not inGroup and not self:IsEnabled() then
+        return
+    end
+    local senderGuid = Safe.String(rawGuid)
+    local patterns = BuildLootPatterns(self)
+    for _, pat in ipairs(patterns) do
+        local c1, c2, c3 = msg:match(pat.pattern)
+        if c1 then
+            local caps = { c1, c2, c3 }
+            local parsed = {}
+            for i, field in ipairs(pat.order) do
+                parsed[field] = caps[i]
+            end
+            for i = 1, #caps do
+                local v = caps[i]
+                if type(v) == "string" then
+                    if v:find("Hitem:", 1, true) then
+                        parsed.link = v
+                        if pat.order[i] == "player" then
+                            parsed.player = nil
+                        end
+                    elseif v:match("^%d+$") and pat.order[i] == "player" then
+                        parsed.player = nil
+                    end
+                end
+            end
+            local link = parsed.link or ExtractFirstItemLink(msg)
+            if link then
+                local isSelf = (pat.isSelf == true) or (parsed.player and IsSelfPronounToken(NormalizePlayerToken(parsed.player)))
+                local holderName = isSelf and GetMyFullNameAndClass() or NormalizePlayerToken(parsed.player)
+                self:RecordItemAcquisition({
+                    itemLink = link,
+                    holderName = holderName,
+                    holderGuid = senderGuid,
+                    isSelf = isSelf,
+                    source = pat.source,
+                    count = tonumber(parsed.count) or 1,
+                    fromLiveGroup = inGroup == true,
+                    dedupSameWindow = (pat.source == "WON"),
+                }, false)
+            end
+            return
+        end
+    end
+end
+
+local function SnapshotTradeItems()
+    local pItems, tItems = {}, {}
+    if GetTradePlayerItemLink then
+        for i = 1, 6 do
+            local okL, rawL = pcall(GetTradePlayerItemLink, i)
+            local cleanL = okL and Safe.String(rawL) or nil
+            if cleanL then
+                local qty = 1
+                if GetTradePlayerItemInfo then
+                    local okQ, _, _, numQ = pcall(GetTradePlayerItemInfo, i)
+                    if okQ then qty = math.max(1, Safe.Number(numQ) or 1) end
+                end
+                pItems[#pItems + 1] = { link = cleanL, itemID = ExtractItemIdFromLink(cleanL), count = qty }
+            end
+        end
+    end
+    if GetTradeTargetItemLink then
+        for i = 1, 6 do
+            local okL, rawL = pcall(GetTradeTargetItemLink, i)
+            local cleanL = okL and Safe.String(rawL) or nil
+            if cleanL then
+                local qty = 1
+                if GetTradeTargetItemInfo then
+                    local okQ, _, _, numQ = pcall(GetTradeTargetItemInfo, i)
+                    if okQ then qty = math.max(1, Safe.Number(numQ) or 1) end
+                end
+                tItems[#tItems + 1] = { link = cleanL, itemID = ExtractItemIdFromLink(cleanL), count = qty }
+            end
+        end
+    end
+    return pItems, tItems
+end
+
+local function CommitPendingTrade(self, draft)
+    if not draft or draft.committed or draft.cancelled then return end
+    draft.committed = true
+    self._pendingClosingTrade = nil
+    local pItems = draft._lastPlayerItems or draft.playerItems or {}
+    local tItems = draft._lastTargetItems or draft.targetItems or {}
+    local myName, myCls = GetMyFullNameAndClass()
+    local myLk = MakePlayerLookupKey(myName)
+    local peerName = draft.targetName or "?"
+    local peerLk = MakePlayerLookupKey(peerName)
+    local peerCls = LookupGroupMemberClass(peerName, peerLk, draft.targetGuid)
+    for _, it in ipairs(pItems) do
+        self:ApplyTradeTransfer(myName, myLk, peerName, peerLk, peerCls, it.link, it.itemID, it.count)
+    end
+    for _, it in ipairs(tItems) do
+        self:ApplyTradeTransfer(peerName, peerLk, myName, myLk, myCls, it.link, it.itemID, it.count)
+    end
+end
+
+function LootTracker:SyncEvents()
+    local modLoaded = self:IsFeatureAddonLoaded()
+    local wantActive = modLoaded and (self:IsEnabled() or not self:HasAnsweredPrompt())
+    if wantActive and not self._eventsActive then
+        self._eventsActive = true
+        ns.RegisterEvent(self, "CHAT_MSG_LOOT", function(_, _, msg, _, _, _, _, _, _, _, _, _, _, guid)
+            self:OnChatMsgLoot(msg, guid)
+        end)
+        ns.RegisterEvent(self, "ENCOUNTER_END", function(_, _, _, encName)
+            local cleanBoss = Safe.String(encName)
+            if cleanBoss then
+                self._lastBossName = cleanBoss
+                self._lastBossAt = time()
+            end
+        end)
+        ns.RegisterEvent(self, "ENCOUNTER_LOOT_RECEIVED", function(_, _, _, itemID, itemLink, qty, playerName, classFileName)
+            if not self:IsEnabled() then return end
+            if not (Compat and Compat.IsInGroup and Compat.IsInGroup()) then return end
+            local cleanLink = Safe.String(itemLink)
+            local cleanPlayer = Safe.String(playerName)
+            if not cleanLink or not cleanPlayer then return end
+            self:RecordItemAcquisition({
+                itemID = Safe.Number(itemID),
+                itemLink = cleanLink,
+                holderName = cleanPlayer,
+                holderClass = Safe.String(classFileName),
+                isSelf = (Compat and Compat.IsMe and Compat.IsMe(cleanPlayer)) == true,
+                source = "MASTER",
+                count = Safe.Number(qty) or 1,
+                fromLiveGroup = true,
+                dedupSameWindow = true,
+            }, false)
+        end)
+        ns.RegisterEvent(self, "BAG_UPDATE_DELAYED", function()
+            if not self:IsEnabled() or self._bagScanQueued then return end
+            self._bagScanQueued = true
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.45, function()
+                    LootTracker._bagScanQueued = false
+                    LootTracker:ScanOwnBags(false)
+                end)
+            else
+                LootTracker._bagScanQueued = false
+                LootTracker:ScanOwnBags(false)
+            end
+        end)
+        ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
+            CheckAutoSessionReset(self, "ZONE")
+            MaybePromptOnDungeonEntry(self)
+            if self:IsEnabled() then
+                self:ScanOwnBags(true)
+            end
+        end)
+        ns.RegisterEvent(self, "ZONE_CHANGED_NEW_AREA", function()
+            CheckAutoSessionReset(self, "ZONE")
+            MaybePromptOnDungeonEntry(self)
+        end)
+        ns.RegisterEvent(self, "GROUP_ROSTER_UPDATE", function()
+            CheckAutoSessionReset(self, "GROUP_JOINED_OR_CHANGED")
+            if self:IsEnabled() and Compat and Compat.IsInGroup and Compat.IsInGroup() then
+                self:ScanOwnBags(true)
+            end
+        end)
+        ns.RegisterEvent(self, "CHAT_MSG_SYSTEM", function(_, _, rawMsg)
+            local clean = Safe.String(rawMsg)
+            if not clean then return end
+            local resetFmt = Safe.String(_G.INSTANCE_RESET_SUCCESS)
+            if resetFmt then
+                local esc = EscapeLuaPattern(resetFmt)
+                local pat = "^" .. esc:gsub("%%%%s", ".+") .. "$"
+                if clean:find(pat) then
+                    CheckAutoSessionReset(self, "RESET_INSTANCE")
+                end
+            end
+        end)
+        ns.RegisterEvent(self, "TRADE_SHOW", function()
+            local npcGuid = UnitGUID and Safe.String(Safe.Call(UnitGUID, "NPC")) or nil
+            local resolved = Compat and Compat.ResolveUnitFullName and Compat.ResolveUnitFullName("NPC", npcGuid, nil, true)
+            local peerName = (resolved and resolved.fullName)
+                or (UnitName and Safe.String(Safe.Call(UnitName, "NPC")))
+                or "?"
+            self._activeTrade = { targetName = peerName, targetGuid = npcGuid, playerItems = {}, targetItems = {} }
+        end)
+        local function RefreshTradeSnapshot()
+            if not self._activeTrade or self._activeTrade.committed then return end
+            local pItems, tItems = SnapshotTradeItems()
+            self._activeTrade.playerItems = pItems
+            self._activeTrade.targetItems = tItems
+            if #pItems > 0 or #tItems > 0 then
+                self._activeTrade._lastPlayerItems = pItems
+                self._activeTrade._lastTargetItems = tItems
+            end
+        end
+        ns.RegisterEvent(self, "TRADE_PLAYER_ITEM_CHANGED", RefreshTradeSnapshot)
+        ns.RegisterEvent(self, "TRADE_TARGET_ITEM_CHANGED", RefreshTradeSnapshot)
+        ns.RegisterEvent(self, "TRADE_ACCEPT_UPDATE", function(_, _, pAcc, tAcc)
+            RefreshTradeSnapshot()
+            if self._activeTrade and Safe.Bool(pAcc) == true and Safe.Bool(tAcc) == true then
+                self._activeTrade.bothAcceptedAt = time()
+            end
+        end)
+        ns.RegisterEvent(self, "TRADE_CLOSED", function()
+            local draft = self._activeTrade
+            if draft and not draft.committed and not draft.cancelled then
+                self._pendingClosingTrade = draft
+                if draft.bothAcceptedAt and C_Timer and C_Timer.After then
+                    C_Timer.After(0.55, function()
+                        if LootTracker._pendingClosingTrade == draft then
+                            CommitPendingTrade(LootTracker, draft)
+                        end
+                    end)
+                end
+            end
+            self._activeTrade = nil
+        end)
+        ns.RegisterEvent(self, "UI_INFO_MESSAGE", function(_, _, _, msg)
+            local cleanMsg = Safe.String(msg)
+            local tradeDone = Safe.String(_G.ERR_TRADE_COMPLETE)
+            if cleanMsg and tradeDone and cleanMsg == tradeDone and self._pendingClosingTrade then
+                CommitPendingTrade(self, self._pendingClosingTrade)
+            end
+        end)
+    elseif (not wantActive) and self._eventsActive then
+        self._eventsActive = false
+        for _, ev in ipairs({
+            "CHAT_MSG_LOOT", "ENCOUNTER_END", "ENCOUNTER_LOOT_RECEIVED", "BAG_UPDATE_DELAYED",
+            "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "GROUP_ROSTER_UPDATE",
+            "CHAT_MSG_SYSTEM", "TRADE_SHOW", "TRADE_PLAYER_ITEM_CHANGED", "TRADE_TARGET_ITEM_CHANGED",
+            "TRADE_ACCEPT_UPDATE", "TRADE_CLOSED", "UI_INFO_MESSAGE",
+        }) do
+            ns.UnregisterEvent(self, ev)
+        end
+    end
+end
+
+function LootTracker:Init()
+    if self.initialized then return end
+    self.initialized = true
+    if not self:IsFeatureAddonLoaded() then
+        return
+    end
+    EnsureCharSession(self)
+    self:SyncEvents()
+    if ns.On then
+        ns:On("SETTINGS_UPDATED", function()
+            LootTracker:SyncEvents()
+        end)
+        ns:On("LOOT_ROLL_UPDATED", function(rollID)
+            if not LootTracker:IsEnabled() or not (ns.LootRoll and ns.LootRoll.GetRollByID) then return end
+            local rId = tonumber(rollID)
+            if not rId then return end
+            local rec = ns.LootRoll:GetRollByID(rId)
+            if rec and rec.resolved and rec.winnerName and not rec.allPassed and not rec.isSimulated then
+                LootTracker:RecordItemAcquisition({
+                    itemID = rec.itemID,
+                    itemLink = rec.link,
+                    itemName = rec.name,
+                    quality = rec.quality,
+                    holderName = rec.winnerName,
+                    holderClass = rec.winnerClass,
+                    isSelf = rec.winnerIsMe == true,
+                    source = (rec.isMasterLoot and "MASTER") or "WON",
+                    rollChoice = rec.winnerChoice,
+                    bossName = rec.bossName,
+                    count = rec.count or 1,
+                    dedupSameWindow = true,
+                }, false)
+            end
+        end)
+    end
+    if self:IsEnabled() and Compat and Compat.IsInGroup and Compat.IsInGroup() then
+        self:ScanOwnBags(true)
+    end
+end

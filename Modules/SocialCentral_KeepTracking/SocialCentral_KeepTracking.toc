@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Keep Tracking (Auto-Track)|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Manter Rastreamento (Keep Tracking)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Mantener Rastreo (Keep Tracking)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Mantener Rastreo (Keep Tracking)|r
+## Notes: Keeps your chosen tracking spell (Find Herbs, Find Minerals, Hunter tracks...) on automatically after death or zoning.
+## Notes-ptBR: Mantém ligado o rastreamento escolhido (Ervas, Minerais, Caçador...) e religa automaticamente ao morrer ou teleportar.
+## Notes-esES: Mantiene activo el rastreo elegido (Hierbas, Minerales, Cazador...) y lo reactiva al morir o teletransportarte.
+## Notes-esMX: Mantiene activo el rastreo elegido (Hierbas, Minerales, Cazador...) y lo reactiva al morir o teletransportarte.
+## Author: raphaelredes
+## Version: 0.2.48
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+Module.lua

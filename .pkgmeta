@@ -1,5 +1,22 @@
 package-as: SocialCentral
 
+move-folders:
+  SocialCentral/Modules/SocialCentral_Alts: SocialCentral_Alts
+  SocialCentral/Modules/SocialCentral_Chat: SocialCentral_Chat
+  SocialCentral/Modules/SocialCentral_Chromie: SocialCentral_Chromie
+  SocialCentral/Modules/SocialCentral_FlightTimes: SocialCentral_FlightTimes
+  SocialCentral/Modules/SocialCentral_Gather: SocialCentral_Gather
+  SocialCentral/Modules/SocialCentral_Group: SocialCentral_Group
+  SocialCentral/Modules/SocialCentral_Guild: SocialCentral_Guild
+  SocialCentral/Modules/SocialCentral_KeepTracking: SocialCentral_KeepTracking
+  SocialCentral/Modules/SocialCentral_LFG: SocialCentral_LFG
+  SocialCentral/Modules/SocialCentral_LootRoll: SocialCentral_LootRoll
+  SocialCentral/Modules/SocialCentral_LootTracker: SocialCentral_LootTracker
+  SocialCentral/Modules/SocialCentral_QuickBar: SocialCentral_QuickBar
+  SocialCentral/Modules/SocialCentral_Radar: SocialCentral_Radar
+  SocialCentral/Modules/SocialCentral_SkillCombo: SocialCentral_SkillCombo
+  SocialCentral/Modules/SocialCentral_Social: SocialCentral_Social
+
 ignore:
   - .git
   - .github

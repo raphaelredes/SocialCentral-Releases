@@ -5,11 +5,12 @@
 ## Notes-esES: Central social para WoW: Forever — amigos en vivo, hermandad, Battle.net, alts de la cuenta y lista adicional con /who.
 ## Notes-esMX: Central social para WoW: Forever — amigos en vivo, hermandad, Battle.net, alts de la cuenta y lista adicional con /who.
 ## Author: raphaelredes
-## Version: 0.2.47
+## Version: 0.2.48
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social
 ## Category-esMX: Social
+## Group: SocialCentral
 ## X-License: MIT
 ## X-Website: https://github.com/raphaelredes/SocialCentral-Releases
 ## X-Curse-Project-ID: 1802325
@@ -37,9 +38,13 @@ Providers\ClanSpotter.lua
 Providers\Group.lua
 Providers\SocialMemory.lua
 Providers\LootRoll.lua
+Providers\LootTracker.lua
 Providers\GatherHighlight.lua
 Providers\FlightTimes.lua
+Providers\KeepTracking.lua
 Providers\Chat.lua
+Providers\SkillCombo.lua
+Providers\TalentGuide.lua
 Providers\DemoShowcase.lua
 
 UI\Theme.lua
@@ -52,6 +57,9 @@ UI\MainFrame.lua
 UI\SocialMemoryModal.lua
 UI\LFGFrameTab.lua
 UI\LootRollFrame.lua
+UI\LootTrackerFrame.lua
 UI\GatherHighlight.lua
 UI\QuickBar.lua
+UI\SkillComboUI.lua
+UI\TalentGuideUI.lua
 UI\WorldChatBubbles.lua

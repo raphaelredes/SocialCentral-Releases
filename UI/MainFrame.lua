@@ -85,7 +85,7 @@ local function IsSingleEmbedActive(tabKey)
     return (c and c._active and c:IsShown()) and true or false
 end
 
-local function AttachUpdateButtonTooltip(btn)
+function UI._AttachUpdateButtonTooltip(btn)
     if not btn then return end
     btn:HookScript("OnEnter", function(selfBtn)
         if not GameTooltip then return end
@@ -291,10 +291,11 @@ local function SafeTextMatches(query, ...)
     if not query or query == "" then
         return true
     end
-    local q = query:lower()
+    local lowerFn = (Compat and Compat.LowerUtf8) or function(s) return tostring(s or ""):lower() end
+    local q = lowerFn(query)
     for i = 1, select("#", ...) do
         local v = select(i, ...)
-        if type(v) == "string" and v ~= "" and v:lower():find(q, 1, true) then
+        if type(v) == "string" and v ~= "" and lowerFn(v):find(q, 1, true) then
             return true
         end
     end
@@ -1894,7 +1895,9 @@ local function OpenEventModal(prefillTitle, prefillWhen, prefillCat)
         eventModalFrame.allyShareCheck:SetChecked(true)
     end
     if eventModalFrame.allyShareLbl then
-        eventModalFrame.allyShareLbl:SetText(string.format(L["Also share with mutually authorized Allied Guilds (%d active)"], #mutualList))
+        eventModalFrame.allyShareLbl:SetText((#mutualList == 1)
+            and L["Also share with mutually authorized Allied Guilds (1 active)"]
+            or string.format(L["Also share with mutually authorized Allied Guilds (%d active)"], #mutualList))
     end
     if eventModalFrame.syncTip then
         local syncOn = ns.db and ns.db.settings and ns.db.settings.clanSync == true
@@ -2717,7 +2720,8 @@ function UI:OpenGuildPollsModal()
         end, function(row, item, _, pal)
             Theme:ApplyBackdrop(row, "inset", pal)
             row.titleLbl:SetText((item.closed and "|cff8b949e[" .. L["Closed"] .. "]|r " or "|cffffd24d") .. (item.title or "?") .. "|r")
-            row.metaLbl:SetText(L["%d votes"]:format(item.totalVotes or 0))
+            local voteCnt = item.totalVotes or 0
+            row.metaLbl:SetText((voteCnt == 1) and L["1 vote"] or L["%d votes"]:format(voteCnt))
             for oi, ob in ipairs(row.optBtns) do
                 local optTxt = item.options and item.options[oi]
                 if optTxt then
@@ -3489,6 +3493,8 @@ local function OpenRowMenu(row, item, tabOverride)
     MenuUtil.CreateContextMenu(row, function(_, root)
         root:CreateTitle(menuTitle)
         if tab == "watchlist" then
+            local isManualWatch = (not item.isNativeFriendSync and not item.isFavoriteSync)
+                or (ns.Watchlist and ns.Watchlist.IsWatched and ns.Watchlist:IsWatched(item.id) == true)
             if not item.isSessionBNet then
                 if type(item.ambiguousChoices) == "table" and #item.ambiguousChoices > 1 then
                     root:CreateButton(L["Choose Exact Character..."], function()
@@ -3519,19 +3525,36 @@ local function OpenRowMenu(row, item, tabOverride)
                 OpenNoteModal(item)
             end)
             if not item.isSessionBNet then
-                root:CreateButton(
-                    (item.watchAllAlts == true and "|cff3fb950[x]|r " or "") .. L["Track all Battle.net / linked alts"],
-                    function()
-                        if ns.Watchlist and ns.Watchlist.ToggleWatchAllAlts then
-                            ns.Watchlist:ToggleWatchAllAlts(item.id)
+                if isManualWatch then
+                    root:CreateButton(
+                        (item.watchAllAlts == true and "|cff3fb950[x]|r " or "") .. L["Track all Battle.net / linked alts"],
+                        function()
+                            if ns.Watchlist and ns.Watchlist.ToggleWatchAllAlts then
+                                ns.Watchlist:ToggleWatchAllAlts(item.id)
+                            end
                         end
+                    )
+                    if not (item.isGameFriend == true or (charKey and Compat and Compat.IsCharacterFriend and Compat.IsCharacterFriend(targetName or charKey, item.guid))) then
+                        root:CreateButton(L["Pin to Character Friends"], function()
+                            if ns.Watchlist then
+                                ns.Watchlist:PinToFriends(item.id)
+                            end
+                        end)
                     end
-                )
-                root:CreateButton(L["Pin to Character Friends"], function()
-                    if ns.Watchlist then
-                        ns.Watchlist:PinToFriends(item.id)
+                else
+                    root:CreateButton(L["Save to Manual Watchlist"], function()
+                        if ns.Watchlist and ns.Watchlist.Add then
+                            ns.Watchlist:Add(item.displayName or item.id)
+                        end
+                    end)
+                    if not (item.isNativeFriendSync == true or item.isGameFriend == true) and Compat and Compat.AddCharacterFriend then
+                        root:CreateButton("+ " .. L["Add Character Friend"], function()
+                            if not Compat.AddCharacterFriend(targetName or item.displayName) then
+                                ns:Print("%s", L["Cannot modify friends while in combat."])
+                            end
+                        end)
                     end
-                end)
+                end
             end
             local _, bellActive = GetRowNotifyBellState("watchlist", item)
             root:CreateButton(bellActive and L["Mute Login Alerts"] or L["Enable Login Alerts"], function()
@@ -3631,6 +3654,9 @@ local function OpenRowMenu(row, item, tabOverride)
         end
 
         local isSelfRow = (item.isSelf == true) or (item.isMe == true) or (Compat.IsMe and targetName and Compat.IsMe(targetName, item.guid))
+        local bnetInfoPre = (charKey and ns.Social and ns.Social.GetBNetLinkInfo) and ns.Social:GetBNetLinkInfo(charKey) or nil
+        local dirRowPre = (charKey and ns.Store and ns.Store.socialDirectoryByLookup) and ns.Store.socialDirectoryByLookup[charKey] or nil
+        local isCrossFaction = (item.sameFaction == false) or (dirRowPre and dirRowPre.sameFaction == false) or (bnetInfoPre and bnetInfoPre.sameFaction == false)
         if targetName and tab ~= "alts" and not isSelfRow then
             root:CreateDivider()
             if charKey then
@@ -3702,11 +3728,9 @@ local function OpenRowMenu(row, item, tabOverride)
             end
 
             root:CreateDivider()
-            local bnetInfo = (charKey and ns.Social and ns.Social.GetBNetLinkInfo) and ns.Social:GetBNetLinkInfo(charKey) or nil
-            local dirRow = (charKey and ns.Store and ns.Store.socialDirectoryByLookup) and ns.Store.socialDirectoryByLookup[charKey] or nil
+            local bnetInfo = bnetInfoPre
             local bnetAccId = item.bnetAccountID or (bnetInfo and bnetInfo.bnetAccountID)
             local bnetName = item.bnetName or (bnetInfo and bnetInfo.bnetName)
-            local isCrossFaction = (item.sameFaction == false) or (dirRow and dirRow.sameFaction == false) or (bnetInfo and bnetInfo.sameFaction == false)
             local chatModOn = (not Compat.IsOfficialChatMode or not Compat.IsOfficialChatMode())
                 and (not Compat.IsModuleEnabled or Compat.IsModuleEnabled("chat"))
             local scConfirmed = chatModOn and ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(charKey or targetName, bnetAccId)
@@ -3859,13 +3883,13 @@ local function OpenRowMenu(row, item, tabOverride)
                     if canAllyAccess then
                         root:CreateButton((curAuth and "|cff3fb950[x]|r " or "") .. L["Alliance Access"], function()
                             ns.Clan:SetMemberAllianceAccess(charKey, not curAuth, curMgr)
-                            UpdateClanPanel()
+                            UI:QueueRefresh(false)
                         end)
                     end
                     if canAllyMgr then
                         root:CreateButton((curMgr and "|cff58a6ff[x]|r " or "") .. L["Manager"], function()
                             ns.Clan:SetMemberAllianceAccess(charKey, curAuth or true, not curMgr)
-                            UpdateClanPanel()
+                            UI:QueueRefresh(false)
                         end)
                     end
                     root:CreateButton(L["Alliance Management & Whitelist"] .. "...", function()
@@ -3876,19 +3900,33 @@ local function OpenRowMenu(row, item, tabOverride)
         end
 
         if tab == "watchlist" then
-            root:CreateDivider()
-            root:CreateButton(L["Remove"], function()
-                UI:OpenConfirmModal({
-                    title = L["Remove from Watchlist"],
-                    message = L["Are you sure you want to remove %s from your Watchlist?"]:format(item.displayName or item.name or item.id or "?"),
-                    confirmText = L["Remove"],
-                    onConfirm = function()
-                        if ns.Watchlist then
-                            ns.Watchlist:Remove(item.id)
-                        end
-                    end,
-                })
-            end)
+            local isManualWl = (not item.isNativeFriendSync and not item.isFavoriteSync)
+                or (ns.Watchlist and ns.Watchlist.IsWatched and ns.Watchlist:IsWatched(item.id) == true)
+            local isCharFriend = (item.isNativeFriendSync == true)
+                or (item.isGameFriend == true)
+                or (charKey ~= nil and Compat and Compat.IsCharacterFriend and Compat.IsCharacterFriend(targetName or charKey, item.guid) == true)
+            if isManualWl or isCharFriend then
+                root:CreateDivider()
+            end
+            if isManualWl then
+                root:CreateButton(L["Remove from Watchlist"], function()
+                    UI:OpenConfirmModal({
+                        title = L["Remove from Watchlist"],
+                        message = L["Are you sure you want to remove %s from your Watchlist?"]:format(item.displayName or item.name or item.id or "?"),
+                        confirmText = L["Remove"],
+                        onConfirm = function()
+                            if ns.Watchlist then
+                                ns.Watchlist:Remove(item.id)
+                            end
+                        end,
+                    })
+                end)
+            end
+            if isCharFriend then
+                root:CreateButton("|cffff5555" .. L["Remove Friend"] .. "|r", function()
+                    OpenRemoveFriendConfirmModal(item, "char")
+                end)
+            end
         elseif tab == "social" and item.sources and (item.sources.friend or (item.sources.bnet and item.bnetAccountID ~= nil)) then
             root:CreateDivider()
             if item.sources.friend then
@@ -4035,17 +4073,17 @@ local function CreateListRow(parent, _, rowHeight)
     row.classIcon:SetTexture("Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES")
     row.classIcon:Hide()
 
-    row.nameText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.nameText = row:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("highlight"))
     row.nameText:SetPoint("TOPLEFT", 26, -5)
     row.nameText:SetJustifyH("LEFT")
     row.nameText:SetWordWrap(false)
 
-    row.subText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.subText = row:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("caption"))
     row.subText:SetPoint("BOTTOMLEFT", 26, 5)
     row.subText:SetJustifyH("LEFT")
     row.subText:SetWordWrap(false)
 
-    row.metaRight = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.metaRight = row:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("caption"))
     row.metaRight:SetPoint("RIGHT", row, "RIGHT", -10, 0)
     row.metaRight:SetJustifyH("RIGHT")
     row.metaRight:SetWordWrap(false)
@@ -4324,10 +4362,12 @@ local function CreateListRow(parent, _, rowHeight)
             return
         end
         if self._item and self._item._isSocialFolderHeader then
+            local fOn = self._item.onlineCount or 0
+            local fTot = self._item.totalCount or 0
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:ClearLines()
             GameTooltip:AddLine(self._item.folderLabel or L["Social Folders"], 1.0, 0.84, 0.28)
-            GameTooltip:AddLine(string.format(L["%d online / %d total"], self._item.onlineCount or 0, self._item.totalCount or 0), 0.72, 0.88, 1.0)
+            GameTooltip:AddLine((fOn == 1) and string.format(L["1 online / %d total"], fTot) or string.format(L["%d online / %d total"], fOn, fTot), 0.72, 0.88, 1.0)
             GameTooltip:AddLine(L["Click: Expand / Collapse"], 0.45, 0.85, 1.0)
             GameTooltip:Show()
             return
@@ -5376,6 +5416,7 @@ local function UpdateListRow(row, item, idx, palette)
         local isFav = (item.favorite == true) or (itemKey ~= nil and ns.Store and ns.Store.IsSocialFavorite and ns.Store:IsSocialFavorite(itemKey) == true)
         local star = isFav and (Compat.FavoriteStarMarkup and Compat.FavoriteStarMarkup(13) or "|cffffd24d* |r") or ""
         local grp = (type(item.group) == "string" and item.group ~= "") and (" |cff8ab4f8[" .. item.group .. "]|r") or ""
+        local friendBadge = (item.isNativeFriendSync == true) and (" |cff58b8ff[" .. L["Friend"] .. "]|r") or ""
         local hasAmbig = (not item.isSessionBNet) and type(item.ambiguousChoices) == "table" and #item.ambiguousChoices > 1
         local hasObsCand = (not item.isSessionBNet) and (not hasAmbig) and (not item.surname or item.surname == "") and type(item.observedCandidate) == "string" and item.observedCandidate ~= ""
         local warn = hasAmbig and (" |cffff9b3d[?" .. tostring(#item.ambiguousChoices) .. "]|r")
@@ -5395,7 +5436,7 @@ local function UpdateListRow(row, item, idx, palette)
         local altTitleSuffix = (item.activeAltName and item.displayName and item.activeAltName ~= item.displayName) and (" |cff9da7b5(" .. item.displayName .. ")|r") or ""
         row.nameText:SetText(star .. facIco .. hex .. shownWlName .. "|r" .. altTitleSuffix .. wNick .. levelStr .. compactSuffix)
         row.subText:SetText(watchSub)
-        metaRightText = grp .. scBadge .. altsBadge .. bnetBadge .. warn
+        metaRightText = grp .. friendBadge .. scBadge .. altsBadge .. bnetBadge .. warn
 
         row.btnRemove:Hide()
         row.btnAction:Hide()
@@ -5442,7 +5483,7 @@ local function UpdateListRow(row, item, idx, palette)
                 and wlId and ns.Store and ns.Store.guildOfflineByLookup and ns.Store.guildOfflineByLookup[wlId] == true
             local wlDirRow = (item.status == "offline")
                 and wlId and ns.Store and ns.Store.socialDirectoryByLookup and ns.Store.socialDirectoryByLookup[wlId] or nil
-            local isFriendTrackedOff = (wlDirRow ~= nil and wlDirRow.sources ~= nil and wlDirRow.sources.friend == true and wlDirRow.friendOnline ~= true)
+            local isFriendTrackedOff = (item.isNativeFriendSync == true) or (wlDirRow ~= nil and wlDirRow.sources ~= nil and wlDirRow.sources.friend == true and wlDirRow.friendOnline ~= true)
             local isGroupTrackedOff = (item.status == "offline")
                 and Compat.GetMyGroupMemberConnection and Compat.GetMyGroupMemberConnection(item.displayName, item.guid) == false
             local isAutoTrackedOffline = isGuildTrackedOff or isFriendTrackedOff or isGroupTrackedOff
@@ -5513,9 +5554,6 @@ local function UpdateListRow(row, item, idx, palette)
             end
             if item.afk then flags = flags .. " " .. (Compat.StatusIconMarkup and Compat.StatusIconMarkup("AFK", 13) or "|cffffd24d[AFK]|r") end
             if item.dnd then flags = flags .. " " .. (Compat.StatusIconMarkup and Compat.StatusIconMarkup("DND", 13) or "|cffff6b6b[DND]|r") end
-        end
-        if showMutedBellHint then
-            flags = flags .. " |T" .. BELL_OFF_TEX .. ":12:12:0:0|t"
         end
 
         local fac = item.faction
@@ -6080,7 +6118,10 @@ local function OpenEventMenu(anchor, evt)
                 root:CreateDivider()
                 root:CreateTitle(L["Invite Applicant"])
                 if firstUninvited and uninvitedCount > 0 then
-                    root:CreateButton(L["Invite Next Applicant (%s · %d left)"]:format(firstUninvited.name, uninvitedCount), function()
+                    local nextLbl = (uninvitedCount == 1)
+                        and L["Invite Next Applicant (%s · 1 left)"]:format(firstUninvited.name)
+                        or L["Invite Next Applicant (%s · %d left)"]:format(firstUninvited.name, uninvitedCount)
+                    root:CreateButton(nextLbl, function()
                         if Compat.Invite then
                             Compat.Invite(firstUninvited.name)
                         end
@@ -7218,7 +7259,7 @@ local function UpdatePeerRow(row, item, idx, palette)
         if item.matchedRecipe and item.matchedRecipe ~= "" then
             subParts[#subParts + 1] = "|cff3fb950[" .. L["Crafts"] .. ": " .. item.matchedRecipe .. "]|r"
         elseif item.recipeCount and item.recipeCount > 0 then
-            subParts[#subParts + 1] = "|cff58a6ff" .. L["%d recipes"]:format(item.recipeCount) .. "|r"
+            subParts[#subParts + 1] = "|cff58a6ff" .. ((item.recipeCount == 1) and L["1 recipe"] or L["%d recipes"]:format(item.recipeCount)) .. "|r"
         end
         if item.craftNote and item.craftNote ~= "" then subParts[#subParts + 1] = item.craftNote end
         if item.secSummary and item.secSummary ~= "" then subParts[#subParts + 1] = item.secSummary end
@@ -9537,6 +9578,10 @@ local function CreateClanPanel(parent)
                 or activeContainer.settingsCompactBtn
             local sW = (sBtn and sBtn.GetWidth and sBtn:GetWidth()) or (isCompactHdr and 22 or 100)
             rClear = rClear + math.floor(sW + 0.5) + hdrGap
+            if activeContainer.textSizeBtn and activeContainer.textSizeBtn:IsShown() then
+                local tsW = activeContainer.textSizeBtn:GetWidth() or (isCompactHdr and 26 or 30)
+                rClear = rClear + math.floor(tsW + 0.5) + hdrGap
+            end
             if activeContainer.updateBtn and activeContainer.updateBtn:IsShown() then
                 local uW = activeContainer.updateBtn:GetWidth() or (isCompactHdr and 22 or 90)
                 rClear = rClear + math.floor(uW + 0.5) + hdrGap
@@ -10147,7 +10192,9 @@ function UI:OpenGuildRosterHistoryModal()
             if #list == 0 then return end
             UI:OpenConfirmModal({
                 title = L["Clear History"],
-                message = L["Are you sure you want to clear all %d saved guild roster history entries?"]:format(#list),
+                message = (#list == 1)
+                    and L["Are you sure you want to clear this 1 saved guild roster history entry?"]
+                    or L["Are you sure you want to clear all %d saved guild roster history entries?"]:format(#list),
                 confirmText = L["Clear"],
                 confirmVariant = "danger",
                 onConfirm = function()
@@ -10415,10 +10462,11 @@ function UI:OpenGuildRosterHistoryModal()
                 end
             end
             self._filteredRows = filtered
-            self.summary:SetText(string.format("%s  |cff8b949e(%d / %d)|r",
-                L["%d joined · %d left · %d rank"]:format(cJoin, cLeft, cRank),
-                #all,
-                lim
+            local joinTxt = (cJoin == 1) and L["1 joined"] or string.format(L["%d joined"], cJoin)
+            local leftTxt = (cLeft == 1) and L["1 left"] or string.format(L["%d left"], cLeft)
+            local rankTxt = (cRank == 1) and L["1 rank"] or string.format(L["%d rank"], cRank)
+            self.summary:SetText(string.format("%s · %s · %s  |cff8b949e(%d / %d)|r",
+                joinTxt, leftTxt, rankTxt, #all, lim
             ))
             self.copyBtn:SetEnabled(#filtered > 0)
             self.clearBtn:SetEnabled(#all > 0)
@@ -10707,13 +10755,140 @@ local function BuildEmbeddedHostQuickButton(parent, winKey)
                     else
                         ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
                     end
+                    if Theme and Theme.NotifyElementHiddenByChromie then
+                        local disabledKey = ek
+                        local disabledWin = winKey
+                        Theme:NotifyElementHiddenByChromie({
+                            key = "hidden_embed_" .. tostring(disabledKey),
+                            title = L["Window Integration"],
+                            howText = L["To show the SocialCentral side tab in this Blizzard window again anytime, open Settings -> Summary & Windows (or type /sc)."],
+                            settingsTab = "overview",
+                            settingsSection = "windows",
+                            isStillHidden = function()
+                                return ns.db and ns.db.settings and ns.db.settings[disabledKey] == false
+                            end,
+                            onReenable = function()
+                                if ns.db and ns.db.settings then ns.db.settings[disabledKey] = true end
+                                if disabledWin == "I" and ns.LFGFrameTab and ns.LFGFrameTab.EnsureSideTab then ns.LFGFrameTab:EnsureSideTab()
+                                elseif disabledWin == "J" and ns.LFGFrameTab and ns.LFGFrameTab.EnsureGuildSideTab then ns.LFGFrameTab:EnsureGuildSideTab()
+                                elseif disabledWin == "C" and ns.LFGFrameTab and ns.LFGFrameTab.EnsureCharacterSideTab then ns.LFGFrameTab:EnsureCharacterSideTab()
+                                elseif disabledWin == "O" and ns.LFGFrameTab and ns.LFGFrameTab.EnsureSocialSideTab then ns.LFGFrameTab:EnsureSocialSideTab() end
+                                if ns.LFGFrameTab and ns.LFGFrameTab.SyncAllEmbeddedTabStates then ns.LFGFrameTab:SyncAllEmbeddedTabStates() end
+                                ns:Emit("SETTINGS_UPDATED")
+                                ns:Emit("SOCIAL_UPDATED")
+                                ns:Emit("CLAN_UPDATED")
+                                if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+                            end,
+                        })
+                    end
                 end)
+            end
+            if Theme and Theme.PopulateUiTextSizeMenu and root.CreateButton then
+                local textSub = root:CreateButton(L["Window Text Size"])
+                if textSub then
+                    Theme:PopulateUiTextSizeMenu(textSub, { showHeader = false })
+                end
             end
             root:CreateButton(L["Settings"], function()
                 if ns.Settings and ns.Settings.Open then ns.Settings:Open("general") end
             end)
         end,
     })
+end
+
+--- Create a compact 'Aa' quick Window Text Size menu button for Main/Embedded headers.
+function UI._BuildHeaderTextSizeButton(parent)
+    if not (Theme and Theme.CreateHeaderTextSizeButton and parent) then
+        return nil
+    end
+    return Theme:CreateHeaderTextSizeButton(parent, {
+        minWidth = 28,
+        height = 22,
+        maxWidth = 40,
+        tooltipAnchor = "ANCHOR_BOTTOMLEFT",
+    })
+end
+
+--- Position right-aligned header controls cleanly (Aa -> Update -> Quick -> Help -> Summary) relative to Settings.
+function UI._LayoutHeaderRightControls(f, isCompactHdr, hasUpdate, remoteVer, isEmbeddedMode)
+    if not f then
+        return
+    end
+    local settingsAnchor = (f.settingsBtn and f.settingsBtn:IsShown() and f.settingsBtn) or f.settingsCompactBtn
+    if not settingsAnchor then
+        return
+    end
+    local gap = isCompactHdr and -4 or -6
+    local leftRef = settingsAnchor
+    if f.textSizeBtn then
+        Theme:StyleButton(f.textSizeBtn, "default")
+        f.textSizeBtn._scCenterLabel = true
+        local tsH = (isEmbeddedMode and not isCompactHdr) and 24 or 22
+        local tsMinW = isCompactHdr and 26 or 30
+        if Theme.AutoFitButton then
+            Theme:AutoFitButton(f.textSizeBtn, tsMinW, 8, 42)
+        else
+            f.textSizeBtn:SetWidth(tsMinW)
+        end
+        f.textSizeBtn:SetHeight(tsH)
+        f.textSizeBtn:ClearAllPoints()
+        f.textSizeBtn:SetPoint("RIGHT", leftRef, "LEFT", gap, 0)
+        f.textSizeBtn:Show()
+        leftRef = f.textSizeBtn
+    end
+    if f.updateBtn then
+        Theme:StyleButton(f.updateBtn, "default")
+        if hasUpdate and remoteVer then
+            local fw = math.floor((f:GetWidth() or 760) + 0.5)
+            if isCompactHdr and fw < 420 then
+                Theme:SetButtonText(f.updateBtn, "!")
+                f.updateBtn:SetSize(22, 22)
+            elseif isCompactHdr then
+                Theme:SetButtonText(f.updateBtn, "v" .. remoteVer)
+                Theme:AutoFitButton(f.updateBtn, 52, 10, 86)
+                f.updateBtn:SetHeight(isEmbeddedMode and 24 or 22)
+            else
+                Theme:SetButtonText(f.updateBtn, L["Update %s"]:format("v" .. remoteVer))
+                Theme:AutoFitButton(f.updateBtn, 76, 16, 155)
+                f.updateBtn:SetHeight(isEmbeddedMode and 24 or 22)
+            end
+            Theme:SetButtonActive(f.updateBtn, true, "primary")
+            f.updateBtn:ClearAllPoints()
+            f.updateBtn:SetPoint("RIGHT", leftRef, "LEFT", gap, 0)
+            f.updateBtn:Show()
+            leftRef = f.updateBtn
+        else
+            f.updateBtn:Hide()
+        end
+    end
+    if f.quickBtn then
+        if isEmbeddedMode then
+            f.quickBtn:ClearAllPoints()
+            f.quickBtn:SetPoint("RIGHT", leftRef, "LEFT", gap, 0)
+            if f.quickBtn.RefreshTheme then f.quickBtn:RefreshTheme() end
+            f.quickBtn:Show()
+            leftRef = f.quickBtn
+        else
+            f.quickBtn:Hide()
+        end
+    end
+    if f.headerHelp then
+        f.headerHelp:ClearAllPoints()
+        f.headerHelp:SetPoint("RIGHT", leftRef, "LEFT", gap, 0)
+        f.headerHelp:SetShown(not IsSingleTabEmbedded())
+        if f.headerHelp:IsShown() then
+            leftRef = f.headerHelp
+        end
+    end
+    if f.summaryText and f == frame then
+        f.summaryText:ClearAllPoints()
+        if (not isEmbeddedMode) and Theme:IsBlizzard() and f.blizzChrome then
+            f.summaryText:SetPoint("LEFT", f.header, "LEFT", 4, 0)
+        elseif f.verText then
+            f.summaryText:SetPoint("LEFT", f.verText, "RIGHT", 16, 0)
+        end
+        f.summaryText:SetPoint("RIGHT", leftRef, "LEFT", -8, 0)
+    end
 end
 
 local function ApplySingleEmbedTheme(tabKey, forceTheme)
@@ -10728,7 +10903,8 @@ local function ApplySingleEmbedTheme(tabKey, forceTheme)
     local isCompact = fw < 540
     local remoteVer = ns.Clan and ns.Clan.latestRemoteVersion
     local hasUpdate = remoteVer and Compat.CompareSemVer(remoteVer, ns.version or "0.0.0") > 0
-    local themeSig = tostring(p and p.key or "dark") .. ":" .. (isBlizz and "1" or "0") .. ":" .. tostring(fw) .. ":" .. tostring(baseLevel) .. ":" .. (hasUpdate and tostring(remoteVer) or "0")
+    local uiFontKey = (Theme.GetUiFontSize and Theme:GetUiFontSize()) or 0
+    local themeSig = tostring(p and p.key or "dark") .. ":" .. (isBlizz and "1" or "0") .. ":" .. tostring(fw) .. ":" .. tostring(baseLevel) .. ":" .. (hasUpdate and tostring(remoteVer) or "0") .. ":u" .. tostring(uiFontKey)
     if (not forceTheme) and f._scEmbedThemeSig == themeSig then
         return
     end
@@ -10760,38 +10936,7 @@ local function ApplySingleEmbedTheme(tabKey, forceTheme)
         Theme:StyleButton(f.settingsBtn, "default")
     end
 
-    local settingsAnchor = (f.settingsBtn and f.settingsBtn:IsShown() and f.settingsBtn) or f.settingsCompactBtn
-    if f.updateBtn then
-        Theme:StyleButton(f.updateBtn, "default")
-        if hasUpdate and settingsAnchor then
-            if isCompact and fw < 420 then
-                Theme:SetButtonText(f.updateBtn, "!")
-                f.updateBtn:SetSize(22, 22)
-            elseif isCompact then
-                Theme:SetButtonText(f.updateBtn, "v" .. remoteVer)
-                Theme:AutoFitButton(f.updateBtn, 52, 10, 86)
-                f.updateBtn:SetHeight(24)
-            else
-                Theme:SetButtonText(f.updateBtn, L["Update %s"]:format("v" .. remoteVer))
-                Theme:AutoFitButton(f.updateBtn, 76, 16, 155)
-                f.updateBtn:SetHeight(24)
-            end
-            Theme:SetButtonActive(f.updateBtn, true, "primary")
-            f.updateBtn:ClearAllPoints()
-            f.updateBtn:SetPoint("RIGHT", settingsAnchor, "LEFT", isCompact and -4 or -6, 0)
-            f.updateBtn:Show()
-        else
-            f.updateBtn:Hide()
-        end
-    end
-
-    if f.quickBtn and settingsAnchor then
-        local leftRef = (f.updateBtn and f.updateBtn:IsShown()) and f.updateBtn or settingsAnchor
-        f.quickBtn:ClearAllPoints()
-        f.quickBtn:SetPoint("RIGHT", leftRef, "LEFT", isCompact and -4 or -6, 0)
-        if f.quickBtn.RefreshTheme then f.quickBtn:RefreshTheme() end
-        f.quickBtn:Show()
-    end
+    UI._LayoutHeaderRightControls(f, isCompact, hasUpdate, remoteVer, true)
 
     if tabKey == "clan" and clanPanel then
         if clanPanel.eventsScroll then clanPanel.eventsScroll:RefreshTheme() end
@@ -10895,13 +11040,19 @@ local function BuildSingleEmbedContainer(tabKey)
     settingsCompactBtn:Hide()
     f.settingsCompactBtn = settingsCompactBtn
 
+    local textSizeBtn = UI._BuildHeaderTextSizeButton(header)
+    if textSizeBtn then
+        textSizeBtn:SetPoint("RIGHT", settingsBtn, "LEFT", -6, 0)
+        f.textSizeBtn = textSizeBtn
+    end
+
     local updateBtn = Theme:CreateButton(header, 82, 24, L["Update"], "default")
     Theme:AutoFitButton(updateBtn, 76, 16, 145)
-    updateBtn:SetPoint("RIGHT", settingsBtn, "LEFT", -6, 0)
+    updateBtn:SetPoint("RIGHT", textSizeBtn or settingsBtn, "LEFT", -6, 0)
     updateBtn:SetScript("OnClick", function()
         UI:OpenUpdateModal()
     end)
-    AttachUpdateButtonTooltip(updateBtn)
+    UI._AttachUpdateButtonTooltip(updateBtn)
     updateBtn:Hide()
     f.updateBtn = updateBtn
 
@@ -11003,6 +11154,7 @@ local function AnchorEmbeddedTabBar(isCompact)
         or (frame.settingsBtn and frame.settingsBtn:IsShown() and frame.settingsBtn)
         or (isCompact and frame.settingsCompactBtn or frame.settingsBtn)
     addRightControl(settingsAnchor, isCompact and 22 or 96, gap)
+    addRightControl(frame.textSizeBtn, isCompact and 24 or 28, gap)
     addRightControl(frame.updateBtn, isCompact and 24 or 110, gap)
     addRightControl(frame.quickBtn, 18, gap)
     addRightControl(frame.headerHelp, 18, gap)
@@ -11380,22 +11532,9 @@ local function ApplyTheme()
         end
     end
 
-    if frame.summaryText and frame.headerHelp then
-        frame.summaryText:ClearAllPoints()
-        if isBlizz and frame.blizzChrome then
-            frame.summaryText:SetPoint("LEFT", frame.header, "LEFT", 4, 0)
-        elseif frame.verText then
-            frame.summaryText:SetPoint("LEFT", frame.verText, "RIGHT", 16, 0)
-        end
-        frame.summaryText:SetPoint("RIGHT", frame.headerHelp, "LEFT", -8, 0)
-    end
-
-    if frame.quickBtn then
-        frame.quickBtn:SetShown(isEmbedded)
-    end
-    if frame.headerHelp then
-        frame.headerHelp:SetShown(not IsSingleTabEmbedded())
-    end
+    local remoteVer = ns.Clan and ns.Clan.latestRemoteVersion
+    local hasUpdate = remoteVer and Compat.CompareSemVer(remoteVer, ns.version or "0.0.0") > 0
+    UI._LayoutHeaderRightControls(frame, isCompact, hasUpdate, remoteVer, isEmbedded)
 
     if frame.tabBar then
         local singleEmbedded = IsSingleTabEmbedded()
@@ -11858,6 +11997,7 @@ local function RestoreStandalonePlacement()
             frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
         end
     end
+    frame:SetAlpha(1)
     frame:SetFrameStrata("HIGH")
     frame:SetFrameLevel(600)
     UI:EnsureMainFrameDraggable()
@@ -12169,7 +12309,7 @@ function UI._CreateSocialChipsBar(parentFrame, filterBar, themeTargets)
     return bar
 end
 
-local function BuildMainFrame()
+function UI._BuildMainFrameUnsafe()
     frame = CreateFrame("Frame", "SocialCentralFrame", UIParent, "BackdropTemplate")
     local minW, minH, maxW, maxH = ApplyStandaloneResizeBounds(frame)
     local w = ns.db and ns.db.window or { width = 790, height = 520 }
@@ -12187,6 +12327,9 @@ local function BuildMainFrame()
     end
     frame:SetFrameStrata("HIGH")
     frame:SetFrameLevel(600)
+    if frame.SetToplevel then
+        frame:SetToplevel(true)
+    end
     frame:Hide()
     table.insert(UISpecialFrames, "SocialCentralFrame")
 
@@ -12358,17 +12501,17 @@ local function BuildMainFrame()
     headerIcon:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\icon")
     frame.headerIcon = headerIcon
 
-    local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    local title = header:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("heading"))
     title:SetPoint("LEFT", headerIcon, "RIGHT", 7, 0)
     title:SetText("SocialCentral")
     frame.titleText = title
 
-    local verText = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local verText = header:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("meta"))
     verText:SetPoint("LEFT", title, "RIGHT", 8, -1)
     verText:SetText("v" .. (ns.version or "dev"))
     frame.verText = verText
 
-    local summaryText = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local summaryText = header:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("caption"))
     summaryText:SetPoint("LEFT", verText, "RIGHT", 16, 0)
     frame.summaryText = summaryText
 
@@ -12424,13 +12567,20 @@ local function BuildMainFrame()
     settingsCompactBtn:Hide()
     frame.settingsCompactBtn = settingsCompactBtn
 
+    local textSizeBtn = UI._BuildHeaderTextSizeButton(header)
+    if textSizeBtn then
+        textSizeBtn:SetPoint("RIGHT", settingsBtn, "LEFT", -6, 0)
+        frame.textSizeBtn = textSizeBtn
+        themeTargets[#themeTargets + 1] = { btn = textSizeBtn, variant = "default" }
+    end
+
     local updateBtn = Theme:CreateButton(header, 82, 22, L["Update"], "default")
     Theme:AutoFitButton(updateBtn, 76, 16, 145)
-    updateBtn:SetPoint("RIGHT", settingsBtn, "LEFT", -6, 0)
+    updateBtn:SetPoint("RIGHT", textSizeBtn or settingsBtn, "LEFT", -6, 0)
     updateBtn:SetScript("OnClick", function()
         UI:OpenUpdateModal()
     end)
-    AttachUpdateButtonTooltip(updateBtn)
+    UI._AttachUpdateButtonTooltip(updateBtn)
     updateBtn:Hide()
     frame.updateBtn = updateBtn
     themeTargets[#themeTargets + 1] = { btn = updateBtn, variant = "default" }
@@ -12453,6 +12603,8 @@ local function BuildMainFrame()
         0,
         {
             target = header,
+            moreInfoLabel = L["Explore more window parts >"],
+            detailBackLabel = L["< Back to summary"],
             steps = {
                 {
                     title = L["Help: SocialCentral Overview"],
@@ -12469,11 +12621,11 @@ local function BuildMainFrame()
                     end,
                 },
                 {
-                    title = L["Themes & Embedded Windows"],
+                    title = L["Themes, Text Size & Embedded Windows"],
                     tag = "3/4 · " .. L["Appearance"],
-                    text = L["Use [SC] tabs inside WoW windows or click the Minimap icon for Quick Reply."],
+                    text = L["Also click 'Aa' at the top right (or press A- / A+) anytime to adjust window text size, or use [SC] tabs inside WoW windows."],
                     target = function()
-                        return frame and ((frame.settingsBtn and frame.settingsBtn:IsShown() and frame.settingsBtn) or frame.settingsCompactBtn or frame.quickBtn or frame.tabBar)
+                        return frame and (frame.textSizeBtn or (frame.settingsBtn and frame.settingsBtn:IsShown() and frame.settingsBtn) or frame.settingsCompactBtn or frame.quickBtn or frame.tabBar)
                     end,
                 },
                 {
@@ -12482,6 +12634,54 @@ local function BuildMainFrame()
                     text = L["Click the gear to customize alerts, themes, Radar, and active modules."],
                     target = function()
                         return frame and ((frame.settingsBtn and frame.settingsBtn:IsShown() and frame.settingsBtn) or frame.settingsCompactBtn)
+                    end,
+                },
+            },
+            detailSteps = {
+                {
+                    title = L["Main Navigation Tabs"],
+                    tag = "1/6 · " .. L["Tabs"],
+                    text = L["Click any top tab to switch between Watchlist, Social, Conversations, Clan Hub, Group Finder, Nearby, and Alts. Numeric pills highlight live online contacts and unread messages."],
+                    target = function() return frame and frame.tabBar end,
+                },
+                {
+                    title = L["Search & Contextual Filter Bar"],
+                    tag = "2/6 · " .. L["Search & Filters"],
+                    text = L["Type to filter names, guilds, messages, or notes live. Right beside the search box, each tab surfaces 1-click status and category filters tailored to that screen."],
+                    target = function()
+                        return frame and ((frame.filterBar and frame.filterBar:IsShown() and frame.filterBar) or frame.content)
+                    end,
+                },
+                {
+                    title = L["SC Chat Shortcut Button"],
+                    tag = "3/6 · " .. L["Quick Reply"],
+                    text = L["Open or focus the compact floating SC Chat window anytime from this button without keeping the full panel open."],
+                    target = function()
+                        return frame and ((frame.quickBtn and frame.quickBtn:IsShown() and frame.quickBtn) or frame.header or frame.tabBar)
+                    end,
+                },
+                {
+                    title = L["Window Text Size (Aa)"],
+                    tag = "4/6 · " .. L["Appearance"],
+                    text = L["Click 'Aa' in the header (or use A- / A+) anytime to adjust text readability across SocialCentral panels independently from WoW UI scale."],
+                    target = function()
+                        return frame and ((frame.textSizeBtn and frame.textSizeBtn:IsShown() and frame.textSizeBtn) or frame.header or frame.tabBar)
+                    end,
+                },
+                {
+                    title = L["Settings & Visual Themes"],
+                    tag = "5/6 · " .. L["Settings"],
+                    text = L["Click the gear to switch Obsidian, Native, or Classic palettes, configure Proximity Radar, chat channel filters, alert sounds, and toggle optional modules."],
+                    target = function()
+                        return frame and ((frame.settingsBtn and frame.settingsBtn:IsShown() and frame.settingsBtn) or frame.settingsCompactBtn or frame.header)
+                    end,
+                },
+                {
+                    title = L["Window Movement & Embedded [SC] Tabs"],
+                    tag = "6/6 · " .. L["Embedded Windows"],
+                    text = L["Drag any title bar, header, or background surface to reposition SocialCentral, or open WoW Social (O), Group (I), Guild (J), and Character (C) to use native [SC] side tabs directly."],
+                    target = function()
+                        return frame and { frame.header, frame.tabBar, frame.content }
                     end,
                 },
             },
@@ -12704,6 +12904,8 @@ local function BuildMainFrame()
             local lbl = L["All Groups"]
             if watchlistGroupFilter == "__fav" then
                 lbl = L["Favorites"]
+            elseif watchlistGroupFilter == "__friends" then
+                lbl = L["In-Game Friends"]
             elseif watchlistGroupFilter ~= "all" then
                 lbl = watchlistGroupFilter
             end
@@ -12722,6 +12924,7 @@ local function BuildMainFrame()
                     root:SetScrollMode(280)
                 end
                 local addRadio = root.CreateRadio or root.CreateCheckbox
+                local addCheck = root.CreateCheckbox or addRadio
                 root:CreateTitle(L["Groups"])
                 addRadio(root, L["All Groups"], function()
                     return watchlistGroupFilter == "all"
@@ -12733,6 +12936,12 @@ local function BuildMainFrame()
                     return watchlistGroupFilter == "__fav"
                 end, function()
                     watchlistGroupFilter = "__fav"
+                    UI:Refresh(true)
+                end)
+                addRadio(root, L["In-Game Friends"], function()
+                    return watchlistGroupFilter == "__friends"
+                end, function()
+                    watchlistGroupFilter = "__friends"
                     UI:Refresh(true)
                 end)
                 if #groups > 0 then
@@ -12747,9 +12956,19 @@ local function BuildMainFrame()
                         end)
                     end
                 end
+                root:CreateDivider()
+                addCheck(root, L["Show In-Game Friends & Favorites in Watchlist"], function()
+                    return not ns.db or not ns.db.settings or ns.db.settings.watchlistIncludeGameFriends ~= false
+                end, function()
+                    if ns.db and ns.db.settings then
+                        ns.db.settings.watchlistIncludeGameFriends = (ns.db.settings.watchlistIncludeGameFriends == false)
+                    end
+                    UI:Refresh(true)
+                    if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+                end)
             end)
         else
-            local options = { "all", "__fav" }
+            local options = { "all", "__fav", "__friends" }
             for _, grp in ipairs(groups) do
                 table.insert(options, grp)
             end
@@ -12833,7 +13052,7 @@ local function BuildMainFrame()
         watchFilterBar,
         watchFilterBar,
         L["Help: Manual Watchlist & /who"],
-        L["Lets you add any character manually (or your current target / quick picker), open the searchable Battle.net Friend Picker to track all alts of any Battle.net friend, and run an official single /who query outside combat with cooldown >= 5s."],
+        L["Shows your in-game WoW Character Friends and Favorited contacts automatically alongside manual Watchlist entries, lets you add any character/target or Battle.net friend, and runs safe /who checks outside combat (cooldown >= 5s)."],
         L["Type Name or Name-Surname and click '+ Add', leave empty while targeting a player or click '+ Add' to pick online friends/guildmates, or click Battle.net."],
         "RIGHT",
         "RIGHT",
@@ -12845,7 +13064,7 @@ local function BuildMainFrame()
                 {
                     title = L["Tags, Groups & Alert Bells"],
                     tag = "1/3 · " .. L["Filters"],
-                    text = L["Filter by Group tag and click any player's bell to toggle login alerts."],
+                    text = L["Filter by In-Game Friends, Favorites (*), or Group tags, toggle showing WoW Friends in this menu, and click any player's bell to toggle login alerts."],
                     target = function() return frame and (frame.watchFilterBar or frame.filterBar) end,
                 },
                 {
@@ -12857,8 +13076,8 @@ local function BuildMainFrame()
                 {
                     title = L["Safe Manual /who Verification"],
                     tag = "3/3 · /who",
-                    text = L["Click Check out of combat to verify the next player via safe /who."]
-                        .. "\n\n" .. L["Both automatic login checks and manual /who verification prioritize the characters your current character interacts with most."],
+                    text = L["Click Check out of combat to verify pending players via safe batch /who (shared Guild or name in 1 click)."]
+                        .. "\n\n" .. L["SocialCentral also syncs instant status across Battle.net, Guild, Group, and Watchlist peers running the addon without /who or chat spam."],
                     target = function() return frame and frame.verifyBtn end,
                 },
             },
@@ -13741,7 +13960,7 @@ local function BuildMainFrame()
         GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
         GameTooltip:ClearLines()
         GameTooltip:SetText(L["Verify next Watchlist player"], 1, 1, 1)
-        GameTooltip:AddLine(L["Runs one safe /who check on the oldest or unverified Watchlist player (outside combat, >= 5s cooldown)."], 0.85, 0.88, 0.92, true)
+        GameTooltip:AddLine(L["Runs one safe /who check on unconfirmed Watchlist players (automatically grouping shared Guild or surname targets into 1 query outside combat, >= 5s cooldown)."], 0.85, 0.88, 0.92, true)
         local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
         local cd = ns.Watchlist and ns.Watchlist.GetCooldownRemaining and ns.Watchlist:GetCooldownRemaining() or 0
         if inCombat then
@@ -14089,8 +14308,39 @@ local function BuildMainFrame()
         end
     end)
 
-    Theme:RegisterListener(ApplyTheme)
+    if not UI._themeListenerRegistered then
+        UI._themeListenerRegistered = true
+        Theme:RegisterListener(ApplyTheme)
+    end
     ApplyTheme()
+    frame._scBuiltOk = true
+end
+
+local function BuildMainFrame()
+    if frame and frame._scBuiltOk then
+        return frame
+    end
+    local ok = xpcall(UI._BuildMainFrameUnsafe, (geterrorhandler and geterrorhandler()) or print)
+    if ok and frame and frame._scBuiltOk then
+        return frame
+    end
+    local aborted = frame
+    frame = nil
+    searchBox = nil
+    addBox = nil
+    scrollList = nil
+    clanPanel = nil
+    groupPanel = nil
+    chatPanel = nil
+    altsPanel = nil
+    wipe(tabButtons)
+    wipe(tabOrder)
+    if Theme and Theme.QuarantineAbortedFrame then
+        Theme:QuarantineAbortedFrame(aborted, "SocialCentralFrame")
+    elseif aborted then
+        pcall(aborted.Hide, aborted)
+    end
+    return nil
 end
 
 --- Queue a coalesced refresh on the next short tick for burst background events.
@@ -14287,71 +14537,17 @@ function UI:Refresh(resetScroll)
         end
     end
 
-    local settingsAnchor = (frame.settingsBtn and frame.settingsBtn:IsShown() and frame.settingsBtn) or frame.settingsCompactBtn
     local fw = frame:GetWidth() or 760
     local isCompactHdr = embeddedState.active and fw < 540
-    if frame.updateBtn then
-        local remoteVer = ns.Clan and ns.Clan.latestRemoteVersion
-        local hasUpdate = remoteVer and Compat.CompareSemVer(remoteVer, ns.version or "0.0.0") > 0
-        if hasUpdate and settingsAnchor then
-            if isCompactHdr and fw < 420 then
-                Theme:SetButtonText(frame.updateBtn, "!")
-                frame.updateBtn:SetSize(22, 22)
-            elseif isCompactHdr then
-                Theme:SetButtonText(frame.updateBtn, "v" .. remoteVer)
-                Theme:AutoFitButton(frame.updateBtn, 52, 10, 86)
-                frame.updateBtn:SetHeight(22)
-            else
-                Theme:SetButtonText(frame.updateBtn, L["Update %s"]:format("v" .. remoteVer))
-                Theme:AutoFitButton(frame.updateBtn, 76, 16, 155)
-                frame.updateBtn:SetHeight(22)
-            end
-            Theme:SetButtonActive(frame.updateBtn, true, "primary")
-            frame.updateBtn:ClearAllPoints()
-            frame.updateBtn:SetPoint("RIGHT", settingsAnchor, "LEFT", isCompactHdr and -4 or -6, 0)
-            frame.updateBtn:Show()
-            local leftRef = frame.updateBtn
-            if frame.quickBtn then
-                if embeddedState.active then
-                    frame.quickBtn:ClearAllPoints()
-                    frame.quickBtn:SetPoint("RIGHT", leftRef, "LEFT", isCompactHdr and -4 or -6, 0)
-                    if frame.quickBtn.RefreshTheme then frame.quickBtn:RefreshTheme() end
-                    frame.quickBtn:Show()
-                    leftRef = frame.quickBtn
-                else
-                    frame.quickBtn:Hide()
-                end
-            end
-            if frame.headerHelp then
-                frame.headerHelp:ClearAllPoints()
-                frame.headerHelp:SetPoint("RIGHT", leftRef, "LEFT", isCompactHdr and -4 or -6, 0)
-            end
-        else
-            frame.updateBtn:Hide()
-            local leftRef = settingsAnchor
-            if frame.quickBtn and settingsAnchor then
-                if embeddedState.active then
-                    frame.quickBtn:ClearAllPoints()
-                    frame.quickBtn:SetPoint("RIGHT", settingsAnchor, "LEFT", isCompactHdr and -4 or -6, 0)
-                    if frame.quickBtn.RefreshTheme then frame.quickBtn:RefreshTheme() end
-                    frame.quickBtn:Show()
-                    leftRef = frame.quickBtn
-                else
-                    frame.quickBtn:Hide()
-                end
-            end
-            if frame.headerHelp and leftRef then
-                frame.headerHelp:ClearAllPoints()
-                frame.headerHelp:SetPoint("RIGHT", leftRef, "LEFT", isCompactHdr and -4 or -6, 0)
-            end
-        end
-    end
+    local remoteVer = ns.Clan and ns.Clan.latestRemoteVersion
+    local hasUpdate = remoteVer and Compat.CompareSemVer(remoteVer, ns.version or "0.0.0") > 0
+    UI._LayoutHeaderRightControls(frame, isCompactHdr, hasUpdate, remoteVer, embeddedState.active)
     if embeddedState.active and frame.tabBar and frame.tabBar:IsShown() then
         AnchorEmbeddedTabBar(isCompactHdr)
         ReflowTabStrip()
     end
 
-    if ns.Watchlist and watchlistGroupFilter ~= "all" and watchlistGroupFilter ~= "__fav" then
+    if ns.Watchlist and watchlistGroupFilter ~= "all" and watchlistGroupFilter ~= "__fav" and watchlistGroupFilter ~= "__friends" then
         local validGroup = false
         for _, grp in ipairs(ns.Watchlist:GetGroups()) do
             if grp == watchlistGroupFilter then
@@ -14419,6 +14615,8 @@ function UI:Refresh(resetScroll)
                         local lbl = L["All Groups"]
                         if watchlistGroupFilter == "__fav" then
                             lbl = L["Favorites"]
+                        elseif watchlistGroupFilter == "__friends" then
+                            lbl = L["In-Game Friends"]
                         elseif watchlistGroupFilter ~= "all" then
                             lbl = watchlistGroupFilter
                         end
@@ -14499,7 +14697,11 @@ function UI:Refresh(resetScroll)
     end
     local isCompactNow = (ns.db and ns.db.settings and ns.db.settings.compactListRows == true)
     if scrollList and scrollList.SetRowHeight then
-        local targetRowH = isCompactNow and 26 or 44
+        local hiSz = (Theme and Theme.GetRoleFontSize and Theme:GetRoleFontSize("highlight")) or 13
+        local capSz = (Theme and Theme.GetRoleFontSize and Theme:GetRoleFontSize("caption")) or 12
+        local targetRowH = isCompactNow
+            and math.max(26, math.floor(hiSz + 13))
+            or math.max(44, math.floor(hiSz + capSz + 18))
         if scrollList._scLastRowH ~= targetRowH then
             scrollList._scLastRowH = targetRowH
             scrollList:SetRowHeight(targetRowH)
@@ -14694,7 +14896,7 @@ function UI:Refresh(resetScroll)
     end
 end
 
-local function MaybePromptThemePicker()
+function UI._MaybePromptThemePicker()
     if Theme and Theme.IsWelcomeSetupPending and Theme:IsWelcomeSetupPending() then
         return
     end
@@ -14706,7 +14908,7 @@ local function MaybePromptThemePicker()
     end
 end
 
-local function MaybePromptTabTutorial(tabId)
+function UI._maybePromptTabTutorial(tabId)
     if not (tabId and Theme and Theme.PromptWindowTutorial) then
         return
     end
@@ -14750,6 +14952,9 @@ local function MaybePromptTabTutorial(tabId)
             defaultTarget = hOpts.target,
             isAnchorVisible = IsTabStillVisible,
             steps = hOpts.steps,
+            detailSteps = hOpts.detailSteps,
+            moreInfoLabel = hOpts.moreInfoLabel,
+            detailBackLabel = hOpts.detailBackLabel,
         },
         isWindowVisible = IsTabStillVisible,
     })
@@ -14757,7 +14962,6 @@ local function MaybePromptTabTutorial(tabId)
         UI:MaybeShowGuildSyncPrompt(clanPanel)
     end
 end
-UI._maybePromptTabTutorial = MaybePromptTabTutorial
 
 local function IsSafeHostObj(obj, allowProtected)
     if not obj then return false end
@@ -16036,11 +16240,754 @@ function UI:_AttachCombatOverlayTracker(targetFrame, hostFrame, leftPad, rightPa
         end
         elapsed = 0
         if targetFrame:GetParent() == UIParent then
-            if targetFrame._scCombatOverlayStrata and targetFrame.GetFrameStrata and targetFrame:GetFrameStrata() ~= targetFrame._scCombatOverlayStrata then
-                targetFrame:SetFrameStrata(targetFrame._scCombatOverlayStrata)
+            local mc = UI._mapCoex
+            local isMapSuppressed = (mc and mc.suppressed and mc.suppressed[h] ~= nil)
+                or (h.GetAlpha and (h:GetAlpha() or 1) < 0.05)
+            if isMapSuppressed then
+                if targetFrame.GetAlpha and targetFrame.SetAlpha and (targetFrame:GetAlpha() or 1) > 0 then
+                    pcall(targetFrame.SetAlpha, targetFrame, 0)
+                end
+            else
+                local recSup = mc and mc.suppressed and mc.suppressed[h]
+                if (not recSup) and targetFrame.GetAlpha and targetFrame.SetAlpha and (targetFrame:GetAlpha() or 1) < 0.99 then
+                    pcall(targetFrame.SetAlpha, targetFrame, 1)
+                end
+                local wantStrata = (mc and mc.elevated and mc.elevated[h] and "DIALOG") or targetFrame._scCombatOverlayStrata
+                if wantStrata and targetFrame.GetFrameStrata and targetFrame:GetFrameStrata() ~= wantStrata then
+                    targetFrame:SetFrameStrata(wantStrata)
+                end
+                UI:_SyncCombatOverlayRect(targetFrame, h, leftPad, rightPad, topPad, bottomPad)
             end
-            UI:_SyncCombatOverlayRect(targetFrame, h, leftPad, rightPad, topPad, bottomPad)
         end
+    end)
+end
+
+local MapCoex = {
+    HOSTS = {
+        "SocialUIFrame",
+        "FriendsFrame",
+        "CommunitiesFrame",
+        "GuildFrame",
+        "CharacterFrame",
+        "LFGParentFrame",
+    },
+    openedAt = setmetatable({}, { __mode = "k" }),
+    openedSeq = setmetatable({}, { __mode = "k" }),
+    suppressed = setmetatable({}, { __mode = "k" }),
+    elevated = setmetatable({}, { __mode = "k" }),
+    hooked = setmetatable({}, { __mode = "k" }),
+    openSeqCounter = 0,
+    worldMapOpenSeq = 0,
+    worldMapOpenedAt = 0,
+    mapHooked = false,
+    syncQueued = false,
+    pendingAfterCombat = false,
+}
+UI._mapCoex = MapCoex
+
+function MapCoex.NextSeq()
+    MapCoex.openSeqCounter = (MapCoex.openSeqCounter or 0) + 1
+    return MapCoex.openSeqCounter
+end
+
+function MapCoex.ForEachOwnedOverlay(host, fn)
+    if not (host and fn) then
+        return
+    end
+    if frame and embeddedState.active and embeddedState.host == host and (not UIParent or (frame.GetParent and frame:GetParent() == UIParent)) then
+        fn(frame)
+    end
+    if type(embedContainers) == "table" then
+        for _, c in pairs(embedContainers) do
+            if c and c._active and c._host == host and (not UIParent or (c.GetParent and c:GetParent() == UIParent)) then
+                fn(c)
+            end
+        end
+    end
+    local lfgTab = ns and ns.LFGFrameTab
+    if lfgTab and lfgTab.standaloneHost then
+        local sh = lfgTab.standaloneHost
+        if sh._combatOverlay and sh._combatLfgHost == host and (not UIParent or (sh.GetParent and sh:GetParent() == UIParent)) then
+            fn(sh)
+        end
+    end
+end
+
+function MapCoex.ClearFocusIfOwnedBy(host)
+    if not (host and GetCurrentKeyBoardFocus) then
+        return
+    end
+    local focused = GetCurrentKeyBoardFocus()
+    if not (focused and IsSafeHostObj(focused, true)) then
+        return
+    end
+    local matchFound = false
+    local ownedOverlays = {}
+    MapCoex.ForEachOwnedOverlay(host, function(ov)
+        ownedOverlays[ov] = true
+    end)
+    local cur = focused
+    for _ = 1, 18 do
+        if not cur or cur == UIParent or cur == WorldFrame then
+            break
+        end
+        if cur == host or ownedOverlays[cur] then
+            matchFound = true
+            break
+        end
+        if not IsSafeHostObj(cur, true) or not cur.GetParent then
+            break
+        end
+        cur = cur:GetParent()
+    end
+    if matchFound and focused.ClearFocus then
+        pcall(focused.ClearFocus, focused)
+    end
+end
+
+function MapCoex.MeasureFrameRect(f)
+    if not (f and IsSafeHostObj(f, true)) then
+        return nil
+    end
+    if not (f.IsShown and f:IsShown()) then
+        return nil
+    end
+    if not (f.GetLeft and f.GetRight and f.GetTop and f.GetBottom) then
+        return nil
+    end
+    local okL, rawL = pcall(f.GetLeft, f)
+    local okR, rawR = pcall(f.GetRight, f)
+    local okT, rawT = pcall(f.GetTop, f)
+    local okB, rawB = pcall(f.GetBottom, f)
+    local l = okL and Safe.Number(rawL) or nil
+    local r = okR and Safe.Number(rawR) or nil
+    local t = okT and Safe.Number(rawT) or nil
+    local b = okB and Safe.Number(rawB) or nil
+    if not (l and r and t and b) or (r - l) < 24 or (t - b) < 24 then
+        return nil
+    end
+    local fScale = 1
+    if f.GetEffectiveScale then
+        local okFS, rawFS = pcall(f.GetEffectiveScale, f)
+        local nFS = okFS and Safe.Number(rawFS) or nil
+        if nFS and nFS > 0 then fScale = nFS end
+    end
+    local uScale = 1
+    if UIParent and UIParent.GetEffectiveScale then
+        local okUS, rawUS = pcall(UIParent.GetEffectiveScale, UIParent)
+        local nUS = okUS and Safe.Number(rawUS) or nil
+        if nUS and nUS > 0 then uScale = nUS end
+    end
+    local scale = fScale / uScale
+    if not scale or scale <= 0 then scale = 1 end
+    return l * scale, r * scale, t * scale, b * scale
+end
+
+function MapCoex.MeasureWorldMapRect()
+    local wm = _G.WorldMapFrame
+    local ml, mr, mt, mb = MapCoex.MeasureFrameRect(wm)
+    if not ml then
+        return nil
+    end
+    local qLog = (wm and wm.QuestLog) or _G.QuestMapFrame
+    local ql, qr, qt, qb = MapCoex.MeasureFrameRect(qLog)
+    if ql then
+        ml = math.min(ml, ql)
+        mr = math.max(mr, qr)
+        mt = math.max(mt, qt)
+        mb = math.min(mb, qb)
+    end
+    if UIParent and UIParent.GetChildren then
+        local function CollectMapCompanion(...)
+            local n = select("#", ...)
+            for i = 1, n do
+                local ch = select(i, ...)
+                if ch and ch ~= wm and ch ~= qLog and IsSafeHostObj(ch, false) and ch.IsShown and ch:IsShown() then
+                    local chName = (ch.GetName and ch:GetName()) or ""
+                    local isMapAddonSidePanel = (chName ~= "" and chName:find("^Spoken"))
+                    if (not isMapAddonSidePanel) and ch.GetNumPoints and ch.GetPoint then
+                        local okN, np = pcall(ch.GetNumPoints, ch)
+                        if okN and Safe.Number(np) and np >= 1 and np <= 4 then
+                            for pi = 1, np do
+                                local _, relTo = ch:GetPoint(pi)
+                                if relTo and (relTo == wm or relTo == qLog) and (chName == "" or not chName:find("SocialCentral", 1, true)) then
+                                    isMapAddonSidePanel = true
+                                    break
+                                end
+                            end
+                        end
+                    end
+                    if isMapAddonSidePanel then
+                        local cl, cr, ct, cb = MapCoex.MeasureFrameRect(ch)
+                        if cl and cl <= (mr + 180) and cr >= (ml - 180) and ct >= (mb - 80) and cb <= (mt + 80) then
+                            ml = math.min(ml, cl)
+                            mr = math.max(mr, cr)
+                            mt = math.max(mt, ct)
+                            mb = math.min(mb, cb)
+                        end
+                    end
+                end
+            end
+        end
+        CollectMapCompanion(UIParent:GetChildren())
+    end
+    return ml, mr, mt, mb
+end
+
+function MapCoex.DoRectsOverlap(al, ar, at, ab, bl, br, bt, bb)
+    if not (al and bl) then
+        return false
+    end
+    local ox = math.min(ar, br) - math.max(al, bl)
+    local oy = math.min(at, bt) - math.max(ab, bb)
+    return ox > 18 and oy > 18
+end
+
+function MapCoex.CollectMouseChildren(obj, depth, visited, outList)
+    if not obj or (depth or 0) <= 0 or visited[obj] then
+        return
+    end
+    if not IsSafeHostObj(obj, false) then
+        return
+    end
+    visited[obj] = true
+    outList[#outList + 1] = obj
+    if obj.GetChildren then
+        local okC, children = pcall(function() return { obj:GetChildren() } end)
+        if okC and type(children) == "table" then
+            for i = 1, #children do
+                MapCoex.CollectMouseChildren(children[i], depth - 1, visited, outList)
+            end
+        end
+    end
+end
+
+function MapCoex.SyncOwnedStrata(host, targetStrata, isRestore)
+    if not (host and targetStrata) then
+        return
+    end
+    if frame and (embeddedState.host == host or (frame.GetParent and frame:GetParent() == host)) then
+        local wantS = (isRestore and embeddedState.combatOverlay and (frame._scCombatOverlayStrata or "HIGH")) or targetStrata
+        if frame.GetFrameStrata and frame:GetFrameStrata() ~= wantS then
+            pcall(frame.SetFrameStrata, frame, wantS)
+        end
+    end
+    if type(embedContainers) == "table" then
+        for _, c in pairs(embedContainers) do
+            if c and (c._host == host or (c.GetParent and c:GetParent() == host)) then
+                local wantS = (isRestore and c._combatOverlay and (c._scCombatOverlayStrata or "HIGH")) or targetStrata
+                if c.GetFrameStrata and c:GetFrameStrata() ~= wantS then
+                    pcall(c.SetFrameStrata, c, wantS)
+                end
+            end
+        end
+    end
+    if host == _G.LFGParentFrame then
+        local sub = _G.SocialCentralLFGSubPanel
+        if sub and sub.GetParent and sub:GetParent() == host and sub.SetFrameStrata then
+            pcall(sub.SetFrameStrata, sub, targetStrata)
+        end
+        local lfgTab = ns and ns.LFGFrameTab
+        if lfgTab and lfgTab.standaloneHost and lfgTab.standaloneHost._combatOverlay and lfgTab.standaloneHost._combatLfgHost == host then
+            local sh = lfgTab.standaloneHost
+            local wantS = (isRestore and (sh._scCombatOverlayStrata or "HIGH")) or targetStrata
+            if sh.SetFrameStrata and sh:GetFrameStrata() ~= wantS then
+                pcall(sh.SetFrameStrata, sh, wantS)
+            end
+        end
+    end
+    if ns.LFGFrameTab then
+        local tabs = {}
+        if ns.LFGFrameTab._socialTabsByHost and ns.LFGFrameTab._socialTabsByHost[host] then
+            tabs[#tabs + 1] = ns.LFGFrameTab._socialTabsByHost[host]
+        end
+        if ns.LFGFrameTab._guildTabsByHost and ns.LFGFrameTab._guildTabsByHost[host] then
+            tabs[#tabs + 1] = ns.LFGFrameTab._guildTabsByHost[host]
+        end
+        if ns.LFGFrameTab.charTab and ns.LFGFrameTab.charTab.GetParent and ns.LFGFrameTab.charTab:GetParent() == host then
+            tabs[#tabs + 1] = ns.LFGFrameTab.charTab
+        end
+        if ns.LFGFrameTab.sideTab and ns.LFGFrameTab.sideTab.GetParent and ns.LFGFrameTab.sideTab:GetParent() == host then
+            tabs[#tabs + 1] = ns.LFGFrameTab.sideTab
+        end
+        for i = 1, #tabs do
+            local st = tabs[i]
+            if st and st.SetFrameStrata then
+                pcall(st.SetFrameStrata, st, targetStrata)
+            end
+        end
+    end
+end
+
+function MapCoex.SetHostMouseTree(host, disableMouse, rec)
+    if not (host and rec) then
+        return
+    end
+    rec.mouseSaved = rec.mouseSaved or {}
+    rec.wheelSaved = rec.wheelSaved or {}
+    if disableMouse then
+        local targets = {}
+        local visited = {}
+        MapCoex.CollectMouseChildren(host, 4, visited, targets)
+        if frame and (embeddedState.host == host or (frame.GetParent and frame:GetParent() == host)) then
+            MapCoex.CollectMouseChildren(frame, 4, visited, targets)
+        end
+        if type(embedContainers) == "table" then
+            for _, c in pairs(embedContainers) do
+                if c and (c._host == host or (c.GetParent and c:GetParent() == host)) then
+                    MapCoex.CollectMouseChildren(c, 4, visited, targets)
+                end
+            end
+        end
+        if host == _G.LFGParentFrame and _G.SocialCentralLFGSubPanel then
+            MapCoex.CollectMouseChildren(_G.SocialCentralLFGSubPanel, 4, visited, targets)
+        end
+        MapCoex.ForEachOwnedOverlay(host, function(ov)
+            MapCoex.CollectMouseChildren(ov, 4, visited, targets)
+        end)
+        for i = 1, #targets do
+            local obj = targets[i]
+            if obj and IsSafeHostObj(obj, false) then
+                if obj.IsMouseEnabled and obj.EnableMouse then
+                    local okM, wasM = pcall(obj.IsMouseEnabled, obj)
+                    if okM and wasM == true then
+                        if rec.mouseSaved[obj] == nil then
+                            rec.mouseSaved[obj] = true
+                        end
+                        pcall(obj.EnableMouse, obj, false)
+                    end
+                end
+                if obj.IsMouseWheelEnabled and obj.EnableMouseWheel then
+                    local okW, wasW = pcall(obj.IsMouseWheelEnabled, obj)
+                    if okW and wasW == true then
+                        if rec.wheelSaved[obj] == nil then
+                            rec.wheelSaved[obj] = true
+                        end
+                        pcall(obj.EnableMouseWheel, obj, false)
+                    end
+                end
+            end
+        end
+    else
+        local suppressedCtrls = embeddedState and embeddedState.mouseDisabledHostCtrls
+        local embedKeepMouseOff = embeddedState and embeddedState.active and embeddedState.host == host
+        for obj, wasM in pairs(rec.mouseSaved) do
+            if wasM == true and IsSafeHostObj(obj, false) and obj.EnableMouse then
+                if not (embedKeepMouseOff and suppressedCtrls and suppressedCtrls[obj]) then
+                    pcall(obj.EnableMouse, obj, true)
+                end
+            end
+            rec.mouseSaved[obj] = nil
+        end
+        for obj, wasW in pairs(rec.wheelSaved) do
+            if wasW == true and IsSafeHostObj(obj, false) and obj.EnableMouseWheel then
+                if not (embedKeepMouseOff and suppressedCtrls and suppressedCtrls[obj]) then
+                    pcall(obj.EnableMouseWheel, obj, true)
+                end
+            end
+            rec.wheelSaved[obj] = nil
+        end
+    end
+end
+
+function MapCoex.Unsuppress(host)
+    local rec = host and MapCoex.suppressed[host]
+    if not rec then
+        return
+    end
+    local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    if inCombatNow and not IsSafeHostObj(host, false) then
+        MapCoex.pendingAfterCombat = true
+    else
+        MapCoex.SetHostMouseTree(host, false, rec)
+    end
+    if IsSafeHostObj(host, true) and host.SetAlpha then
+        pcall(host.SetAlpha, host, rec.alpha or 1)
+    end
+    if type(rec.overlayAlphas) == "table" then
+        for ov, origA in pairs(rec.overlayAlphas) do
+            if ov and IsSafeHostObj(ov, true) and ov.SetAlpha then
+                pcall(ov.SetAlpha, ov, origA or 1)
+            end
+            rec.overlayAlphas[ov] = nil
+        end
+    end
+    MapCoex.ForEachOwnedOverlay(host, function(ov)
+        if ov and IsSafeHostObj(ov, true) and ov.SetAlpha then
+            pcall(ov.SetAlpha, ov, 1)
+        end
+    end)
+    if not (inCombatNow and not IsSafeHostObj(host, false)) then
+        MapCoex.suppressed[host] = nil
+    else
+        rec._pendingRestore = true
+    end
+end
+
+function MapCoex.RestoreStrata(host)
+    local origStrata = host and MapCoex.elevated[host]
+    if not origStrata then
+        return
+    end
+    local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    if inCombatNow and not IsSafeHostObj(host, false) then
+        MapCoex.pendingAfterCombat = true
+        return
+    end
+    MapCoex.elevated[host] = nil
+    if IsSafeHostObj(host, false) and host.SetFrameStrata then
+        pcall(host.SetFrameStrata, host, origStrata)
+    end
+    MapCoex.SyncOwnedStrata(host, origStrata, true)
+    if embeddedState.active and embeddedState.host == host and not embeddedState.combatOverlay and frame then
+        local embedLvl = (frame.GetFrameLevel and frame:GetFrameLevel()) or 520
+        ElevateEmbeddedHostChrome(host, embedLvl + 45)
+    end
+    if host == frame and UI.SyncFrameSectionLayers then
+        UI:SyncFrameSectionLayers()
+    end
+    if ns.LFGFrameTab and ns.LFGFrameTab.SyncAllEmbeddedTabStates then
+        ns.LFGFrameTab:SyncAllEmbeddedTabStates()
+    end
+end
+
+function MapCoex.ApplySuppress(host)
+    if not (host and IsSafeHostObj(host, true)) then
+        return
+    end
+    MapCoex.RestoreStrata(host)
+    local rec = MapCoex.suppressed[host]
+    if not rec then
+        local curA = (host.GetAlpha and host:GetAlpha()) or 1
+        if curA < 0.1 then curA = 1 end
+        rec = { alpha = curA, mouseSaved = {}, wheelSaved = {}, overlayAlphas = {} }
+        MapCoex.suppressed[host] = rec
+    else
+        rec._pendingRestore = nil
+        rec.overlayAlphas = rec.overlayAlphas or {}
+    end
+    MapCoex.ClearFocusIfOwnedBy(host)
+    if host.SetAlpha then
+        pcall(host.SetAlpha, host, 0)
+    end
+    MapCoex.ForEachOwnedOverlay(host, function(ov)
+        if ov and IsSafeHostObj(ov, true) then
+            if rec.overlayAlphas[ov] == nil then
+                local ovA = (ov.GetAlpha and ov:GetAlpha()) or 1
+                if ovA < 0.1 then ovA = 1 end
+                rec.overlayAlphas[ov] = ovA
+            end
+            if ov.SetAlpha then
+                pcall(ov.SetAlpha, ov, 0)
+            end
+        end
+    end)
+    local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    if not inCombatNow then
+        MapCoex.SetHostMouseTree(host, true, rec)
+        HideNativeHostTooltips()
+    else
+        MapCoex.pendingAfterCombat = true
+    end
+end
+
+function MapCoex.ApplyElevate(host)
+    if not (host and IsSafeHostObj(host, true)) then
+        return
+    end
+    MapCoex.Unsuppress(host)
+    local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    if inCombatNow and not IsSafeHostObj(host, false) then
+        MapCoex.pendingAfterCombat = true
+        return
+    end
+    if not MapCoex.elevated[host] then
+        local curS = (host.GetFrameStrata and host:GetFrameStrata()) or ((host == frame) and "HIGH" or "MEDIUM")
+        if curS == "DIALOG" or curS == "FULLSCREEN_DIALOG" then
+            curS = (host == frame) and "HIGH" or "MEDIUM"
+        end
+        MapCoex.elevated[host] = curS
+    end
+    if host.SetFrameStrata then
+        pcall(host.SetFrameStrata, host, "DIALOG")
+    end
+    if host.SetToplevel then
+        pcall(host.SetToplevel, host, true)
+    end
+    MapCoex.SyncOwnedStrata(host, "DIALOG", false)
+    if embeddedState.active and embeddedState.host == host and not embeddedState.combatOverlay and frame then
+        local embedLvl = (frame.GetFrameLevel and frame:GetFrameLevel()) or 520
+        ElevateEmbeddedHostChrome(host, embedLvl + 45)
+    end
+    if host == frame and UI.SyncFrameSectionLayers then
+        UI:SyncFrameSectionLayers()
+    end
+    if ns.LFGFrameTab and ns.LFGFrameTab.SyncAllEmbeddedTabStates then
+        ns.LFGFrameTab:SyncAllEmbeddedTabStates()
+    end
+end
+
+function UI:MarkMapHostInteracted(host)
+    local target = host or frame
+    if not target then return end
+    MapCoex.openedAt[target] = (GetTime and GetTime()) or 0
+    MapCoex.openedSeq[target] = MapCoex.NextSeq()
+    if MapCoex.suppressed[target] then
+        MapCoex.Unsuppress(target)
+    end
+    if UI.SyncWorldMapHostCoexistence then
+        UI:SyncWorldMapHostCoexistence()
+    end
+end
+
+function UI:HookMapHost(h)
+    MapCoex.AttachHooks()
+    if h then
+        MapCoex.HookHost(h)
+    end
+end
+
+function UI:SyncWorldMapHostCoexistence()
+    MapCoex.pendingAfterCombat = false
+    local wm = _G.WorldMapFrame
+    local wmShown = wm and IsSafeHostObj(wm, true) and wm.IsShown and wm:IsShown() == true
+    local lfgStandalone = ns and ns.LFGFrameTab and ns.LFGFrameTab.standaloneHost
+    local candidates = {}
+    local seen = {}
+    for _, gName in ipairs(MapCoex.HOSTS) do
+        local h = _G[gName]
+        if h and not seen[h] then
+            seen[h] = true
+            candidates[#candidates + 1] = h
+        end
+    end
+    if frame and not seen[frame] then
+        seen[frame] = true
+        candidates[#candidates + 1] = frame
+    end
+    if lfgStandalone and not seen[lfgStandalone] then
+        seen[lfgStandalone] = true
+        candidates[#candidates + 1] = lfgStandalone
+    end
+    for h in pairs(MapCoex.suppressed) do
+        if h and not seen[h] then
+            seen[h] = true
+            candidates[#candidates + 1] = h
+        end
+    end
+    for h in pairs(MapCoex.elevated) do
+        if h and not seen[h] then
+            seen[h] = true
+            candidates[#candidates + 1] = h
+        end
+    end
+
+    if not wmShown then
+        for i = 1, #candidates do
+            local h = candidates[i]
+            MapCoex.Unsuppress(h)
+            MapCoex.RestoreStrata(h)
+        end
+        return
+    end
+
+    local isMax = (wm.IsMaximized and wm:IsMaximized() == true) or false
+    local ml, mr, mt, mb = MapCoex.MeasureWorldMapRect()
+
+    for i = 1, #candidates do
+        local h = candidates[i]
+        local isStandalone = (h == frame)
+        local isLfgStandalone = (lfgStandalone ~= nil and h == lfgStandalone)
+        local activeVisible = h and IsSafeHostObj(h, true) and h.IsShown and h:IsShown() == true
+        if isStandalone then
+            activeVisible = activeVisible and (not embeddedState.active) and (not UIParent or (h.GetParent and h:GetParent() == UIParent))
+        elseif isLfgStandalone then
+            activeVisible = activeVisible and (not h._combatOverlay) and (not UIParent or (h.GetParent and h:GetParent() == UIParent))
+        end
+        if not activeVisible then
+            MapCoex.Unsuppress(h)
+            MapCoex.RestoreStrata(h)
+        else
+            local overlaps = false
+            if isMax then
+                overlaps = true
+            elseif ml then
+                local hl, hr, ht, hb = MapCoex.MeasureFrameRect(h)
+                if hl then
+                    overlaps = MapCoex.DoRectsOverlap(hl, hr, ht, hb, ml, mr, mt, mb)
+                end
+            end
+            if not overlaps then
+                MapCoex.Unsuppress(h)
+                MapCoex.RestoreStrata(h)
+            else
+                local wmSeq = MapCoex.worldMapOpenSeq or 0
+                local hSeq = MapCoex.openedSeq[h] or 0
+                local shouldSuppress
+                if wmSeq ~= hSeq then
+                    shouldSuppress = (wmSeq > hSeq)
+                else
+                    local hOpened = MapCoex.openedAt[h] or 0
+                    shouldSuppress = (MapCoex.worldMapOpenedAt >= hOpened)
+                end
+                if shouldSuppress then
+                    MapCoex.ApplySuppress(h)
+                else
+                    MapCoex.ApplyElevate(h)
+                end
+            end
+        end
+    end
+end
+
+function MapCoex.QueueSync()
+    if MapCoex.syncQueued then
+        return
+    end
+    MapCoex.syncQueued = true
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0, function()
+            MapCoex.syncQueued = false
+            UI:SyncWorldMapHostCoexistence()
+        end)
+    else
+        MapCoex.syncQueued = false
+        UI:SyncWorldMapHostCoexistence()
+    end
+end
+
+function MapCoex.HookHost(h)
+    if not (h and IsSafeHostObj(h, true) and h.HookScript) or MapCoex.hooked[h] then
+        return
+    end
+    MapCoex.hooked[h] = true
+    if h.IsShown and h:IsShown() and not MapCoex.openedAt[h] then
+        MapCoex.openedAt[h] = (GetTime and GetTime()) or 0
+        MapCoex.openedSeq[h] = MapCoex.NextSeq()
+    end
+    h:HookScript("OnShow", function(selfH)
+        MapCoex.openedAt[selfH] = (GetTime and GetTime()) or 0
+        MapCoex.openedSeq[selfH] = MapCoex.NextSeq()
+        if MapCoex.suppressed[selfH] then
+            MapCoex.Unsuppress(selfH)
+        end
+        if _G.WorldMapFrame and _G.WorldMapFrame.IsShown and _G.WorldMapFrame:IsShown() then
+            UI:SyncWorldMapHostCoexistence()
+        end
+        MapCoex.QueueSync()
+    end)
+    h:HookScript("OnHide", function(selfH)
+        MapCoex.Unsuppress(selfH)
+        MapCoex.RestoreStrata(selfH)
+    end)
+    h:HookScript("OnMouseDown", function(selfH)
+        if _G.WorldMapFrame and _G.WorldMapFrame.IsShown and _G.WorldMapFrame:IsShown() then
+            local alphaNow = (selfH.GetAlpha and selfH:GetAlpha()) or 1
+            if alphaNow >= 0.5 then
+                MapCoex.openedAt[selfH] = (GetTime and GetTime()) or 0
+                MapCoex.openedSeq[selfH] = MapCoex.NextSeq()
+                MapCoex.QueueSync()
+            end
+        end
+    end)
+end
+
+function MapCoex.AttachHooks()
+    if not MapCoex.mapHooked then
+        local wm = _G.WorldMapFrame
+        if wm and IsSafeHostObj(wm, true) and wm.HookScript then
+            MapCoex.mapHooked = true
+            if wm.IsShown and wm:IsShown() and MapCoex.worldMapOpenedAt <= 0 then
+                MapCoex.worldMapOpenedAt = (GetTime and GetTime()) or 0
+                MapCoex.worldMapOpenSeq = MapCoex.NextSeq()
+            end
+            wm:HookScript("OnShow", function()
+                MapCoex.worldMapOpenedAt = (GetTime and GetTime()) or 0
+                MapCoex.worldMapOpenSeq = MapCoex.NextSeq()
+                MapCoex.QueueSync()
+            end)
+            wm:HookScript("OnHide", function()
+                UI:SyncWorldMapHostCoexistence()
+            end)
+            wm:HookScript("OnSizeChanged", function()
+                if wm:IsShown() then
+                    MapCoex.QueueSync()
+                end
+            end)
+            if hooksecurefunc then
+                for _, mName in ipairs({ "Maximize", "Minimize", "SetDisplayState", "UpdateSpacerFrameAnchoring" }) do
+                    if type(wm[mName]) == "function" then
+                        hooksecurefunc(wm, mName, function()
+                            if wm:IsShown() then
+                                MapCoex.QueueSync()
+                            end
+                        end)
+                    end
+                end
+            end
+        end
+    end
+    for _, gName in ipairs(MapCoex.HOSTS) do
+        local h = _G[gName]
+        if h then
+            MapCoex.HookHost(h)
+        end
+    end
+    if frame then
+        MapCoex.HookHost(frame)
+    end
+end
+
+function UI:InstallWorldMapCoexistenceHooks()
+    if self._worldMapCoexInstalled then
+        MapCoex.AttachHooks()
+        return
+    end
+    self._worldMapCoexInstalled = true
+    MapCoex.AttachHooks()
+    if hooksecurefunc then
+        if type(_G.UpdateUIPanelPositions) == "function" then
+            hooksecurefunc("UpdateUIPanelPositions", function()
+                local wm = _G.WorldMapFrame
+                if wm and wm.IsShown and wm:IsShown() then
+                    UI:SyncWorldMapHostCoexistence()
+                    MapCoex.QueueSync()
+                end
+            end)
+        end
+        if type(_G.ShowUIPanel) == "function" then
+            hooksecurefunc("ShowUIPanel", function(panelArg)
+                MapCoex.AttachHooks()
+                if panelArg and panelArg == _G.WorldMapFrame then
+                    MapCoex.worldMapOpenedAt = (GetTime and GetTime()) or 0
+                    MapCoex.worldMapOpenSeq = MapCoex.NextSeq()
+                elseif panelArg and MapCoex.hooked[panelArg] then
+                    MapCoex.openedAt[panelArg] = (GetTime and GetTime()) or 0
+                    MapCoex.openedSeq[panelArg] = MapCoex.NextSeq()
+                end
+                local wm = _G.WorldMapFrame
+                if wm and wm.IsShown and wm:IsShown() then
+                    UI:SyncWorldMapHostCoexistence()
+                    MapCoex.QueueSync()
+                end
+            end)
+        end
+        if type(UI.OpenEmbedded) == "function" then
+            hooksecurefunc(UI, "OpenEmbedded", function(_, hostFrame)
+                if hostFrame then
+                    MapCoex.AttachHooks()
+                    MapCoex.HookHost(hostFrame)
+                    MapCoex.QueueSync()
+                end
+            end)
+        end
+    end
+    ns.RegisterEvent(self, "ADDON_LOADED", function()
+        MapCoex.AttachHooks()
+    end)
+    ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
+        MapCoex.AttachHooks()
+        UI:SyncWorldMapHostCoexistence()
     end)
 end
 
@@ -16116,8 +17063,11 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
     if not hostFrame then
         return false
     end
-    if not frame then
+    if not (frame and frame._scBuiltOk) then
         BuildMainFrame()
+    end
+    if not (frame and frame._scBuiltOk) then
+        return false
     end
 
     local singleKey = ResolveSinglePanelEmbedKey(hostFrame)
@@ -16144,6 +17094,7 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
         local embedLvl = math.min(maxCap, math.max(spec.minEmbedLevel or 520, baseHostLvl + lvlOff, hostMax + maxOff))
         if useCombatOverlay then
             if container:GetParent() == hostFrame then
+                container:SetAlpha(1)
                 container:SetFrameStrata(hStrata)
                 container:SetFrameLevel(embedLvl)
                 container:ClearAllPoints()
@@ -16160,6 +17111,7 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
                 local overlayStrata = self:_ResolveCombatOverlayStrata(hStrata)
                 local overlayLvl = (overlayStrata == hStrata) and math.max(embedLvl, hostMax + maxOff) or 120
                 container._scCombatOverlayStrata = overlayStrata
+                container:SetAlpha(1)
                 container:SetFrameStrata(overlayStrata)
                 container:SetFrameLevel(overlayLvl)
                 if not self:_SyncCombatOverlayRect(container, hostFrame, leftPad, rightPad, topPad, bottomPad) then
@@ -16176,6 +17128,7 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
             if container:GetParent() ~= hostFrame then
                 container:SetParent(hostFrame)
             end
+            container:SetAlpha(1)
             container:SetFrameStrata(hStrata)
             container:SetFrameLevel(embedLvl)
             ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
@@ -16224,8 +17177,8 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
         if not useCombatOverlay then
             ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
         end
-        MaybePromptThemePicker()
-        MaybePromptTabTutorial(singleKey)
+        UI._MaybePromptThemePicker()
+        UI._maybePromptTabTutorial(singleKey)
         if C_Timer and C_Timer.After then
             C_Timer.After(0, function()
                 if container and container._embedSeq == seq and container:IsShown() and container._active and container._host == hostFrame then
@@ -16343,6 +17296,7 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
             local overlayStrata = self:_ResolveCombatOverlayStrata(hStrata)
             local overlayLvl = (overlayStrata == hStrata) and embedLvl or 120
             frame._scCombatOverlayStrata = overlayStrata
+            frame:SetAlpha(1)
             frame:SetFrameStrata(overlayStrata)
             frame:SetFrameLevel(overlayLvl)
             SuppressSocialHostPanes(hostFrame)
@@ -16360,6 +17314,7 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
             if not useCombatOverlay and frame:GetParent() ~= hostFrame then
                 frame:SetParent(hostFrame)
             end
+            frame:SetAlpha(1)
             frame:SetFrameStrata(hStrata)
             frame:SetFrameLevel(embedLvl)
             if not useCombatOverlay then
@@ -16410,8 +17365,8 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
         end
         UI:SyncFrameSectionLayers()
     end
-    MaybePromptThemePicker()
-    MaybePromptTabTutorial(activeTab)
+    UI._MaybePromptThemePicker()
+    UI._maybePromptTabTutorial(activeTab)
     if hostFrame and embedLvl then
         if not useCombatOverlay then
             ElevateEmbeddedHostChrome(hostFrame, embedLvl + 45)
@@ -16450,8 +17405,11 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
 end
 
 function UI:ShowHub(defaultTab)
-    if not frame then
+    if not (frame and frame._scBuiltOk) then
         BuildMainFrame()
+    end
+    if not (frame and frame._scBuiltOk) then
+        return false
     end
     local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
     if inCombatNow and (UIParent and frame:GetParent() ~= UIParent) then
@@ -16484,7 +17442,12 @@ function UI:ShowHub(defaultTab)
         if (frame:GetFrameLevel() or 0) < 600 then
             frame:SetFrameLevel(600)
         end
+        if frame.SetToplevel then
+            frame:SetToplevel(true)
+        end
     end
+    MapCoex.HookHost(frame)
+    UI:MarkMapHostInteracted(frame)
     local prevActiveTab = activeTab
     local wasShown = frame:IsShown()
     if defaultTab and tabButtons[defaultTab] and IsTabAllowed(defaultTab) then
@@ -16521,8 +17484,8 @@ function UI:ShowHub(defaultTab)
         UI:SyncFrameSectionLayers()
     end
     UI:EnsureMainFrameDraggable()
-    MaybePromptThemePicker()
-    MaybePromptTabTutorial(activeTab)
+    UI._MaybePromptThemePicker()
+    UI._maybePromptTabTutorial(activeTab)
     if ns.LFGFrameTab and ns.LFGFrameTab.SyncAllEmbeddedTabStates then
         ns.LFGFrameTab:SyncAllEmbeddedTabStates()
     end
@@ -16604,8 +17567,11 @@ function UI:OpenTab(tabId)
         end
         return
     end
-    if not frame then
+    if not (frame and frame._scBuiltOk) then
         BuildMainFrame()
+    end
+    if not (frame and frame._scBuiltOk) then
+        return
     end
     local singleSpec = tabId and EMBED_HOST_SPECS[tabId]
     if singleSpec then
@@ -16694,15 +17660,663 @@ function UI:OpenTab(tabId)
         UI:SyncFrameSectionLayers()
     end
     UI:EnsureMainFrameDraggable()
-    MaybePromptThemePicker()
-    MaybePromptTabTutorial(activeTab)
+    UI._MaybePromptThemePicker()
+    UI._maybePromptTabTutorial(activeTab)
     if ns.LFGFrameTab and ns.LFGFrameTab.SyncAllEmbeddedTabStates then
         ns.LFGFrameTab:SyncAllEmbeddedTabStates()
     end
 end
 
+local commandsModalFrame
+
+local function PrefillCommandInActiveChat(cmdText)
+    if type(cmdText) ~= "string" or cmdText == "" then
+        return false
+    end
+    if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.frame.inputBox then
+        local eb = ns.QuickReply.frame.inputBox
+        eb:SetText(cmdText)
+        if eb.SetCursorPosition then eb:SetCursorPosition(#cmdText) end
+        if ns.QuickReply.FocusInputBox then
+            ns.QuickReply:FocusInputBox()
+        elseif eb.SetFocus then
+            eb:SetFocus()
+        end
+        return true
+    end
+    if ns.UI and ns.UI.IsChatTabVisible and ns.UI:IsChatTabVisible() and chatPanel and chatPanel._cw and chatPanel._cw.replyInput then
+        local eb = chatPanel._cw.replyInput
+        eb:SetText(cmdText)
+        if eb.SetCursorPosition then eb:SetCursorPosition(#cmdText) end
+        if eb.SetFocus then eb:SetFocus() end
+        return true
+    end
+    if ns.QuickReply then
+        ns.QuickReply._suppressBlizzSlashRedirectUntil = (GetTime and GetTime() or 0) + 0.6
+        if ns.QuickReply.PrepareTemporaryOfficialEditBox then
+            ns.QuickReply:PrepareTemporaryOfficialEditBox(25)
+        end
+    end
+    if _G.ChatFrameUtil and _G.ChatFrameUtil.OpenChat then
+        pcall(_G.ChatFrameUtil.OpenChat, cmdText)
+    elseif _G.ChatFrame_OpenChat then
+        pcall(_G.ChatFrame_OpenChat, cmdText)
+    end
+    if ns.QuickReply and ns.QuickReply.ShowActiveOfficialEditBox then
+        ns.QuickReply:ShowActiveOfficialEditBox()
+    end
+    return true
+end
+
+local function ExecuteCommandModalEntry(entry)
+    if type(entry) ~= "table" then return end
+    if entry.isSocialCentral then
+        local scFn = _G.SlashCmdList and _G.SlashCmdList.SOCIALCENTRAL
+        if type(scFn) == "function" then
+            if commandsModalFrame then commandsModalFrame:Hide() end
+            pcall(scFn, tostring(entry.subArg or ""))
+            return
+        end
+    elseif type(entry.slashFn) == "function" and entry.canExec then
+        if commandsModalFrame then commandsModalFrame:Hide() end
+        local eb = (_G.ChatEdit_GetLastActiveWindow and _G.ChatEdit_GetLastActiveWindow())
+            or (_G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.editBox)
+            or nil
+        pcall(entry.slashFn, "", eb)
+        return
+    end
+    if commandsModalFrame then commandsModalFrame:Hide() end
+    PrefillCommandInActiveChat(entry.insert or entry.cmd or "")
+end
+
+function UI._CreateCommandsModalCard(content, onSelectEntry)
+    local card = CreateFrame("Frame", nil, content, "BackdropTemplate")
+    card:SetSize(710, 68)
+
+    local stripe = card:CreateTexture(nil, "ARTWORK", nil, 1)
+    stripe:SetWidth(3)
+    stripe:SetPoint("TOPLEFT", card, "TOPLEFT", 1, -1)
+    stripe:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 1, 1)
+    stripe:SetTexture(WHITE8X8)
+    card.stripe = stripe
+
+    local fillBtn = Theme:CreateButton(card, 112, 22, L["Fill in Chat"], "default")
+    Theme:AutoFitButton(fillBtn, 90, 14, 190)
+    fillBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -10, -10)
+    fillBtn:SetScript("OnClick", function()
+        local entry = card._cmdEntry
+        if not entry then return end
+        if commandsModalFrame then commandsModalFrame:Hide() end
+        PrefillCommandInActiveChat(entry.insert or entry.cmd or "")
+    end)
+    card.fillBtn = fillBtn
+
+    local runBtn = Theme:CreateButton(card, 88, 22, L["Run"], "primary")
+    Theme:AutoFitButton(runBtn, 72, 14, 150)
+    runBtn:SetPoint("RIGHT", fillBtn, "LEFT", -6, 0)
+    runBtn:SetScript("OnClick", function()
+        if card._cmdEntry then
+            onSelectEntry(card._cmdEntry)
+        end
+    end)
+    card.runBtn = runBtn
+
+    local cmdTxt = card:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("heading"))
+    cmdTxt:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -9)
+    cmdTxt:SetJustifyH("LEFT")
+    cmdTxt:SetWordWrap(true)
+    card.cmdTxt = cmdTxt
+
+    local descTxt = card:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("body"))
+    descTxt:SetPoint("TOPLEFT", cmdTxt, "BOTTOMLEFT", 0, -4)
+    descTxt:SetJustifyH("LEFT")
+    descTxt:SetWordWrap(true)
+    if descTxt.SetSpacing then descTxt:SetSpacing(2) end
+    card.descTxt = descTxt
+
+    local aliasTxt = card:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("meta"))
+    aliasTxt:SetPoint("TOPLEFT", descTxt, "BOTTOMLEFT", 0, -4)
+    aliasTxt:SetJustifyH("LEFT")
+    aliasTxt:SetWordWrap(true)
+    card.aliasTxt = aliasTxt
+
+    return card
+end
+
+function UI._PopulateCommandsModal(m)
+    m:SetSize(784, 594)
+    m:SetPoint("CENTER")
+    m:SetFrameStrata("FULLSCREEN_DIALOG")
+    if type(UISpecialFrames) == "table" then
+        local hasSpec = false
+        for _, fn in ipairs(UISpecialFrames) do
+            if fn == "SocialCentralCommandsModal" then
+                hasSpec = true
+                break
+            end
+        end
+        if not hasSpec then
+            table.insert(UISpecialFrames, "SocialCentralCommandsModal")
+        end
+    end
+    Theme:PrepareTopOverlayModal(m, 855, { aboveShownModals = true })
+
+    local solid = m:CreateTexture(nil, "BACKGROUND", nil, -8)
+    solid:SetAllPoints()
+    solid:SetTexture(WHITE8X8)
+    solid:SetVertexColor(0.08, 0.08, 0.09, 1.0)
+    m._solidOpaqueBg = solid
+
+    local hdr = CreateFrame("Frame", nil, m)
+    hdr:SetPoint("TOPLEFT", 14, -10)
+    hdr:SetPoint("TOPRIGHT", -14, -10)
+    hdr:SetHeight(26)
+
+    local ico = hdr:CreateTexture(nil, "ARTWORK")
+    ico:SetSize(18, 18)
+    ico:SetPoint("LEFT", hdr, "LEFT", 0, 0)
+    ico:SetTexture("Interface\\Icons\\INV_Misc_Book_09")
+    ico:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+    local titleFs = hdr:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("title"))
+    titleFs:SetPoint("LEFT", ico, "RIGHT", 8, 0)
+    titleFs:SetText(L["Official & Addon Commands"])
+    m.titleFs = titleFs
+
+    local closeX = Theme:CreateButton(hdr, 24, 22, "X", "default")
+    closeX:SetPoint("RIGHT", hdr, "RIGHT", 0, 0)
+    closeX:SetScript("OnClick", function() m:Hide() end)
+    m.closeX = closeX
+
+    local helpBtn = Theme:CreateHelpButton(
+        hdr,
+        L["Official & Addon Commands"],
+        L["Replaces the classic /ajuda (/help) chat wall of text with an organized, searchable window separating Official WoW commands & tips from commands registered by SocialCentral and your other installed addons."],
+        L["Switch tabs at the top, click category or addon chips to filter, type any word to search, click 'Fill in Chat' to prefill a command ready for arguments, or click 'Run' on safe addon shortcuts."],
+        18,
+        {
+            target = m,
+            steps = {
+                {
+                    title = L["Official Commands & Blizzard Tips"],
+                    tag = "1/2 · " .. L["Zero Chat Spam"],
+                    text = L["Every built-in WoW slash command (chat channels, group tools, combat/macro conditionals, system tools) and localized Blizzard keyboard tips live here without flooding your chat window."],
+                    target = m,
+                },
+                {
+                    title = L["Addons & Live Search"],
+                    tag = "2/2 · " .. L["All Installed Addons"],
+                    text = L["See every command from SocialCentral alongside slash commands automatically detected from your other installed addons (such as Questie, DBM, or Auctionator) and filter or run them in 1 click."],
+                    target = m,
+                },
+            },
+        }
+    )
+    helpBtn:SetPoint("RIGHT", closeX, "LEFT", -6, 0)
+    m.helpBtn = helpBtn
+    local cmdTextSizeBtn = Theme.CreateHeaderTextSizeButton and Theme:CreateHeaderTextSizeButton(hdr, {
+        minWidth = 26,
+        height = 22,
+        maxWidth = 38,
+        tooltipAnchor = "ANCHOR_BOTTOMLEFT",
+    }) or nil
+    if cmdTextSizeBtn then
+        cmdTextSizeBtn:SetPoint("RIGHT", helpBtn, "LEFT", -6, 0)
+        m.textSizeBtn = cmdTextSizeBtn
+    end
+    titleFs:SetPoint("RIGHT", cmdTextSizeBtn or helpBtn, "LEFT", -8, 0)
+    titleFs:SetJustifyH("LEFT")
+    titleFs:SetWordWrap(false)
+
+    Theme:MakeMovable(m, {
+        key = "commands_guide_modal",
+        skipAutoRestore = true,
+        handles = { hdr, m },
+    })
+
+    local tabOfficial = Theme:CreateButton(m, 168, 24, L["Official Commands"], "primary")
+    Theme:AutoFitButton(tabOfficial, 138, 16, 260)
+    tabOfficial:SetPoint("TOPLEFT", m, "TOPLEFT", 14, -42)
+
+    local tabAddons = Theme:CreateButton(m, 168, 24, L["Addon Commands"], "default")
+    Theme:AutoFitButton(tabAddons, 138, 16, 260)
+    tabAddons:SetPoint("LEFT", tabOfficial, "RIGHT", 6, 0)
+
+    local countFs = m:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("meta"))
+    countFs:SetPoint("RIGHT", m, "RIGHT", -16, 0)
+    countFs:SetPoint("TOP", tabOfficial, "TOP", 0, -5)
+    countFs:SetJustifyH("RIGHT")
+    countFs:SetWordWrap(false)
+    m._countFs = countFs
+
+    local searchIn = Theme:CreateEditBox(m, {
+        name = "SocialCentralCommandsSearchBox",
+        width = 240,
+        height = 24,
+        maxLetters = 64,
+        clearButton = true,
+        placeholder = L["Search command, alias, addon or description..."],
+    })
+    searchIn:SetPoint("LEFT", tabAddons, "RIGHT", 10, 0)
+    searchIn:SetPoint("RIGHT", countFs, "LEFT", -10, 0)
+    m._searchIn = searchIn
+
+    local filterBar = CreateFrame("Frame", nil, m, "BackdropTemplate")
+    filterBar:SetPoint("TOPLEFT", tabOfficial, "BOTTOMLEFT", 0, -8)
+    filterBar:SetPoint("TOPRIGHT", m, "TOPRIGHT", -14, -8)
+    filterBar:SetHeight(28)
+    m._filterBar = filterBar
+
+    local listWrap = CreateFrame("Frame", nil, m, "BackdropTemplate")
+    listWrap:SetPoint("TOPLEFT", filterBar, "BOTTOMLEFT", 0, -8)
+    listWrap:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -14, 46)
+    m._listWrap = listWrap
+
+    local sf = CreateFrame("ScrollFrame", "SocialCentralCommandsScroll", listWrap, "UIPanelScrollFrameTemplate")
+    sf:SetPoint("TOPLEFT", listWrap, "TOPLEFT", 4, -4)
+    sf:SetPoint("BOTTOMRIGHT", listWrap, "BOTTOMRIGHT", -22, 4)
+    sf:EnableMouseWheel(true)
+    Theme:StyleScrollFrame(sf)
+
+    local content = CreateFrame("Frame", nil, sf)
+    content:SetSize(720, 1)
+    sf:SetScrollChild(content)
+    sf:SetScript("OnMouseWheel", function(selfSf, delta)
+        local cur = selfSf:GetVerticalScroll() or 0
+        local maxS = math.max(0, (content:GetHeight() or 0) - (selfSf:GetHeight() or 0))
+        selfSf:SetVerticalScroll(math.max(0, math.min(maxS, cur - delta * 42)))
+    end)
+
+    local emptyLbl = content:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("body"))
+    emptyLbl:SetPoint("TOPLEFT", content, "TOPLEFT", 12, -14)
+    emptyLbl:SetPoint("TOPRIGHT", content, "TOPRIGHT", -12, -14)
+    emptyLbl:SetJustifyH("LEFT")
+    emptyLbl:SetWordWrap(true)
+    emptyLbl:SetText(L["No commands match your current search or filter."])
+    emptyLbl:Hide()
+    m._emptyLbl = emptyLbl
+
+    local footerCloseBtn = Theme:CreateButton(m, 88, 24, L["Close"], "default")
+    Theme:AutoFitButton(footerCloseBtn, 72, 16, 130)
+    footerCloseBtn:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -14, 11)
+    footerCloseBtn:SetScript("OnClick", function() m:Hide() end)
+    m._footerCloseBtn = footerCloseBtn
+
+    local classicBtn = Theme:CreateButton(m, 164, 24, L["Classic Chat List"], "default")
+    Theme:AutoFitButton(classicBtn, 128, 16, 250)
+    classicBtn:SetPoint("RIGHT", footerCloseBtn, "LEFT", -8, 0)
+    classicBtn:SetScript("OnClick", function()
+        m:Hide()
+        if ns.Chat and ns.Chat.RunClassicBlizzardHelpInChat then
+            ns.Chat:RunClassicBlizzardHelpInChat()
+        end
+    end)
+    m._classicBtn = classicBtn
+
+    local footerInterceptCb = CreateFrame("CheckButton", nil, m, "UICheckButtonTemplate")
+    footerInterceptCb:SetSize(22, 22)
+    footerInterceptCb:SetPoint("BOTTOMLEFT", m, "BOTTOMLEFT", 12, 12)
+    local footerCbLbl = footerInterceptCb:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("body"))
+    footerCbLbl:SetPoint("LEFT", footerInterceptCb, "RIGHT", 4, 0)
+    footerCbLbl:SetPoint("RIGHT", classicBtn, "LEFT", -10, 0)
+    footerCbLbl:SetJustifyH("LEFT")
+    footerCbLbl:SetWordWrap(true)
+    if footerCbLbl.SetMaxLines then footerCbLbl:SetMaxLines(2) end
+    footerCbLbl:SetText(L["Open this window on /ajuda (/help) instead of chat spam"])
+    local flw = (footerCbLbl.GetStringWidth and math.ceil(footerCbLbl:GetStringWidth() or 0)) or 240
+    local maxCbLblW = math.max(180, (m:GetWidth() or 784) - 44 - (footerCloseBtn:GetWidth() or 88) - (classicBtn:GetWidth() or 164) - 34)
+    if footerInterceptCb.SetHitRectInsets then
+        footerInterceptCb:SetHitRectInsets(0, -(math.min(maxCbLblW, flw) + 8), 0, 0)
+    end
+    footerInterceptCb:SetScript("OnClick", function(selfCb)
+        local on = selfCb:GetChecked() and true or false
+        if ns.db and ns.db.settings then
+            ns.db.settings.slashHelpWindowEnabled = on
+        end
+        ns:Emit("SETTINGS_UPDATED")
+        if ns.Settings and ns.Settings.Refresh then
+            ns.Settings:Refresh()
+        end
+    end)
+    m._footerInterceptCb = footerInterceptCb
+    m._footerCbLbl = footerCbLbl
+
+    m._activeTab = "official"
+    m._officialCat = "all"
+    m._addonFilter = "all"
+    m._cards = {}
+    m._filterBtns = {}
+
+    local function AcquireFilterButton(idx)
+        local b = m._filterBtns[idx]
+        if not b then
+            b = Theme:CreateButton(filterBar, 88, 22, "", "default")
+            m._filterBtns[idx] = b
+        end
+        return b
+    end
+
+    local function RefreshFilterBar(addonNames)
+        local defs = {}
+        if m._activeTab == "official" then
+            defs = {
+                { key = "all", label = L["All"] },
+                { key = "chat", label = L["Chat"] },
+                { key = "group", label = L["Group"] },
+                { key = "macro", label = L["Macros & Combat"] },
+                { key = "system", label = L["System"] },
+                { key = "tips", label = L["WoW Tips"] },
+            }
+        else
+            defs[#defs + 1] = { key = "all", label = L["All Addons"] }
+            defs[#defs + 1] = { key = "SocialCentral", label = "SocialCentral" }
+            for _, an in ipairs(addonNames or {}) do
+                defs[#defs + 1] = { key = an, label = an }
+            end
+        end
+        local shownBtns = {}
+        local selVal = (m._activeTab == "official") and m._officialCat or m._addonFilter
+        for i, fd in ipairs(defs) do
+            local fb = AcquireFilterButton(i)
+            fb._filterKey = fd.key
+            Theme:SetButtonText(fb, fd.label)
+            Theme:AutoFitButton(fb, 54, 14, 180)
+            local isSel = (selVal == fd.key)
+            Theme:StyleButton(fb, isSel and "primary" or "default")
+            Theme:SetButtonActive(fb, isSel, isSel and "primary" or "default")
+            fb:SetScript("OnClick", function()
+                if m._activeTab == "official" then
+                    m._officialCat = fb._filterKey
+                else
+                    m._addonFilter = fb._filterKey
+                end
+                m:RenderList(true)
+            end)
+            fb:Show()
+            shownBtns[#shownBtns + 1] = fb
+        end
+        for i = #defs + 1, #m._filterBtns do
+            m._filterBtns[i]:Hide()
+        end
+        local fh = Theme:FlowButtonGroup(filterBar, shownBtns, 6, 5, 4)
+        filterBar:SetHeight(math.max(28, fh + 4))
+    end
+
+    function m:RenderList(resetScroll)
+        local p = Theme:GetPalette()
+        local catalog = (ns.Chat and ns.Chat.GetCommandsCatalog) and ns.Chat:GetCommandsCatalog() or { official = {}, addons = {}, addonNames = {} }
+        RefreshFilterBar(catalog.addonNames)
+
+        Theme:StyleButton(tabOfficial, (m._activeTab == "official") and "primary" or "default")
+        Theme:StyleButton(tabAddons, (m._activeTab == "addons") and "primary" or "default")
+
+        local rawQ = Compat and Compat.Trim and Compat.Trim(searchIn:GetText() or "") or (searchIn:GetText() or "")
+        local qFold = (ns.Chat and ns.Chat.FoldSearchText) and ns.Chat:FoldSearchText(rawQ) or rawQ:lower()
+
+        local sourceList = (m._activeTab == "official") and (catalog.official or {}) or (catalog.addons or {})
+        local filtered = {}
+        for _, item in ipairs(sourceList) do
+            local passCat = true
+            if m._activeTab == "official" then
+                passCat = (m._officialCat == "all") or (item.category == m._officialCat)
+            else
+                passCat = (m._addonFilter == "all") or (item.addonName == m._addonFilter)
+            end
+            if passCat then
+                if qFold == "" then
+                    filtered[#filtered + 1] = item
+                else
+                    local hay = tostring(item.cmd or "") .. " " .. tostring(item.desc or "") .. " " .. tostring(item.addonName or "") .. " " .. tostring(item.catLabel or "") .. " " .. table.concat(item.aliases or {}, " ")
+                    local hFold = (ns.Chat and ns.Chat.FoldSearchText) and ns.Chat:FoldSearchText(hay) or hay:lower()
+                    if hFold:find(qFold, 1, true) then
+                        filtered[#filtered + 1] = item
+                    end
+                end
+            end
+        end
+
+        countFs:SetText((#filtered == 1) and L["1 command"] or string.format(L["%d commands"], #filtered))
+        if m._footerInterceptCb then
+            local s = ns.db and ns.db.settings
+            m._footerInterceptCb:SetChecked((not s) or (s.slashHelpWindowEnabled ~= false))
+        end
+
+        local wrapW = listWrap:GetWidth() or 756
+        if wrapW < 400 then wrapW = 756 end
+        local cw = math.max(400, math.floor(wrapW - 30))
+        content:SetWidth(cw)
+
+        if #filtered == 0 then
+            for _, c in ipairs(m._cards) do c:Hide() end
+            emptyLbl:Show()
+            content:SetHeight(120)
+            if sf.UpdateScrollChildRect then sf:UpdateScrollChildRect() end
+            sf:SetVerticalScroll(0)
+            return
+        end
+        emptyLbl:Hide()
+
+        local yCursor = 2
+        for idx, item in ipairs(filtered) do
+            local card = m._cards[idx]
+            if not card then
+                card = UI._CreateCommandsModalCard(content, ExecuteCommandModalEntry)
+                m._cards[idx] = card
+            end
+            card._cmdEntry = item
+            Theme:ApplyBackdrop(card, (idx % 2 == 1) and "row" or "rowAlt", p)
+
+            local isTip = (item.isTip == true)
+            local canRun = (not isTip) and (item.canExec == true)
+            card.fillBtn:SetShown(not isTip)
+            card.runBtn:SetShown(canRun)
+            if isTip then
+                card.stripe:SetVertexColor(0.95, 0.78, 0.25, 0.85)
+            elseif m._activeTab == "official" then
+                card.stripe:SetVertexColor(0.98, 0.76, 0.24, 0.90)
+            elseif item.isSocialCentral then
+                card.stripe:SetVertexColor(0.28, 0.72, 1.00, 0.92)
+            else
+                card.stripe:SetVertexColor(0.68, 0.46, 0.96, 0.90)
+            end
+
+            local btnAreaW = 0
+            if not isTip then
+                Theme:SetButtonText(card.fillBtn, L["Fill in Chat"])
+                local fw = Theme:AutoFitButton(card.fillBtn, 90, 14, 190) or 100
+                Theme:StyleButton(card.fillBtn, canRun and "default" or "primary")
+                btnAreaW = fw + 14
+                if canRun then
+                    Theme:SetButtonText(card.runBtn, L["Run"])
+                    local rw = Theme:AutoFitButton(card.runBtn, 72, 14, 150) or 80
+                    Theme:StyleButton(card.runBtn, "primary")
+                    btnAreaW = btnAreaW + rw + 8
+                end
+            end
+
+            local cardW = cw - 4
+            local textW = math.max(220, cardW - 22 - btnAreaW - 10)
+            card.cmdTxt:SetWidth(textW)
+            card.descTxt:SetWidth(textW)
+            card.aliasTxt:SetWidth(math.max(240, cardW - 24))
+            if p and p.text then
+                card.descTxt:SetTextColor(p.text[1], p.text[2], p.text[3])
+            end
+            if p and p.textMuted then
+                card.aliasTxt:SetTextColor(p.textMuted[1], p.textMuted[2], p.textMuted[3])
+            end
+
+            local badgeTag = (m._activeTab == "official")
+                and ("  |cff9da7b5[" .. tostring(item.catLabel or L["Official WoW"]) .. "]|r")
+                or ("  |cff58a6ff[" .. tostring(item.addonName or "Addon") .. "]|r")
+            local cmdHex = isTip and "|cffffd24d" or (item.isSocialCentral and "|cff58d0ff" or "|cffffd24d")
+            card.cmdTxt:SetText(cmdHex .. tostring(item.cmd or "?") .. "|r" .. badgeTag)
+            card.descTxt:SetText(tostring(item.desc or ""))
+
+            local extraAliases = {}
+            local primLow = tostring(item.baseCmd or item.cmd or ""):lower()
+            for _, al in ipairs(item.aliases or {}) do
+                if tostring(al):lower() ~= primLow then
+                    extraAliases[#extraAliases + 1] = al
+                end
+            end
+            local hasAliases = (#extraAliases > 0)
+            if hasAliases then
+                card.aliasTxt:SetText(L["Also accepts:"] .. " " .. table.concat(extraAliases, ", "))
+                card.aliasTxt:Show()
+            else
+                card.aliasTxt:SetText("")
+                card.aliasTxt:Hide()
+            end
+
+            local cmdH = math.max(14, math.ceil((card.cmdTxt.GetStringHeight and card.cmdTxt:GetStringHeight()) or 14))
+            local descH = math.max(14, math.ceil((card.descTxt.GetStringHeight and card.descTxt:GetStringHeight()) or 14))
+            local alH = hasAliases and (math.max(12, math.ceil((card.aliasTxt.GetStringHeight and card.aliasTxt:GetStringHeight()) or 12)) + 4) or 0
+            local cardH = math.max(isTip and 52 or 60, 10 + cmdH + 4 + descH + alH + 10)
+
+            card:ClearAllPoints()
+            card:SetPoint("TOPLEFT", content, "TOPLEFT", 2, -yCursor)
+            card:SetSize(cardW, cardH)
+            card:Show()
+            yCursor = yCursor + cardH + 6
+        end
+        for idx = #filtered + 1, #m._cards do
+            m._cards[idx]:Hide()
+        end
+
+        content:SetHeight(math.max(1, yCursor))
+        if sf.UpdateScrollChildRect then sf:UpdateScrollChildRect() end
+        local maxS = math.max(0, yCursor - (sf:GetHeight() or 0))
+        if resetScroll then
+            sf:SetVerticalScroll(0)
+        elseif (sf:GetVerticalScroll() or 0) > maxS then
+            sf:SetVerticalScroll(maxS)
+        end
+    end
+
+    function m:ApplyTheme()
+        local p = Theme:GetPalette()
+        Theme:ApplyBackdrop(m, "window", p)
+        if m._solidOpaqueBg and p and p.windowBg then
+            m._solidOpaqueBg:SetVertexColor(p.windowBg[1], p.windowBg[2], p.windowBg[3], 1.0)
+        end
+        if m.titleFs and p then
+            local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+            m.titleFs:SetTextColor(gc[1], gc[2], gc[3])
+        end
+        if m._countFs and p and p.textMuted then
+            m._countFs:SetTextColor(p.textMuted[1], p.textMuted[2], p.textMuted[3])
+        end
+        if m._emptyLbl and p and p.textMuted then
+            m._emptyLbl:SetTextColor(p.textMuted[1], p.textMuted[2], p.textMuted[3])
+        end
+        Theme:ApplyBackdrop(filterBar, "surface", p)
+        Theme:ApplyBackdrop(listWrap, "inset", p)
+        Theme:AutoFitButton(tabOfficial, 138, 16, 260)
+        Theme:AutoFitButton(tabAddons, 138, 16, 260)
+        Theme:StyleButton(closeX, "default")
+        if m.textSizeBtn then
+            Theme:StyleButton(m.textSizeBtn, "default")
+            Theme:AutoFitButton(m.textSizeBtn, 26, 8, 38)
+            m.textSizeBtn:SetHeight(22)
+        end
+        Theme:AutoFitButton(footerCloseBtn, 72, 16, 150)
+        Theme:StyleButton(footerCloseBtn, "default")
+        Theme:AutoFitButton(classicBtn, 128, 16, 250)
+        Theme:StyleButton(classicBtn, "default")
+        if m._footerCbLbl and p and p.text then
+            m._footerCbLbl:SetTextColor(p.text[1], p.text[2], p.text[3])
+            if m._footerInterceptCb and m._footerInterceptCb.SetHitRectInsets then
+                local w = (m._footerCbLbl.GetStringWidth and math.ceil(m._footerCbLbl:GetStringWidth() or 0)) or 240
+                local lim = math.max(180, (m:GetWidth() or 784) - 44 - (footerCloseBtn:GetWidth() or 88) - (classicBtn:GetWidth() or 164) - 34)
+                m._footerInterceptCb:SetHitRectInsets(0, -(math.min(lim, w) + 8), 0, 0)
+            end
+        end
+        if helpBtn and helpBtn.RefreshTheme then helpBtn:RefreshTheme() end
+        if Theme.StyleEditBox then Theme:StyleEditBox(searchIn) end
+        local sb = sf.ScrollBar or (sf.GetName and sf:GetName() and _G[sf:GetName() .. "ScrollBar"]) or nil
+        if sb then sb._scStyledSig = nil end
+        Theme:StyleScrollFrame(sf)
+        m:RenderList(false)
+    end
+
+    tabOfficial:SetScript("OnClick", function()
+        m._activeTab = "official"
+        m:RenderList(true)
+    end)
+    tabAddons:SetScript("OnClick", function()
+        m._activeTab = "addons"
+        m:RenderList(true)
+    end)
+    searchIn:HookScript("OnTextChanged", function()
+        if not m:IsShown() then
+            return
+        end
+        local txtNow = searchIn:GetText() or ""
+        m._searchSeq = (m._searchSeq or 0) + 1
+        if txtNow == "" or not (C_Timer and C_Timer.After) then
+            m:RenderList(true)
+            return
+        end
+        local seqSnap = m._searchSeq
+        C_Timer.After(0.08, function()
+            if m._searchSeq == seqSnap and m:IsShown() then
+                m:RenderList(true)
+            end
+        end)
+    end)
+    m:HookScript("OnShow", function()
+        m:RenderList(false)
+    end)
+    if Theme and Theme.RegisterListener then
+        Theme:RegisterListener(function()
+            if m:IsShown() then
+                m:ApplyTheme()
+            end
+        end)
+    end
+    ns:On("OFFICIAL_CHAT_FONT_CHANGED", function()
+        if m:IsShown() then
+            m:RenderList(false)
+        end
+    end)
+
+    return m
+end
+
+function UI._EnsureCommandsModal()
+    if commandsModalFrame and commandsModalFrame._scBuiltOk then
+        return commandsModalFrame
+    end
+    local built = Theme:BuildAtomicFrame("SocialCentralCommandsModal", function()
+        return CreateFrame("Frame", "SocialCentralCommandsModal", UIParent, "BackdropTemplate")
+    end, UI._PopulateCommandsModal, function()
+        commandsModalFrame = nil
+    end)
+    commandsModalFrame = built
+    return built
+end
+
+function UI:OpenCommandsModal(tabKey, addonFilter)
+    local m = UI._EnsureCommandsModal()
+    if not m then
+        return
+    end
+    if tabKey == "official" or tabKey == "addons" then
+        m._activeTab = tabKey
+    end
+    if type(addonFilter) == "string" and addonFilter ~= "" then
+        m._addonFilter = addonFilter
+    end
+    Theme:PrepareTopOverlayModal(m, 855, { aboveShownModals = true })
+    m:ApplyTheme()
+    m:RenderList(true)
+    m:Show()
+    m:Raise()
+end
+
 function UI:Toggle()
-    if not frame then
+    if not (frame and frame._scBuiltOk) then
         self:ShowHub()
         return
     end
@@ -16718,6 +18332,21 @@ for _, ev in ipairs({ "WATCHLIST_UPDATED", "SOCIAL_UPDATED", "NEARBY_UPDATED", "
         UI:QueueRefresh(false)
     end)
 end
+
+ns:On("OFFICIAL_CHAT_FONT_CHANGED", function()
+    if frame and frame.tabBar then
+        frame.tabBar._scLastStripSig = nil
+    end
+    for embTabKey, emb in pairs(embedContainers) do
+        if emb then
+            emb._scEmbedThemeSig = nil
+            if emb.IsShown and emb:IsShown() then
+                pcall(ApplySingleEmbedTheme, embTabKey, true)
+            end
+        end
+    end
+    UI:QueueRefresh(false)
+end)
 
 ns:On("WATCHLIST_DISAMBIGUATE", function(entryId)
     if entryId and UI:IsMainVisible() then
@@ -16737,6 +18366,85 @@ ns.RegisterEvent(UI, "PLAYER_REGEN_ENABLED", function()
             pcall(cont.SetParent, cont, UIParent)
         end
     end
+    if embeddedState.active and embeddedState.combatOverlay and embeddedState.host then
+        local h = embeddedState.host
+        if h.IsShown and h:IsShown() and IsSafeHostObj(h, true) then
+            UI:_StopCombatOverlayTracker(frame)
+            if frame:GetParent() ~= h then
+                pcall(frame.SetParent, frame, h)
+            end
+            embeddedState.combatOverlay = nil
+            local lp, rp, tp, bp = 6, 6, 56, 6
+            if h == _G.WorldMapFrame then
+                lp, rp, tp, bp = 6, 6, 26, 6
+            elseif IsSocialHostFrame(h) then
+                lp, rp, tp, bp = 6, 6, 58, 6
+            elseif h == _G.CommunitiesFrame or h == _G.GuildFrame or h == _G.CharacterFrame then
+                lp, rp, tp, bp = 4, 4, 21, 4
+            end
+            local hw = (h.GetWidth and h:GetWidth()) or 410
+            local hh = (h.GetHeight and h:GetHeight()) or 675
+            local hStrata = h.GetFrameStrata and h:GetFrameStrata() or "MEDIUM"
+            local hostMax = ScanEmbeddedHostContentMax(h)
+            local baseHostLvl = (h.GetFrameLevel and h:GetFrameLevel()) or 1
+            local embedLvl = math.min(2500, math.max(520, baseHostLvl + 30, hostMax + 12))
+            frame:SetAlpha(1)
+            frame:SetFrameStrata(hStrata)
+            frame:SetFrameLevel(embedLvl)
+            frame:ClearAllPoints()
+            frame:SetSize(math.max(260, hw - lp - rp), math.max(240, hh - tp - bp))
+            frame:SetPoint("TOPLEFT", h, "TOPLEFT", lp, -tp)
+            frame:SetPoint("BOTTOMRIGHT", h, "BOTTOMRIGHT", -rp, bp)
+            ElevateEmbeddedHostChrome(h, embedLvl + 45)
+            HideCharacterHostSubframes(h, false)
+            UI:SyncFrameSectionLayers()
+        end
+    end
+    for key, cont in pairs(embedContainers) do
+        if cont and cont._active and cont._combatOverlay and cont._host then
+            local h = cont._host
+            local spec = EMBED_HOST_SPECS[key]
+            if spec and h.IsShown and h:IsShown() and IsSafeHostObj(h, true) then
+                UI:_StopCombatOverlayTracker(cont)
+                if cont:GetParent() ~= h then
+                    pcall(cont.SetParent, cont, h)
+                end
+                cont._combatOverlay = nil
+                local lp, rp, tp, bp = spec.pad[1], spec.pad[2], spec.pad[3], spec.pad[4]
+                local hw = (h.GetWidth and h:GetWidth()) or 780
+                local hh = (h.GetHeight and h:GetHeight()) or 520
+                local hStrata = h.GetFrameStrata and h:GetFrameStrata() or "MEDIUM"
+                local hostMax = ScanEmbeddedHostContentMax(h)
+                local baseHostLvl = (h.GetFrameLevel and h:GetFrameLevel()) or 1
+                local embedLvl = math.min(2500, math.max(spec.minEmbedLevel or 520, baseHostLvl + 30, hostMax + 12))
+                cont:SetAlpha(1)
+                cont:SetFrameStrata(hStrata)
+                cont:SetFrameLevel(embedLvl)
+                cont:ClearAllPoints()
+                cont:SetSize(math.max(260, hw - lp - rp), math.max(240, hh - tp - bp))
+                cont:SetPoint("TOPLEFT", h, "TOPLEFT", lp, -tp)
+                cont:SetPoint("BOTTOMRIGHT", h, "BOTTOMRIGHT", -rp, bp)
+                ElevateEmbeddedHostChrome(h, embedLvl + 45)
+                HideCharacterHostSubframes(h, false)
+                UI:SyncFrameSectionLayers(cont)
+            end
+        end
+    end
+    if MapCoex.suppressed then
+        for h, rec in pairs(MapCoex.suppressed) do
+            if rec and type(rec.overlayAlphas) == "table" then
+                for ov, origA in pairs(rec.overlayAlphas) do
+                    if ov and ov.GetParent and ov:GetParent() == h and ov.SetAlpha then
+                        pcall(ov.SetAlpha, ov, origA or 1)
+                        rec.overlayAlphas[ov] = nil
+                    end
+                end
+            end
+        end
+    end
+    if UI.SyncWorldMapHostCoexistence and (MapCoex.pendingAfterCombat or (_G.WorldMapFrame and _G.WorldMapFrame.IsShown and _G.WorldMapFrame:IsShown())) then
+        UI:SyncWorldMapHostCoexistence()
+    end
 end)
 ns.RegisterEvent(UI, "PLAYER_GUILD_UPDATE", function(_, _, unit)
     local cleanUnit = (unit ~= nil and Safe and Safe.String) and Safe.String(unit) or nil
@@ -16745,20 +18453,20 @@ ns.RegisterEvent(UI, "PLAYER_GUILD_UPDATE", function(_, _, unit)
     end
 end)
 
-local function OnViewportGeometryChanged()
-    if not frame or embeddedState.active or frame._scLocked then
-        return
-    end
-    if UIParent and frame:GetParent() ~= UIParent then
-        return
-    end
-    RestoreStandalonePlacement()
-    if frame._scReflowResize then
-        frame._scReflowResize()
-    end
-    UI:SyncFrameSectionLayers()
+if Theme and Theme.RegisterViewportListener then
+    Theme:RegisterViewportListener("main", function()
+        if not frame or embeddedState.active or frame._scLocked then
+            return
+        end
+        if UIParent and frame:GetParent() ~= UIParent then
+            return
+        end
+        RestoreStandalonePlacement()
+        if frame._scReflowResize then
+            frame._scReflowResize()
+        end
+        UI:SyncFrameSectionLayers()
+    end)
 end
 
-if Theme and Theme.RegisterViewportListener then
-    Theme:RegisterViewportListener("main", OnViewportGeometryChanged)
-end
+UI:InstallWorldMapCoexistenceHooks()

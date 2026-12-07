@@ -565,6 +565,9 @@ local ICON_FLIGHT_GRYPHON = "Interface\\Icons\\Ability_Mount_Gryphon_01"
 local WHITE8X8_TEX = "Interface\\Buttons\\WHITE8X8"
 
 local function IsFeatureEnabled()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("flighttimes") then
+        return false
+    end
     local s = ns.db and ns.db.settings
     if s and s.flightMapTimesEnabled == false then
         return false
@@ -573,6 +576,9 @@ local function IsFeatureEnabled()
 end
 
 local function IsTimerBarEnabled()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("flighttimes") then
+        return false
+    end
     local s = ns.db and ns.db.settings
     if s and s.flightTimerBarEnabled == false then
         return false
@@ -591,7 +597,7 @@ local function GetSavedTimesTable()
 end
 
 local function NormalizeNodeName(rawName)
-    local s = (Safe and Safe.String) and Safe.String(rawName) or (type(rawName) == "string" and rawName or nil)
+    local s = (Safe and Safe.String) and Safe.String(rawName) or nil
     if not s or s == "" then
         return nil, nil
     end
@@ -687,7 +693,7 @@ local function LookupNodeIDByName(rawName)
         if _G.UnitFactionGroup then
             local okF, fac = pcall(_G.UnitFactionGroup, "player")
             if okF then
-                faction = (Safe and Safe.String) and Safe.String(fac) or (type(fac) == "string" and fac or nil)
+                faction = (Safe and Safe.String) and Safe.String(fac) or nil
             end
         end
         if faction == "Horde" then
@@ -963,7 +969,7 @@ local function TooltipAlreadyHasFlightTime(tooltip)
         local leftObj = _G[tipName .. "TextLeft" .. i]
         if leftObj and leftObj.GetText then
             local okT, txt = pcall(leftObj.GetText, leftObj)
-            local clean = okT and ((Safe and Safe.String) and Safe.String(txt) or (type(txt) == "string" and txt or nil)) or nil
+            local clean = (okT and Safe and Safe.String) and Safe.String(txt) or nil
             if clean == wantLabel then
                 return true
             end
@@ -1167,6 +1173,11 @@ local function ApplyTimerBarTheme()
     if Theme and Theme.ApplyBackdrop then
         Theme:ApplyBackdrop(f, "window", p)
     end
+    if f._solidOpaqueBg then
+        local wBg = (p and p.windowBg) or { 0.08, 0.075, 0.07 }
+        f._solidOpaqueBg:SetVertexColor(wBg[1] or 0.08, wBg[2] or 0.075, wBg[3] or 0.07, 1.0)
+        f._solidOpaqueBg:Show()
+    end
     if f.topRule then
         f.topRule:SetColorTexture(gold[1], gold[2], gold[3], 0.88)
     end
@@ -1353,6 +1364,12 @@ local function EnsureTimerBar()
     if f.SetClipsChildren then
         f:SetClipsChildren(true)
     end
+
+    local solidBg = f:CreateTexture(nil, "BACKGROUND", nil, -8)
+    solidBg:SetAllPoints(f)
+    solidBg:SetTexture(WHITE8X8_TEX)
+    solidBg:SetVertexColor(0.08, 0.075, 0.07, 1.0)
+    f._solidOpaqueBg = solidBg
 
     local topRule = f:CreateTexture(nil, "OVERLAY", nil, 3)
     topRule:SetHeight(2)
@@ -1680,7 +1697,7 @@ local function ResolveTaxiNodeDisplayName(slot)
     if not okNm then
         return nil
     end
-    local clean = (Safe and Safe.String) and Safe.String(nm) or (type(nm) == "string" and nm or nil)
+    local clean = (Safe and Safe.String) and Safe.String(nm) or nil
     if clean and clean ~= "" then
         return clean
     end

@@ -959,7 +959,7 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
                 return
             end
         end
-        if obsOnline == true and data.source ~= "bnet" and data.source ~= "friend" and data.source ~= "who" and data.source ~= "probe" and data.source ~= "addon"
+        if obsOnline == true and data.source ~= "bnet" and data.source ~= "friend" and data.source ~= "who" and data.source ~= "addon"
             and ns.Social and ns.Social.GetBNetLinkInfo
         then
             local bLink = ns.Social:GetBNetLinkInfo(parsed.lookupKey)
@@ -989,9 +989,7 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
             entry.truncatedWarning = nil
         end
         if obsOnline == true then
-            if data.source == "probe" and (not data.area or data.area == "") then
-                entry._needsWhoEnrich = true
-            elseif (data.area and data.area ~= "") or data.source == "who" or data.source == "bnet" or data.source == "friend" or data.source == "guild" then
+            if (data.area and data.area ~= "") or data.source == "who" or data.source == "bnet" or data.source == "friend" or data.source == "guild" or data.source == "addon" or data.source == "probe" then
                 entry._needsWhoEnrich = nil
             end
         elseif obsOnline == false then
@@ -1052,7 +1050,7 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
             entry._staleSettled = nil
             entry.lastSeen = now
             entry.lastChecked = now
-            local allowUnknown = ((opts and opts.allowUnknownTransition == true) or data.source == "probe" or data.source == "addon" or data.source == "who")
+            local allowUnknown = ((opts and opts.allowUnknownTransition == true) or data.source == "addon" or data.source == "who" or data.source == "friend" or data.source == "guild" or data.source == "bnet")
                 and (now - (entry.addedAt or 0)) >= 3
                 and not wasExpired
             if not (opts and opts.suppressAlert) and (prevStatus == "offline" or (prevStatus == "unknown" and allowUnknown)) then

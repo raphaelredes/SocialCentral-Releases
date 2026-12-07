@@ -17,6 +17,8 @@ local FRIEND_ALERT_DEBOUNCE = 120
 local FRIEND_LOGIN_GRACE_SEC = 8.0
 
 local scanQueued = false
+local scanSeq = 0
+local scanDeadline = 0
 local lastScanAt = 0
 local loginMonoAt = (GetTime and GetTime()) or 0
 local reconnectGraceUntil = 0
@@ -524,6 +526,13 @@ local function ProcessCharacterFriendRecord(onlineCtx, dirCtx, wlObsMap, hasWatc
     end
 
     local pres = Store.GetFriendPresence and Store:GetFriendPresence(parsed.lookupKey)
+    local comp = Store.GetRecentCompanion and Store:GetRecentCompanion(parsed.lookupKey) or nil
+    if (not cleanLevel or cleanLevel <= 0) and comp and comp.level and comp.level > 0 then
+        cleanLevel = comp.level
+    end
+    if (not cleanClass) and comp and comp.classFile and comp.classFile ~= "" then
+        cleanClass = comp.classFile
+    end
     if isOnline then
         cleanLevel, cleanArea = ApplyLiveUnitObs(parsed.lookupKey, cleanLevel, cleanArea, true)
         TouchPresence(parsed.lookupKey, true, cleanArea, cleanClass, cleanLevel)
@@ -531,7 +540,13 @@ local function ProcessCharacterFriendRecord(onlineCtx, dirCtx, wlObsMap, hasWatc
     else
         cleanLevel = (cleanLevel and cleanLevel > 0) and cleanLevel or (pres and pres.lastLevel)
         cleanClass = cleanClass or (pres and pres.lastClass)
-        cleanArea = (cleanArea and cleanArea ~= "") and cleanArea or (pres and pres.lastArea) or ""
+        cleanArea = (cleanArea and cleanArea ~= "") and cleanArea or (pres and pres.lastArea) or (comp and (comp.zone or comp.area)) or ""
+        if (cleanArea ~= "" and not (pres and pres.lastArea))
+            or (cleanClass and not (pres and pres.lastClass))
+            or (cleanLevel and cleanLevel > 0 and not (pres and pres.lastLevel))
+        then
+            TouchPresence(parsed.lookupKey, false, cleanArea, cleanClass, cleanLevel)
+        end
     end
 
     local patch = friendPatchScratch
@@ -549,7 +564,7 @@ local function ProcessCharacterFriendRecord(onlineCtx, dirCtx, wlObsMap, hasWatc
     patch.samePool = true
     patch.sameFaction = true
     patch.bnetState = isOnline and "wow_forever" or "offline"
-    patch.lastSeen = isOnline and now or (pres and pres.lastSeen) or nil
+    patch.lastSeen = isOnline and now or (pres and pres.lastSeen) or (comp and comp.lastSeen) or nil
     patch.sources = friendSourcesScratch
 
     local dirKey = FindMergeKey(dirCtx, guid or ("char:" .. parsed.lookupKey), guid, nil, parsed.lookupKey, true)
@@ -570,46 +585,21 @@ local function ScanCharacterFriends(onlineCtx, dirCtx, wlObsMap)
     local hasWatchlist = type(wlTable) == "table" and next(wlTable) ~= nil
     local now = time()
 
-    if C_FriendList and C_FriendList.GetNumFriends and C_FriendList.GetFriendInfoByIndex then
-        local count = Safe.Number(Safe.Call(C_FriendList.GetNumFriends)) or 0
-        for i = 1, count do
-            local f = Safe.Call(C_FriendList.GetFriendInfoByIndex, i)
-            if type(f) == "table" then
-                local rawName = Safe.String(f.name)
-                local guid = Safe.String(f.guid)
-                local isOnline = Safe.Value(f.connected) == true
-                local cleanClass = Compat.ClassFileFromLocalized(Safe.String(f.className)) or (Compat.ClassFileFromGuid and Compat.ClassFileFromGuid(guid))
-                ProcessCharacterFriendRecord(
-                    onlineCtx, dirCtx, wlObsMap, hasWatchlist, now,
-                    rawName, guid, isOnline,
-                    Safe.Number(f.level),
-                    cleanClass,
-                    Safe.String(f.area) or "",
-                    Safe.String(f.notes),
-                    Safe.Value(f.afk) == true,
-                    Safe.Value(f.dnd) == true
-                )
-            end
-        end
-    elseif GetNumFriends and GetFriendInfo then
-        local count = Safe.Number(Safe.Call(GetNumFriends)) or 0
-        for i = 1, count do
-            local okF, rawName, level, classLoc, area, connected, status, notes = pcall(GetFriendInfo, i)
-            if okF then
-                local cleanStatus = Safe.String(status)
-                local isAfk = (cleanStatus == "<AFK>" or (CHAT_FLAG_AFK and cleanStatus == CHAT_FLAG_AFK))
-                local isDnd = (cleanStatus == "<DND>" or (CHAT_FLAG_DND and cleanStatus == CHAT_FLAG_DND))
-                ProcessCharacterFriendRecord(
-                    onlineCtx, dirCtx, wlObsMap, hasWatchlist, now,
-                    Safe.String(rawName), nil, (connected == true or connected == 1),
-                    Safe.Number(level),
-                    Compat.ClassFileFromLocalized(Safe.String(classLoc)),
-                    Safe.String(area) or "",
-                    Safe.String(notes),
-                    isAfk, isDnd
-                )
-            end
-        end
+    if Compat and Compat.ForEachCharacterFriend then
+        Compat.ForEachCharacterFriend(function(rawName, guid, isOnline, cleanLevel, classLoc, cleanArea, cleanNote, isAfk, isDnd)
+            local cleanClass = Compat.ClassFileFromLocalized(classLoc)
+                or (guid and Compat.ClassFileFromGuid and Compat.ClassFileFromGuid(guid))
+            ProcessCharacterFriendRecord(
+                onlineCtx, dirCtx, wlObsMap, hasWatchlist, now,
+                rawName, guid, isOnline == true,
+                cleanLevel,
+                cleanClass,
+                cleanArea or "",
+                cleanNote,
+                isAfk == true,
+                isDnd == true
+            )
+        end)
     end
 end
 
@@ -1832,6 +1822,10 @@ function Social:GetDirectoryList(opts)
         return out
     end
 
+    if not hasInitialScan and (srcFilter == "friend" or srcFilter == "all" or srcFilter == "fav") then
+        pcall(self.Scan, self)
+    end
+
     local emittedFavKeys = (srcFilter == "fav" or srcFilter == "all") and {} or nil
     for _, item in pairs(Store.socialDirectory or {}) do
         local key = item.lookupKey
@@ -1897,19 +1891,37 @@ function Social:GetDirectoryList(opts)
                     if MatchesFolderFilter(meta) then
                         local isSC = hasChat and ns.Chat:IsLookupKeyVerified(normKey) == true
                         local comp = Store.GetRecentCompanion and Store:GetRecentCompanion(normKey) or nil
+                        local nb = (Store.nearby and Store.nearby[normKey]) or nil
+                        local grpConn = Compat and Compat.GetMyGroupMemberConnection and Compat.GetMyGroupMemberConnection(disp, wl and wl.guid)
+                        local isLiveOnline = (wl and wl.status == "online") == true
+                            or (verifiedFriendConnected[normKey] == true)
+                            or (grpConn == true)
+                            or (nb ~= nil and (time() - (nb.lastSeen or 0)) <= 180)
+                        local isCharFriend = (verifiedFriendConnected[normKey] ~= nil)
+                            or (Compat and Compat.IsCharacterFriend and Compat.IsCharacterFriend(disp, wl and wl.guid) == true)
+                        local effClass = (wl and wl.classFile) or (pres and pres.lastClass) or (comp and comp.classFile) or (nb and nb.classFile) or nil
+                        local effLvl = (wl and wl.level) or (pres and pres.lastLevel) or (comp and comp.level) or (nb and nb.level) or 0
+                        local effArea = (wl and wl.area) or (pres and pres.lastArea) or (comp and (comp.zone or comp.area)) or (nb and nb.area) or ""
+                        local effLvlOut, effAreaOut = ApplyLiveUnitObs(normKey, effLvl, effArea, isLiveOnline)
                         local synth = {
                             lookupKey = normKey,
-                            displayName = disp,
-                            classFile = (wl and wl.classFile) or (pres and pres.lastClass) or nil,
-                            level = (wl and wl.level) or (pres and pres.lastLevel) or 0,
-                            area = (wl and wl.area) or (pres and pres.lastArea) or "",
-                            guild = (wl and wl.guild) or nil,
-                            online = (wl and wl.status == "online") == true,
-                            lastSeen = (wl and wl.lastSeen) or (pres and pres.lastSeen) or (meta and meta.updatedAt) or 0,
-                            guid = wl and wl.guid or nil,
+                            displayName = (comp and comp.displayName) or disp,
+                            classFile = effClass,
+                            level = effLvlOut or effLvl or 0,
+                            area = effAreaOut or effArea or "",
+                            guild = (wl and wl.guild) or (comp and comp.guild) or (nb and nb.guild) or nil,
+                            online = isLiveOnline == true,
+                            friendOnline = (isCharFriend and isLiveOnline) or nil,
+                            lastSeen = (isLiveOnline and time()) or (wl and wl.lastSeen) or (pres and pres.lastSeen) or (comp and comp.lastSeen) or (meta and meta.updatedAt) or 0,
+                            guid = (wl and wl.guid) or (comp and comp.guid) or (nb and nb.guid) or nil,
                             hasCharacterName = true,
                             samePool = true,
-                            sources = { watchlist = (wl ~= nil) or nil, saved = true },
+                            sameFaction = true,
+                            sources = {
+                                watchlist = (wl ~= nil) or nil,
+                                friend = isCharFriend or nil,
+                                saved = true,
+                            },
                         }
                         out[#out + 1] = synth
                         scoreMap[synth] = ComputeSmartScore(synth, meta, true, isSC, comp ~= nil)
@@ -1919,9 +1931,10 @@ function Social:GetDirectoryList(opts)
         end
     end
 
+    local lowerFn = (Compat and Compat.LowerUtf8) or function(s) return tostring(s or ""):lower() end
     table.sort(out, function(a, b)
-        local na = (a.displayName or ""):lower()
-        local nb = (b.displayName or ""):lower()
+        local na = lowerFn(a.displayName or "")
+        local nb = lowerFn(b.displayName or "")
         local ka = tostring(a.key or a.lookupKey or a.bnetAccountID or "")
         local kb = tostring(b.key or b.lookupKey or b.bnetAccountID or "")
         if sortBy == "name" then
@@ -1963,22 +1976,35 @@ function Social:GetDirectoryList(opts)
     return out
 end
 
-function Social:QueueScan(delay)
-    if scanQueued then return end
-    scanQueued = true
-    local anyUiOpen = (_G.SocialCentralFrame and _G.SocialCentralFrame.IsShown and _G.SocialCentralFrame:IsShown())
-        or (_G.SocialUIFrame and _G.SocialUIFrame.IsShown and _G.SocialUIFrame:IsShown())
-        or (_G.FriendsFrame and _G.FriendsFrame.IsShown and _G.FriendsFrame:IsShown())
-        or (_G.CommunitiesFrame and _G.CommunitiesFrame.IsShown and _G.CommunitiesFrame:IsShown())
-        or (_G.SocialCentralGuildEmbeddedFrame and _G.SocialCentralGuildEmbeddedFrame.IsShown and _G.SocialCentralGuildEmbeddedFrame:IsShown())
-    local minGap = anyUiOpen and 4.5 or 8.0
-    local minWait = math.max(anyUiOpen and 2.0 or 3.0, tonumber(delay) or (anyUiOpen and 2.0 or 3.0))
+function Social:QueueScan(delay, fast)
     local now = (GetTime and GetTime()) or 0
-    if lastScanAt > 0 and (now - lastScanAt) < minGap then
-        minWait = math.max(minWait, minGap - (now - lastScanAt))
+    local minWait
+    if fast then
+        minWait = math.max(0.05, tonumber(delay) or 0.25)
+    else
+        local anyUiOpen = (_G.SocialCentralFrame and _G.SocialCentralFrame.IsShown and _G.SocialCentralFrame:IsShown())
+            or (_G.SocialUIFrame and _G.SocialUIFrame.IsShown and _G.SocialUIFrame:IsShown())
+            or (_G.FriendsFrame and _G.FriendsFrame.IsShown and _G.FriendsFrame:IsShown())
+            or (_G.CommunitiesFrame and _G.CommunitiesFrame.IsShown and _G.CommunitiesFrame:IsShown())
+            or (_G.SocialCentralGuildEmbeddedFrame and _G.SocialCentralGuildEmbeddedFrame.IsShown and _G.SocialCentralGuildEmbeddedFrame:IsShown())
+        local minGap = anyUiOpen and 4.5 or 8.0
+        minWait = math.max(anyUiOpen and 2.0 or 3.0, tonumber(delay) or (anyUiOpen and 2.0 or 3.0))
+        if lastScanAt > 0 and (now - lastScanAt) < minGap then
+            minWait = math.max(minWait, minGap - (now - lastScanAt))
+        end
     end
+    local targetTime = now + minWait
+    if scanQueued and targetTime >= (scanDeadline - 0.05) then
+        return
+    end
+    scanQueued = true
+    scanDeadline = targetTime
+    scanSeq = scanSeq + 1
+    local tok = scanSeq
     C_Timer.After(minWait, function()
+        if tok ~= scanSeq then return end
         scanQueued = false
+        scanDeadline = 0
         Social:Scan()
     end)
 end
@@ -2380,8 +2406,17 @@ function Social:Init()
             elseif eventName == "PLAYER_ENTERING_WORLD" then
                 Social:InstallBlizzardToastWatcher()
                 Social:SyncBlizzardToastSuppression()
+                if not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
+                    Social:RequestRosters(false)
+                else
+                    Social._pendingRosterRequest = true
+                end
             end
-            Social:QueueScan()
+            local isUrgentFriendEvent = (eventName == "FRIENDLIST_UPDATE")
+                or (eventName == "BN_FRIEND_LIST_SIZE_CHANGED")
+                or (eventName == "BN_FRIEND_ACCOUNT_ONLINE")
+                or (eventName == "BN_FRIEND_ACCOUNT_OFFLINE")
+            Social:QueueScan(isUrgentFriendEvent and 0.25 or nil, isUrgentFriendEvent)
         end)
     end
 
@@ -2398,6 +2433,11 @@ function Social:Init()
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
         if Social._pendingToastCVarSync or Social._pendingToastFrameHide then
             Social:SyncBlizzardToastSuppression()
+        end
+        if Social._pendingRosterRequest then
+            Social._pendingRosterRequest = nil
+            Social:RequestRosters(true)
+            Social:QueueScan(0.25, true)
         end
     end)
 
@@ -2425,14 +2465,20 @@ function Social:Init()
     end
     local patFriendOn = BuildFriendSysPattern(_G.ERR_FRIEND_ONLINE_SS)
     local patFriendOff = BuildFriendSysPattern(_G.ERR_FRIEND_OFFLINE_S)
-    if patFriendOn or patFriendOff then
+    local patFriendAdd = BuildFriendSysPattern(_G.ERR_FRIEND_ADDED_S)
+    local patFriendDel = BuildFriendSysPattern(_G.ERR_FRIEND_REMOVED_S)
+    if patFriendOn or patFriendOff or patFriendAdd or patFriendDel then
         ns.RegisterEvent(self, "CHAT_MSG_SYSTEM", function(_, _, msgRaw)
             if Safe.IsSecret and Safe.IsSecret(msgRaw) then return end
             local msg = Safe.String(msgRaw)
             if not msg or msg == "" then return end
-            if (patFriendOn and msg:find(patFriendOn) ~= nil) or (patFriendOff and msg:find(patFriendOff) ~= nil) then
-                Social:RequestRosters(false)
-                Social:QueueScan(0.35)
+            local matchedAddDel = (patFriendAdd and msg:find(patFriendAdd) ~= nil)
+                or (patFriendDel and msg:find(patFriendDel) ~= nil)
+            if matchedAddDel or (patFriendOn and msg:find(patFriendOn) ~= nil) or (patFriendOff and msg:find(patFriendOff) ~= nil) then
+                if not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
+                    Social:RequestRosters(matchedAddDel == true)
+                end
+                Social:QueueScan(0.2, true)
             end
         end)
     end
@@ -2440,6 +2486,8 @@ function Social:Init()
     C_Timer.After(0.9, function()
         if not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
             self:RequestRosters(true)
+        else
+            Social._pendingRosterRequest = true
         end
         self:Scan()
     end)

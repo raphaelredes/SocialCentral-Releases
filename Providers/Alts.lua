@@ -940,18 +940,27 @@ function Alts:Snapshot(includeBank, force)
     guild = guild or ""
     local faction = Compat.PlayerFaction()
 
-    local avgTotal, avgEquipped
-    if GetAverageItemLevel then
-        local ok, tot, eq = pcall(GetAverageItemLevel)
-        if ok then
-            avgTotal = Safe.Number(tot)
-            avgEquipped = Safe.Number(eq)
+    local itemLevel
+    if Compat and Compat.GetEquippedAverageItemLevel then
+        local eqRounded = Compat.GetEquippedAverageItemLevel()
+        if eqRounded and eqRounded > 0 then
+            itemLevel = eqRounded
         end
     end
-    local itemLevel = (avgEquipped and avgEquipped > 0 and math.floor(avgEquipped))
-        or (avgTotal and avgTotal > 0 and math.floor(avgTotal))
-        or (prev and prev.itemLevel)
-        or nil
+    if not itemLevel then
+        local avgTotal, avgEquipped
+        if GetAverageItemLevel then
+            local ok, tot, eq = pcall(GetAverageItemLevel)
+            if ok then
+                avgTotal = Safe.Number(tot)
+                avgEquipped = Safe.Number(eq)
+            end
+        end
+        itemLevel = (avgEquipped and avgEquipped > 0 and math.floor(avgEquipped + 0.5))
+            or (avgTotal and avgTotal > 0 and math.floor(avgTotal + 0.5))
+            or (prev and prev.itemLevel)
+            or nil
+    end
 
     local dirtyEquip = self._dirtyEquipSlots
     self._dirtyEquipSlots = {}
@@ -2896,13 +2905,17 @@ local itemTooltipRegistered = false
 
 local function AppendAltItemTooltip(tooltip, data, isLegacyHook)
     if not tooltip or (tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip) then return end
-    if tooltip.IsForbidden and tooltip:IsForbidden() then return end
+    if tooltip.IsForbidden then
+        local okForb, isForb = pcall(tooltip.IsForbidden, tooltip)
+        if not okForb or isForb then return end
+    end
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("alts") then return end
     local st = ns.db and ns.db.settings
     local showOwnCounts = not st or (st.embedCharacterWindow ~= false and st.tooltipItemAlts ~= false)
     local showRecipesTip = not st or (st.tooltipRecipeAlts ~= false)
     if not showOwnCounts and not showRecipesTip then return end
 
-    local itemID = (type(data) == "table" and tonumber(data.id)) or nil
+    local itemID = (type(data) == "table" and Safe and Safe.Number) and Safe.Number(data.id) or nil
     local tipItemName, tipLink = nil, nil
     if tooltip.GetItem then
         local ok, gName, gLink = pcall(tooltip.GetItem, tooltip)
@@ -3125,12 +3138,158 @@ local function RegisterItemTooltipIntegration()
     end
 end
 
-local mailPickerBtn, mailQuickBtn
+local mailPickerBar, mailPickerBtn, mailQuickBtn, mailHelpBtn
+
+local function SyncMailPickerBar(mailComposeFrame)
+    mailComposeFrame = mailComposeFrame or _G["SendMailFrame"]
+    local mailRoot = _G["MailFrame"]
+    local mailAnchor = mailRoot or mailComposeFrame
+    local s = ns.db and ns.db.settings
+    if not (mailComposeFrame and mailAnchor) or (s and (s.embedCharacterWindow == false or s.embedMailPicker == false)) then
+        if mailPickerBar then mailPickerBar:Hide() end
+        if mailPickerBtn then mailPickerBtn:Hide() end
+        if mailQuickBtn then mailQuickBtn:Hide() end
+        if mailHelpBtn then mailHelpBtn:Hide() end
+        return nil
+    end
+
+    if not mailPickerBar then
+        local bar = CreateFrame("Frame", "SocialCentralMailAltBar", mailComposeFrame, "BackdropTemplate")
+        bar:EnableMouse(true)
+        bar:SetClampedToScreen(true)
+        local bg = bar:CreateTexture(nil, "BACKGROUND", nil, -8)
+        bg:SetAllPoints(bar)
+        bg:SetTexture("Interface\\Buttons\\WHITE8X8")
+        bg:SetVertexColor(0.08, 0.075, 0.07, 1.0)
+        bar._solidOpaqueBg = bg
+        if ns.Theme and ns.Theme.RegisterListener and not bar._scThemeReg then
+            bar._scThemeReg = true
+            ns.Theme:RegisterListener(function()
+                if bar and bar:IsShown() then
+                    SyncMailPickerBar(_G["SendMailFrame"])
+                end
+            end)
+        end
+        mailPickerBar = bar
+    end
+    if mailPickerBar.GetParent and mailPickerBar:GetParent() ~= mailComposeFrame then
+        mailPickerBar:SetParent(mailComposeFrame)
+    end
+
+    if mailPickerBtn then
+        if mailPickerBtn.GetParent and mailPickerBtn:GetParent() ~= mailPickerBar then
+            mailPickerBtn:SetParent(mailPickerBar)
+        end
+        if ns.Theme and ns.Theme.StyleButton then
+            ns.Theme:StyleButton(mailPickerBtn, "default")
+        end
+        if ns.Theme and ns.Theme.AutoFitButton then
+            ns.Theme:AutoFitButton(mailPickerBtn, 68, 12, 130)
+        end
+        mailPickerBtn:SetHeight(20)
+        mailPickerBtn:ClearAllPoints()
+        mailPickerBtn:SetPoint("LEFT", mailPickerBar, "LEFT", 5, 0)
+        if not mailPickerBtn._scBarSyncHooked and mailPickerBtn.HookScript then
+            mailPickerBtn._scBarSyncHooked = true
+            mailPickerBtn:HookScript("OnShow", function()
+                if mailPickerBar and not mailPickerBar._scSyncing then
+                    SyncMailPickerBar(mailComposeFrame)
+                end
+            end)
+        end
+    end
+
+    if mailQuickBtn then
+        if mailQuickBtn.GetParent and mailQuickBtn:GetParent() ~= mailPickerBar then
+            mailQuickBtn:SetParent(mailPickerBar)
+        end
+        if mailQuickBtn.RefreshTheme then
+            mailQuickBtn:RefreshTheme()
+        end
+        mailQuickBtn:ClearAllPoints()
+        if mailPickerBtn then
+            mailQuickBtn:SetPoint("LEFT", mailPickerBtn, "RIGHT", 4, 0)
+        else
+            mailQuickBtn:SetPoint("LEFT", mailPickerBar, "LEFT", 5, 0)
+        end
+    end
+
+    if not mailHelpBtn and ns.Theme and ns.Theme.CreateHelpButton then
+        local hBtn = ns.Theme:CreateHelpButton(
+            mailPickerBar,
+            L["Official Mailbox (Alts)"],
+            L["Lists your saved characters from the same world and compatible faction, showing class color, level, and a [Mailbox] tag whenever an alt already has pending mail waiting."],
+            L["Click 'Alts v' above the Mail window to fill To: in 1 click without affecting the window layout. Use [SC] beside it anytime to adjust or hide this helper."],
+            18,
+            {
+                target = function()
+                    return (mailPickerBar and mailPickerBar:IsShown() and mailPickerBar)
+                        or (mailPickerBtn and mailPickerBtn:IsVisible() and mailPickerBtn)
+                        or nil
+                end,
+            }
+        )
+        mailHelpBtn = hBtn
+    end
+    if mailHelpBtn then
+        if mailHelpBtn.GetParent and mailHelpBtn:GetParent() ~= mailPickerBar then
+            mailHelpBtn:SetParent(mailPickerBar)
+        end
+        mailHelpBtn:ClearAllPoints()
+        mailHelpBtn:SetPoint("LEFT", mailQuickBtn or mailPickerBtn or mailPickerBar, (mailQuickBtn or mailPickerBtn) and "RIGHT" or "LEFT", (mailQuickBtn or mailPickerBtn) and 4 or 5, 0)
+        if mailHelpBtn.RefreshTheme then
+            mailHelpBtn:RefreshTheme()
+        end
+        mailHelpBtn:Show()
+    end
+
+    local pal = ns.Theme and ns.Theme.GetPalette and ns.Theme:GetPalette() or nil
+    if ns.Theme and ns.Theme.ApplyBackdrop then
+        ns.Theme:ApplyBackdrop(mailPickerBar, "window", pal)
+    end
+    if mailPickerBar._solidOpaqueBg then
+        local cbg = (pal and (pal.cardBg or pal.windowBg)) or { 0.08, 0.075, 0.07 }
+        mailPickerBar._solidOpaqueBg:SetVertexColor(cbg[1] or 0.08, cbg[2] or 0.075, cbg[3] or 0.07, 1.0)
+    end
+    if mailPickerBar.SetBackdropBorderColor and pal then
+        local bc = pal.accentBorder or pal.border or { 0.55, 0.45, 0.25 }
+        mailPickerBar:SetBackdropBorderColor(bc[1], bc[2], bc[3], 0.95)
+    end
+
+    local btnW = (mailPickerBtn and mailPickerBtn.GetWidth and mailPickerBtn:GetWidth()) or 78
+    local qW = (mailQuickBtn and ((mailQuickBtn.GetWidth and mailQuickBtn:GetWidth() or 20) + 4)) or 0
+    local hW = (mailHelpBtn and ((mailHelpBtn.GetWidth and mailHelpBtn:GetWidth() or 18) + 4)) or 0
+    mailPickerBar:SetSize(math.floor(btnW + qW + hW + 10 + 0.5), 26)
+
+    local strata = (mailAnchor.GetFrameStrata and mailAnchor:GetFrameStrata())
+        or (mailComposeFrame.GetFrameStrata and mailComposeFrame:GetFrameStrata())
+        or "MEDIUM"
+    mailPickerBar:SetFrameStrata(strata)
+    local nsLvl = (mailRoot and mailRoot.NineSlice and mailRoot.NineSlice.GetFrameLevel and mailRoot.NineSlice:GetFrameLevel()) or 0
+    local barLvl = math.min(9500, math.max(16, (mailComposeFrame:GetFrameLevel() or 1) + 14, (mailAnchor:GetFrameLevel() or 1) + 14, (nsLvl > 0) and (nsLvl + 14) or 0))
+    mailPickerBar:SetFrameLevel(barLvl)
+    if mailPickerBtn and mailPickerBtn.SetFrameLevel then mailPickerBtn:SetFrameLevel(barLvl + 2) end
+    if mailQuickBtn and mailQuickBtn.SetFrameLevel then mailQuickBtn:SetFrameLevel(barLvl + 3) end
+    if mailHelpBtn and mailHelpBtn.SetFrameLevel then mailHelpBtn:SetFrameLevel(barLvl + 3) end
+
+    mailPickerBar:ClearAllPoints()
+    mailPickerBar:SetPoint("BOTTOMRIGHT", mailAnchor, "TOPRIGHT", -6, 2)
+    mailPickerBar._scSyncing = true
+    mailPickerBar:Show()
+    if mailPickerBtn then mailPickerBtn:Show() end
+    if mailQuickBtn then mailQuickBtn:Show() end
+    mailPickerBar._scSyncing = nil
+    return mailPickerBar
+end
 
 local function EnsureMailRecipientPicker()
     local mailComposeFrame = _G["SendMailFrame"]
     local recipientInput = _G["SendMailNameEditBox"]
     if not (mailComposeFrame and recipientInput) then return end
+    local sCheck = ns.db and ns.db.settings
+    if sCheck and (sCheck.embedCharacterWindow == false or sCheck.embedMailPicker == false) then
+        if mailPickerBar then mailPickerBar:Hide() end
+    end
     local s = ns.db and ns.db.settings
     if s and (s.embedCharacterWindow == false or s.embedMailPicker == false) then
         if mailPickerBtn then mailPickerBtn:Hide() end
@@ -3138,12 +3297,12 @@ local function EnsureMailRecipientPicker()
         return
     end
     if not mailPickerBtn and ns.Theme and ns.Theme.CreateButton then
-        local btn = ns.Theme:CreateButton(mailComposeFrame, 78, 18, L["Alts"] .. " v", "default")
+        local btn = ns.Theme:CreateButton(mailComposeFrame, 78, 20, L["Alts"] .. " v", "default")
         local mailRoot = _G["MailFrame"]
         local nsLvl = (mailRoot and mailRoot.NineSlice and mailRoot.NineSlice.GetFrameLevel and mailRoot.NineSlice:GetFrameLevel()) or 0
-        local baseLvl = math.max(10, (mailComposeFrame:GetFrameLevel() or 1) + 12, (recipientInput:GetFrameLevel() or 1) + 10, (nsLvl > 0) and (nsLvl + 12) or 0)
+        local baseLvl = math.max(10, (mailComposeFrame:GetFrameLevel() or 1) + 12, (nsLvl > 0) and (nsLvl + 12) or 0)
         btn:SetFrameLevel(math.min(9500, baseLvl))
-        btn:SetPoint("BOTTOMRIGHT", recipientInput, "TOPRIGHT", -22, 3)
+        btn:SetPoint("BOTTOMRIGHT", mailRoot or mailComposeFrame, "TOPRIGHT", -32, 4)
         btn:HookScript("OnEnter", function(selfBtn)
             if not GameTooltip then return end
             GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
@@ -3204,7 +3363,7 @@ local function EnsureMailRecipientPicker()
     if not mailQuickBtn and mailPickerBtn and ns.Theme and ns.Theme.CreateOfficialQuickButton then
         local qBtn = ns.Theme:CreateOfficialQuickButton(mailComposeFrame, {
             name = "SocialCentralMailQuickBtn",
-            size = 18,
+            size = 20,
             title = L["Official Mailbox (Alts)"],
             tooltipAnchor = "ANCHOR_TOP",
             getStatusState = function()
@@ -3234,36 +3393,39 @@ local function EnsureMailRecipientPicker()
                     else
                         ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
                     end
+                    if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                        ns.Theme:NotifyElementHiddenByChromie({
+                            key = "hidden_mail_alts",
+                            title = L["Official Mailbox (Alts)"],
+                            howText = L["To show the 'Alts v' recipient selector above the Mail window again anytime, open Settings -> Summary & Windows (or type /sc)."],
+                            settingsTab = "overview",
+                            settingsSection = "windows",
+                            isStillHidden = function()
+                                return ns.db and ns.db.settings and ns.db.settings.embedMailPicker == false
+                            end,
+                            onReenable = function()
+                                if ns.db and ns.db.settings then
+                                    ns.db.settings.embedMailPicker = true
+                                end
+                                EnsureMailRecipientPicker()
+                                ns:Emit("SETTINGS_UPDATED")
+                                if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+                            end,
+                        })
+                    end
                 end)
                 root:CreateButton(L["Settings"], function()
                     if ns.Settings and ns.Settings.Open then ns.Settings:Open("overview") end
                 end)
             end,
         })
-        local mailRoot = _G["MailFrame"]
-        local nsLvl = (mailRoot and mailRoot.NineSlice and mailRoot.NineSlice.GetFrameLevel and mailRoot.NineSlice:GetFrameLevel()) or 0
-        local qLvl = math.max(12, (mailComposeFrame:GetFrameLevel() or 1) + 14, (recipientInput:GetFrameLevel() or 1) + 12, (nsLvl > 0) and (nsLvl + 14) or 0)
-        qBtn:SetFrameLevel(math.min(9500, qLvl))
-        qBtn:SetPoint("BOTTOMRIGHT", recipientInput, "TOPRIGHT", 0, 3)
         mailQuickBtn = qBtn
     end
-    if mailPickerBtn then
-        if ns.Theme and ns.Theme.StyleButton then
-            ns.Theme:StyleButton(mailPickerBtn, "default")
-        end
-        if ns.Theme and ns.Theme.AutoFitButton then
-            ns.Theme:AutoFitButton(mailPickerBtn, 62, 12, 118)
-            mailPickerBtn:SetHeight(18)
-        end
-        mailPickerBtn:Show()
-    end
-    if mailQuickBtn then
-        if mailQuickBtn.RefreshTheme then mailQuickBtn:RefreshTheme() end
-        mailQuickBtn:Show()
-    end
+    SyncMailPickerBar(mailComposeFrame)
     if mailComposeFrame.HookScript and not mailComposeFrame._scMailPickerPromptHooked then
         mailComposeFrame._scMailPickerPromptHooked = true
         mailComposeFrame:HookScript("OnShow", function()
+            SyncMailPickerBar(mailComposeFrame)
             Alts:MaybeShowMailPickerPrompt()
         end)
         mailComposeFrame:HookScript("OnHide", function()
@@ -3315,7 +3477,9 @@ function Alts:MaybeShowMailPickerPrompt()
         showSkipOnLast = true,
         dropIfHiddenInQueue = true,
         defaultTarget = function()
-            return (mailPickerBtn and mailPickerBtn:IsVisible()) and mailPickerBtn or nil
+            return (mailPickerBar and mailPickerBar:IsVisible() and mailPickerBar)
+                or ((mailPickerBtn and mailPickerBtn:IsVisible()) and mailPickerBtn)
+                or nil
         end,
         isStillValid = function()
             local curS = ns.db and ns.db.settings
@@ -3324,7 +3488,8 @@ function Alts:MaybeShowMailPickerPrompt()
             return (not done) and (not curS or (curS.embedCharacterWindow ~= false and curS.embedMailPicker ~= false))
         end,
         isAnchorVisible = function()
-            return (mailPickerBtn and mailPickerBtn.IsVisible and mailPickerBtn:IsVisible()) == true
+            return ((mailPickerBar and mailPickerBar.IsVisible and mailPickerBar:IsVisible())
+                or (mailPickerBtn and mailPickerBtn.IsVisible and mailPickerBtn:IsVisible())) == true
         end,
         steps = {
             {
@@ -3332,7 +3497,9 @@ function Alts:MaybeShowMailPickerPrompt()
                 tag = "|cff6b3b09" .. L["Quick Select Alt Recipient"] .. "|r",
                 text = L["Click the 'Alts v' button here to fill in any of your saved characters on this world and faction in 1 click.\n|cff5c4a35Change anytime via the [SC] button here or Settings -> Summary & Windows.|r"],
                 target = function()
-                    return (mailPickerBtn and mailPickerBtn:IsVisible()) and mailPickerBtn or nil
+                    return (mailPickerBar and mailPickerBar:IsVisible() and mailPickerBar)
+                        or ((mailPickerBtn and mailPickerBtn:IsVisible()) and mailPickerBtn)
+                        or nil
                 end,
             },
         },
@@ -3342,7 +3509,9 @@ function Alts:MaybeShowMailPickerPrompt()
                 tag = "|cff1d4ed8" .. L["Mailbox Helper"] .. "|r",
                 text = L["Lists your saved characters from the same world and compatible faction, showing class color, level, and a [Mailbox] tag whenever an alt already has pending mail waiting."],
                 target = function()
-                    return (mailPickerBtn and mailPickerBtn:IsVisible()) and mailPickerBtn or nil
+                    return (mailPickerBar and mailPickerBar:IsVisible() and mailPickerBar)
+                        or ((mailPickerBtn and mailPickerBtn:IsVisible()) and mailPickerBtn)
+                        or nil
                 end,
             },
             {
@@ -3350,7 +3519,9 @@ function Alts:MaybeShowMailPickerPrompt()
                 tag = "|cff15803d" .. L["Controls & Toggle"] .. "|r",
                 text = L["Selecting an alt fills the exact full character name into To: (preventing typos) and moves focus straight to Subject. Use the [SC] button beside it anytime to hide this helper just in Mail."],
                 target = function()
-                    return (mailPickerBtn and mailPickerBtn:IsVisible()) and mailPickerBtn or nil
+                    return (mailPickerBar and mailPickerBar:IsVisible() and mailPickerBar)
+                        or ((mailPickerBtn and mailPickerBtn:IsVisible()) and mailPickerBtn)
+                        or nil
                 end,
             },
         },
@@ -3402,6 +3573,9 @@ function Alts:RemoveAlt(altKey)
 end
 
 function Alts:Init()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("alts") then
+        return
+    end
     RegisterItemTooltipIntegration()
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
         if ns.db and ns.db.settings and ns.db.settings.embedCharacterWindow == false then
@@ -3669,8 +3843,10 @@ function Alts:Init()
         if _G["MailFrame"] and _G["MailFrame"].IsShown and _G["MailFrame"]:IsShown() then
             EnsureMailRecipientPicker()
         elseif ns.db and ns.db.settings and (ns.db.settings.embedCharacterWindow == false or ns.db.settings.embedMailPicker == false) then
+            if mailPickerBar then mailPickerBar:Hide() end
             if mailPickerBtn then mailPickerBtn:Hide() end
             if mailQuickBtn then mailQuickBtn:Hide() end
+            if mailHelpBtn then mailHelpBtn:Hide() end
         end
     end)
 end

@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Group Loot Roll & Results|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Rolagem de Saque em Grupo (Roll)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Tiradas de Botín en Grupo (Roll)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Tiradas de Botín en Grupo (Roll)|r
+## Notes: Enables Group Loot Roll cards, gear comparison, winner celebrations, and /roll results log.
+## Notes-ptBR: Ativa os cartões de Rolagem em Grupo (Need/Greed), comparador, comemorações e histórico de /roll.
+## Notes-esES: Activa tarjetas de Botín en Grupo, comparación de equipo, celebraciones e historial de /roll.
+## Notes-esMX: Activa tarjetas de Botín en Grupo, comparación de equipo, celebraciones e historial de /roll.
+## Author: raphaelredes
+## Version: 0.2.48
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+Module.lua

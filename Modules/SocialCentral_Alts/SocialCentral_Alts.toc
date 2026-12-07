@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Alts, Bags & Professions (C)|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Alts, Bolsas e Profissões (C)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Alts, Bolsas y Profesiones (C)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Alts, Bolsas y Profesiones (C)|r
+## Notes: Enables Character Alts (C) vault, gold & inventory tracking, alt item tooltips, Mailbox Alts picker, and Recipes.
+## Notes-ptBR: Ativa a aba Alts (C), contagem em bolsas/ouro nos tooltips, seletor Alts no Correio e Livro de Receitas.
+## Notes-esES: Activa la pestaña Alts (C), conteo en bolsas/oro en tooltips, selector en Correo y Libro de Recetas.
+## Notes-esMX: Activa la pestaña Alts (C), conteo en bolsas/oro en tooltips, selector en Correo y Libro de Recetas.
+## Author: raphaelredes
+## Version: 0.2.48
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+Module.lua

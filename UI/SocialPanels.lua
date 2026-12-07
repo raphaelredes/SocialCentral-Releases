@@ -686,7 +686,12 @@ function SocialPanels:OpenSocialExportImportModal(focusImport)
             local ok, igC, mC, wC = Store:ImportSocialDataString(eb:GetText() or "")
             if ok then
                 statusLbl:SetTextColor(0.28, 0.92, 0.50)
-                statusLbl:SetText(L["Imported %d ignores, %d notes & %d watchlist entries."]:format(igC, mC, wC))
+                statusLbl:SetText(string.format(
+                    L["Imported %s, %s & %s."],
+                    (igC == 1) and L["1 ignore"] or string.format(L["%d ignores"], igC),
+                    (mC == 1) and L["1 note"] or string.format(L["%d notes"], mC),
+                    (wC == 1) and L["1 watchlist entry"] or string.format(L["%d watchlist entries"], wC)
+                ))
                 if ns.UI and ns.UI.Refresh then ns.UI:Refresh(true) end
             else
                 statusLbl:SetTextColor(1.0, 0.35, 0.35)
@@ -705,7 +710,12 @@ function SocialPanels:OpenSocialExportImportModal(focusImport)
             eb:SetFocus()
             eb:HighlightText()
             statusLbl:SetTextColor(0.55, 0.85, 1.0)
-            statusLbl:SetText(L["Ready to copy: %d ignores, %d notes, %d watchlist."]:format(igC, mC, wC))
+            statusLbl:SetText(string.format(
+                L["Ready to copy: %s, %s, %s."],
+                (igC == 1) and L["1 ignore"] or string.format(L["%d ignores"], igC),
+                (mC == 1) and L["1 note"] or string.format(L["%d notes"], mC),
+                (wC == 1) and L["1 watchlist entry"] or string.format(L["%d watchlist entries"], wC)
+            ))
         end)
         m.btnRefreshExp = btnRefreshExp
 
@@ -731,7 +741,12 @@ function SocialPanels:OpenSocialExportImportModal(focusImport)
         local str, igC, mC, wC = Store:ExportSocialDataString()
         m.editBox:SetText(str or "")
         m.statusLbl:SetTextColor(0.55, 0.85, 1.0)
-        m.statusLbl:SetText(L["Ready to copy: %d ignores, %d notes, %d watchlist."]:format(igC, mC, wC))
+        m.statusLbl:SetText(string.format(
+            L["Ready to copy: %s, %s, %s."],
+            (igC == 1) and L["1 ignore"] or string.format(L["%d ignores"], igC),
+            (mC == 1) and L["1 note"] or string.format(L["%d notes"], mC),
+            (wC == 1) and L["1 watchlist entry"] or string.format(L["%d watchlist entries"], wC)
+        ))
     end
     m:Show()
     if m.Raise then m:Raise() end
@@ -2234,7 +2249,7 @@ local function UpdateGroupCompCard(panel, comp, instStat)
 
         local right1 = ""
         if (comp.avoidCount or 0) > 0 then
-            right1 = "|cffff4d4d[!] " .. L["Alert: %d Avoid-flagged player(s) in group!"]:format(comp.avoidCount) .. "|r"
+            right1 = "|cffff4d4d[!] " .. ((comp.avoidCount == 1) and L["Alert: 1 Avoid-flagged player in group!"] or L["Alert: %d Avoid-flagged players in group!"]:format(comp.avoidCount)) .. "|r"
         elseif comp.missingRolesText and comp.missingRolesText ~= "" then
             right1 = "|cffffd24d" .. L["Need"] .. ": " .. comp.missingRolesText .. "|r"
         elseif (not comp.inRaid) and comp.utilities and (comp.utilities.resurrection or 0) == 0 then
@@ -2683,7 +2698,7 @@ function SocialPanels:ShowDungeonLogFirstRunPrompt(runRec)
     local bk = (runRec and runRec.bk) or 0
     m.runTitle:SetText(string.format("|cff58a6ff[%s]|r  %s  ·  |cffffd24d%s|r", kindLbl, instName, durTxt))
     local endLbl = (ns.Group and ns.Group.GetRunEndReasonLabel and runRec) and ns.Group:GetRunEndReasonLabel(runRec.er) or L["Completed"]
-    local bossPart = bk > 0 and ("  ·  " .. L["%d boss(es)"]:format(bk)) or ""
+    local bossPart = bk > 0 and ("  ·  " .. ((bk == 1) and L["1 boss"] or L["%d bosses"]:format(bk))) or ""
     local dmgPart = ""
     if runRec and runRec.dm and (runRec.dm.dmg or 0) > 0 and ns.Group and ns.Group.FormatCompactNumber then
         dmgPart = string.format("  ·  %s: %s (%s/s)", L["Dmg"], ns.Group:FormatCompactNumber(runRec.dm.dmg), ns.Group:FormatCompactNumber(runRec.dm.dps or 0))
@@ -2766,13 +2781,16 @@ local function AppendDungeonRunTooltipMetrics(rec)
     end
     if (rec.cdur or 0) > 0 or (rec.pulls or 0) > 0 then
         local cDurTxt = (ns.Group and ns.Group.FormatRunDuration) and ns.Group:FormatRunDuration(rec.cdur or 0) or "0s"
-        local valTxt = ((rec.pulls or 0) > 0) and L["%s (%d pulls)"]:format(cDurTxt, rec.pulls) or cDurTxt
+        local pCnt = rec.pulls or 0
+        local valTxt = (pCnt > 0) and (((pCnt == 1) and L["%s (1 pull)"] or L["%s (%d pulls)"]):format(cDurTxt, pCnt)) or cDurTxt
         GameTooltip:AddDoubleLine(L["Active Combat"], valTxt, 0.78, 0.84, 0.92, 1.0, 0.82, 0.35)
     end
     if (rec.dth or 0) > 0 or (rec.wipes or 0) > 0 then
+        local dCnt = rec.dth or 0
+        local wCnt = rec.wipes or 0
         GameTooltip:AddDoubleLine(
             L["Deaths / Wipes"],
-            L["%d deaths  ·  %d wipes"]:format(rec.dth or 0, rec.wipes or 0),
+            ((dCnt == 1) and L["1 death"] or L["%d deaths"]:format(dCnt)) .. "  ·  " .. ((wCnt == 1) and L["1 wipe"] or L["%d wipes"]:format(wCnt)),
             0.78, 0.84, 0.92,
             1.0, 0.45, 0.45
         )
@@ -2802,9 +2820,11 @@ local function AppendDungeonRunTooltipMetrics(rec)
             GameTooltip:AddDoubleLine(L["Damage Taken"], FormatStatCompact(dm.tkn), 0.80, 0.86, 0.94, 0.92, 0.62, 0.62)
         end
         if (dm.intr or 0) > 0 or (dm.disp or 0) > 0 then
+            local iCnt = dm.intr or 0
+            local dpCnt = dm.disp or 0
             GameTooltip:AddDoubleLine(
                 L["Interrupts / Dispels"],
-                L["%d interrupts  ·  %d dispels"]:format(dm.intr or 0, dm.disp or 0),
+                ((iCnt == 1) and L["1 interrupt"] or L["%d interrupts"]:format(iCnt)) .. "  ·  " .. ((dpCnt == 1) and L["1 dispel"] or L["%d dispels"]:format(dpCnt)),
                 0.80, 0.86, 0.94,
                 0.55, 0.85, 1.0
             )
@@ -2877,7 +2897,7 @@ local function FormatDungeonRunCopyText(rec, meterOnly)
         local cPart = (rec.cdur and rec.cdur > 0 and ns.Group and ns.Group.FormatRunDuration)
             and ns.Group:FormatRunDuration(rec.cdur)
             or durTxt
-        local pullPart = ((rec.pulls or 0) > 0) and (", " .. L["%d pulls"]:format(rec.pulls)) or ""
+        local pullPart = ((rec.pulls or 0) > 0) and (", " .. (((rec.pulls or 0) == 1) and L["1 pull"] or L["%d pulls"]:format(rec.pulls))) or ""
         lines[#lines + 1] = string.format("[%s] %s (%s%s)", L["Damage Meter (Blizzard)"], rec.z or "?", cPart, pullPart)
         if rec.dm then
             if (rec.dm.dmg or 0) > 0 then
@@ -2886,7 +2906,9 @@ local function FormatDungeonRunCopyText(rec, meterOnly)
                     L["Group Healing"], FormatStatCompact(rec.dm.heal or 0), FormatStatCompact(rec.dm.hps or 0))
             end
             if (rec.dm.intr or 0) > 0 or (rec.dm.disp or 0) > 0 then
-                lines[#lines + 1] = L["%d interrupts  ·  %d dispels"]:format(rec.dm.intr or 0, rec.dm.disp or 0)
+                local iCnt = rec.dm.intr or 0
+                local dpCnt = rec.dm.disp or 0
+                lines[#lines + 1] = ((iCnt == 1) and L["1 interrupt"] or L["%d interrupts"]:format(iCnt)) .. "  ·  " .. ((dpCnt == 1) and L["1 dispel"] or L["%d dispels"]:format(dpCnt))
             end
             local mRows = BuildDungeonRunMeterRows(rec)
             local groupDmg = math.max(1, rec.dm.dmg or 1)
@@ -2914,10 +2936,13 @@ local function FormatDungeonRunCopyText(rec, meterOnly)
     end
     if (rec.cdur or 0) > 0 or (rec.pulls or 0) > 0 then
         local cTxt = (ns.Group and ns.Group.FormatRunDuration) and ns.Group:FormatRunDuration(rec.cdur or 0) or "0s"
-        lines[#lines + 1] = string.format("%s: %s (%s)", L["Active Combat"], cTxt, L["%d pulls"]:format(rec.pulls or 0))
+        local pCnt = rec.pulls or 0
+        lines[#lines + 1] = string.format("%s: %s (%s)", L["Active Combat"], cTxt, (pCnt == 1) and L["1 pull"] or L["%d pulls"]:format(pCnt))
     end
     if (rec.dth or 0) > 0 or (rec.wipes or 0) > 0 then
-        lines[#lines + 1] = string.format("%s: %s", L["Deaths / Wipes"], L["%d deaths  ·  %d wipes"]:format(rec.dth or 0, rec.wipes or 0))
+        local dCnt = rec.dth or 0
+        local wCnt = rec.wipes or 0
+        lines[#lines + 1] = string.format("%s: %s", L["Deaths / Wipes"], ((dCnt == 1) and L["1 death"] or L["%d deaths"]:format(dCnt)) .. "  ·  " .. ((wCnt == 1) and L["1 wipe"] or L["%d wipes"]:format(wCnt)))
     end
     if (rec.bk or 0) > 0 or rec.done ~= nil or (rec.bt and rec.bt > 0) then
         local bossNames = (type(rec.bs) == "table" and #rec.bs > 0) and (" (" .. table.concat(rec.bs, ", ") .. ")") or ""
@@ -2990,8 +3015,8 @@ local function OpenDungeonRunContextMenu(anchor, panel, rec)
         end
         if #earlyLeavers > 0 and Store then
             local compNote = (rec.bt and rec.bt > 0)
-                and L["Left %s early (%d/%d bosses)"]:format(rec.z or L["Instance"], rec.bk or 0, rec.bt)
-                or L["Left %s early (%d boss(es))"]:format(rec.z or L["Instance"], rec.bk or 0)
+                and (((rec.bt == 1) and L["Left %s early (%d/%d boss)"] or L["Left %s early (%d/%d bosses)"]):format(rec.z or L["Instance"], rec.bk or 0, rec.bt))
+                or ((((rec.bk or 0) == 1) and L["Left %s early (%d boss)"] or L["Left %s early (%d bosses)"]):format(rec.z or L["Instance"], rec.bk or 0))
             root:CreateTitle("|cffff9b42" .. L["Early Leavers"] .. " (" .. tostring(#earlyLeavers) .. ")|r")
             for _, mm in ipairs(earlyLeavers) do
                 local mKey = mm.k or mm.n
@@ -3000,7 +3025,7 @@ local function OpenDungeonRunContextMenu(anchor, panel, rec)
                 local curMeta = (Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(mKey)) or (Store.GetSocialMeta and Store:GetSocialMeta(mKey))
                 local isAvoid = (curMeta and curMeta.flag == "AVOID") == true
                 local leaverNote = (mm.lvBoss and rec.bt and rec.bt > 0)
-                    and L["Left %s early (%d/%d bosses)"]:format(rec.z or L["Instance"], mm.lvBoss, rec.bt)
+                    and (((rec.bt == 1) and L["Left %s early (%d/%d boss)"] or L["Left %s early (%d/%d bosses)"]):format(rec.z or L["Instance"], mm.lvBoss, rec.bt))
                     or compNote
                 local lbl = isAvoid
                     and ("|cffff4d4d[x] " .. L["Avoid List"] .. ":|r " .. hex .. mName .. "|r")
@@ -3066,8 +3091,8 @@ local function OpenDungeonRunContextMenu(anchor, panel, rec)
                         mSub:CreateButton((isA and "|cffff4d4d[x]|r " or "") .. L["Flag: Avoid"], function()
                             if not isA and mm.lv and Store.FlagPlayerAvoid then
                                 local lNote = (rec.bt and rec.bt > 0)
-                                    and L["Left %s early (%d/%d bosses)"]:format(rec.z or L["Instance"], mm.lvBoss or rec.bk or 0, rec.bt)
-                                    or L["Left %s early (%d boss(es))"]:format(rec.z or L["Instance"], mm.lvBoss or rec.bk or 0)
+                                    and (((rec.bt == 1) and L["Left %s early (%d/%d boss)"] or L["Left %s early (%d/%d bosses)"]):format(rec.z or L["Instance"], mm.lvBoss or rec.bk or 0, rec.bt))
+                                    or ((((mm.lvBoss or rec.bk or 0) == 1) and L["Left %s early (%d boss)"] or L["Left %s early (%d bosses)"]):format(rec.z or L["Instance"], mm.lvBoss or rec.bk or 0))
                                 Store:FlagPlayerAvoid(mm.k or mm.n, lNote, mm.n)
                             else
                                 Store:SetSocialFlag(mm.k or mm.n, "AVOID")
@@ -3167,7 +3192,9 @@ local function CreateDungeonRunsSubView(panel, listCard)
         if ns.UI and ns.UI.OpenConfirmModal then
             ns.UI:OpenConfirmModal({
                 title = L["Clear Dungeon Log"],
-                message = L["Are you sure you want to delete all %d recorded dungeon and raid runs?"]:format(cnt),
+                message = (cnt == 1)
+                    and L["Are you sure you want to delete this 1 recorded dungeon or raid run?"]
+                    or L["Are you sure you want to delete all %d recorded dungeon and raid runs?"]:format(cnt),
                 confirmText = L["Clear"],
                 confirmVariant = "danger",
                 onConfirm = DoClear,
@@ -3408,7 +3435,10 @@ local function CreateDungeonRunsSubView(panel, listCard)
         local typeBadge = isRaid and ("|cffff9433[" .. L["Raid"] .. "]|r ") or ("|cff58a6ff[" .. L["Dungeon"] .. "]|r ")
         local bossTag = ""
         if (rec.bk or 0) > 0 or (rec.bt and rec.bt > 0) then
-            local bkTxt = (rec.bt and rec.bt > 0) and (tostring(rec.bk or 0) .. "/" .. tostring(rec.bt) .. " " .. L["boss(es)"]) or L["%d boss(es)"]:format(rec.bk or 0)
+            local bCnt = rec.bk or 0
+            local bkTxt = (rec.bt and rec.bt > 0)
+                and (tostring(bCnt) .. "/" .. tostring(rec.bt) .. " " .. ((rec.bt == 1) and L["boss"] or L["bosses"]))
+                or ((bCnt == 1) and L["1 boss"] or L["%d bosses"]:format(bCnt))
             bossTag = "  |cffffd24d(" .. bkTxt .. ")|r"
         end
         local hasEarlyLeaver = false
@@ -3515,7 +3545,7 @@ local function CreateDungeonRunsSubView(panel, listCard)
             local elTxt = (ns.Group and ns.Group.FormatRunDuration) and ns.Group:FormatRunDuration(active.elapsed or 0) or ""
             local liveExtra = ""
             if (active.pulls or 0) > 0 then
-                liveExtra = liveExtra .. " · " .. L["%d pulls"]:format(active.pulls)
+                liveExtra = liveExtra .. " · " .. ((active.pulls == 1) and L["1 pull"] or L["%d pulls"]:format(active.pulls))
             end
             if (active.dmg or 0) > 0 then
                 liveExtra = liveExtra .. " · " .. FormatStatCompact(active.dmg) .. " " .. L["Dmg"]
@@ -3759,6 +3789,7 @@ local function CreateGroupLfgSubView(panel, listCard)
     end
 
     local smartFitBtn = Theme:CreateButton(roleRow, 94, 22, L["Need My Role"], "default")
+    Theme:AutoFitButton(smartFitBtn, 94, 14, 184)
     smartFitBtn:SetPoint("LEFT", prevRoleBtn, "RIGHT", 6, 0)
     smartFitBtn:SetScript("OnClick", function(selfBtn)
         if ns.LFG and ns.LFG.ApplySmartOneClickPreset then
@@ -4045,7 +4076,7 @@ local function CreateGroupLfgSubView(panel, listCard)
                 Theme:SetButtonText(smartFitBtn, L["Need My Role"])
                 Theme:StyleButton(smartFitBtn, (smartMode == "MY_FIT") and "primary" or "default")
             end
-            Theme:AutoFitButton(smartFitBtn, tightRow2 and 78 or 90, tightRow2 and 10 or 12, tightRow2 and 112 or 132)
+            Theme:AutoFitButton(smartFitBtn, tightRow2 and 78 or 90, tightRow2 and 10 or 14, tightRow2 and 148 or 190)
             local rightBaseW = (listGroupBtn:GetWidth() or 74) + 32
             local canFitSmart = (not narrowEmbed) and ((bw - leftRow2W - rightBaseW - (smartFitBtn:GetWidth() or 90)) >= 8)
             smartFitBtn:SetShown(canFitSmart)
@@ -4568,25 +4599,25 @@ function SocialPanels:CreateGroupPanel(parent)
         if MenuUtil and MenuUtil.CreateContextMenu then
             MenuUtil.CreateContextMenu(self, function(_, root)
                 root:CreateRadio(L["Current Group"], function()
-                    return panel._view == "current"
+    return panel._view == "current"
                 end, function()
                     panel._view = "current"
                     panel:Refresh(true)
                 end)
                 root:CreateRadio(L["Find Groups (LFG)"], function()
-                    return panel._view == "browse"
+    return panel._view == "browse"
                 end, function()
                     panel._view = "browse"
                     panel:Refresh(true)
                 end)
                 root:CreateRadio(L["Recent Companions"], function()
-                    return panel._view == "recent"
+    return panel._view == "recent"
                 end, function()
                     panel._view = "recent"
                     panel:Refresh(true)
                 end)
                 root:CreateRadio(L["Dungeon & Raid Log"], function()
-                    return panel._view == "runs"
+    return panel._view == "runs"
                 end, function()
                     panel._view = "runs"
                     panel:Refresh(true)
@@ -4594,14 +4625,14 @@ function SocialPanels:CreateGroupPanel(parent)
                 if Compat.IsInRaid and Compat.IsInRaid() then
                     root:CreateDivider()
                     root:CreateRadio(L["Raid Grid (G1-G8)"], function()
-                        return panel._view == "current" and panel._raidLayout ~= "list"
+    return panel._view == "current" and panel._raidLayout ~= "list"
                     end, function()
                         panel._view = "current"
                         panel._raidLayout = "grid"
                         panel:Refresh(true)
                     end)
                     root:CreateRadio(L["Group List"], function()
-                        return panel._view == "current" and panel._raidLayout == "list"
+    return panel._view == "current" and panel._raidLayout == "list"
                     end, function()
                         panel._view = "current"
                         panel._raidLayout = "list"
@@ -4633,6 +4664,13 @@ function SocialPanels:CreateGroupPanel(parent)
                         ns.LootRollUI:OpenResultsWindow()
                     end
                 end)
+                if not ns.Compat or not ns.Compat.IsAddonModuleLoaded or ns.Compat.IsAddonModuleLoaded("loottracker") then
+                    root:CreateButton(L["Group Loot Tracker (Who Has What)"], function()
+                        if ns.LootTrackerUI and ns.LootTrackerUI.OpenWindow then
+                            ns.LootTrackerUI:OpenWindow()
+                        end
+                    end)
+                end
                 if ns.SocialMemoryUI and ns.SocialMemoryUI.Open then
                     root:CreateButton(L["Shared History & Trades..."], function()
                         ns.SocialMemoryUI:Open({ tab = "all" })
@@ -4792,7 +4830,7 @@ function SocialPanels:CreateGroupPanel(parent)
             for _, opt in ipairs(opts) do
                 local fid = opt.id
                 root:CreateRadio(opt.label, function()
-                    return panel._recentFilter == fid
+    return panel._recentFilter == fid
                 end, function()
                     panel._recentFilter = fid
                     panel:Refresh(true)
@@ -5279,7 +5317,7 @@ function SocialPanels:CreateGroupPanel(parent)
             end
             titleLbl:SetText(L["Find Groups (LFG)"])
             local advCnt = (ns.LFG and ns.LFG.CountActiveAdvancedFilters) and ns.LFG:CountActiveAdvancedFilters() or 0
-            local advStr = (advCnt > 0) and (" · " .. L["%d filters"]:format(advCnt)) or ""
+            local advStr = (advCnt > 0) and (" · " .. ((advCnt == 1) and L["1 filter"] or L["%d filters"]:format(advCnt))) or ""
             countLbl:SetText(L["Official LFG, Global Chat, Guild, Allies & Watchlist"] .. advStr .. instTag)
             countLbl:SetTextColor(p.textMuted[1], p.textMuted[2], p.textMuted[3])
             if panel.browseView and panel.browseView.Refresh then
@@ -6692,6 +6730,22 @@ function SocialPanels:OpenFilteredChatModal()
         listWrap:SetPoint("BOTTOMRIGHT", -14, 46)
         m.listWrap = listWrap
 
+        local function FormatFilteredLogBody(it, streamerOn, maxLen)
+            if not it then return "" end
+            local isPrivateCh = (it.channel == "WHISPER" or it.channel == "BN_WHISPER" or it.channel == L["Whisper"] or it.channel == "Battle.net" or it.channel == L["Battle.net"])
+            if streamerOn and isPrivateCh then
+                return L["[Hidden in Streamer Mode]"]
+            end
+            if ns.Chat and ns.Chat.FormatCompactPreview then
+                return ns.Chat:FormatCompactPreview(it.text or "", maxLen or 240, it)
+            end
+            local txt = tostring(it.text or "")
+            for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+                txt = txt:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+            end
+            return txt:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("[\r\n]+", " ")
+        end
+
         local scroll = Theme:CreateScrollList(listWrap, 42, function(rowParent, _, rh)
             local r = CreateFrame("Button", nil, rowParent, "BackdropTemplate")
             r:SetHeight(rh)
@@ -6759,21 +6813,6 @@ function SocialPanels:OpenFilteredChatModal()
                     end)
                 end
             end)
-            local function FormatFilteredLogBody(it, streamerOn, maxLen)
-                if not it then return "" end
-                local isPrivateCh = (it.channel == "WHISPER" or it.channel == "BN_WHISPER" or it.channel == L["Whisper"] or it.channel == "Battle.net" or it.channel == L["Battle.net"])
-                if streamerOn and isPrivateCh then
-                    return L["[Hidden in Streamer Mode]"]
-                end
-                if ns.Chat and ns.Chat.FormatCompactPreview then
-                    return ns.Chat:FormatCompactPreview(it.text or "", maxLen or 240, it)
-                end
-                local txt = tostring(it.text or "")
-                for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
-                    txt = txt:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
-                end
-                return txt:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("[\r\n]+", " ")
-            end
             r:SetScript("OnEnter", function(selfBtn)
                 local it = selfBtn._item
                 if not (it and GameTooltip) then return end
@@ -7747,24 +7786,40 @@ function SocialPanels:OpenStarredMessagesModal(threadKeyFilter)
             "RIGHT", "LEFT", -6, 0
         )
 
-        local searchIn = Theme:CreateEditBox(m, { height = 22, clearButton = true, placeholder = L["Search starred messages..."] })
-        searchIn:SetPoint("TOPLEFT", 16, -42)
-        searchIn:SetPoint("RIGHT", -136, 0)
-        m.searchIn = searchIn
-
         local btnScope = Theme:CreateButton(m, 112, 22, L["All Chats"], "default")
-        Theme:AutoFitButton(btnScope, 94, 12, 130)
-        btnScope:SetPoint("LEFT", searchIn, "RIGHT", 6, 0)
+        Theme:AutoFitButton(btnScope, 96, 14, 176)
+        btnScope:SetPoint("TOPRIGHT", m, "TOPRIGHT", -16, -42)
         btnScope:SetScript("OnClick", function()
             m._onlyActive = not (m._onlyActive == true)
             m:Refresh()
         end)
         m.btnScope = btnScope
 
+        local searchIn = Theme:CreateEditBox(m, { height = 22, clearButton = true, placeholder = L["Search starred messages..."] })
+        searchIn:SetPoint("TOPLEFT", 16, -42)
+        searchIn:SetPoint("RIGHT", btnScope, "LEFT", -6, 0)
+        m.searchIn = searchIn
+
         local listWrap = CreateFrame("Frame", nil, m, "BackdropTemplate")
         listWrap:SetPoint("TOPLEFT", 16, -72)
         listWrap:SetPoint("BOTTOMRIGHT", -16, 42)
         m.listWrap = listWrap
+
+        local function FormatFilteredLogBody(it, streamerOn, maxLen)
+            if not it then return "" end
+            local isPrivateCh = (it.channel == "WHISPER" or it.channel == "BN_WHISPER" or it.channel == L["Whisper"] or it.channel == "Battle.net" or it.channel == L["Battle.net"])
+            if streamerOn and isPrivateCh then
+                return L["[Hidden in Streamer Mode]"]
+            end
+            if ns.Chat and ns.Chat.FormatCompactPreview then
+                return ns.Chat:FormatCompactPreview(it.text or "", maxLen or 240, it)
+            end
+            local txt = tostring(it.text or "")
+            for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+                txt = txt:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+            end
+            return txt:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("[\r\n]+", " ")
+        end
 
         local scroll = Theme:CreateScrollList(listWrap, 42, function(rowParent, _, rh)
             local r = CreateFrame("Frame", nil, rowParent, "BackdropTemplate")
@@ -7808,9 +7863,10 @@ function SocialPanels:OpenStarredMessagesModal(threadKeyFilter)
             Theme:StyleButton(r.btnOpen, "primary")
             Theme:StyleButton(r.btnUnstar, "danger")
             local tsTxt = (tonumber(it.ts) or 0) > 0 and date("%d/%m %H:%M", it.ts) or ""
+            local streamerOn = (Compat.IsStreamerMode and Compat.IsStreamerMode()) == true
             local thrTitle = tostring(it.threadTitle or it.threadKey or "")
-            local body = tostring(it.text or "")
-            if Compat.IsStreamerMode and Compat.IsStreamerMode() and (tostring(it.threadKey):sub(1, 3) == "bn:" or tostring(it.threadKey):sub(1, 5) == "room:") then
+            local body = FormatFilteredLogBody(it, streamerOn, 200)
+            if streamerOn and (tostring(it.threadKey):sub(1, 3) == "bn:" or tostring(it.threadKey):sub(1, 5) == "room:") then
                 thrTitle = L["Hidden"]
                 body = L["[Hidden in Streamer Mode]"]
             end
@@ -7835,6 +7891,7 @@ function SocialPanels:OpenStarredMessagesModal(threadKeyFilter)
                 end
             end
             Theme:SetButtonText(m.btnScope, m._onlyActive and L["Active Chat Only"] or L["All Chats"])
+            Theme:AutoFitButton(m.btnScope, 96, 14, 176)
             Theme:SetButtonActive(m.btnScope, m._onlyActive == true, "primary")
             m.scroll:SetData(out, L["No starred messages yet."], true)
         end
@@ -8684,7 +8741,7 @@ function SocialPanels:CreateChatPanel(parent)
         GameTooltip:AddLine(string.format(L["Filter: %s"], GetFilterLabel(panel._filter)), 1, 0.85, 0.28)
         GameTooltip:AddLine(L["Conversation Type"], 0.82, 0.88, 0.96, true)
         if totalUnread > 0 then
-            GameTooltip:AddLine(string.format(L["Click badge: open next unread conversation (%d remaining)"], totalUnread), 0.35, 0.95, 0.55, true)
+            GameTooltip:AddLine((totalUnread == 1) and L["Click badge: open next unread conversation (1 remaining)"] or string.format(L["Click badge: open next unread conversation (%d remaining)"], totalUnread), 0.35, 0.95, 0.55, true)
         end
         GameTooltip:Show()
     end)
@@ -8714,7 +8771,7 @@ function SocialPanels:CreateChatPanel(parent)
                             and (def.label .. " |cff47ef66(" .. tostring(uCnt) .. ")|r")
                             or def.label
                         root:CreateRadio(optText, function()
-                            return panel._filter == def.id
+    return panel._filter == def.id
                         end, function()
                             OpenNewestUnreadForFilter(def.id)
                         end)
@@ -8727,7 +8784,7 @@ function SocialPanels:CreateChatPanel(parent)
                     for _, fObj in ipairs(folders) do
                         local fFilterId = "folder:" .. fObj.id
                         root:CreateRadio(fObj.name, function()
-                            return panel._filter == fFilterId
+    return panel._filter == fFilterId
                         end, function()
                             OpenNewestUnreadForFilter(fFilterId)
                         end)
@@ -8777,7 +8834,7 @@ function SocialPanels:CreateChatPanel(parent)
         GameTooltip:SetOwner(selfHit, "ANCHOR_RIGHT")
         GameTooltip:ClearLines()
         GameTooltip:AddLine(L["Unread"] .. " (" .. tostring(n) .. ")", 0.35, 0.95, 0.55)
-        GameTooltip:AddLine(string.format(L["Click badge: open next unread conversation (%d remaining)"], n), 0.92, 0.94, 0.98, true)
+        GameTooltip:AddLine((n == 1) and L["Click badge: open next unread conversation (1 remaining)"] or string.format(L["Click badge: open next unread conversation (%d remaining)"], n), 0.92, 0.94, 0.98, true)
         GameTooltip:Show()
     end)
     btnFilterUnreadHit:SetScript("OnLeave", function()
@@ -8817,7 +8874,7 @@ function SocialPanels:CreateChatPanel(parent)
         tooltipFn = function(selfBtn)
             local n = selfBtn._unreadCount or 0
             local t = L["Unread"] .. (n > 0 and (" (" .. tostring(n) .. ")") or "")
-            local d = (n > 0) and string.format(L["Click badge: open next unread conversation (%d remaining)"], n)
+            local d = (n > 0) and ((n == 1) and L["Click badge: open next unread conversation (1 remaining)"] or string.format(L["Click badge: open next unread conversation (%d remaining)"], n))
                 or L["Show all conversations"]
             return t, d
         end,
@@ -8845,6 +8902,8 @@ function SocialPanels:CreateChatPanel(parent)
         -8,
         {
             target = topBar,
+            moreInfoLabel = L["Explore more window parts >"],
+            detailBackLabel = L["< Back to summary"],
             steps = {
                 {
                     title = L["Conversation Type"],
@@ -8876,8 +8935,113 @@ function SocialPanels:CreateChatPanel(parent)
                     tag = "4/4 · " .. L["Send"],
                     text = L["Reply directly in Rooms or press Enter to send whispers safely, type '/' (including /schedule) or '@' for autocomplete, or Right-Click Send (or type '/sil') for silent direct delivery."]
                         .. "\n\n" .. L["Personal Notes (at the top of your list) works like Saved Messages: organize notes with #tags, filter Reminders/Checklists/Starred/Links, schedule fixed-clock (20:00, DD/MM) or repeating reminders (Daily/Weekdays/Weekly), and pin Notes in Quick Reply if you want."]
-                        .. "\n\n" .. L["Your typed drafts per conversation are shared between Quick Reply and Conversations and stay saved across /reload, character logouts, and reconnects. During battle you keep full typing freedom until you send (ENTER), cancel (ESC keeping your draft), or click outside on an enemy or world area (Alt+Up/Down browses sent history)."],
+                        .. "\n\n" .. L["General, Group, Raid, Guild, Rooms, and non-friend chats show only messages from your connected character by default — while friend whispers keep full history across characters. Click the character filter button inside any tab to browse other characters' history in 1 click. Switching tabs automatically resets the previous tab back to the current character."] .. "\n\n" .. L["Your typed drafts per tab and per message type (/s, /y, /1, /2...) are shared between Quick Reply and Conversations and stay saved across /reload, character logouts, and reconnects — waiting quietly until you press ENTER or click the input box (never grabbing keyboard focus on login). During battle you keep full typing freedom until you send (ENTER), cancel (ESC keeping your draft), or click outside on an enemy or world area (Alt+Up/Down browses sent history)."],
                     target = function() return panel._composer or panel end,
+                },
+            },
+            detailSteps = {
+                {
+                    title = L["Type Filter, Offline Visibility & Unread Jump"],
+                    tag = "1/6 · " .. L["Top Bar"],
+                    text = L["Use the filter dropdown to isolate Unread, Whispers, Guild, Group, Rooms, Scheduled, Starred, Archived, or your Custom Chat Folders. Toggle Offline hiding or click the Unread quick button whenever hidden chats have waiting messages."],
+                    target = function()
+                        local t = { btnFilterMenu, btnChatOffline }
+                        if btnUnreadQuick and btnUnreadQuick:IsShown() then
+                            t[#t + 1] = btnUnreadQuick
+                        end
+                        return t
+                    end,
+                },
+                {
+                    title = L["Manage Menu & Conversation List"],
+                    tag = "2/6 · " .. L["Threads"],
+                    text = L["Manage lets you create Private Rooms, organize Chat Folders, or open Starred and Archived items. Below, search threads or pick any chat from the sidebar (Personal Notes stays pinned at the top, pinned threads drag to reorder, and right-click opens per-chat options)."],
+                    target = function()
+                        local t = {}
+                        if panel._btnManageMenu then
+                            t[#t + 1] = panel._btnManageMenu
+                        end
+                        t[#t + 1] = (panel._leftCard and panel._leftCard:IsShown()) and panel._leftCard or panel._rightCard or panel
+                        return t
+                    end,
+                },
+                {
+                    title = L["Header Identity, Character Filter & Notes Tools"],
+                    tag = "3/6 · " .. L["Chat Header"],
+                    text = L["Shows the active conversation's portrait, live presence badge, Lv.? lookup button, and character history filter (clicking lets you browse other alts' messages on channel/group tabs, while switching tabs returns that tab to your current character). Personal Notes shows quick reminder and clear tools here."],
+                    target = function()
+                        local cw = panel._cw
+                        local t = {}
+                        local candidates = {
+                            cw and cw.hdrIcoRim or nil,
+                            cw and cw.btnTargetCard or nil,
+                            cw and cw.btnTargetWho or nil,
+                            cw and cw.btnPinLoc or nil,
+                            panel.btnCharHistory,
+                            panel.btnGenFilter,
+                            panel.btnWorldFilter,
+                            panel.btnNewReminder,
+                            panel.btnClearNotes,
+                        }
+                        for _, w in ipairs(candidates) do
+                            if w and w.IsShown and w:IsShown() then
+                                t[#t + 1] = w
+                            end
+                        end
+                        return (#t > 0) and t or ((cw and cw.rightHdr) or panel._rightCard or panel)
+                    end,
+                },
+                {
+                    title = L["Quick Reply Pop-Out, Mute & Thread Actions"],
+                    tag = "4/6 · " .. L["Actions"],
+                    text = L["Pop the active chat into floating SC Chat, mute alerts, invite or leave Private Rooms, or click Thread Actions (...) for Scheduled messages, Disappearing Messages, Checklists/Polls, Chat Folders, Archive, Watchlist, and Copy."],
+                    target = function()
+                        local cw = panel._cw
+                        local t = {}
+                        local candidates = {
+                            cw and cw.btnQuickReply or nil,
+                            cw and cw.btnMuteThread or nil,
+                            cw and cw.btnRoomInvite or nil,
+                            cw and cw.btnLeaveRoom or nil,
+                            cw and cw.btnThreadActions or nil,
+                            panel.btnMentionCfg,
+                        }
+                        for _, w in ipairs(candidates) do
+                            if w and w.IsShown and w:IsShown() then
+                                t[#t + 1] = w
+                            end
+                        end
+                        return (#t > 0) and t or ((cw and cw.rightHdr) or panel._rightCard or panel)
+                    end,
+                },
+                {
+                    title = L["Pinned Banner, Sticky Header & Message Stream"],
+                    tag = "5/6 · " .. L["Messages"],
+                    text = L["Cycle pinned messages from the top banner, click the Sticky group/day bar to jump straight to that block's start (or right-click a group bar), double-click any bubble to quote reply, right-click for reactions and actions, and use the bottom pill to return after scrolling up."],
+                    target = function()
+                        local cw = panel._cw
+                        local t = {}
+                        local candidates = {
+                            cw and cw.pinnedBanner or nil,
+                            cw and cw.msgFrame or nil,
+                            cw and cw.msgScrollTrack or nil,
+                            cw and cw.btnScrollBottom or nil,
+                        }
+                        for _, w in ipairs(candidates) do
+                            if w and w.IsShown and w:IsShown() then
+                                t[#t + 1] = w
+                            end
+                        end
+                        return (#t > 0) and t or (panel._rightCard or panel)
+                    end,
+                },
+                {
+                    title = L["Composer, Silent Send & Persistent Drafts"],
+                    tag = "6/6 · " .. L["Send"],
+                    text = L["Type '/' (including /schedule) or '@' mentions, use Right-Click Send (or '/sil') for silent whisper delivery, Shift+Click links safely, and Alt+Up/Down for sent history. Your drafts are saved separately per tab AND per channel mode, shared live with SC Chat, and survive /reload and logouts without stealing focus on login."],
+                    target = function()
+                        return (panel._cw and panel._cw.composer) or panel._composer or panel
+                    end,
                 },
             },
         }
@@ -8887,6 +9051,7 @@ function SocialPanels:CreateChatPanel(parent)
     local OpenDeleteThreadModal
 
     local btnManageMenu = Theme:CreateButton(topBar, 24, 22, "", "default")
+    panel._btnManageMenu = btnManageMenu
     do
         local layer = btnManageMenu._textLayer or btnManageMenu
         local ico = layer:CreateTexture(nil, "OVERLAY", nil, 2)
@@ -9328,13 +9493,13 @@ function SocialPanels:CreateChatPanel(parent)
             r.unreadBadge:Hide()
         end
 
-        r.title = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        r.title:SetPoint("TOPLEFT", 10, -5)
+        r.title = r:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("highlight"))
+        r.title:SetPoint("TOPLEFT", 10, -4)
         r.title:SetPoint("RIGHT", -8, 0)
         r.title:SetJustifyH("LEFT")
         r.title:SetWordWrap(false)
 
-        r.sub = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.sub = r:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("caption"))
         r.sub:SetPoint("BOTTOMLEFT", 10, 4)
         r.sub:SetPoint("RIGHT", -8, 0)
         r.sub:SetJustifyH("LEFT")
@@ -9391,6 +9556,36 @@ function SocialPanels:CreateChatPanel(parent)
                                 panel:Refresh()
                             end)
                             root:CreateDivider()
+                        elseif key == "ch:world" and ns.Chat and ns.Chat.PopulateWorldFilterMenu then
+                            local wfSub = root:CreateButton(L["Filter World Log"])
+                            if wfSub then
+                                ns.Chat:PopulateWorldFilterMenu(wfSub, function()
+                                    panel:Refresh()
+                                end)
+                            end
+                            if ns.Chat.SetWorldTabSeparated then
+                                root:CreateButton(L["Merge World Logs into General"], function()
+                                    ns.Chat:SetWorldTabSeparated(false)
+                                    panel:Refresh()
+                                    if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                                        ns.Theme:NotifyElementHiddenByChromie({
+                                            key = "hidden_world_tab",
+                                            title = L["World Tab"],
+                                            howText = L["To bring the dedicated 'World' tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate world logs into 'World' tab, or re-enable it in Settings -> General & Tools."],
+                                            settingsTab = "general",
+                                            settingsSection = "official",
+                                            isStillHidden = function()
+                                                return ns.Chat and ns.Chat.IsWorldTabSeparated and not ns.Chat:IsWorldTabSeparated()
+                                            end,
+                                            onReenable = function()
+                                                if ns.Chat and ns.Chat.SetWorldTabSeparated then ns.Chat:SetWorldTabSeparated(true) end
+                                                panel:Refresh()
+                                            end,
+                                        })
+                                    end
+                                end)
+                            end
+                            root:CreateDivider()
                         end
                         local hasOrgItems = false
                         if key ~= "notes:self" and ns.Chat.ToggleThreadPinned then
@@ -9400,7 +9595,7 @@ function SocialPanels:CreateChatPanel(parent)
                             end)
                             hasOrgItems = true
                         end
-                        if key ~= "notes:self" and key ~= "mentions:radar" and ns.Chat.ToggleQuickReplyPinned then
+                        if key ~= "notes:self" and key ~= "mentions:radar" and key ~= "ch:world" and key ~= "ch:addons" and ns.Chat.ToggleQuickReplyPinned then
                             local qrPinned = ns.Chat.IsQuickReplyPinned and ns.Chat:IsQuickReplyPinned(key) == true
                             root:CreateButton(qrPinned and L["Unpin from Quick Reply"] or L["Pin in Quick Reply"], function()
                                 ns.Chat:ToggleQuickReplyPinned(key)
@@ -9420,7 +9615,7 @@ function SocialPanels:CreateChatPanel(parent)
                             root:CreateDivider()
                         end
                         local hasMuteSection = false
-                        if key ~= "notes:self" and key ~= "ch:general" then
+                        if key ~= "notes:self" and key ~= "ch:general" and key ~= "ch:world" and key ~= "ch:addons" then
                             if ns.Chat.PopulateThreadMuteMenu then
                                 local muteSub = root:CreateButton(L["Silence Notifications"])
                                 ns.Chat:PopulateThreadMuteMenu(muteSub, key, menuTitle)
@@ -9437,13 +9632,13 @@ function SocialPanels:CreateChatPanel(parent)
                                 ns.Chat:MarkThreadRead(key)
                             end)
                             hasMuteSection = true
-                        elseif key ~= "notes:self" and key ~= "ch:general" and ns.Chat.MarkThreadUnread then
+                        elseif key ~= "notes:self" and key ~= "ch:general" and key ~= "ch:world" and key ~= "ch:addons" and ns.Chat.MarkThreadUnread then
                             root:CreateButton(L["Mark Unread"], function()
                                 ns.Chat:MarkThreadUnread(key)
                             end)
                             hasMuteSection = true
                         end
-                        if key ~= "mentions:radar" and ns.Chat then
+                        if key ~= "mentions:radar" and key ~= "ch:world" and key ~= "ch:addons" and ns.Chat then
                             root:CreateDivider()
                             root:CreateButton(L["Schedule Message / Reminder..."], function()
                                 SocialPanels:OpenScheduleMessageModal(key)
@@ -9513,12 +9708,12 @@ function SocialPanels:CreateChatPanel(parent)
                 return
             end
             local curKb = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus() or nil
-            if curKb and curKb.ClearFocus then
+            if curKb then
                 local okF, isForb = true, false
                 if curKb.IsForbidden then
                     okF, isForb = pcall(curKb.IsForbidden, curKb)
                 end
-                if okF and not isForb then
+                if okF and not isForb and curKb.ClearFocus then
                     pcall(curKb.ClearFocus, curKb)
                 end
             end
@@ -9579,7 +9774,7 @@ function SocialPanels:CreateChatPanel(parent)
                 end
             end
             local tipHex = it.classFile and Compat.ClassHex(it.classFile) or "|cffffffff"
-            local tipUnread = (not it.muted and (it.unread or 0) > 0) and ("  |cffff5555[" .. string.format(L["%d unread"], it.unread) .. "]|r") or ""
+            local tipUnread = (not it.muted and (it.unread or 0) > 0) and ("  |cffff5555[" .. ((it.unread == 1) and L["1 unread"] or string.format(L["%d unread"], it.unread)) .. "]|r") or ""
             GameTooltip:SetText(tipHex .. tipTitle .. "|r" .. tipUnread, 1, 1, 1)
             local kindNames = {
                 WHISPER = L["WoW Whisper (/w)"],
@@ -9827,6 +10022,7 @@ function SocialPanels:CreateChatPanel(parent)
         r.title:SetText(favStar .. pinTag .. mentionTag .. presDot .. facIco .. hex .. rowTitle .. "|r" .. availTag .. schedTag .. mutedTag)
 
         local draftTxt = (ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(item.key))
+            or (item.key == "ch:general" and ns.Chat and ns.Chat.HasAnyDraftForThread and select(2, ns.Chat:HasAnyDraftForThread("ch:general")))
             or (panel._drafts and panel._drafts[item.key])
         local isPrivatePreview = (item.kind == "WHISPER" or item.kind == "BN_WHISPER" or item.kind == "ROOM" or item.kind == "NOTES")
         local activeSearchTxt = (threadSearch and threadSearch.GetText) and (threadSearch:GetText() or "") or ""
@@ -10050,6 +10246,125 @@ function SocialPanels:CreateChatPanel(parent)
     end)
     btnClearNotes:Hide()
 
+    panel.btnGenFilter = Theme:CreateButton(rightHdr, 24, 20, "", "default")
+    Theme:ConfigureIconButton(panel.btnGenFilter, 24, 20, "Interface\\Icons\\INV_Misc_Spyglass_03", {
+        size = 15,
+        texCoord = { 0.08, 0.92, 0.08, 0.92 },
+        toggle = true,
+        activeColor = { 0.98, 0.78, 0.24 },
+        tooltipFn = function()
+            local preset = (ns.Chat and ns.Chat.GetGeneralFilterPreset) and ns.Chat:GetGeneralFilterPreset() or "all"
+            local modeText = (preset == "players" and L["Players Only"])
+                or (preset == "players_npc" and L["Players + NPCs"])
+                or L["All Messages"]
+            if ns.Chat and ns.Chat.GetGeneralFilterCounts then
+                local en, tot = ns.Chat:GetGeneralFilterCounts()
+                modeText = modeText .. " (" .. tostring(en) .. "/" .. tostring(tot) .. ")"
+            end
+            return L["Filter General"], L["Active view"] .. ": " .. modeText .. "\n" .. L["Click here or right-click General to switch Players Only, NPCs, Addon Errors, or Logs."]
+        end,
+    })
+    panel.btnGenFilter:SetPoint("RIGHT", 0, 0)
+    panel.btnGenFilter:SetScript("OnClick", function(selfBtn)
+        if MenuUtil and MenuUtil.CreateContextMenu and ns.Chat and ns.Chat.PopulateGeneralFilterMenu then
+            MenuUtil.CreateContextMenu(selfBtn, function(_, root)
+                ns.Chat:PopulateGeneralFilterMenu(root, function()
+                    panel:Refresh()
+                end)
+            end)
+        end
+    end)
+    panel.btnGenFilter:Hide()
+
+    panel.btnWorldFilter = Theme:CreateButton(rightHdr, 78, 20, L["All"], "default")
+    Theme:AutoFitButton(panel.btnWorldFilter, 52, 16, 148)
+    panel.btnWorldFilter:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    panel.btnWorldFilter:SetPoint("RIGHT", 0, 0)
+    panel.btnWorldFilter:SetScript("OnClick", function(selfBtn, mouseBtn)
+        if mouseBtn == "RightButton" then
+            if ns.Chat and ns.Chat.CycleWorldTabFilter then
+                ns.Chat:CycleWorldTabFilter()
+                panel:Refresh(false)
+            end
+            return
+        end
+        if MenuUtil and MenuUtil.CreateContextMenu and ns.Chat and ns.Chat.PopulateWorldFilterMenu then
+            MenuUtil.CreateContextMenu(selfBtn, function(_, root)
+                ns.Chat:PopulateWorldFilterMenu(root, function()
+                    panel:Refresh(false)
+                end)
+            end)
+        end
+    end)
+    panel.btnWorldFilter:SetScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        local wf = (ns.Chat and ns.Chat.GetWorldFilterLabel) and ns.Chat:GetWorldFilterLabel() or L["All"]
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        GameTooltip:SetText(L["Filter World Log"] .. " · " .. wf, 0.44, 0.90, 0.76)
+        GameTooltip:AddLine(L["Left-click: choose category (Loot, Crafting, Progress, System)\nRight-click: cycle category in 1 click"], 0.90, 0.93, 0.96, true)
+        GameTooltip:Show()
+    end)
+    panel.btnWorldFilter:SetScript("OnLeave", function(selfBtn)
+        if GameTooltip and GameTooltip:IsOwned(selfBtn) then GameTooltip:Hide() end
+    end)
+    panel.btnWorldFilter:Hide()
+
+    panel.btnCharHistory = Theme:CreateButton(rightHdr, 74, 20, L["This char"] .. " v", "default")
+    Theme:AutoFitButton(panel.btnCharHistory, 50, 14, 132)
+    panel.btnCharHistory:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    panel.btnCharHistory:SetPoint("RIGHT", 0, 0)
+    local function RenderHubCharHistoryTooltip(selfBtn)
+        local tKey = ns.Chat and ns.Chat.activeThreadKey
+        if not (GameTooltip and tKey and ns.Chat) then return end
+        local mode = ns.Chat.GetThreadCharHistoryFilter and ns.Chat:GetThreadCharHistoryFilter(tKey) or "current"
+        local sum = ns.Chat.GetThreadCharHistorySummary and ns.Chat:GetThreadCharHistorySummary(tKey) or nil
+        local activeLbl = (mode == "current" and string.format(L["Only %s"], tostring(sum and sum.curName or L["This character"])))
+            or (mode == "all" and L["All characters"])
+            or (mode == "__legacy__" and L["Previous history"])
+            or (ns.Chat.GetCharHistoryFilterButtonLabel and ns.Chat:GetCharHistoryFilterButtonLabel(tKey, false))
+            or L["This char"]
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        GameTooltip:SetText(L["History by Character"] .. " · " .. activeLbl, 1.0, 0.85, 0.25)
+        if sum then
+            GameTooltip:AddLine(string.format(L["This character: %d · Other characters: %d"], tonumber(sum.curCount) or 0, tonumber(sum.otherCount) or 0), 0.90, 0.93, 0.96, true)
+        end
+        GameTooltip:AddLine(L["Left-click: choose character history · Right-click: toggle This character / All"], 0.65, 0.72, 0.82, true)
+        GameTooltip:Show()
+    end
+    panel.btnCharHistory:SetScript("OnClick", function(selfBtn, mouseBtn)
+        local tKey = ns.Chat and ns.Chat.activeThreadKey
+        if not (tKey and ns.Chat) then
+            return
+        end
+        if mouseBtn == "RightButton" then
+            if ns.Chat.ToggleThreadCharHistoryFilter then
+                ns.Chat:ToggleThreadCharHistoryFilter(tKey)
+                panel:Refresh(false)
+                if GameTooltip and GameTooltip:IsOwned(selfBtn) then
+                    RenderHubCharHistoryTooltip(selfBtn)
+                end
+            end
+            return
+        end
+        if MenuUtil and MenuUtil.CreateContextMenu and ns.Chat.PopulateCharHistoryFilterMenu then
+            MenuUtil.CreateContextMenu(selfBtn, function(_, root)
+                ns.Chat:PopulateCharHistoryFilterMenu(tKey, root, function()
+                    panel:Refresh(false)
+                end)
+                if Theme and Theme.AttachMenuElevationToRoot then
+                    Theme:AttachMenuElevationToRoot(root, panel)
+                end
+            end)
+        end
+    end)
+    panel.btnCharHistory:SetScript("OnEnter", RenderHubCharHistoryTooltip)
+    panel.btnCharHistory:SetScript("OnLeave", function(selfBtn)
+        if GameTooltip and GameTooltip:IsOwned(selfBtn) then GameTooltip:Hide() end
+    end)
+    panel.btnCharHistory:Hide()
+
     panel.btnMentionCfg = Theme:CreateButton(rightHdr, 24, 20, "", "primary")
     Theme:ConfigureIconButton(panel.btnMentionCfg, 24, 20, "Interface\\Icons\\INV_Letter_15", {
         size = 16,
@@ -10154,6 +10469,8 @@ function SocialPanels:CreateChatPanel(parent)
                     { val = 13, label = L["Medium"] .. " (13)" },
                     { val = 14, label = L["Large"] .. " (14)" },
                     { val = 16, label = L["Extra Large"] .. " (16)" },
+                    { val = 18, label = "18pt" },
+                    { val = 20, label = "20pt" },
                 }) do
                     fontSubN:CreateRadio(fOpt.label, function()
                         return ((ns.db and ns.db.settings and tonumber(ns.db.settings.chatHubFontSize)) or 0) == fOpt.val
@@ -10189,6 +10506,36 @@ function SocialPanels:CreateChatPanel(parent)
                     panel:Refresh()
                 end)
                 root:CreateDivider()
+            elseif k == "ch:world" and ns.Chat and ns.Chat.PopulateWorldFilterMenu then
+                local wfSub = root:CreateButton(L["Filter World Log"])
+                if wfSub then
+                    ns.Chat:PopulateWorldFilterMenu(wfSub, function()
+                        panel:Refresh()
+                    end)
+                end
+                if ns.Chat.SetWorldTabSeparated then
+                    root:CreateButton(L["Merge World Logs into General"], function()
+                        ns.Chat:SetWorldTabSeparated(false)
+                        panel:Refresh()
+                        if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                            ns.Theme:NotifyElementHiddenByChromie({
+                                key = "hidden_world_tab",
+                                title = L["World Tab"],
+                                howText = L["To bring the dedicated 'World' tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate world logs into 'World' tab, or re-enable it in Settings -> General & Tools."],
+                                settingsTab = "general",
+                                settingsSection = "official",
+                                isStillHidden = function()
+                                    return ns.Chat and ns.Chat.IsWorldTabSeparated and not ns.Chat:IsWorldTabSeparated()
+                                end,
+                                onReenable = function()
+                                    if ns.Chat and ns.Chat.SetWorldTabSeparated then ns.Chat:SetWorldTabSeparated(true) end
+                                    panel:Refresh()
+                                end,
+                            })
+                        end
+                    end)
+                end
+                root:CreateDivider()
             end
             local isPinned = ns.Chat and ns.Chat.IsThreadPinned and ns.Chat:IsThreadPinned(k)
             root:CreateButton(isPinned and L["Unpin Conversation"] or L["Pin Conversation"], function()
@@ -10197,7 +10544,7 @@ function SocialPanels:CreateChatPanel(parent)
                     panel:Refresh()
                 end
             end)
-            if k ~= "notes:self" and k ~= "mentions:radar" and ns.Chat and ns.Chat.ToggleQuickReplyPinned then
+            if k ~= "notes:self" and k ~= "mentions:radar" and k ~= "ch:world" and k ~= "ch:addons" and ns.Chat and ns.Chat.ToggleQuickReplyPinned then
                 local qrPinned = ns.Chat.IsQuickReplyPinned and ns.Chat:IsQuickReplyPinned(k) == true
                 root:CreateButton(qrPinned and L["Unpin from Quick Reply"] or L["Pin in Quick Reply"], function()
                     ns.Chat:ToggleQuickReplyPinned(k)
@@ -10235,10 +10582,12 @@ function SocialPanels:CreateChatPanel(parent)
             end
             root:CreateDivider()
             if ns.Chat and ns.Chat.ScheduleMessage then
-                root:CreateButton(L["Schedule Message..."], function()
-                    local draft = (panel._cw and panel._cw.replyInput and panel._cw.replyInput.GetText) and panel._cw.replyInput:GetText() or ""
-                    SocialPanels:OpenScheduleMessageModal(k, draft)
-                end)
+                if k ~= "ch:world" and k ~= "ch:addons" then
+                    root:CreateButton(L["Schedule Message..."], function()
+                        local draft = (panel._cw and panel._cw.replyInput and panel._cw.replyInput.GetText) and panel._cw.replyInput:GetText() or ""
+                        SocialPanels:OpenScheduleMessageModal(k, draft)
+                    end)
+                end
                 local starActIco = (Compat.FavoriteStarMarkup and Compat.FavoriteStarMarkup(12)) or ""
                 root:CreateButton(starActIco .. L["Starred Messages..."], function()
                     SocialPanels:OpenStarredMessagesModal(k)
@@ -10251,7 +10600,7 @@ function SocialPanels:CreateChatPanel(parent)
                         SocialPanels:OpenCreateChecklistModal(k)
                     end)
                 end
-                if k ~= "ch:general" and k ~= "notes:self" and k ~= "mentions:radar" then
+                if k ~= "ch:general" and k ~= "ch:world" and k ~= "ch:addons" and k ~= "notes:self" and k ~= "mentions:radar" then
                     if ns.Chat.GetChatFolders and ns.Chat.ToggleThreadInFolder then
                         local fSub = root:CreateButton(L["Chat Folders"])
                         for _, fObj in ipairs(ns.Chat:GetChatFolders()) do
@@ -10300,6 +10649,8 @@ function SocialPanels:CreateChatPanel(parent)
                 { val = 13, label = L["Medium"] .. " (13)" },
                 { val = 14, label = L["Large"] .. " (14)" },
                 { val = 16, label = L["Extra Large"] .. " (16)" },
+                { val = 18, label = "18pt" },
+                { val = 20, label = "20pt" },
             }
             for _, fOpt in ipairs(fontOpts) do
                 fontSub:CreateRadio(fOpt.label, function()
@@ -10323,7 +10674,7 @@ function SocialPanels:CreateChatPanel(parent)
                         panel:Refresh()
                     end
                 end)
-            elseif k ~= "ch:general" and k ~= "notes:self" and ns.Chat and ns.Chat.MarkThreadUnread then
+            elseif k ~= "ch:general" and k ~= "ch:world" and k ~= "ch:addons" and k ~= "notes:self" and ns.Chat and ns.Chat.MarkThreadUnread then
                 root:CreateButton(L["Mark Unread"], function()
                     ns.Chat:MarkThreadUnread(k)
                     panel:Refresh()
@@ -10604,7 +10955,6 @@ function SocialPanels:CreateChatPanel(parent)
     local SyncHubScrollBottomPill
     local msgFrame = Theme:CreateChatStreamViewport(rightCard, {
         defaultWidth = 460,
-        fontObj = ChatFontNormal,
         handleWheel = true,
         dragScroll = true,
         onDragScrollUpdate = function()
@@ -10612,6 +10962,13 @@ function SocialPanels:CreateChatPanel(parent)
             if SyncHubScrollBottomPill then SyncHubScrollBottomPill(false) end
             if UpdateChatMsgScrollbar then UpdateChatMsgScrollbar() end
             if panel._syncHubStickyHeader then panel._syncHubStickyHeader() end
+        end,
+        onWheelScroll = function(delta)
+            if delta and delta > 0 then
+                panel._scExplicitHistoryBrowse = true
+            elseif msgFrame and msgFrame.AtBottom and msgFrame:AtBottom() ~= false then
+                panel._scExplicitHistoryBrowse = nil
+            end
         end,
         onLayoutChanged = function()
             if SyncHubScrollBottomPill then SyncHubScrollBottomPill(false) end
@@ -10960,6 +11317,9 @@ function SocialPanels:CreateChatPanel(parent)
                     if k == "ch:general" and tonumber(entry.channelId) and ns.Chat and ns.Chat.SetGeneralTargetChannel then
                         local msgChId = tonumber(entry.channelId)
                         root:CreateButton(string.format(L["Switch to /%s"], tostring(msgChId)), function()
+                            if SocialPanels.FlushActiveChatDraft then
+                                SocialPanels:FlushActiveChatDraft()
+                            end
                             ns.Chat:SetGeneralTargetChannel(msgChId)
                             panel:Refresh(false)
                             if replyInput.SetFocus then replyInput:SetFocus() end
@@ -11209,6 +11569,9 @@ function SocialPanels:CreateChatPanel(parent)
         end)
         if panel._stickyHeader then
             panel._stickyHeader:SetFrameLevel((msgFrame:GetFrameLevel() or 2) + 3)
+            if Theme.AttachWheelForwarder then
+                Theme:AttachWheelForwarder(panel._stickyHeader, msgFrame)
+            end
         end
     end
 
@@ -11260,22 +11623,20 @@ function SocialPanels:CreateChatPanel(parent)
 
     local function ApplyHubChatFontSize()
         local sz = (ns.db and ns.db.settings and tonumber(ns.db.settings.chatHubFontSize)) or 0
-        if sz >= 11 and sz <= 18 then
-            if not panel._defaultHubFontPath and _G.ChatFontNormal and _G.ChatFontNormal.GetFont then
-                local p, s, fl = _G.ChatFontNormal:GetFont()
-                panel._defaultHubFontPath = p
-                panel._defaultHubFontSize = s
-                panel._defaultHubFontFlags = fl
-            end
-            local fontPath = panel._defaultHubFontPath or ((msgFrame.GetFont and msgFrame:GetFont()) or "Fonts\\FRIZQT__.TTF")
-            local fontFlags = panel._defaultHubFontFlags or ""
-            if msgFrame.SetFont then
-                msgFrame:SetFont(fontPath, sz, fontFlags)
-            end
-        elseif panel._defaultHubFontPath and panel._defaultHubFontSize and msgFrame.SetFont then
-            msgFrame:SetFont(panel._defaultHubFontPath, panel._defaultHubFontSize, panel._defaultHubFontFlags or "")
-        elseif msgFrame.SetFontObject then
-            msgFrame:SetFontObject(ChatFontNormal)
+        local offPath, offSize, offFlags
+        if Theme.GetAddonChatFontSpec then
+            offPath, offSize, offFlags = Theme:GetAddonChatFontSpec()
+        else
+            offPath, offSize, offFlags = Theme:GetOfficialChatFontSpec()
+        end
+        local targetSize = (sz >= 10 and sz <= 24) and sz or (offSize or 14)
+        local fontPath = offPath or ((msgFrame.GetFont and msgFrame:GetFont()) or "Fonts\\FRIZQT__.TTF")
+        local fontFlags = offFlags or ""
+        if msgFrame.SetFont then
+            pcall(msgFrame.SetFont, msgFrame, fontPath, targetSize, fontFlags)
+        end
+        if replyInput and replyInput.SetFont then
+            pcall(replyInput.SetFont, replyInput, fontPath, targetSize, fontFlags)
         end
         if msgFrame.SetShadowColor then
             msgFrame:SetShadowColor(0, 0, 0, 0.95)
@@ -11299,6 +11660,11 @@ function SocialPanels:CreateChatPanel(parent)
             local newOff = math.max(0, math.min(maxR, math.floor((msgScrollThumb._dragStartOff or 0) + (dy / (msgScrollThumb._dragTravel or 1)) * maxR + 0.5)))
             if msgFrame.SetScrollOffset then
                 msgFrame:SetScrollOffset(newOff)
+            end
+            if msgFrame.AtBottom and msgFrame:AtBottom() ~= false then
+                panel._scExplicitHistoryBrowse = nil
+            elseif (msgScrollThumb._dragStartOff or 0) < newOff and newOff >= 12 then
+                panel._scExplicitHistoryBrowse = true
             end
             SyncHubScrollBottomPill(false)
             UpdateChatMsgScrollbar()
@@ -11328,6 +11694,15 @@ function SocialPanels:CreateChatPanel(parent)
     btnScrollBottom._scLevelOffset = 5
     btnScrollBottom:SetFrameLevel((msgFrame:GetFrameLevel() or 2) + 5)
     btnScrollBottom:Hide()
+    if Theme and Theme.AttachWheelForwarder then
+        Theme:AttachWheelForwarder(btnScrollBottom, msgFrame)
+        Theme:AttachWheelForwarder(rightCard, msgFrame)
+        Theme:AttachWheelForwarder(msgScrollTrack, msgFrame)
+        Theme:AttachWheelForwarder(msgScrollThumb, msgFrame)
+        if pinnedBanner then
+            Theme:AttachWheelForwarder(pinnedBanner, msgFrame)
+        end
+    end
     btnScrollBottom:SetScript("OnEnter", function(selfBtn)
         if not GameTooltip then return end
         GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
@@ -12384,6 +12759,16 @@ function SocialPanels:CreateChatPanel(parent)
         Theme:StyleButton(btnTargetWho, "primary")
         Theme:StyleButton(btnPinLoc, "default")
         Theme:StyleButton(btnThreadActions, "default")
+        Theme:StyleButton(panel.btnGenFilter, "default")
+        if panel.btnWorldFilter then
+            Theme:StyleButton(panel.btnWorldFilter, "default")
+            panel.btnWorldFilter._scWfTxt = nil
+        end
+        if panel.btnCharHistory then
+            Theme:StyleButton(panel.btnCharHistory, "default")
+            panel.btnCharHistory._scChTxt = nil
+            panel.btnCharHistory._scChBorderSig = nil
+        end
         Theme:StyleButton(btnClearNotes, "danger")
         Theme:StyleButton(panel.btnMentionCfg, "primary")
         Theme:StyleButton(btnMuteThread, "default")
@@ -12589,7 +12974,6 @@ function SocialPanels:CreateChatPanel(parent)
         pinnedBannerText = pinnedBannerText,
         btnPinPrev = btnPinPrev,
         btnPinNext = btnPinNext,
-        UpdateChatMsgScrollbar = UpdateChatMsgScrollbar,
         replyInput = replyInput,
         rightHdr = rightHdr,
         rightHdrSep = rightHdrSep,
@@ -12832,37 +13216,42 @@ function SocialPanels:CreateChatPanel(parent)
             end
         end
         panel._drafts = panel._drafts or {}
-        if panel._lastDraftThreadKey ~= activeKeyNow then
-            if panel._lastDraftThreadKey then
-                if panel._editedRestoreDraftKey == panel._lastDraftThreadKey then
+        local activeDraftSlot = (activeKeyNow == "ch:general" and ns.Chat and ns.Chat.GetGeneralSubDraftKey)
+            and ns.Chat:GetGeneralSubDraftKey()
+            or activeKeyNow
+        if panel._lastDraftSlotKey ~= activeDraftSlot then
+            local prevSlot = panel._lastDraftSlotKey or panel._lastDraftThreadKey
+            if prevSlot then
+                if panel._editedRestoreDraftKey == panel._lastDraftThreadKey or panel._editedRestoreDraftKey == prevSlot then
                     panel._editedRestoreDraftKey = nil
                 else
                     local prevText = cw.replyInput:GetText() or ""
-                    panel._drafts[panel._lastDraftThreadKey] = (prevText ~= "") and prevText or nil
-                    if ns.Chat and ns.Chat.SetQuickReplyDraft then
-                        ns.Chat:SetQuickReplyDraft(panel._lastDraftThreadKey, prevText)
+                    panel._drafts[prevSlot] = (prevText ~= "") and prevText or nil
+                    if ns.Chat and ns.Chat.SetQuickReplyDraft and prevText:sub(1, 1) ~= "/" then
+                        ns.Chat:SetQuickReplyDraft(prevSlot, prevText)
                     end
                 end
             end
             panel._lastDraftThreadKey = activeKeyNow
+            panel._lastDraftSlotKey = activeDraftSlot
             local hasMatchingPending = ns.Chat and ns.Chat.pendingDraftText and ((not ns.Chat.pendingDraftThreadKey) or ns.Chat.pendingDraftThreadKey == activeKeyNow)
             if not hasMatchingPending then
                 local hasCentralDraftApi = (ns.Chat and ns.Chat.GetQuickReplyDraft) ~= nil
-                local savedDraft = (activeKeyNow and hasCentralDraftApi and ns.Chat:GetQuickReplyDraft(activeKeyNow))
-                    or ((not hasCentralDraftApi) and activeKeyNow and panel._drafts[activeKeyNow])
+                local savedDraft = (activeDraftSlot and hasCentralDraftApi and ns.Chat:GetQuickReplyDraft(activeDraftSlot))
+                    or ((not hasCentralDraftApi) and activeDraftSlot and panel._drafts[activeDraftSlot])
                     or ""
-                if activeKeyNow then
-                    panel._drafts[activeKeyNow] = (savedDraft ~= "") and savedDraft or nil
+                if activeDraftSlot then
+                    panel._drafts[activeDraftSlot] = (savedDraft ~= "") and savedDraft or nil
                 end
                 panel._suppressHubDraftSave = true
                 cw.replyInput:SetText(savedDraft)
                 panel._suppressHubDraftSave = false
             end
-        elseif activeKeyNow and cw.replyInput and not (cw.replyInput.HasFocus and cw.replyInput:HasFocus()) then
+        elseif activeDraftSlot and cw.replyInput and not (cw.replyInput.HasFocus and cw.replyInput:HasFocus()) then
             if not (panel._composeState and panel._composeState.mode == "edit" and panel._composeState.threadKey == activeKeyNow) then
-                local extDraft = (ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(activeKeyNow)) or ""
+                local extDraft = (ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(activeDraftSlot)) or ""
                 if (cw.replyInput:GetText() or "") ~= extDraft then
-                    panel._drafts[activeKeyNow] = (extDraft ~= "") and extDraft or nil
+                    panel._drafts[activeDraftSlot] = (extDraft ~= "") and extDraft or nil
                     panel._suppressHubDraftSave = true
                     cw.replyInput:SetText(extDraft)
                     panel._suppressHubDraftSave = false
@@ -12873,6 +13262,15 @@ function SocialPanels:CreateChatPanel(parent)
             or (self._filter == "unread" and L["No unread conversations right now."])
             or L["No conversations yet. Whispers, group chats, and Private Rooms appear here."]
         local displayThreads = threads
+        if cw.threadsScroll and cw.threadsScroll.SetRowHeight then
+            local hiSz = (Theme.GetRoleFontSize and Theme:GetRoleFontSize("highlight")) or 13
+            local capSz = (Theme.GetRoleFontSize and Theme:GetRoleFontSize("caption")) or 12
+            local wantThH = math.max(38, math.floor(hiSz + capSz + 14))
+            if cw.threadsScroll._scLastThRowH ~= wantThH then
+                cw.threadsScroll._scLastThRowH = wantThH
+                cw.threadsScroll:SetRowHeight(wantThH)
+            end
+        end
         cw.threadsScroll:SetData(displayThreads, emptyMsg, resetScroll)
 
         local activeKey = ns.Chat and ns.Chat.activeThreadKey
@@ -12885,14 +13283,22 @@ function SocialPanels:CreateChatPanel(parent)
         local streamerFlag = (Compat.IsStreamerMode and Compat.IsStreamerMode()) and "S1|" or "S0|"
         local urlsFlag = (not ns.db or not ns.db.settings or ns.db.settings.chatClickableUrls ~= false) and "U1|" or "U0|"
         local isGeneralAct = (activeKey == "ch:general")
+        local isWorldAct = (activeKey == "ch:world")
         local isNotesAct = (activeKey == "notes:self")
         SocialPanels._activeChatHubPanel = panel
+        panel._hubReplyInput = cw.replyInput
         if isNotesAct and SocialPanels._pendingNotesTagFilter ~= nil then
             panel._notesTagFilter = (SocialPanels._pendingNotesTagFilter ~= false) and SocialPanels._pendingNotesTagFilter or nil
             SocialPanels._pendingNotesTagFilter = nil
         end
-        local genFilterSig = (isGeneralAct and ns.Chat and ns.Chat.GetGeneralFilterSignature)
-            and ns.Chat:GetGeneralFilterSignature() or ""
+        local isCharScopedAct = (active ~= nil and ns.Chat and ns.Chat.IsCharScopedThread and ns.Chat:IsCharScopedThread(active)) == true
+        local baseGenFilterSig = (isGeneralAct and ns.Chat and ns.Chat.GetGeneralFilterSignature and ns.Chat:GetGeneralFilterSignature())
+            or (isWorldAct and ns.Chat and ns.Chat.GetWorldFilterSignature and ns.Chat:GetWorldFilterSignature())
+            or ""
+        local charHistSig = (isCharScopedAct and ns.Chat and ns.Chat.GetCharHistoryFilterSignature)
+            and ns.Chat:GetCharHistoryFilterSignature(activeKey)
+            or ""
+        local genFilterSig = baseGenFilterSig .. "|" .. charHistSig
         local notesFilterSig = isNotesAct and (tostring(panel._notesFilter or "all") .. ":" .. tostring(panel._notesTagFilter or "")) or ""
         local delivSig = streamerFlag .. urlsFlag .. tostring((ns.Chat and ns.Chat._guildActionRev) or 0) .. "|CR:" .. tostring((ns.Chat and ns.Chat._contentRevision) or 0) .. "|GF:" .. genFilterSig .. "|NF:" .. notesFilterSig .. "|"
         if active and lines and lineCount > 0 then
@@ -12905,7 +13311,7 @@ function SocialPanels:CreateChatPanel(parent)
             end
         end
         local prevSameThread = (panel._renderedMsgActiveKey == activeKey) and (not resetScroll)
-        local filterChangedNow = isGeneralAct and (panel._renderedGeneralFilterSig ~= genFilterSig)
+        local filterChangedNow = (isGeneralAct or isWorldAct or isCharScopedAct) and (panel._renderedGeneralFilterSig ~= genFilterSig)
         local prevMsgCount = panel._renderedMsgCount or 0
         local wasAtBottom = (not cw.msgFrame.AtBottom) or (cw.msgFrame:AtBottom() ~= false)
         local savedScrollOff = (prevSameThread and (not filterChangedNow) and (not wasAtBottom) and cw.msgFrame.GetScrollOffset) and (cw.msgFrame:GetScrollOffset() or 0) or 0
@@ -12954,7 +13360,8 @@ function SocialPanels:CreateChatPanel(parent)
             local chkFrom = canIncrementalAppend and incStartMsgIdx or math.max(1, prevMsgCount + 1)
             for di = chkFrom, lineCount do
                 local dm = lines[di]
-                if type(dm) == "table" and dm.text and ((not isGeneralAct) or (not ns.Chat) or (not ns.Chat.IsGeneralEntryVisible) or ns.Chat:IsGeneralEntryVisible(dm)) then
+                local dmVisOk = (not ns.Chat or not ns.Chat.IsThreadEntryVisible or ns.Chat:IsThreadEntryVisible(activeKey, dm))
+                if type(dm) == "table" and dm.text and dmVisOk then
                     visDeltaAdded = visDeltaAdded + 1
                     if dm.incoming == false then
                         hasOutgoingAdded = true
@@ -13015,6 +13422,9 @@ function SocialPanels:CreateChatPanel(parent)
             local isRoom = active.kind == "ROOM"
             local isNotes = active.kind == "NOTES"
             local isMentions = active.kind == "MENTIONS"
+            local isAddons = (active.kind == "ADDONS" or activeKey == "ch:addons")
+            local isWorld = (active.kind == "WORLD" or activeKey == "ch:world")
+            local isReadOnly = isMentions or isAddons or isWorld
             local isDirect = (active.kind == "WHISPER" or active.kind == "BN_WHISPER")
             local pState = (ns.Chat and ns.Chat.GetPeerAddonState) and ns.Chat:GetPeerAddonState(activeKey) or { state = "none", verified = isRoom }
             local isMuted = ns.Chat and ns.Chat:IsThreadMuted(activeKey)
@@ -13024,7 +13434,7 @@ function SocialPanels:CreateChatPanel(parent)
             if room and room.members then
                 for _ in pairs(room.members) do memberCount = memberCount + 1 end
             end
-            local unreadHdrTag = (activeUnread > 0) and ("  |cffff5555[" .. string.format(L["%d unread"], activeUnread) .. "]|r") or ""
+            local unreadHdrTag = (activeUnread > 0) and ("  |cffff5555[" .. ((activeUnread == 1) and L["1 unread"] or string.format(L["%d unread"], activeUnread)) .. "]|r") or ""
             local availState = ns.Chat and ns.Chat.GetThreadAvailabilityStatus and ns.Chat:GetThreadAvailabilityStatus(activeKey)
             local availHdrTag = (availState == "DND" and ("  |cfff54747[" .. L["DND"] .. "]|r"))
                 or (availState == "AFK" and ("  |cffff9b3d[" .. L["AFK"] .. "]|r"))
@@ -13114,8 +13524,73 @@ function SocialPanels:CreateChatPanel(parent)
             cw.btnPinLoc:SetShown((not isNotes) and (not isMentions) and (not isRoom) and isDirect and pState.verified == true)
             cw.btnNewReminder:SetShown(isNotes)
             cw.btnClearNotes:SetShown(isNotes and type(active.messages) == "table" and #active.messages > 0)
-            cw.btnMuteThread:SetShown(not isNotes)
-            cw.btnThreadActions:SetShown(not isMentions)
+            cw.btnMuteThread:SetShown((not isNotes) and (not isAddons) and (not isWorld))
+            cw.btnThreadActions:SetShown((not isMentions))
+            if panel.btnGenFilter then
+                local showGenFilt = (activeKey == "ch:general")
+                panel.btnGenFilter:SetShown(showGenFilt)
+                if showGenFilt and ns.Chat and ns.Chat.GetGeneralFilterCounts then
+                    local enCnt, totCnt = ns.Chat:GetGeneralFilterCounts()
+                    local gfOn = ((tonumber(enCnt) or 0) < (tonumber(totCnt) or 0))
+                        or (ns.Chat.IsAddonTabSeparated and ns.Chat:IsAddonTabSeparated())
+                    Theme:SetIconToggle(panel.btnGenFilter, gfOn == true, { 0.98, 0.78, 0.24 })
+                end
+            end
+            if panel.btnWorldFilter then
+                local showWorldFilt = (activeKey == "ch:world")
+                panel.btnWorldFilter:SetShown(showWorldFilt)
+                if showWorldFilt and ns.Chat then
+                    local wfKey = ns.Chat.GetWorldTabFilter and ns.Chat:GetWorldTabFilter() or "all"
+                    local wfLbl = ns.Chat.GetWorldFilterLabel and ns.Chat:GetWorldFilterLabel(wfKey) or L["All"]
+                    local wCounts = ns.Chat.GetWorldFilterCounts and ns.Chat:GetWorldFilterCounts() or nil
+                    local activeCnt = (wCounts and tonumber(wCounts[wfKey])) or 0
+                    local wfTxt = wfLbl .. (activeCnt > 0 and (" (" .. tostring(activeCnt) .. ")") or "") .. " v"
+                    local fontRev = (Theme and Theme._fontScaleRev) or 0
+                    if panel.btnWorldFilter._scWfTxt ~= wfTxt or panel.btnWorldFilter._scWfFontRev ~= fontRev then
+                        panel.btnWorldFilter._scWfTxt = wfTxt
+                        panel.btnWorldFilter._scWfFontRev = fontRev
+                        Theme:SetButtonText(panel.btnWorldFilter, wfTxt)
+                        Theme:AutoFitButton(panel.btnWorldFilter, 52, 16, 148)
+                    end
+                    local wfAcc = panel._activeToneRgb
+                    if panel.btnWorldFilter.SetBackdropBorderColor and wfAcc then
+                        if wfKey ~= "all" then
+                            panel.btnWorldFilter:SetBackdropBorderColor(0.98, 0.78, 0.24, 0.92)
+                        else
+                            panel.btnWorldFilter:SetBackdropBorderColor(wfAcc[1], wfAcc[2], wfAcc[3], 0.85)
+                        end
+                    end
+                end
+            end
+            if panel.btnCharHistory then
+                panel.btnCharHistory:SetShown(isCharScopedAct)
+                if isCharScopedAct and ns.Chat and activeKey then
+                    local chMode = ns.Chat.GetThreadCharHistoryFilter and ns.Chat:GetThreadCharHistoryFilter(activeKey) or "current"
+                    local chLbl = (ns.Chat.GetCharHistoryFilterButtonLabel and ns.Chat:GetCharHistoryFilterButtonLabel(activeKey, false)) or L["This char"]
+                    local chTxt = chLbl .. " v"
+                    local fontRev = (Theme and Theme._fontScaleRev) or 0
+                    if panel.btnCharHistory._scChTxt ~= chTxt or panel.btnCharHistory._scChFontRev ~= fontRev or panel.btnCharHistory._scChMode ~= chMode then
+                        panel.btnCharHistory._scChTxt = chTxt
+                        panel.btnCharHistory._scChFontRev = fontRev
+                        panel.btnCharHistory._scChMode = chMode
+                        Theme:SetButtonText(panel.btnCharHistory, chTxt)
+                        Theme:AutoFitButton(panel.btnCharHistory, 48, 14, 132)
+                    end
+                    local isNonDef = (chMode ~= "current")
+                    local chBorderSig = (isNonDef and "1:" or "0:") .. tostring(p and p.key or "dark")
+                    Theme:SetButtonActive(panel.btnCharHistory, isNonDef, "default")
+                    if panel.btnCharHistory._scChBorderSig ~= chBorderSig then
+                        panel.btnCharHistory._scChBorderSig = chBorderSig
+                        if panel.btnCharHistory.SetBackdropBorderColor then
+                            if isNonDef then
+                                panel.btnCharHistory:SetBackdropBorderColor(0.98, 0.78, 0.24, 0.92)
+                            elseif p and p.border then
+                                panel.btnCharHistory:SetBackdropBorderColor(p.border[1], p.border[2], p.border[3], p.border[4] or 1)
+                            end
+                        end
+                    end
+                end
+            end
             if panel.btnMentionCfg then
                 panel.btnMentionCfg:SetShown(isMentions)
             end
@@ -13153,6 +13628,9 @@ function SocialPanels:CreateChatPanel(parent)
             if cw.btnNewReminder:IsShown() then orderedRight[#orderedRight + 1] = cw.btnNewReminder end
             if cw.btnClearNotes:IsShown() then orderedRight[#orderedRight + 1] = cw.btnClearNotes end
             if cw.btnThreadActions:IsShown() then orderedRight[#orderedRight + 1] = cw.btnThreadActions end
+            if panel.btnGenFilter and panel.btnGenFilter:IsShown() then orderedRight[#orderedRight + 1] = panel.btnGenFilter end
+            if panel.btnWorldFilter and panel.btnWorldFilter:IsShown() then orderedRight[#orderedRight + 1] = panel.btnWorldFilter end
+            if panel.btnCharHistory and panel.btnCharHistory:IsShown() then orderedRight[#orderedRight + 1] = panel.btnCharHistory end
             if panel.btnMentionCfg and panel.btnMentionCfg:IsShown() then orderedRight[#orderedRight + 1] = panel.btnMentionCfg end
             if cw.btnMuteThread:IsShown() then orderedRight[#orderedRight + 1] = cw.btnMuteThread end
             if cw.btnTargetCard:IsShown() then orderedRight[#orderedRight + 1] = cw.btnTargetCard end
@@ -13163,6 +13641,9 @@ function SocialPanels:CreateChatPanel(parent)
                 .. (cw.btnNewReminder:IsShown() and "1" or "0")
                 .. (cw.btnClearNotes:IsShown() and "1" or "0")
                 .. (cw.btnThreadActions:IsShown() and "1" or "0")
+                .. ((panel.btnGenFilter and panel.btnGenFilter:IsShown()) and "1" or "0")
+                .. ((panel.btnWorldFilter and panel.btnWorldFilter:IsShown()) and (tostring(panel.btnWorldFilter:GetWidth() or 78)) or "0")
+                .. ((panel.btnCharHistory and panel.btnCharHistory:IsShown()) and (tostring(panel.btnCharHistory:GetWidth() or 74)) or "0")
                 .. ((panel.btnMentionCfg and panel.btnMentionCfg:IsShown()) and "1" or "0")
                 .. (cw.btnMuteThread:IsShown() and "1" or "0")
                 .. (cw.btnTargetCard:IsShown() and "1" or "0")
@@ -13286,12 +13767,42 @@ function SocialPanels:CreateChatPanel(parent)
                 cw.peerBar._scPeerStatusSig = "__HIDDEN__"
                 cw.peerBar:SetWidth(1)
                 cw.peerBar:Hide()
+            elseif isWorld then
+                local wfLbl = (ns.Chat and ns.Chat.GetWorldFilterLabel) and ns.Chat:GetWorldFilterLabel() or L["All"]
+                SetPeerStatus(
+                    "Interface\\Icons\\INV_Misc_Note_01", 0.44, 0.90, 0.76,
+                    "|cff70e6c2" .. L["Read-Only"] .. " · " .. wfLbl .. "|r",
+                    L["World Logs"] .. " · " .. wfLbl,
+                    L["Click to filter Loot, Crafting, Progress, and System logs — or right-click for tab options."],
+                    { 0.08, 0.92, 0.08, 0.92 }
+                )
+            elseif isAddons then
+                SetPeerStatus(
+                    "Interface\\Icons\\INV_Misc_Gear_01", 1.0, 0.85, 0.35,
+                    "|cfff5b841" .. L["Read-Only"] .. "|r",
+                    L["Addons & Errors"],
+                    L["Notices and [Origin: Addon] system warnings from other addons appear here cleanly separated from General chat."],
+                    { 0.08, 0.92, 0.08, 0.92 }
+                )
+            elseif activeKey == "ch:general" then
+                local preset = (ns.Chat and ns.Chat.GetGeneralFilterPreset) and ns.Chat:GetGeneralFilterPreset() or "all"
+                local modeTxt = (preset == "players" and L["Players Only"])
+                    or (preset == "players_npc" and L["Players + NPCs"])
+                    or L["All Messages"]
+                SetPeerStatus(
+                    "Interface\\Icons\\INV_Misc_Spyglass_03", 0.98, 0.80, 0.28,
+                    "|cff9da7b5" .. modeTxt .. "|r",
+                    L["General"] .. " · " .. modeTxt,
+                    L["Click the filter icon on the right (or right-click General) to switch Players Only, NPCs, System, or Addons."],
+                    { 0.08, 0.92, 0.08, 0.92 }
+                )
             elseif isRoom then
+                local memLabel = (memberCount == 1) and L["1 member"] or string.format(L["%d members"], memberCount)
                 SetPeerStatus(
                     "Interface\\AddOns\\SocialCentral\\Media\\icon", 1, 1, 1,
-                    "|cff3fb950" .. string.format(L["%d members"], memberCount) .. "|r",
+                    "|cff3fb950" .. memLabel .. "|r",
                     L["Addon Private Room"],
-                    string.format(L["%d members"], memberCount)
+                    memLabel
                 )
             elseif activeKey == "ch:alliance" or pState.state == "alliance" then
                 local allCfg = ns.Clan and ns.Clan.GetAllianceConfig and ns.Clan:GetAllianceConfig() or {}
@@ -13531,16 +14042,24 @@ function SocialPanels:CreateChatPanel(parent)
             cw.btnQuickReply:SetEnabled(true)
             if ns.Chat and ns.Chat.focusInputPending then
                 ns.Chat.focusInputPending = nil
-                if cw.replyInput and cw.replyInput.SetFocus then
+                if cw.replyInput and cw.replyInput.IsVisible and cw.replyInput:IsVisible() and cw.replyInput.SetFocus then
                     cw.replyInput:SetFocus()
                 end
             end
             local desiredPh = nil
-            cw.replyInput:SetEnabled(not isMentions)
+            cw.replyInput:SetEnabled(not isReadOnly)
             if isMentions then
                 cw.btnSend:SetEnabled(false)
                 cw.btnQuickReply:SetEnabled(false)
                 desiredPh = L["Click a sender name above to reply, or click 'Keywords' to configure."]
+            elseif isWorld then
+                cw.btnSend:SetEnabled(false)
+                cw.btnQuickReply:SetEnabled(false)
+                desiredPh = L["World Logs appear here automatically (read-only) — click a category pill above to filter or General to chat."]
+            elseif isAddons then
+                cw.btnSend:SetEnabled(false)
+                cw.btnQuickReply:SetEnabled(false)
+                desiredPh = L["Addon warnings & errors appear here (read-only) — click '+' or General to chat."]
             elseif (isNotes or isRoom or pState.verified or isAlliance) and not isBNetRedirectActive and not isAltRedirectActive then
                 cw.btnSend:SetEnabled(true)
                 cw.btnSend._isBNetSend = false
@@ -13651,14 +14170,33 @@ function SocialPanels:CreateChatPanel(parent)
                     local startMsgIdx = canIncrementalAppend and incStartMsgIdx or ((qFold ~= "") and 1 or math.max(1, #lines - 399))
                     local visIdx = nil
                     local iterCount = math.max(0, #lines - startMsgIdx + 1)
-                    if isGeneralAct and (not canIncrementalAppend) and ns.Chat and ns.Chat.CollectGeneralVisibleIndices then
+                    if (isGeneralAct or isWorldAct or isCharScopedAct) and (not canIncrementalAppend) and ns.Chat and ns.Chat.CollectThreadVisibleIndices then
                         panel._genVisIdxScratch = panel._genVisIdxScratch or {}
-                        visIdx = ns.Chat:CollectGeneralVisibleIndices(lines, maxRenderLines, panel._genVisIdxScratch)
+                        visIdx = ns.Chat:CollectThreadVisibleIndices(activeKey, lines, maxRenderLines, panel._genVisIdxScratch)
                         iterCount = #visIdx
                     end
-                    if isGeneralAct and (not canIncrementalAppend) and #lines > 0 and iterCount == 0 then
+                    local hubCharOtherNotice = nil
+                    if isCharScopedAct and (not canIncrementalAppend) and qFold == "" and #lines > 0 and iterCount == 0
+                        and ns.Chat and ns.Chat.GetThreadCharHistorySummary
+                    then
+                        local cSum = ns.Chat:GetThreadCharHistorySummary(activeKey)
+                        local cMode = ns.Chat.GetThreadCharHistoryFilter and ns.Chat:GetThreadCharHistoryFilter(activeKey) or "current"
+                        if cSum and (cSum.otherCount or 0) > 0 and cMode == "current" then
+                            hubCharOtherNotice = string.format(L["No messages on this character yet · %d from other characters — click the character filter above to browse."], tonumber(cSum.otherCount) or 0)
+                        end
+                    end
+                    if hubCharOtherNotice then
+                        panel._showingEmptyGeneralHint = true
+                        AddHubNotice("|cff9da7b5" .. hubCharOtherNotice .. "|r", { isNotice = true })
+                    elseif isGeneralAct and (not canIncrementalAppend) and #lines > 0 and iterCount == 0 then
                         panel._showingEmptyGeneralHint = true
                         AddHubNotice("|cff9da7b5" .. L["All current messages in General are hidden by your tab filters. Right-click the General tab to customize."] .. "|r", { isNotice = true })
+                    elseif isWorldAct and (not canIncrementalAppend) and iterCount == 0 then
+                        panel._showingEmptyGeneralHint = true
+                        AddHubNotice("|cff9da7b5" .. L["No world log events captured yet for this filter — loot, crafting, XP, skill-ups, and world notices appear here automatically."] .. "|r", { isNotice = true })
+                    elseif isCharScopedAct and (not canIncrementalAppend) and qFold == "" and #lines > 0 and iterCount == 0 then
+                        panel._showingEmptyGeneralHint = true
+                        AddHubNotice("|cff9da7b5" .. L["No messages match this character filter yet."] .. "|r", { isNotice = true })
                     else
                         panel._showingEmptyGeneralHint = nil
                         local latestOutgoingAddonIdx = 0
@@ -13691,7 +14229,8 @@ function SocialPanels:CreateChatPanel(parent)
                                     noteMatchOk = hayTag:find("#" .. panel._notesTagFilter, 1, true) ~= nil
                                 end
                             end
-                            if entry and noteMatchOk and ((not isGeneralAct) or (not ns.Chat) or (not ns.Chat.IsGeneralEntryVisible) or ns.Chat:IsGeneralEntryVisible(entry)) then
+                            local entryVisOk = (not ns.Chat or not ns.Chat.IsThreadEntryVisible or ns.Chat:IsThreadEntryVisible(activeKey, entry))
+                            if entry and noteMatchOk and entryVisOk then
                         if isNotes then
                             panel._notesShownCount = (panel._notesShownCount or 0) + 1
                         end
@@ -13785,6 +14324,12 @@ function SocialPanels:CreateChatPanel(parent)
                                 curSenderKey = "me:" .. tostring(myDispName or entry.sender or "") .. "|" .. tostring(entry.targetChar or "")
                             end
                         end
+                        local altCharBadgeHub = (isCharScopedAct and ns.Chat and ns.Chat.FormatOtherCharHistoryBadge)
+                            and ns.Chat:FormatOtherCharHistoryBadge(active.key, entry)
+                            or ""
+                        if curSenderKey and altCharBadgeHub ~= "" then
+                            curSenderKey = curSenderKey .. "|alt:" .. altCharBadgeHub
+                        end
                         local isSameAuthorGroup = (ns.Chat and ns.Chat.ShouldGroupWithPreviousTurn)
                             and ns.Chat:ShouldGroupWithPreviousTurn(curSenderKey, lastSenderKey, lastSenderTs, lastTurnStartTs, eTs, showedBreakLine)
                             or false
@@ -13832,12 +14377,12 @@ function SocialPanels:CreateChatPanel(parent)
                             end
                         end
                         if entry.guildEventKind and ns.Chat and ns.Chat.FormatGuildEventDisplayLine then
-                            local guildLine = ns.Chat:FormatGuildEventDisplayLine(entry, msgIdx, active.key, ts .. searchHitTag)
+                            local guildLine = ns.Chat:FormatGuildEventDisplayLine(entry, msgIdx, active.key, ts .. searchHitTag .. altCharBadgeHub)
                             if guildLine then
                                 AddHubNotice(guildLine, { isNotice = true, accentRgb = { 0.30, 0.86, 0.45 } })
                             end
                         elseif entry.isOtherAddon or entry.isStatusNotice or entry.isSystem then
-                            local genTagPartHub = (entry.generalTag and entry.generalTag ~= "") and (entry.generalTag .. " ") or ""
+                            local genTagPartHub = altCharBadgeHub .. ((entry.generalTag and entry.generalTag ~= "") and (entry.generalTag .. " ") or "")
                             local hubNoticeLine, hubNoticeAccent = (ns.Chat and ns.Chat.FormatOfficialNoticeDisplay)
                                 and ns.Chat:FormatOfficialNoticeDisplay(entry, ts, searchHitTag, genTagPartHub, bodyTxt)
                                 or nil
@@ -13888,9 +14433,9 @@ function SocialPanels:CreateChatPanel(parent)
                             local kwTag = entry.mentionTerm and ("|cffffd24d[" .. entry.mentionTerm .. "]|r ") or ""
                             local sName = entry.sender or "?"
                             local senderLink = "|Haddon:SCentral:w:" .. sName .. "|h" .. hex .. "[" .. sName .. "]|r|h"
-                            local mLine = ts .. searchHitTag .. chTag .. kwTag .. senderLink .. ": " .. bodyTxt
+                            local mLine = ts .. searchHitTag .. altCharBadgeHub .. chTag .. kwTag .. senderLink .. ": " .. bodyTxt
                             if cw.msgFrame._isStreamViewport and cw.msgFrame.PushChatMessage then
-                                local mHdr = chTag .. kwTag .. senderLink .. ((tsBadge ~= "") and (" |cff6e7681·|r " .. tsBadge) or "")
+                                local mHdr = altCharBadgeHub .. chTag .. kwTag .. senderLink .. ((tsBadge ~= "") and (" |cff6e7681·|r " .. tsBadge) or "")
                                 cw.msgFrame:PushChatMessage({
                                     msgIdx = msgIdx,
                                     threadKey = active.key,
@@ -13906,7 +14451,7 @@ function SocialPanels:CreateChatPanel(parent)
                                 AddHubDivider(mLine, { r = 0.93, g = 0.95, b = 0.98 })
                             end
                         elseif entry.isSystem or entry.noSenderColon then
-                            AddHubNotice(ts .. searchHitTag .. bodyTxt, { isNotice = true, accentRgb = { 0.54, 0.66, 0.82 } })
+                            AddHubNotice(ts .. searchHitTag .. altCharBadgeHub .. bodyTxt, { isNotice = true, accentRgb = { 0.54, 0.66, 0.82 } })
                         else
                             local addonTag = (entry.viaAddon and not isRoom) and ((Compat.AddonIconMarkup and (Compat.AddonIconMarkup(true, 12) .. " ")) or "|cff3fb950[SC]|r ") or ""
                             local mentionPrefix = ""
@@ -14006,7 +14551,7 @@ function SocialPanels:CreateChatPanel(parent)
                                 end
                             end
                             local senderDisp = senderCore .. msgLvlTag
-                            local genTagPart = (entry.generalTag and entry.generalTag ~= "") and (entry.generalTag .. " ") or ""
+                            local genTagPart = altCharBadgeHub .. ((entry.generalTag and entry.generalTag ~= "") and (entry.generalTag .. " ") or "")
                             local turnBarCol = nil
                             if not entry.incoming then
                                 turnBarCol = Theme and Theme.CHAT_SELF_BAR_COLOR or { 0.35, 0.65, 1.0 }
@@ -14186,6 +14731,9 @@ function SocialPanels:CreateChatPanel(parent)
             cw.btnThreadActions:Hide()
             cw.btnClearNotes:Hide()
             if panel.btnMentionCfg then panel.btnMentionCfg:Hide() end
+            if panel.btnGenFilter then panel.btnGenFilter:Hide() end
+            if panel.btnWorldFilter then panel.btnWorldFilter:Hide() end
+            if panel.btnCharHistory then panel.btnCharHistory:Hide() end
     cw.btnMuteThread:Hide()
             if panel._dueBar then
                 panel._dueBar:Hide()
@@ -14310,10 +14858,24 @@ function SocialPanels:CreateChatPanel(parent)
         if type(threadKey) == "string" and panel._drafts and not hasDraft then
             panel._drafts[threadKey] = nil
         end
+        local cw = panel._cw
         if panel.IsShown and panel:IsShown() and panel.Refresh then
-            if not (cw.replyInput and cw.replyInput.HasFocus and cw.replyInput:HasFocus()) then
+            if not (cw and cw.replyInput and cw.replyInput.HasFocus and cw.replyInput:HasFocus()) then
                 panel:Refresh(false)
             end
+        end
+    end)
+    ns:On("OFFICIAL_CHAT_FONT_CHANGED", function()
+        local cw = panel._cw
+        if cw and cw.ApplyHubChatFontSize then
+            cw.ApplyHubChatFontSize()
+        end
+        if panel.IsShown and panel:IsShown() and panel.Refresh then
+            panel._renderedMsgActiveKey = nil
+            panel:Refresh(false)
+        else
+            panel._dirty = true
+            panel._renderedMsgActiveKey = nil
         end
     end)
     return panel
@@ -14864,13 +15426,13 @@ local function ShowAltTooltip(anchor, altData)
     local bagCap = altData.bagTotal or 0
     local bagFree = tonumber(altData.bagFree) or 0
     local bagUsed = math.max(0, bagCap - bagFree)
-    GameTooltip:AddDoubleLine(L["Bags"], ("%d / %d (%s)"):format(bagUsed, bagCap, L["%d free"]:format(bagFree)), 0.75, 0.78, 0.85, 0.92, 0.94, 0.96)
+    GameTooltip:AddDoubleLine(L["Bags"], ("%d / %d (%s)"):format(bagUsed, bagCap, (bagFree == 1) and L["1 free"] or L["%d free"]:format(bagFree)), 0.75, 0.78, 0.85, 0.92, 0.94, 0.96)
 
     if type(altData.bank) == "table" then
         local bUsed = math.max(0, (altData.bankTotal or 0) - (altData.bankFree or 0))
         local bStr = (altData.bankTotal and altData.bankTotal > 0)
             and L["%d / %d slots"]:format(bUsed, altData.bankTotal)
-            or ("%d %s"):format(#altData.bank, L["items"])
+            or ("%d %s"):format(#altData.bank, (#altData.bank == 1) and L["item"] or L["items"])
         if altData.bankUpdatedAt and altData.bankUpdatedAt > 0 then
             bStr = bStr .. " · " .. Compat.FormatRelativeTime(altData.bankUpdatedAt, L)
         end
@@ -15529,7 +16091,7 @@ function AltUI.OpenScopeMenu(panel, selfBtn, getSelectedAltFn, renderItemsFn)
                 renderItemsFn(getSelectedAltFn(), true)
             end)
             root:CreateRadio(L["All Alts (This World)"], function()
-                return panel._allAltsScope == true and AltUI.NormalizeWorldScope(panel._itemsWorldScope) == "pool"
+    return panel._allAltsScope == true and AltUI.NormalizeWorldScope(panel._itemsWorldScope) == "pool"
             end, function()
                 panel._allAltsScope = true
                 panel._itemsWorldScope = "pool"
@@ -15541,7 +16103,7 @@ function AltUI.OpenScopeMenu(panel, selfBtn, getSelectedAltFn, renderItemsFn)
                         local wKey = w.scopeKey
                         local wLbl = L["All Alts (%s)"]:format(w.displayLabel)
                         root:CreateRadio(wLbl, function()
-                            return panel._allAltsScope == true and AltUI.NormalizeWorldScope(panel._itemsWorldScope) == wKey
+    return panel._allAltsScope == true and AltUI.NormalizeWorldScope(panel._itemsWorldScope) == wKey
                         end, function()
                             panel._allAltsScope = true
                             panel._itemsWorldScope = wKey
@@ -15551,7 +16113,7 @@ function AltUI.OpenScopeMenu(panel, selfBtn, getSelectedAltFn, renderItemsFn)
                 end
             end
             root:CreateRadio(L["All Alts (All Worlds)"], function()
-                return panel._allAltsScope == true and panel._itemsWorldScope == "all"
+    return panel._allAltsScope == true and panel._itemsWorldScope == "all"
             end, function()
                 panel._allAltsScope = true
                 panel._itemsWorldScope = "all"
@@ -15559,7 +16121,7 @@ function AltUI.OpenScopeMenu(panel, selfBtn, getSelectedAltFn, renderItemsFn)
             end)
             root:CreateDivider()
             root:CreateCheckbox(L["Include Opposite Faction"], function()
-                return panel._includeOppositeFaction == true
+    return panel._includeOppositeFaction == true
             end, function()
                 panel._includeOppositeFaction = not panel._includeOppositeFaction
                 panel._allAltsScope = true
@@ -15590,7 +16152,7 @@ function AltUI.OpenWorldSortMenu(panel, selfBtn, sortModes, fallbackStep)
             for _, m in ipairs(sortModes) do
                 local id = m.id
                 root:CreateRadio(m.label, function()
-                    return panel._sortBy == id
+    return panel._sortBy == id
                 end, function()
                     panel._sortBy = id
                     panel:Refresh(true)
@@ -15969,7 +16531,7 @@ function AltUI.CreateAccountMatrixPane(panel, subArea, AddHelpFn, openAltActionM
             row.col2Top:SetPoint("TOPLEFT", row, "TOPLEFT", row._c2x or 100, -7)
             row.col2Top:SetWidth(row._c2w or 70)
             row.col2Top:SetJustifyH("LEFT")
-            row.col2Top:SetText((lockCount > 0) and ("|cffff9b3d" .. L["%d lockouts"]:format(lockCount) .. "|r") or ("|cff3fb950" .. L["No lockouts"] .. "|r"))
+            row.col2Top:SetText((lockCount > 0) and ("|cffff9b3d" .. ((lockCount == 1) and L["1 lockout"] or L["%d lockouts"]:format(lockCount)) .. "|r") or ("|cff3fb950" .. L["No lockouts"] .. "|r"))
             row.col2Bot:SetText(hasReadyCraft and ("|cff3fb950" .. L["Craft Ready"] .. "|r") or ("|cff8d98a6" .. L["No ready CD"] .. "|r"))
 
             local reps = (ns.Alts and ns.Alts.GetReputations) and ns.Alts:GetReputations(alt) or {}
@@ -15988,7 +16550,7 @@ function AltUI.CreateAccountMatrixPane(panel, subArea, AddHelpFn, openAltActionM
             for _, mk in ipairs(marks) do
                 totMarks = totMarks + (tonumber(mk.count) or 0)
             end
-            row.col4Top:SetText((totMarks > 0) and ("|cffffd24d" .. L["%d marks"]:format(totMarks) .. "|r") or "|cff8d98a60|r")
+            row.col4Top:SetText((totMarks > 0) and ("|cffffd24d" .. ((totMarks == 1) and L["1 mark"] or L["%d marks"]:format(totMarks)) .. "|r") or "|cff8d98a60|r")
             if hasMail then
                 row.col4Bot:SetText("|cffffb833" .. L["Mailbox"] .. (ageDays >= 15 and (" " .. ageDays .. "d") or "") .. "|r")
             else
@@ -16031,7 +16593,7 @@ function AltUI.CreateAccountMatrixPane(panel, subArea, AddHelpFn, openAltActionM
             end
         end
         if lockCount > 0 then
-            row.col2Bot:SetText("|cffff9b3d" .. L["%d lockouts"]:format(lockCount) .. "|r")
+            row.col2Bot:SetText("|cffff9b3d" .. ((lockCount == 1) and L["1 lockout"] or L["%d lockouts"]:format(lockCount)) .. "|r")
         else
             local seenStr = isCurrent and ("|cff3fb950" .. L["Current"] .. "|r") or Compat.FormatRelativeTime(alt.lastActive, L)
             local locOrTime = (not compact and alt.zone and alt.zone ~= "") and alt.zone or seenStr
@@ -16377,10 +16939,10 @@ function SocialPanels:CreateAltsPanel(parent)
     narrowTabBar:Hide()
 
     local btnNarrowAlts = Theme:CreateButton(narrowTabBar, 70, 22, L["Alts"], "tab")
-    local btnNarrowOverview = Theme:CreateButton(narrowTabBar, 68, 22, L["Overview"], "tab")
-    local btnNarrowItems = Theme:CreateButton(narrowTabBar, 58, 22, L["Items"], "tab")
-    local btnNarrowGear = Theme:CreateButton(narrowTabBar, 68, 22, L["Gear"], "tab")
-    local btnNarrowAccount = Theme:CreateButton(narrowTabBar, 58, 22, L["Account"], "tab")
+    local btnNarrowOverview = Theme:CreateButton(narrowTabBar, 82, 22, L["Overview"], "tab")
+    local btnNarrowItems = Theme:CreateButton(narrowTabBar, 66, 22, L["Items"], "tab")
+    local btnNarrowGear = Theme:CreateButton(narrowTabBar, 76, 22, L["Gear"], "tab")
+    local btnNarrowAccount = Theme:CreateButton(narrowTabBar, 82, 22, L["Account"], "tab")
     for _, nb in ipairs({ btnNarrowAlts, btnNarrowOverview, btnNarrowItems, btnNarrowGear, btnNarrowAccount }) do
         if nb.SetClipsChildren then nb:SetClipsChildren(true) end
     end
@@ -16478,34 +17040,34 @@ function SocialPanels:CreateAltsPanel(parent)
         row.classIcon:SetPoint("TOPLEFT", row, "TOPLEFT", 9, -6)
         row.classIcon:SetTexture("Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES")
 
-        row.goldText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.goldText = row:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("caption"))
         row.goldText:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -6)
         row.goldText:SetJustifyH("RIGHT")
         row.goldText:SetWordWrap(false)
 
-        row.nameText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        row.nameText = row:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("highlight"))
         row.nameText:SetPoint("TOPLEFT", row.classIcon, "TOPRIGHT", 7, 1)
         row.nameText:SetPoint("RIGHT", row.goldText, "LEFT", -6, 0)
         row.nameText:SetJustifyH("LEFT")
         row.nameText:SetWordWrap(false)
 
-        row.badgesText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        row.badgesText:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -23)
+        row.badgesText = row:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("caption"))
+        row.badgesText:SetPoint("TOPRIGHT", row.goldText, "BOTTOMRIGHT", 0, -2)
         row.badgesText:SetJustifyH("RIGHT")
         row.badgesText:SetWordWrap(false)
 
-        row.zoneText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        row.zoneText:SetPoint("TOPLEFT", row.classIcon, "TOPRIGHT", 7, -16)
+        row.zoneText = row:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("caption"))
+        row.zoneText:SetPoint("TOPLEFT", row.nameText, "BOTTOMLEFT", 0, -2)
         row.zoneText:SetPoint("RIGHT", row.badgesText, "LEFT", -6, 0)
         row.zoneText:SetJustifyH("LEFT")
         row.zoneText:SetWordWrap(false)
 
-        row.seenText = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        row.seenText = row:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("meta"))
         row.seenText:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -8, 5)
         row.seenText:SetJustifyH("RIGHT")
         row.seenText:SetWordWrap(false)
 
-        row.profText = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        row.profText = row:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("meta"))
         row.profText:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 10, 5)
         row.profText:SetPoint("RIGHT", row.seenText, "LEFT", -6, 0)
         row.profText:SetJustifyH("LEFT")
@@ -16618,7 +17180,7 @@ function SocialPanels:CreateAltsPanel(parent)
         local lockCount = (ns.Alts and ns.Alts.GetLockouts) and #ns.Alts:GetLockouts(alt) or 0
         local rightFoot = isCurrent and ("|cff3fb950" .. L["Current"] .. "|r") or Compat.FormatRelativeTime(alt.lastActive, L)
         if lockCount > 0 then
-            rightFoot = ("|cffff9b3d%s|r · %s"):format(L["%d lockouts"]:format(lockCount), rightFoot)
+            rightFoot = ("|cffff9b3d%s|r · %s"):format((lockCount == 1) and L["1 lockout"] or L["%d lockouts"]:format(lockCount), rightFoot)
         end
         row.seenText:SetText(rightFoot)
     end)
@@ -16685,7 +17247,7 @@ function SocialPanels:CreateAltsPanel(parent)
                     tag = "3/4 · " .. L["Items"],
                     text = L["Type to search, click the bag icon to filter source/category/rarity (including Recipes), click the people icon to switch single-alt vs all-alts & world/faction scope, Shift+Click to link, Ctrl+Click to preview, or Right-Click for actions."],
                     target = function()
-                        return (itemsFrame and itemsFrame:IsShown() and itemsToolbar) or (wideTabBar and wideTabBar:IsShown() and wideTabBar) or narrowTabBar
+                        return (panel._itemsFrame and panel._itemsFrame:IsShown() and panel._itemsToolbar) or (panel._wideTabBar and panel._wideTabBar:IsShown() and panel._wideTabBar) or narrowTabBar
                     end,
                 },
                 {
@@ -16705,13 +17267,13 @@ function SocialPanels:CreateAltsPanel(parent)
     Theme:AutoFitButton(btnActions, 64, 12, 108)
     btnActions:SetPoint("RIGHT", headerHelpBtn or charHeader, headerHelpBtn and "LEFT" or "RIGHT", -4, 0)
 
-    local charTitleLbl = charHeader:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    local charTitleLbl = charHeader:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("heading"))
     charTitleLbl:SetPoint("TOPLEFT", charIcon, "TOPRIGHT", 8, -1)
     charTitleLbl:SetPoint("RIGHT", btnActions, "LEFT", -8, 0)
     charTitleLbl:SetJustifyH("LEFT")
     charTitleLbl:SetWordWrap(false)
 
-    local charSubLbl = charHeader:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local charSubLbl = charHeader:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("caption"))
     charSubLbl:SetPoint("BOTTOMLEFT", charIcon, "BOTTOMRIGHT", 8, 1)
     charSubLbl:SetPoint("RIGHT", btnActions, "LEFT", -8, 0)
     charSubLbl:SetJustifyH("LEFT")
@@ -16720,6 +17282,7 @@ function SocialPanels:CreateAltsPanel(parent)
 
     -- Wide Sub-Tabs Bar (Overview | Items | Gear | Account)
     local wideTabBar = CreateFrame("Frame", nil, inspectorPane)
+    panel._wideTabBar = wideTabBar
     wideTabBar:SetPoint("TOPLEFT", charHeader, "BOTTOMLEFT", 4, -4)
     wideTabBar:SetPoint("TOPRIGHT", charHeader, "BOTTOMRIGHT", -4, -4)
     wideTabBar:SetHeight(26)
@@ -17098,13 +17661,13 @@ function SocialPanels:CreateAltsPanel(parent)
         elseif bagCap > 0 and bagFreeVal <= 4 then
             br, bg, bb = 0.92, 0.56, 0.20
         end
-        AddBar(bagFrac, br, bg, bb, ("%s: %d / %d (%s)"):format(L["Bags"], bagUsed, bagCap, L["%d free"]:format(bagFreeVal)))
+        AddBar(bagFrac, br, bg, bb, ("%s: %d / %d (%s)"):format(L["Bags"], bagUsed, bagCap, (bagFreeVal == 1) and L["1 free"] or L["%d free"]:format(bagFreeVal)))
 
         if type(altData.bank) == "table" then
             local bankUsed = math.max(0, (altData.bankTotal or 0) - (altData.bankFree or 0))
             local bankStr = (altData.bankTotal and altData.bankTotal > 0)
                 and L["%d / %d slots"]:format(bankUsed, altData.bankTotal)
-                or ("%d %s"):format(#altData.bank, L["items"])
+                or ("%d %s"):format(#altData.bank, (#altData.bank == 1) and L["item"] or L["items"])
             if altData.bankUpdatedAt and altData.bankUpdatedAt > 0 then
                 bankStr = bankStr .. " · " .. Compat.FormatRelativeTime(altData.bankUpdatedAt, L)
             end
@@ -17300,10 +17863,12 @@ function SocialPanels:CreateAltsPanel(parent)
     -- Sub-View 2: Items (Search + Scope + Filter + Grid/List Toggle)
     -- ========================================================================
     local itemsFrame = CreateFrame("Frame", nil, subArea)
+    panel._itemsFrame = itemsFrame
     itemsFrame:SetAllPoints()
     itemsFrame:Hide()
 
     local itemsToolbar = CreateFrame("Frame", nil, itemsFrame)
+    panel._itemsToolbar = itemsToolbar
     itemsToolbar:SetPoint("TOPLEFT", itemsFrame, "TOPLEFT", 2, -2)
     itemsToolbar:SetPoint("TOPRIGHT", itemsFrame, "TOPRIGHT", -2, -2)
     itemsToolbar:SetHeight(24)
@@ -17938,7 +18503,7 @@ function SocialPanels:CreateAltsPanel(parent)
         for _, sec in ipairs(sections) do
             shownCount = shownCount + #sec.items
         end
-        infoLbl:SetText(shownCount > 0 and L["%d items"]:format(shownCount) or "")
+        infoLbl:SetText(shownCount > 0 and ((shownCount == 1) and L["1 item"] or L["%d items"]:format(shownCount)) or "")
 
         local isList = (panel._viewMode == "list")
         bagGridScroll.container:SetShown(not isList)
@@ -18290,6 +18855,9 @@ function SocialPanels:CreateAltsPanel(parent)
                 elseif emb.settingsCompactBtn and emb.settingsCompactBtn:IsShown() then
                     rClear = rClear + (emb.settingsCompactBtn:GetWidth() or 22) + 6
                 end
+                if emb.textSizeBtn and emb.textSizeBtn:IsShown() then
+                    rClear = rClear + (emb.textSizeBtn:GetWidth() or 26) + 6
+                end
                 if emb.updateBtn and emb.updateBtn:IsShown() then
                     rClear = rClear + (emb.updateBtn:GetWidth() or 24) + 6
                 end
@@ -18481,7 +19049,7 @@ function SocialPanels:CreateAltsPanel(parent)
                             mailTag
                         )
                         root:CreateRadio(lbl, function()
-                            return panel._selectedKey == rec.key
+    return panel._selectedKey == rec.key
                         end, function()
                             panel._userPickedAlt = true
                             panel._selectedKey = rec.key
@@ -18679,7 +19247,25 @@ function SocialPanels:CreateAltsPanel(parent)
                 rosterScroll.container:SetPoint("BOTTOMRIGHT", showOtherHint and panel._worldHintBar or panel._goldBar, "TOPRIGHT", -2, 2)
             end
             local rosterEmpty = (scopeArg == "pool" or scopeArg == "all") and L["No characters recorded yet."] or L["No alts recorded in this world yet."]
+            if rosterScroll and rosterScroll.SetRowHeight then
+                local hiSz = (Theme.GetRoleFontSize and Theme:GetRoleFontSize("highlight")) or 13
+                local capSz = (Theme.GetRoleFontSize and Theme:GetRoleFontSize("caption")) or 12
+                local metaSz = (Theme.GetRoleFontSize and Theme:GetRoleFontSize("meta")) or 11
+                local wantAltRowH = math.max(58, math.floor(hiSz + capSz + metaSz + 22))
+                if rosterScroll._scLastAltRowH ~= wantAltRowH then
+                    rosterScroll._scLastAltRowH = wantAltRowH
+                    rosterScroll:SetRowHeight(wantAltRowH)
+                end
+            end
             rosterScroll:SetData(list, rosterEmpty, resetScroll)
+        end
+        if charHeader and Theme and Theme.GetRoleFontSize then
+            local headSz = Theme:GetRoleFontSize("heading") or 14
+            local capSz = Theme:GetRoleFontSize("caption") or 12
+            local wantHdrH = math.max(38, math.floor(headSz + capSz + 12))
+            if math.abs((charHeader:GetHeight() or 38) - wantHdrH) >= 1 then
+                charHeader:SetHeight(wantHdrH)
+            end
         end
         if (not isNarrow) or activeSub ~= "alts" then
             if activeSub ~= "account" then
@@ -18868,6 +19454,13 @@ function SocialPanels:CreateAltsPanel(parent)
         ns:On("ALTS_UPDATED", function()
             if panel:IsShown() and not isRefreshing then
                 panel:Refresh(false)
+            end
+        end)
+        ns:On("OFFICIAL_CHAT_FONT_CHANGED", function()
+            if panel:IsShown() and not isRefreshing then
+                panel:Refresh(false)
+            else
+                panel._dirty = true
             end
         end)
     end
@@ -19798,7 +20391,7 @@ function SocialPanels:OpenFolderBatchModal(initialFolder)
             for _, v in pairs(m._selected or {}) do
                 if v == true then n = n + 1 end
             end
-            m.selCountFs:SetText(string.format(L["%d selected"], n))
+            m.selCountFs:SetText((n == 1) and L["1 selected"] or string.format(L["%d selected"], n))
             local p = Theme:GetPalette()
             m.selCountFs:SetTextColor(n > 0 and 0.35 or p.textMuted[1], n > 0 and 0.90 or p.textMuted[2], n > 0 and 0.52 or p.textMuted[3])
             local folderTxt = Compat.CleanInput and Compat.CleanInput(m.folderInput:GetText() or "") or ""
@@ -20039,4 +20632,25 @@ function SocialPanels:OpenFolderBatchModal(initialFolder)
     Theme:SyncSubtreeLayers(folderBatchModal, 8)
     folderBatchModal:Show()
     if folderBatchModal.Raise then folderBatchModal:Raise() end
+end
+
+function SocialPanels:FlushActiveChatDraft()
+    local panel = self._activeChatHubPanel
+    if not (panel and panel._hubReplyInput and ns.Chat and ns.Chat.SetQuickReplyDraft) then
+        return
+    end
+    local slotKey = panel._lastDraftSlotKey or panel._lastDraftThreadKey or ns.Chat.activeThreadKey
+    if not (type(slotKey) == "string" and slotKey ~= "") then
+        return
+    end
+    if panel._composeState and panel._composeState.mode == "edit" then
+        ns.Chat:SetQuickReplyDraft(slotKey, panel._composeState.prevDraft or "")
+        return
+    end
+    local rawTxt = panel._hubReplyInput:GetText() or ""
+    if rawTxt:sub(1, 1) == "/" then
+        return
+    end
+    local cleanTrim = (Compat and Compat.Trim and Compat.Trim(rawTxt)) or rawTxt:match("^%s*(.-)%s*$") or ""
+    ns.Chat:SetQuickReplyDraft(slotKey, (cleanTrim ~= "") and rawTxt or "")
 end

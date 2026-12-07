@@ -28,6 +28,7 @@ local Watchlist = {
     whoOnShowHooked = false,
     restoreSeq = 0,
     chatFilterActive = false,
+    whoFilterGraceUntil = 0,
     tokenCounter = 0,
     _sessionBNetWatched = {}, -- session-only BNet friend watch slots before a WoW char name is observed (never saved to SavedVariables)
 }
@@ -397,45 +398,125 @@ local function ParseWhoSystemLine(clean)
     return nil
 end
 
+local whoCooldownPattern = nil
+local function EnsureWhoCooldownPattern()
+    if whoCooldownPattern ~= nil then
+        return whoCooldownPattern or nil
+    end
+    local tmpl = Safe.String and Safe.String(_G.ERR_WHO_COOLDOWN_S)
+    if type(tmpl) == "string" and tmpl ~= "" then
+        local esc = tmpl:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+        esc = esc:gsub("%%%%%d*%$?s", ".+"):gsub("%%%%%d*%$?d", "%%d+")
+        whoCooldownPattern = "^" .. esc .. "$"
+    else
+        whoCooldownPattern = false
+    end
+    return whoCooldownPattern or nil
+end
+
+local function IsWhoCooldownMessage(clean, lower)
+    local pat = EnsureWhoCooldownPattern()
+    if pat and clean:find(pat) ~= nil then
+        return true
+    end
+    if lower:find("usar /who novamente", 1, true)
+        or lower:find("esperar mais um pouco antes de usar /who", 1, true)
+        or lower:find("before sending another who", 1, true)
+        or (lower:find("wait a little while before", 1, true) and lower:find("/who", 1, true))
+        or lower:find("antes de usar /quién", 1, true)
+        or lower:find("antes de usar /quien", 1, true)
+        or lower:find("antes de usar /who", 1, true)
+    then
+        return true
+    end
+    return false
+end
+
+local function IsWhoSummaryLine(clean, lower)
+    if not clean:find("%d+") then
+        return false
+    end
+    if lower:find("%d+%s+jogadores?%s+no total")
+        or lower:find("%d+%s+players?%s+total")
+        or lower:find("%d+%s+jugadores?%s+en total")
+        or lower:find("more than %d+%s+players?%s+total")
+        or lower:find("mais de %d+%s+jogadores?")
+        or lower:find("m[aá]s de %d+%s+jugadores?")
+    then
+        return true
+    end
+    return false
+end
+
 local function SystemChatFilter(_, _, msg)
-    if not Watchlist.pending then
+    local monoNow = (GetTime and GetTime()) or 0
+    local isPending = Watchlist.pending ~= nil
+    local inGrace = (not isPending) and monoNow <= (Watchlist.whoFilterGraceUntil or 0)
+    if (not isPending) and (not inGrace) then
         return false
     end
     local clean = Safe.String(msg)
-    if not clean then return false end
+    if not clean or clean == "" then return false end
 
     -- Match genuine /who output formats (both in chat_filter and silent_ui when server routes < 3 results to chat).
     local whoMatch = ParseWhoSystemLine(clean)
     if whoMatch and whoMatch.parsed then
-        Watchlist.pending.chatMatches = Watchlist.pending.chatMatches or {}
-        local dup = false
-        for _, existing in ipairs(Watchlist.pending.chatMatches) do
-            if existing.parsed and existing.parsed.lookupKey == whoMatch.parsed.lookupKey then
-                dup = true
-                if whoMatch.level and whoMatch.level > 0 then existing.level = whoMatch.level end
-                if whoMatch.classFile then existing.classFile = whoMatch.classFile end
-                if whoMatch.area and whoMatch.area ~= "" then existing.area = whoMatch.area end
-                if whoMatch.guild and whoMatch.guild ~= "" then existing.guild = whoMatch.guild end
-                break
+        if isPending and Watchlist.pending then
+            Watchlist.pending.chatMatches = Watchlist.pending.chatMatches or {}
+            local dup = false
+            for _, existing in ipairs(Watchlist.pending.chatMatches) do
+                if existing.parsed and existing.parsed.lookupKey == whoMatch.parsed.lookupKey then
+                    dup = true
+                    if whoMatch.level and whoMatch.level > 0 then existing.level = whoMatch.level end
+                    if whoMatch.classFile then existing.classFile = whoMatch.classFile end
+                    if whoMatch.area and whoMatch.area ~= "" then existing.area = whoMatch.area end
+                    if whoMatch.guild and whoMatch.guild ~= "" then existing.guild = whoMatch.guild end
+                    break
+                end
             end
-        end
-        if not dup then
-            table.insert(Watchlist.pending.chatMatches, whoMatch)
+            if not dup then
+                table.insert(Watchlist.pending.chatMatches, whoMatch)
+            end
         end
         return true
     end
 
-    -- Suppress trailing /who summary line ("0 players total" / "Total: 0 jogadores") during active query.
-    local lower = clean:lower()
-    local looksLikeWhoSummary = clean:find("%d+") and (lower:find("total") or lower:find("player") or lower:find("jogador") or lower:find("jugador") or lower:find("encontrad") or lower:find("pessoa"))
-    if looksLikeWhoSummary then
-        Watchlist.pending.sawSummary = true
-        local pendingTok = Watchlist.pending.token
-        C_Timer.After(0.06, function()
-            if Watchlist.pending and Watchlist.pending.token == pendingTok then
-                Watchlist:FinishChatFilterQuery()
-            end
-        end)
+    local lower = (Compat.LowerUtf8 and Compat.LowerUtf8(clean)) or clean:lower()
+
+    -- Suppress Blizzard /who rate-limit warnings and apply mandatory +10s backoff cleanly.
+    if IsWhoCooldownMessage(clean, lower) then
+        Watchlist.backoffUntil = math.max(Watchlist.backoffUntil or 0, monoNow + 10.0)
+        Watchlist.whoFilterGraceUntil = math.max(Watchlist.whoFilterGraceUntil or 0, monoNow + 2.5)
+        if isPending and Watchlist.pending then
+            local pendingTok = Watchlist.pending.token
+            C_Timer.After(0.05, function()
+                if Watchlist.pending and Watchlist.pending.token == pendingTok then
+                    if Watchlist.pending.inlineChatOnly == true and Watchlist.pending.displayName and ns.Chat and ns.Chat.ClearInlineWhoState then
+                        ns.Chat:ClearInlineWhoState(Watchlist.pending.displayName)
+                    end
+                    local silentP = Watchlist.pending.silent
+                    Watchlist.pending.chatThrottled = true
+                    Watchlist:FinishChatFilterQuery(true)
+                    if not silentP and ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.ShowInlineNotice then
+                        ns.QuickReply:ShowInlineNotice(L["/who cooldown active (%ds remaining)."]:format(math.max(1, Watchlist:GetCooldownRemaining())))
+                    end
+                end
+            end)
+        end
+        return true
+    end
+
+    -- Suppress trailing /who summary line ("0 players total" / "0 jogadores no total") during query and brief post-update grace.
+    if IsWhoSummaryLine(clean, lower) then
+        if isPending and Watchlist.pending then
+            Watchlist.pending.sawSummary = true
+            local pendingTok = Watchlist.pending.token
+            C_Timer.After(0.06, function()
+                if Watchlist.pending and Watchlist.pending.token == pendingTok then
+                    Watchlist:FinishChatFilterQuery()
+                end
+            end)
+        end
         return true
     end
 
@@ -447,6 +528,10 @@ local function CleanupPending(preserveSuppress)
     local wasSilentUi = pending and pending.mode == "silent_ui"
     local prevWhoToUi = pending and pending.prevWhoToUi
     Watchlist.pending = nil
+    local monoNow = (GetTime and GetTime()) or 0
+    if preserveSuppress then
+        Watchlist.whoFilterGraceUntil = math.max(Watchlist.whoFilterGraceUntil or 0, monoNow + 2.2)
+    end
     if preserveSuppress and wasSilentUi then
         if not Watchlist.lfgWasShownBeforeWho then
             SafeHideFrame(_G.LFGWhoListFrame)
@@ -471,8 +556,21 @@ local function CleanupPending(preserveSuppress)
         end
     end
     if Watchlist.chatFilterActive then
-        Watchlist.chatFilterActive = false
-        RemoveChatFilter(SystemChatFilter)
+        local graceNow = (GetTime and GetTime()) or 0
+        if graceNow < (Watchlist.whoFilterGraceUntil or 0) and C_Timer and C_Timer.After then
+            local remWait = math.max(0.2, (Watchlist.whoFilterGraceUntil - graceNow) + 0.15)
+            Watchlist._graceSeq = (Watchlist._graceSeq or 0) + 1
+            local mySeq = Watchlist._graceSeq
+            C_Timer.After(remWait, function()
+                if Watchlist._graceSeq == mySeq and not Watchlist.pending and ((GetTime and GetTime() or 0) >= (Watchlist.whoFilterGraceUntil or 0)) then
+                    Watchlist.chatFilterActive = false
+                    RemoveChatFilter(SystemChatFilter)
+                end
+            end)
+        else
+            Watchlist.chatFilterActive = false
+            RemoveChatFilter(SystemChatFilter)
+        end
     end
 end
 
@@ -964,37 +1062,64 @@ function Watchlist:Remove(id)
 end
 
 function Watchlist:SetNote(id, note)
+    local clean = Compat.CleanInput(note or "") or ""
     local list = Store:GetWatchlistTable()
     local entry = list[id]
-    if not entry then return false end
-    entry.note = Compat.CleanInput(note or "") or ""
-    ns:Emit("WATCHLIST_UPDATED")
-    return true
+    if entry then
+        entry.note = clean
+        ns:Emit("WATCHLIST_UPDATED")
+        return true
+    end
+    local parsed = id and Compat.ParseCharacterName and Compat.ParseCharacterName(id)
+    local dispName = (Store.socialDirectoryByLookup and Store.socialDirectoryByLookup[id] and Store.socialDirectoryByLookup[id].displayName)
+        or (parsed and parsed.displayName)
+        or id
+    local didNative = false
+    if dispName and Compat.IsCharacterFriend and Compat.IsCharacterFriend(dispName) and Compat.SetCharacterFriendNote then
+        didNative = Compat.SetCharacterFriendNote(dispName, clean) == true
+    end
+    if Store and Store.SetSocialMeta and id then
+        Store:SetSocialMeta(id, { note = clean, displayName = dispName })
+        ns:Emit("WATCHLIST_UPDATED")
+        return true
+    end
+    return didNative
 end
 
 function Watchlist:ToggleFavorite(id)
     local list = Store:GetWatchlistTable()
     local entry = list[id]
-    if not entry then return false end
-    local curFav = (entry.favorite == true) or (Store.IsSocialFavorite and Store:IsSocialFavorite(id) == true)
+    local curFav = (entry and entry.favorite == true) or (Store.IsSocialFavorite and Store:IsSocialFavorite(id) == true)
     local nextFav = not curFav
-    entry.favorite = nextFav
-    if Store and Store.SetSocialFavorite then
-        Store:SetSocialFavorite(id, nextFav)
-    else
-        ns:Emit("WATCHLIST_UPDATED")
+    if entry then
+        entry.favorite = nextFav
     end
-    return true
+    if Store and Store.SetSocialFavorite and id then
+        Store:SetSocialFavorite(id, nextFav)
+        return true
+    end
+    if entry then
+        ns:Emit("WATCHLIST_UPDATED")
+        return true
+    end
+    return false
 end
 
 function Watchlist:SetGroup(id, groupName)
+    local clean = Compat.CleanInput(groupName or "")
     local list = Store:GetWatchlistTable()
     local entry = list[id]
-    if not entry then return false end
-    local clean = Compat.CleanInput(groupName or "")
-    entry.group = clean
-    ns:Emit("WATCHLIST_UPDATED")
-    return true
+    if entry then
+        entry.group = clean
+        ns:Emit("WATCHLIST_UPDATED")
+        return true
+    end
+    if Store and Store.SetSocialMeta and id then
+        Store:SetSocialMeta(id, { folder = clean })
+        ns:Emit("WATCHLIST_UPDATED")
+        return true
+    end
+    return false
 end
 
 function Watchlist:GetGroups()
@@ -1061,6 +1186,9 @@ local function IsEntryLiveConfirmed(entry, now)
     if entry.activeAltLookup and Store and Store.nearby and Store.nearby[entry.activeAltLookup] and (now - (Store.nearby[entry.activeAltLookup].lastSeen or 0)) <= 180 then
         return true
     end
+    if entry.id and ns.Chat and ns.Chat.IsPeerConfirmedOnline and ns.Chat:IsPeerConfirmedOnline(entry.id, 180) then
+        return true
+    end
     return false
 end
 
@@ -1090,9 +1218,6 @@ function Watchlist:ExpireStaleOnlineEntries(silentEmit)
                         entry.status = "unknown"
                         entry._expiredOnline = true
                         changed = true
-                        if ns.Chat and ns.Chat.QueuePresenceProbe and entry.id and entry.displayName then
-                            ns.Chat:QueuePresenceProbe(entry.id, entry.displayName, true)
-                        end
                     end
                 end
             elseif entry.status == "unknown" then
@@ -1114,19 +1239,215 @@ function Watchlist:ExpireStaleOnlineEntries(silentEmit)
     return changed
 end
 
+local function BuildSyncedFriendAndFavoriteEntries(seenIds, now)
+    local synced = {}
+    if ns.db and ns.db.settings and ns.db.settings.watchlistIncludeGameFriends == false then
+        return synced
+    end
+    local dirByLk = Store and Store.socialDirectoryByLookup or {}
+    local function IsAvoidOrIgnored(lk)
+        if not lk or lk == "" then return true end
+        local meta = Store and ((Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(lk)) or (Store.GetSocialMeta and Store:GetSocialMeta(lk))) or nil
+        if meta and meta.flag == "AVOID" then return true end
+        if Store and Store.IsAccountIgnored and Store:IsAccountIgnored(lk) then return true end
+        return false
+    end
+
+    local function MakeSyncedRow(lk, disp, firstName, surname, opts)
+        opts = opts or {}
+        local dirRow = dirByLk[lk]
+        local pres = Store and Store.GetFriendPresence and Store:GetFriendPresence(lk) or nil
+        local comp = Store and Store.GetRecentCompanion and Store:GetRecentCompanion(lk) or nil
+        local meta = Store and ((Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(lk)) or (Store.GetSocialMeta and Store:GetSocialMeta(lk))) or nil
+        local nb = (Store and Store.nearby and Store.nearby[lk]) or nil
+        local isFav = (opts.favorite == true) or (Store and Store.IsSocialFavorite and Store:IsSocialFavorite(lk) == true)
+        local guid = opts.guid or (dirRow and dirRow.guid) or (comp and comp.guid) or (nb and nb.guid) or nil
+        local grpConn = Compat and Compat.GetMyGroupMemberConnection and Compat.GetMyGroupMemberConnection(disp, guid)
+        local isOnline = (opts.online == true)
+            or (dirRow and (dirRow.friendOnline == true or dirRow.guildOnline == true or (dirRow.online == true and dirRow.bnetState == "wow_forever")))
+            or (grpConn == true)
+            or (nb ~= nil and (now - (nb.lastSeen or 0)) <= 180)
+        local statusVal
+        if isOnline then
+            statusVal = "online"
+        elseif opts.isNativeFriend or (dirRow and dirRow.sources and (dirRow.sources.friend or dirRow.sources.guild)) or (pres and pres.lastSeen) or comp then
+            statusVal = "offline"
+        else
+            statusVal = "unknown"
+        end
+        local classFile = opts.classFile
+            or (dirRow and dirRow.classFile)
+            or (pres and pres.lastClass)
+            or (comp and comp.classFile)
+            or (nb and nb.classFile)
+            or (guid and Compat.ClassFileFromGuid and Compat.ClassFileFromGuid(guid))
+            or nil
+        local level = (opts.level and opts.level > 0 and opts.level)
+            or (dirRow and dirRow.level and dirRow.level > 0 and dirRow.level)
+            or (pres and pres.lastLevel and pres.lastLevel > 0 and pres.lastLevel)
+            or (comp and comp.level and comp.level > 0 and comp.level)
+            or (nb and nb.level and nb.level > 0 and nb.level)
+            or nil
+        local area = (opts.area and opts.area ~= "" and opts.area)
+            or (dirRow and dirRow.area and dirRow.area ~= "" and dirRow.area)
+            or (pres and pres.lastArea and pres.lastArea ~= "" and pres.lastArea)
+            or (comp and ((comp.zone and comp.zone ~= "" and comp.zone) or (comp.area and comp.area ~= "" and comp.area)))
+            or (nb and nb.area and nb.area ~= "" and nb.area)
+            or nil
+        local guild = (dirRow and dirRow.guild and dirRow.guild ~= "" and dirRow.guild)
+            or (comp and comp.guild and comp.guild ~= "" and comp.guild)
+            or (nb and nb.guild and nb.guild ~= "" and nb.guild)
+            or nil
+        local lastSeen = (isOnline and now)
+            or (dirRow and dirRow.lastSeen)
+            or (pres and pres.lastSeen)
+            or (comp and comp.lastSeen)
+            or (meta and meta.updatedAt)
+            or nil
+        local isFriendFlag = (opts.isNativeFriend == true) or (dirRow and dirRow.sources and dirRow.sources.friend == true) == true
+        return {
+            id = lk,
+            lookupKey = lk,
+            displayName = disp,
+            firstName = firstName,
+            surname = surname,
+            guid = guid,
+            classFile = classFile,
+            level = level,
+            area = area,
+            guild = guild,
+            note = (opts.note and opts.note ~= "" and opts.note) or (dirRow and dirRow.friendNote) or (meta and meta.note) or "",
+            group = (meta and meta.folder and meta.folder ~= "") and meta.folder or nil,
+            favorite = isFav and true or nil,
+            status = statusVal,
+            source = isFriendFlag and "friend" or ((dirRow and dirRow.sources and dirRow.sources.guild and "guild") or "favorite"),
+            lastSeen = lastSeen,
+            addedAt = (meta and meta.updatedAt) or 0,
+            isNativeFriendSync = isFriendFlag and true or nil,
+            isFavoriteSync = (not isFriendFlag) and true or nil,
+            isGameFriend = isFriendFlag and true or nil,
+            afk = opts.afk == true,
+            dnd = opts.dnd == true,
+        }
+    end
+
+    -- 1. Live in-game WoW Character Friends (zero /who cost).
+    if Compat and Compat.ForEachCharacterFriend then
+        Compat.ForEachCharacterFriend(function(rawName, guid, isOnline, lvl, classLoc, area, notes, isAfk, isDnd)
+            if not (Compat.IsMe and Compat.IsMe(rawName, guid)) then
+                local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(rawName)
+                if parsed and parsed.lookupKey and not seenIds[parsed.lookupKey] and not IsAvoidOrIgnored(parsed.lookupKey) then
+                    seenIds[parsed.lookupKey] = true
+                    local cf = Compat.ClassFileFromLocalized and Compat.ClassFileFromLocalized(classLoc) or nil
+                    synced[#synced + 1] = MakeSyncedRow(parsed.lookupKey, parsed.displayName, parsed.firstName, parsed.surname, {
+                        isNativeFriend = true,
+                        online = isOnline == true,
+                        guid = guid,
+                        level = lvl,
+                        classFile = cf,
+                        area = area,
+                        note = notes,
+                        afk = isAfk == true,
+                        dnd = isDnd == true,
+                    })
+                end
+            end
+        end)
+    end
+
+    -- 2. Any in-game Character Friends cached in Store.socialDirectory not yet yielded above.
+    for _, row in pairs(Store and Store.socialDirectory or {}) do
+        local lk = row and row.lookupKey
+        if lk and row.samePool ~= false and row.sameFaction ~= false and row.hasCharacterName ~= false
+            and row.sources and row.sources.friend == true
+            and not seenIds[lk]
+            and not IsAvoidOrIgnored(lk)
+            and not (Compat.IsMe and Compat.IsMe(row.displayName or lk, row.guid))
+        then
+            seenIds[lk] = true
+            local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(row.displayName or lk)
+            synced[#synced + 1] = MakeSyncedRow(lk, (parsed and parsed.displayName) or row.displayName or lk, parsed and parsed.firstName, parsed and parsed.surname, {
+                isNativeFriend = true,
+                online = row.friendOnline == true or row.online == true,
+                guid = row.guid,
+                level = row.level,
+                classFile = row.classFile,
+                area = row.area,
+                note = row.friendNote,
+                afk = row.afk == true,
+                dnd = row.dnd == true,
+            })
+        end
+    end
+
+    -- 3. Favorited same-pool characters (socialMeta / friendPresence) not manually added to Watchlist yet.
+    local function ScanFavBucket(tbl)
+        if type(tbl) ~= "table" then return end
+        for rawKey, rec in pairs(tbl) do
+            if type(rawKey) == "string" and rawKey ~= "" and type(rec) == "table" and rec.favorite == true then
+                local cand = rec.displayName or rec.fullName or rawKey
+                local parsed = Compat and Compat.ParseCharacterName and Compat.ParseCharacterName(cand)
+                local lk = parsed and parsed.lookupKey
+                local disp = (parsed and parsed.displayName) or cand
+                if lk and not seenIds[lk]
+                    and Store and Store.IsSocialFavorite and Store:IsSocialFavorite(lk)
+                    and not IsAvoidOrIgnored(lk)
+                    and not (Compat.IsMe and Compat.IsMe(disp))
+                then
+                    local dirRow = dirByLk[lk]
+                    local bnetInfo = (ns.Social and ns.Social.GetBNetLinkInfo) and ns.Social:GetBNetLinkInfo(lk) or nil
+                    local samePoolOk = (not dirRow or dirRow.samePool ~= false)
+                        and (not dirRow or dirRow.sameFaction ~= false)
+                        and (not bnetInfo or bnetInfo.sameFaction ~= false)
+                    local isCrossPoolOnlyBNet = (bnetInfo and bnetInfo.online and not bnetInfo.isSamePool) or (dirRow and dirRow.samePool == false)
+                    if samePoolOk and not isCrossPoolOnlyBNet then
+                        seenIds[lk] = true
+                        synced[#synced + 1] = MakeSyncedRow(lk, disp, parsed.firstName, parsed.surname, {
+                            favorite = true,
+                        })
+                    end
+                end
+            end
+        end
+    end
+    if Store and Store.GetSocialMetaTable then ScanFavBucket(Store:GetSocialMetaTable()) end
+    if Store and Store.GetFriendPresenceTable then ScanFavBucket(Store:GetFriendPresenceTable()) end
+
+    return synced
+end
+
 function Watchlist:GetEntries(groupFilter, sortBy)
     self:ExpireStaleOnlineEntries(true)
     local list = Store:GetWatchlistTable()
+    local dirByLk = Store and Store.socialDirectoryByLookup or {}
     local out = {}
-    for _, entry in pairs(list) do
-        local include = true
+    local seenIds = {}
+    local function PassesGroupFilter(entry)
+        local wId = entry.id or entry.lookupKey
+        local dirRow = wId and dirByLk[wId] or nil
         if groupFilter == "__fav" then
-            include = (entry.favorite == true) or (Store.IsSocialFavorite and Store:IsSocialFavorite(entry.id) == true)
+            return (entry.favorite == true) or (Store.IsSocialFavorite and wId ~= nil and Store:IsSocialFavorite(wId) == true)
+        elseif groupFilter == "__friends" then
+            return (entry.isNativeFriendSync == true)
+                or (entry.isGameFriend == true)
+                or (dirRow ~= nil and dirRow.sources ~= nil and dirRow.sources.friend == true)
         elseif groupFilter and groupFilter ~= "all" then
-            include = entry.group == groupFilter
+            return entry.group == groupFilter
         end
-        if include then
+        return true
+    end
+    for _, entry in pairs(list) do
+        local eid = entry and entry.id
+        if eid then seenIds[eid] = true end
+        if PassesGroupFilter(entry) then
             table.insert(out, entry)
+        end
+    end
+    local synced = BuildSyncedFriendAndFavoriteEntries(seenIds, time())
+    for i = 1, #synced do
+        local sEntry = synced[i]
+        if PassesGroupFilter(sEntry) then
+            table.insert(out, sEntry)
         end
     end
     if self._sessionBNetWatched and next(self._sessionBNetWatched) ~= nil then
@@ -1150,6 +1471,8 @@ function Watchlist:GetEntries(groupFilter, sortBy)
             local include = true
             if groupFilter == "__fav" then
                 include = (sess.favorite == true)
+            elseif groupFilter == "__friends" then
+                include = false
             elseif groupFilter and groupFilter ~= "all" then
                 include = sess.group == groupFilter
             end
@@ -1159,6 +1482,7 @@ function Watchlist:GetEntries(groupFilter, sortBy)
         end
     end
 
+    local lowerFn = (Compat and Compat.LowerUtf8) or function(s) return tostring(s or ""):lower() end
     local mode = sortBy or (ns.db and ns.db.settings and ns.db.settings.sortBy) or "status"
     table.sort(out, function(a, b)
         local favA = ((a.favorite == true) or (Store.IsSocialFavorite and Store:IsSocialFavorite(a.id) == true)) and 1 or 0
@@ -1174,7 +1498,10 @@ function Watchlist:GetEntries(groupFilter, sortBy)
             local rankB = b.status == "online" and 3 or (b.status == "offline" and 2 or 1)
             if rankA ~= rankB then return rankA > rankB end
         end
-        return (a.displayName or "") < (b.displayName or "")
+        local na = lowerFn(a.displayName or "")
+        local nb = lowerFn(b.displayName or "")
+        if na ~= nb then return na < nb end
+        return tostring(a.id or "") < tostring(b.id or "")
     end)
     return out
 end
@@ -1182,10 +1509,23 @@ end
 function Watchlist:GetStats()
     self:ExpireStaleOnlineEntries(true)
     local online, offline, unknown = 0, 0, 0
+    local seenIds = {}
     for _, entry in pairs(Store:GetWatchlistTable()) do
+        if entry and entry.id then seenIds[entry.id] = true end
         if entry.status == "online" then
             online = online + 1
         elseif entry.status == "offline" then
+            offline = offline + 1
+        else
+            unknown = unknown + 1
+        end
+    end
+    local synced = BuildSyncedFriendAndFavoriteEntries(seenIds, time())
+    for i = 1, #synced do
+        local st = synced[i].status
+        if st == "online" then
+            online = online + 1
+        elseif st == "offline" then
             offline = offline + 1
         else
             unknown = unknown + 1
@@ -1272,7 +1612,8 @@ function Watchlist:GetNameSuggestions(queryText, maxResults)
     q = Compat.Trim and Compat.Trim(q) or q:match("^%s*(.-)%s*$")
     if #q < 2 then return {} end
 
-    local qLow = q:lower()
+    local lowerFn = (Compat and Compat.LowerUtf8) or function(s) return tostring(s or ""):lower() end
+    local qLow = lowerFn(q)
     local limit = tonumber(maxResults) or 6
     local list = Store:GetWatchlistTable()
     local candidates = {}
@@ -1283,9 +1624,9 @@ function Watchlist:GetNameSuggestions(queryText, maxResults)
         if Compat.IsMe and Compat.IsMe(parsed.displayName) then return end
         if list[parsed.lookupKey] then return end
 
-        local dLow = parsed.displayName:lower()
-        local fLow = (parsed.firstName or ""):lower()
-        local sLow = (parsed.surname or ""):lower()
+        local dLow = lowerFn(parsed.displayName)
+        local fLow = lowerFn(parsed.firstName or "")
+        local sLow = lowerFn(parsed.surname or "")
         local startsFirst = fLow:sub(1, #qLow) == qLow
         local startsFull = dLow:sub(1, #qLow) == qLow
         local startsSurname = sLow ~= "" and sLow:sub(1, #qLow) == qLow
@@ -1297,6 +1638,7 @@ function Watchlist:GetNameSuggestions(queryText, maxResults)
         local score = priorityBase or 10
         if parsed.surname and parsed.surname ~= "" then score = score + 40 end
         if online then score = score + 25 end
+        if Store and Store.IsSocialFavorite and Store:IsSocialFavorite(parsed.lookupKey) then score = score + 60 end
         if startsFull then score = score + 35 elseif startsFirst or startsSurname then score = score + 20 end
         local aff = (Store and Store.GetPlayerAffinityScore) and Store:GetPlayerAffinityScore(parsed.lookupKey) or 0
         if aff <= -500 then
@@ -1330,11 +1672,12 @@ function Watchlist:GetNameSuggestions(queryText, maxResults)
     if Store and type(Store.socialDirectory) == "table" then
         for _, row in pairs(Store.socialDirectory) do
             if type(row) == "table" and row.samePool ~= false and row.hasCharacterName ~= false and row.displayName then
-                local src = (row.sources and row.sources.friend and L["Friend"])
+                local isFr = row.sources and row.sources.friend == true
+                local src = (isFr and L["Friend"])
                     or (row.sources and row.sources.guild and L["Guild"])
                     or (row.sources and row.sources.bnet and "Battle.net")
                     or L["Social"]
-                Consider(row.displayName, row.classFile, row.level, row.online, row.guild, src, 50)
+                Consider(row.displayName, row.classFile, row.level, row.online, row.guild, src, isFr and 95 or 50)
             end
         end
     end
@@ -1358,8 +1701,8 @@ function Watchlist:GetNameSuggestions(queryText, maxResults)
             if not self:IsBNetAccountWatched(bf.bnetAccountID) then
                 local bn = bf.bnetName or ""
                 local disp = bf.activeDisplayName or bf.displayName or bn
-                local bnLow = bn:lower()
-                local dLow = disp:lower()
+                local bnLow = lowerFn(bn)
+                local dLow = lowerFn(disp)
                 if (bnLow ~= "" and bnLow:find(qLow, 1, true)) or (dLow ~= "" and dLow:find(qLow, 1, true)) then
                     local bKey = "bnet_acc:" .. tostring(bf.bnetAccountID)
                     candidates[bKey] = {
@@ -1409,6 +1752,8 @@ function Watchlist:ApplyWhoResults(matches, totalCount)
     local list = Store:GetWatchlistTable()
     local now = time()
     local matchedTarget = false
+    local matchedEntryIds = {}
+    local isBatchQuery = (type(pending.batchIds) == "table" and #pending.batchIds > 0)
     local toRekey
     local disambiguateTarget
 
@@ -1454,6 +1799,8 @@ function Watchlist:ApplyWhoResults(matches, totalCount)
                     guild = c.guild,
                 }
             end
+            matchedEntryIds[listKey] = true
+            if entry.id then matchedEntryIds[entry.id] = true end
             if isPendingTarget then
                 matchedTarget = true
                 disambiguateTarget = entry
@@ -1484,6 +1831,8 @@ function Watchlist:ApplyWhoResults(matches, totalCount)
                     entry.lastSeen = now
                     entry.truncatedWarning = nil
                     entry.ambiguousChoices = nil
+                    matchedEntryIds[listKey] = true
+                    if entry.id then matchedEntryIds[entry.id] = true end
                     if isAltMatch then
                         entry.activeAltLookup = parsed.lookupKey
                         entry.activeAltName = parsed.displayName
@@ -1547,9 +1896,44 @@ function Watchlist:ApplyWhoResults(matches, totalCount)
         end
     end
 
-    local targetEntry = list[pending.id]
+    if isBatchQuery and not pending.chatThrottled then
+        local batchMatched = 0
+        local batchOfflined = 0
+        local isCappedBatch = (totalCount and totalCount >= 49) or (#matches >= 49) or (totalCount and totalCount > #matches) == true
+        for _, bId in ipairs(pending.batchIds) do
+            local bEntry = list[bId]
+            if type(bEntry) == "table" then
+                if matchedEntryIds[bId] then
+                    batchMatched = batchMatched + 1
+                elseif not IsEntryLiveConfirmed(bEntry, now) then
+                    if pending.batchScopeGlobal == true and not isCappedBatch then
+                        bEntry.lastChecked = now
+                        bEntry.status = "offline"
+                        bEntry.source = "who"
+                        bEntry._expiredOnline = nil
+                        bEntry._needsWhoEnrich = nil
+                        bEntry.activeAltLookup = nil
+                        bEntry.activeAltName = nil
+                        bEntry.activeAltClass = nil
+                        bEntry.activeAltLevel = nil
+                        bEntry.truncatedWarning = nil
+                        batchOfflined = batchOfflined + 1
+                    else
+                        bEntry._lastWhoCheckedAt = nil
+                    end
+                end
+            end
+        end
+        matchedTarget = true
+        if not pending.silent then
+            local batchVerified = batchMatched + batchOfflined
+            ns:Print("%s", L["Batch /who checked %d Watchlist players (%d online, %d offline)."]:format(batchVerified, batchMatched, batchOfflined))
+        end
+    end
+
+    local targetEntry = (not isBatchQuery) and list[pending.id] or nil
     local matchedStranger = nil
-    if (not targetEntry) and (not matchedTarget) and type(matches) == "table" then
+    if (not isBatchQuery) and (not targetEntry) and (not matchedTarget) and type(matches) == "table" then
         local pendingLk = type(pending.id) == "string" and pending.id:lower() or ""
         local pendingHasSur = (pendingLk:find("-", 1, true) ~= nil) or (pendingLk:find(" ", 1, true) ~= nil)
         for _, m in ipairs(matches) do
@@ -1631,7 +2015,7 @@ function Watchlist:ApplyWhoResults(matches, totalCount)
         if (not matchedTarget) and (not matchedStranger) and ns.Chat and ns.Chat.RecordInlineWhoMiss then
             ns.Chat:RecordInlineWhoMiss(pending.displayName)
         end
-    elseif (not targetEntry) and (not pending.silent) then
+    elseif (not isBatchQuery) and (not targetEntry) and (not pending.silent) then
         if matchedStranger and matchedStranger.parsed and matchedStranger.parsed.displayName then
             local sp = matchedStranger.parsed.displayName
             local sLvl = (matchedStranger.level and matchedStranger.level > 0) and (L["Lv."] .. tostring(matchedStranger.level)) or nil
@@ -1676,8 +2060,16 @@ function Watchlist:ApplyWhoResults(matches, totalCount)
     end
 end
 
-function Watchlist:FinishChatFilterQuery()
+function Watchlist:FinishChatFilterQuery(wasThrottled)
     if not self.pending then return end
+    if wasThrottled then
+        if self.pending.mode == "silent_ui" then
+            self.suppressPopupUntil = GetTime() + 0.5
+        end
+        CleanupPending(true)
+        ns:Emit("WATCHLIST_UPDATED")
+        return
+    end
     local results = {}
     for _, item in ipairs(self.pending.chatMatches or {}) do
         table.insert(results, {
@@ -1717,17 +2109,22 @@ local function DispatchHardwareWho(self, targetId, probedAltKey, queryDisplay, f
         return false, "unavailable"
     end
 
-    local queryParsed = Compat.ParseCharacterName and Compat.ParseCharacterName(queryDisplay)
-    local cleanFirst = ((queryParsed and queryParsed.firstName) or fallbackFirst or ""):gsub('["\\%*%?%c|]', "")
-    if #cleanFirst < 2 then
-        return false, "invalid"
-    end
+    local queryOverride = (type(opts) == "table" and type(opts.whoQueryOverride) == "string" and opts.whoQueryOverride ~= "")
+        and opts.whoQueryOverride:gsub("[%c|]", "") or nil
+    local cleanQuery = tostring(queryDisplay or queryOverride or "")
+    if not queryOverride then
+        local queryParsed = Compat.ParseCharacterName and Compat.ParseCharacterName(queryDisplay)
+        local cleanFirst = ((queryParsed and queryParsed.firstName) or fallbackFirst or ""):gsub('["\\%*%?%c|]', "")
+        if #cleanFirst < 2 then
+            return false, "invalid"
+        end
 
-    local qSurname = (queryParsed and queryParsed.surname) or fallbackSurname or nil
-    local rawFull = (qSurname and qSurname ~= "") and (cleanFirst .. " " .. qSurname) or (queryDisplay or cleanFirst)
-    local cleanQuery = rawFull:gsub('["\\%*%?%c|]', "")
-    if #cleanQuery < 2 then
-        cleanQuery = cleanFirst
+        local qSurname = (queryParsed and queryParsed.surname) or fallbackSurname or nil
+        local rawFull = (qSurname and qSurname ~= "") and (cleanFirst .. " " .. qSurname) or (queryDisplay or cleanFirst)
+        cleanQuery = rawFull:gsub('["%*?%c|]', ""):gsub(string.char(92), "")
+        if #cleanQuery < 2 then
+            cleanQuery = cleanFirst
+        end
     end
 
     self.tokenCounter = self.tokenCounter + 1
@@ -1751,9 +2148,14 @@ local function DispatchHardwareWho(self, targetId, probedAltKey, queryDisplay, f
         token = token,
         silent = silent == true,
         inlineChatOnly = (type(opts) == "table" and opts.inlineChatOnly == true) or false,
+        batchIds = (type(opts) == "table" and opts.batchIds) or nil,
+        batchScopeGlobal = (type(opts) == "table" and opts.batchScopeGlobal == true) or false,
+        batchType = (type(opts) == "table" and opts.batchType) or nil,
     }
-    self.lastWhoSentAt = GetTime()
-    self.suppressPopupUntil = GetTime() + 4.0
+    local monoNow = GetTime()
+    self.lastWhoSentAt = monoNow
+    self.suppressPopupUntil = monoNow + 4.0
+    self.whoFilterGraceUntil = monoNow + 4.5
 
     if mode == "silent_ui" then
         SuppressWhoUiFrames()
@@ -1772,14 +2174,22 @@ local function DispatchHardwareWho(self, targetId, probedAltKey, queryDisplay, f
     self.chatFilterActive = true
     AddChatFilter(SystemChatFilter)
 
-    local query = ('n-"%s"'):format(cleanQuery)
+    local query = queryOverride or ('n-"%s"'):format(cleanQuery)
     local sentOk = pcall(C_FriendList.SendWho, query)
     if sentOk then
+        local nowWall = time()
         if entry then
-            entry._lastWhoCheckedAt = time()
+            entry._lastWhoCheckedAt = nowWall
+        elseif type(opts) == "table" and type(opts.batchIds) == "table" and Store and Store.GetWatchlistTable then
+            local wlTbl = Store:GetWatchlistTable()
+            for _, bId in ipairs(opts.batchIds) do
+                if type(wlTbl[bId]) == "table" then
+                    wlTbl[bId]._lastWhoCheckedAt = nowWall
+                end
+            end
         end
         if ns.Chat and ns.Chat.RecordOutboundOrigin then
-            ns.Chat:RecordOutboundOrigin("WHO", "WHO", cleanQuery, "SocialCentral")
+            ns.Chat:RecordOutboundOrigin("WHO", "WHO", queryOverride or cleanQuery, "SocialCentral")
         end
     end
     if not sentOk then
@@ -1819,7 +2229,12 @@ end
 function Watchlist:CheckEntry(id, silent, forceWho, opts)
     local list = Store:GetWatchlistTable()
     local entry = list[id]
-    if not entry then return false, "missing" end
+    if not entry then
+        if id and self.CheckCharacter then
+            return self:CheckCharacter(id, silent, opts)
+        end
+        return false, "missing"
+    end
 
     if (not silent or forceWho) and ns.Social and ns.Social.RequestRosters then
         ns.Social:RequestRosters(true)
@@ -1898,12 +2313,15 @@ end
 
 -- Expected Information Gain (VOI) priority for /who checks (unknown & active favorites first, O(M) single pass).
 local function ComputeWatchlistCheckPriority(entry, now)
-    if type(entry) ~= "table" or entry.isSessionBNet then return -1 end
+    if type(entry) ~= "table" or entry.isSessionBNet or entry.isNativeFriendSync or entry.isFavoriteSync then return -1 end
     local socRow = Store and Store.socialByLookup and entry.id and Store.socialByLookup[entry.id]
     if IsRosterConfirmedOnline(socRow) then
         return -1
     end
     if entry.activeAltLookup and Store and Store.socialByLookup and IsRosterConfirmedOnline(Store.socialByLookup[entry.activeAltLookup]) then
+        return -1
+    end
+    if entry.id and ns.Chat and ns.Chat.IsPeerConfirmedOnline and ns.Chat:IsPeerConfirmedOnline(entry.id, 180) then
         return -1
     end
     local dirRow = Store and Store.socialDirectoryByLookup and entry.id and Store.socialDirectoryByLookup[entry.id]
@@ -1912,10 +2330,10 @@ local function ComputeWatchlistCheckPriority(entry, now)
     local isPassiveKnown = isGuildOff or (dirRow ~= nil and dirRow.sources ~= nil and (dirRow.sources.friend == true or dirRow.sources.guild == true))
     local age = entry.lastChecked and math.max(0, now - entry.lastChecked) or 999999
     local isUnknown = (entry.status == "unknown")
-    local needsEnrich = (entry.status == "online" and entry._needsWhoEnrich == true)
+    local needsEnrich = (entry.status == "online" and entry._needsWhoEnrich == true and entry.source == "chat" and (not entry.area or entry.area == ""))
     local isUnverifiedOnline = (entry.status == "online")
     if not isUnknown and not needsEnrich then
-        local minAge = isUnverifiedOnline and 20 or (isPassiveKnown and 120 or 30)
+        local minAge = isUnverifiedOnline and 25 or (isPassiveKnown and 120 or 30)
         if age < minAge then
             return -1
         end
@@ -1928,13 +2346,73 @@ local function ComputeWatchlistCheckPriority(entry, now)
     local activePrior = 1.0 + (0.5 / (1 + (seenAge / 86400)))
     local passivePenalty = isPassiveKnown and 0.15 or 1.0
     local base = isUnknown and (1000000 + (entry._expiredOnline and 50000 or 0) + math.min(age, 86400))
-        or (needsEnrich and (850000 + math.min(age, 86400)))
+        or (needsEnrich and (25000 + math.min(age, 86400)))
         or (isUnverifiedOnline and (50000 + math.min(age, 86400)) or (math.min(age, 86400) * 0.35))
     return base * favMult * interMult * activePrior * passivePenalty
 end
 
--- Picks the entry needing verification most urgently; when all entries are online in Social/Friends/Guild,
--- refreshes rosters and runs a safe /who on the stalest online character so levels/zones stay accurate.
+local function SanitizeWhoBatchToken(raw)
+    if type(raw) ~= "string" then return nil end
+    local clean = raw:gsub('["%*?%c|]', ""):gsub(string.char(92), ""):gsub("^%s*(.-)%s*$", "%1")
+    if #clean < 2 then return nil end
+    return clean
+end
+
+local function BuildBatchWhoPlan(anchor, dueEntries)
+    if type(anchor) ~= "table" or type(dueEntries) ~= "table" or #dueEntries < 2 then
+        return nil
+    end
+    local lowerFn = Compat.LowerUtf8 or string.lower
+    local anchorGuild = SanitizeWhoBatchToken(anchor.guild)
+    if anchorGuild and #anchorGuild >= 2 then
+        local gLow = lowerFn(anchorGuild)
+        local ids = {}
+        for _, cand in ipairs(dueEntries) do
+            local cg = SanitizeWhoBatchToken(cand.guild)
+            if cg and lowerFn(cg) == gLow then
+                ids[#ids + 1] = cand.id
+            end
+        end
+        if #ids >= 2 then
+            return {
+                query = ('g-"%s"'):format(anchorGuild),
+                label = "<" .. anchorGuild .. ">",
+                batchIds = ids,
+                scopeGlobal = true,
+                batchType = "guild",
+            }
+        end
+    end
+
+    for _, rawTok in ipairs({ anchor.surname, anchor.firstName }) do
+        local cleanTok = SanitizeWhoBatchToken(rawTok)
+        if cleanTok and #cleanTok >= 4 then
+            local tokLow = lowerFn(cleanTok)
+            local ids = {}
+            for _, cand in ipairs(dueEntries) do
+                local cf = cand.firstName and lowerFn(cand.firstName) or ""
+                local cs = cand.surname and lowerFn(cand.surname) or ""
+                if cf == tokLow or cs == tokLow then
+                    ids[#ids + 1] = cand.id
+                end
+            end
+            if #ids >= 2 then
+                return {
+                    query = ('n-"%s"'):format(cleanTok),
+                    label = cleanTok,
+                    batchIds = ids,
+                    scopeGlobal = true,
+                    batchType = "token",
+                }
+            end
+        end
+    end
+
+    return nil
+end
+
+-- Picks the entry needing verification most urgently, automatically batching shared Guild/Surname/Zone targets in 1 safe /who;
+-- when all entries are passively confirmed online, refreshes /who ONLY when zone info is stale/missing.
 function Watchlist:CheckNext(silent)
     if ns.Social and ns.Social.RequestRosters then
         ns.Social:RequestRosters(true)
@@ -1952,16 +2430,19 @@ function Watchlist:CheckNext(silent)
 
     local now = time()
     local needCount = 0
+    local dueEntries = {}
     local best, bestPrio = nil, -1
     local oldestFallback, oldestChecked, oldestAdded = nil, nil, nil
     local oldestOnlineFallback, oldestOnlineWhoAt, oldestOnlineChecked, oldestOnlineAdded = nil, nil, nil, nil
     for _, entry in ipairs(entries) do
-        if not entry.isSessionBNet then
+        if not entry.isSessionBNet and not entry.isNativeFriendSync and not entry.isFavoriteSync then
             local socRow = Store and Store.socialByLookup and entry.id and Store.socialByLookup[entry.id]
             local altRow = (entry.activeAltLookup and Store and Store.socialByLookup) and Store.socialByLookup[entry.activeAltLookup] or nil
-            local isPassiveOnline = IsRosterConfirmedOnline(socRow) or IsRosterConfirmedOnline(altRow)
+            local addonConfirmed = ns.Chat and ns.Chat.IsPeerConfirmedOnline and entry.id and ns.Chat:IsPeerConfirmedOnline(entry.id, 180)
+            local isPassiveOnline = IsRosterConfirmedOnline(socRow) or IsRosterConfirmedOnline(altRow) or (addonConfirmed == true)
             if not isPassiveOnline then
                 needCount = needCount + 1
+                dueEntries[#dueEntries + 1] = entry
                 local prio = ComputeWatchlistCheckPriority(entry, now)
                 if prio > bestPrio then
                     bestPrio = prio
@@ -1991,17 +2472,31 @@ function Watchlist:CheckNext(silent)
     end
 
     if needCount == 0 then
-        if oldestOnlineFallback then
+        local needWhoEnrich = oldestOnlineFallback
+            and (not oldestOnlineFallback.area or oldestOnlineFallback.area == "")
+            and ((now - (oldestOnlineFallback._lastWhoCheckedAt or 0)) >= 180)
+        if needWhoEnrich then
             return self:CheckEntry(oldestOnlineFallback.id, silent, true)
         end
         if not silent then
-            ns:Print(L["All %d Watchlist players are already confirmed online via Friends or Guild."]:format(#entries))
+            ns:Print((#entries == 1)
+                and L["The 1 Watchlist player is already confirmed online via Friends or Guild."]
+                or L["All %d Watchlist players are already confirmed online via Friends or Guild."]:format(#entries))
         end
         ns:Emit("WATCHLIST_UPDATED")
         return true, "passive_ok"
     end
 
     local chosen = best or oldestFallback
+    local batchPlan = (#dueEntries >= 2 and chosen) and BuildBatchWhoPlan(chosen, dueEntries) or nil
+    if batchPlan then
+        return DispatchHardwareWho(self, "__batch__", nil, batchPlan.label, nil, nil, silent, nil, {
+            whoQueryOverride = batchPlan.query,
+            batchIds = batchPlan.batchIds,
+            batchScopeGlobal = batchPlan.scopeGlobal,
+            batchType = batchPlan.batchType,
+        })
+    end
     return chosen and self:CheckEntry(chosen.id, silent, true) or false
 end
 
@@ -2675,6 +3170,25 @@ local function EnsureOfficialPopupAlertBanner()
                 else
                     ns:Print("%s", L["Disabled in this window. Re-enable anytime in Settings (/sc)."])
                 end
+                if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                    ns.Theme:NotifyElementHiddenByChromie({
+                        key = "hidden_social_popup_alerts",
+                        title = L["Social Warning Banner"],
+                        howText = L["To re-enable SocialCentral warning banners on invite and trade windows anytime, open Settings -> General & Tools -> Social (or type /sc)."],
+                        settingsTab = "general",
+                        settingsSection = "social",
+                        isStillHidden = function()
+                            return ns.db and ns.db.settings and ns.db.settings.socialOfficialPopupAlerts == false
+                        end,
+                        onReenable = function()
+                            if ns.db and ns.db.settings then
+                                ns.db.settings.socialOfficialPopupAlerts = true
+                            end
+                            ns:Emit("SETTINGS_UPDATED")
+                            if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+                        end,
+                    })
+                end
             end)
             root:CreateButton(L["Settings"], function()
                 if ns.Settings and ns.Settings.Open then ns.Settings:Open("general") end
@@ -2805,10 +3319,12 @@ function Watchlist:NormalizeStoredEntries()
                 end
             elseif entry.status == "offline" then
                 entry._expiredOnline = nil
-                if entry.source == "bnet" then
+                entry._needsWhoEnrich = nil
+                if entry.source == "bnet" or entry.source == "probe" then
                     entry.source = nil
                 end
             elseif entry.status == "unknown" then
+                entry._needsWhoEnrich = nil
                 local lastConfirm = entry.lastSeen or entry.lastChecked or 0
                 if lastConfirm > 0 and (now - lastConfirm) >= STALE_UNKNOWN_OFFLINE_SECONDS then
                     entry.status = "offline"
@@ -2823,6 +3339,9 @@ function Watchlist:NormalizeStoredEntries()
 end
 
 function Watchlist:Init()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social") then
+        return
+    end
     self:NormalizeStoredEntries()
 
     RegisterPlayerTooltipIntegration()

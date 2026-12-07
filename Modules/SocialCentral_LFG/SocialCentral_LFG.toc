@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Group Finder (I)|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Localizador de Grupos (I)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Buscador de Grupos (I)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Buscador de Grupos (I)|r
+## Notes: Enables Clans & Global Chat Group Finder (I) tab, public LFG scan, filters, Watchers, and Mirror Bar.
+## Notes-ptBR: Ativa o Localizador de Grupos (I), leitura do chat LFG global, filtros, alertas e barra espelho.
+## Notes-esES: Activa el Buscador de Grupos (I), lectura del chat LFG global, filtros, alertas y barra espejo.
+## Notes-esMX: Activa el Buscador de Grupos (I), lectura del chat LFG global, filtros, alertas y barra espejo.
+## Author: raphaelredes
+## Version: 0.2.48
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+Module.lua

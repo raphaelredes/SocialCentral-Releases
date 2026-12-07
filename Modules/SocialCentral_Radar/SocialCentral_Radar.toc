@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Target Radar & Nameplate Tags|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Radar de Alvos e Plaquetas|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Radar de Objetivos y Placas|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Radar de Objetivos y Placas|r
+## Notes: Enables On-Screen Target Radar HUD, nameplate stance badges, selected-target highlight, and directional arrow.
+## Notes-ptBR: Ativa o Radar de Alvos flutuante na tela, tags de postura e seta animada sobre plaquetas visíveis.
+## Notes-esES: Activa el Radar de Objetivos en pantalla, etiquetas de postura y flecha animada sobre placas visibles.
+## Notes-esMX: Activa el Radar de Objetivos en pantalla, etiquetas de postura y flecha animada sobre placas visibles.
+## Author: raphaelredes
+## Version: 0.2.48
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+Module.lua

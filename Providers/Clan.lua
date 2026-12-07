@@ -5541,7 +5541,9 @@ function Clan:GetPlayerGameSummary()
     local role, specName = self:GetMySpecAndRole()
     local level = Safe.Number(Safe.Call(UnitLevel, "player")) or 0
     local avgIlvl = 0
-    if GetAverageItemLevel then
+    if Compat and Compat.GetEquippedAverageItemLevel then
+        avgIlvl = Compat.GetEquippedAverageItemLevel() or 0
+    elseif GetAverageItemLevel then
         local overall, equipped = Safe.Call(GetAverageItemLevel)
         avgIlvl = math.floor((Safe.Number(equipped) or Safe.Number(overall) or 0) + 0.5)
     end
@@ -12916,21 +12918,30 @@ function Clan:TrimRuntimeCaches()
 end
 
 function Clan:Init()
-    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
-        pcall(C_ChatInfo.RegisterAddonMessagePrefix, self.PREFIX)
-    elseif RegisterAddonMessagePrefix then
-        pcall(RegisterAddonMessagePrefix, self.PREFIX)
+    local guildModOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("guild")
+    local lfgModOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("lfg")
+    if (not guildModOn) and (not lfgModOn) then
+        return
     end
-    ns.RegisterEvent(self, "CHAT_MSG_ADDON", OnAddonMessage)
-    ns.RegisterEvent(self, "CHAT_MSG_GUILD", OnGuildChatPassive)
+    if guildModOn then
+        if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
+            pcall(C_ChatInfo.RegisterAddonMessagePrefix, self.PREFIX)
+        elseif RegisterAddonMessagePrefix then
+            pcall(RegisterAddonMessagePrefix, self.PREFIX)
+        end
+        ns.RegisterEvent(self, "CHAT_MSG_ADDON", OnAddonMessage)
+        ns.RegisterEvent(self, "CHAT_MSG_GUILD", OnGuildChatPassive)
+    end
     self:SyncExternalChatEvents()
     ns:On("SETTINGS_UPDATED", function()
         Clan:SyncExternalChatEvents()
     end)
-    ns.RegisterEvent(self, "CALENDAR_UPDATE_EVENT_LIST", function()
-        Clan:RefreshGameCalendar(false)
-        QueueClanEmit(1.0)
-    end)
+    if guildModOn then
+        ns.RegisterEvent(self, "CALENDAR_UPDATE_EVENT_LIST", function()
+            Clan:RefreshGameCalendar(false)
+            QueueClanEmit(1.0)
+        end)
+    end
     ns.RegisterEvent(self, "UPDATE_INSTANCE_INFO", function()
         Clan._savedLockoutsDirty = true
         QueueClanEmit(0.8)

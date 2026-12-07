@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.47"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.47" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.48"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.48" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -92,6 +92,9 @@ local DEFAULTS = {
         socialSortBy = "smart",     -- "smart" | "name" | "level" | "lastSeen"
         socialShowOffline = true,   -- show offline Character/BNet friends in Social directory
         watchlistShowOffline = true, -- show offline players in Watchlist directory
+        watchlistIncludeGameFriends = true, -- passively include in-game WoW Character Friends & Favorites in Watchlist (zero /who)
+        watchlistPresenceMode = "smart", -- "smart" (addon + gentle 2-pass verify) | "addon_only" | "off" (passive + manual /who)
+        watchlistFalseProbeFixedV1 = false, -- one-time cleanup of stale single-pass probe/enrich flags
         chatShowOffline = true,      -- show offline direct threads in Conversations directory
         compactListRows = false,     -- compact 1-line rows in Watchlist/Social/Nearby/Guild lists
         friendOnlineAlertMode = "all", -- "all" | "favorites" | "off"
@@ -186,8 +189,14 @@ local DEFAULTS = {
         officialChatEditHistory = true, -- preserve typed EditBox lines across reloads (never saves BattleTags)
         officialChatFastScroll = true, -- Shift+Wheel top/bottom & Ctrl+Wheel fast page scroll in official chat
         chatErrorOriginTags = true, -- append correlated [Origin: Addon] tags to leaked yellow system errors in Official Chat
+        hideAddonChatErrors = false, -- suppress third-party addon yellow system errors in Official & General chat (still logged under Addons)
+        separateAddonChatTab = false, -- separate other-addon notices & addon-triggered errors into a dedicated 'Addons' tab
+        separateWorldChatTab = true, -- separate world logs (loot, crafting, XP/skills, system) into a dedicated 'World' tab
+        worldTabFilter = "all",     -- active category filter inside the 'World' tab: "all" | "loot" | "craft" | "progress" | "system"
         worldChatBubblesStyled = true, -- apply SocialCentral Chat rounded bubble design & palette to overhead world speech bubbles
         worldChatBubblesClassColors = true, -- softly tint overhead world speech bubbles by speaker class & channel accent
+        monsterFleeBubble = true,   -- hide repetitive NPC flee-in-fear chat spam and show a rounded warning bubble above the fleeing enemy target
+        playerAfkBanner = true,     -- hide self 'You are now AFK / LDT' system chat notices and show a clear movable banner above your character
         embedLfgMirrorBar = true,   -- show bottom SocialCentral mirror bar on Group Finder (I) Official Tab 1
         embedMailPicker = true,     -- show Alts quick-picker & [SC] toggle inside Blizzard SendMailFrame
         embedProfessionWindow = true, -- passively catalog learned recipes & show [SC] toggle on official Profession windows
@@ -211,6 +220,12 @@ local DEFAULTS = {
         lootRollAutoHideWithQuickBar = false, -- hide standalone floating dice button when Quick Access Bar already shows Roll Results
         lootRollShowTooltipsCompare = true, -- automatically attach equipped comparison tooltips when hovering roll items
         lootRollTrackChatRolls = true, -- track group/raid /roll (1-100) rounds inside the Roll Results window
+        lootTrackerPromptAnswered = false, -- one-time Chromie prompt introducing Group Loot & Key Item Tracker
+        lootTrackerEnabled = false, -- opt-in: track who picked up each drop, quest piece, chest item & dungeon key in group
+        lootTrackerAlertSplitToast = true, -- alert via compact toast when split combinable pieces drop for different players
+        lootTrackerAutoOpenOnSplit = false, -- automatically open Group Loot Tracker window when a split conflict occurs
+        lootTrackerImportantOnlyDefault = true, -- default filter to Quest Pieces, Keys, Split Sets & Uncommon+ drops
+        lootTrackerWindowLock = false, -- lock movable Group Loot Tracker window against accidental drags
         toastBelowChatMigrated = false, -- one-time migration placing default toast position directly below ChatFrame1
         addonMsgChatEcho = true,    -- echo clickable [SC] summary line to Blizzard chat windows for incoming addon messages
         addonMsgChatEchoSent = true, -- echo sent [SC] addon messages into Blizzard chat windows immediately
@@ -251,6 +266,7 @@ local DEFAULTS = {
         quickReplySlashOpen = true, -- auto-open/switch Quick Reply when typing /p, /g, /o, /ra, /i, /al, /r, /w (+ Space)
         quickReplyCtrlWCloseTab = true, -- close active unpinned Quick Reply tab with Ctrl+W when CTRL-W has no external keybind
         quickReplyShowPingsBar = true,  -- show/hide the bottom 1-click Quick Replies chip bar inside Quick Reply
+        uiFontSize = 0,                 -- SocialCentral window text size (0 = Auto sync with Official Chat; 11..22 = explicit pt)
         quickReplyFontSize = 0,         -- chat viewport font size override (0 = inherit ChatFontNormal default; 11..16 = explicit pt)
         chatHubFontSize = 0,            -- Conversations hub chat viewport font size override (0 = inherit ChatFontNormal; 11..16 = explicit pt)
         quickReplyTutorialShown = false, -- one-time account-wide Quick Reply walkthrough tutorial shown on first view
@@ -271,9 +287,11 @@ local DEFAULTS = {
             monster = true,
             system = true,
             otherAddons = true,
+            addonErrors = true,
             public = true,
             sayYell = true,
         },
+        slashHelpWindowEnabled = true, -- open Commands & Addons Guide window on /ajuda (/help) instead of chat spam
         otherAddonChatPromptAnswered = false, -- one-time Chromie prompt when another addon posts an info notice in SC Chat
         worldBubblesPromptAnswered = false, -- one-time Chromie customization for styled overhead speech bubbles
         flightTimesPromptAnswered = false, -- one-time Chromie customization for Flight Map & Timer Bar
@@ -327,6 +345,10 @@ local DEFAULTS = {
         gatherHighlightTutorialShown = false, -- one-time Chromie explanation of Collectibles Highlight & native Interact Key
         gatherInteractTipExplained = false, -- one-time Chromie bubble triggered when Blizzard's yellow Interact Key tip appears
         gatherHighlightSavedCVars = nil, -- snapshot of original user CVars restored automatically when feature is turned off
+        keepTrackingEnabled = true,    -- Keep Tracking: maintain chosen spell minimap tracking automatically
+        keepTrackingAutoMode = true,   -- true: auto-reapply tracking | false: show 1-click button
+        keepTrackingAnnounce = true,   -- print chat notice when Keep Tracking re-applies a tracking spell
+        keepTrackingButtonLock = false, -- lock movable Keep Tracking 1-click button position
         embedSocialWindow = true,   -- integrate SocialCentral side-tab inside Social / Friends (O)
         embedLfgWindow = true,      -- integrate Clans & Allies LFG tab inside Group Finder (I)
         embedGuildWindow = true,    -- integrate Guild Hub & Diplomacy side-tab inside Communities / Guild (J)
@@ -399,6 +421,19 @@ local DEFAULTS = {
         socialMemoryEnabled = true,   -- passively remember shared dungeons, trades, duels & first-met milestones per player
         tradeHistoryEnabled = true,   -- automatically log completed player-to-player trades (items, enchants & gold)
         tooltipSocialHistory = true,  -- show 1-line shared history summary in player hover tooltips
+        skillComboEnabled = true,     -- multi-ability (2 to 8) smart combiner & WoW Forever class combo assistant
+        skillComboDragDropEnabled = true, -- hold modifier key + drag ability over another ability on bars to combine
+        skillComboModifier = "ALT",   -- "ALT" | "CTRL" | "ALT_SHIFT" | "CTRL_ALT"
+        skillComboAutoSuggest = true, -- Chromie proactively suggests researched WoW Forever combos as new spells are trained
+        skillComboBarEnabled = true,  -- show movable floating Skill Combo Bar with dual icons & cooldowns
+        skillComboBarOrientation = "horizontal", -- "horizontal" | "vertical"
+        skillComboBarLocked = false,  -- lock Skill Combo Bar position against accidental drags
+        skillComboShowActionBarBadges = true, -- show passive corner badge on official action slots linked to a Combo
+        skillComboIntroAck = false,   -- one-time Skill Combo Chromie intro flag
+        talentGuideEnabled = true,    -- Chromie Talent Guide & non-invasive highlights inside official Talents window
+        talentGuideAutoLevel10 = true, -- automatically greet with Chromie at level 10 when unlocking talents
+        talentGuideShowGlow = true,   -- highlight recommended next talent inside Blizzard's official Talents window
+        talentGuideIntroAck = false,  -- one-time Talent Guide intro flag
     },
     window = {
         point = nil,
@@ -493,29 +528,43 @@ local function ApplyDefaults(target, defaults, shallowMapKeys)
     end
 end
 
+local function SafeCallModule(fn, ...)
+    if type(fn) ~= "function" then
+        return false
+    end
+    local ok, err = pcall(fn, ...)
+    if not ok and geterrorhandler then
+        geterrorhandler()(err)
+    end
+    return ok
+end
+
 local function SyncRuntimeProfileVisuals()
     for _, ev in ipairs({ "SETTINGS_UPDATED", "CLAN_UPDATED", "CHAT_UPDATED", "WATCHLIST_UPDATED", "NEARBY_UPDATED", "SOCIAL_UPDATED" }) do
         ns:Emit(ev)
     end
     if ns.Theme and ns.Theme.NotifyChanged then
-        pcall(ns.Theme.NotifyChanged, ns.Theme)
+        SafeCallModule(ns.Theme.NotifyChanged, ns.Theme)
     end
     if ns.Minimap and ns.Minimap.Update then
-        pcall(ns.Minimap.Update, ns.Minimap)
+        SafeCallModule(ns.Minimap.Update, ns.Minimap)
     end
     if ns.MinimapBtn and ns.MinimapBtn.ApplyExclusiveChatMode then
-        pcall(ns.MinimapBtn.ApplyExclusiveChatMode, ns.MinimapBtn)
+        SafeCallModule(ns.MinimapBtn.ApplyExclusiveChatMode, ns.MinimapBtn)
+    end
+    if ns.Theme and ns.Theme.SyncOfficialFontScale then
+        SafeCallModule(ns.Theme.SyncOfficialFontScale, ns.Theme, true)
     end
     if ns.QuickReply then
-        if ns.QuickReply.ApplyLockState then pcall(ns.QuickReply.ApplyLockState, ns.QuickReply) end
-        if ns.QuickReply.ApplyChatFontSize then pcall(ns.QuickReply.ApplyChatFontSize, ns.QuickReply) end
-        if ns.QuickReply.SyncDockGeometry then pcall(ns.QuickReply.SyncDockGeometry, ns.QuickReply) end
+        if ns.QuickReply.ApplyLockState then SafeCallModule(ns.QuickReply.ApplyLockState, ns.QuickReply) end
+        if ns.QuickReply.ApplyChatFontSize then SafeCallModule(ns.QuickReply.ApplyChatFontSize, ns.QuickReply) end
+        if ns.QuickReply.SyncDockGeometry then SafeCallModule(ns.QuickReply.SyncDockGeometry, ns.QuickReply) end
         if ns.QuickReply.Refresh and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() then
-            pcall(ns.QuickReply.Refresh, ns.QuickReply)
+            SafeCallModule(ns.QuickReply.Refresh, ns.QuickReply)
         end
     end
     if ns.Settings and ns.Settings.Refresh then
-        pcall(ns.Settings.Refresh, ns.Settings)
+        SafeCallModule(ns.Settings.Refresh, ns.Settings)
     end
     if ns.UI and ns.UI.QueueRefresh then
         ns.UI:QueueRefresh(false)
@@ -558,12 +607,16 @@ ns.SLASH_COMMAND_CATALOG = {
     { cmd = "/sc rooms", sub = "rooms", aliases = {}, descKey = "Private Rooms", mod = "chat", helpCmd = "/sc rooms" },
     { cmd = "/sc recipes", sub = "recipes", aliases = { "recipe", "crafts", "receitas", "receita" }, descKey = "Search Alt & Guild Recipes", takesArgs = true, mod = "alts", helpCmd = "/sc recipes [item]" },
     { cmd = "/sc radar", sub = "radar", aliases = { "spotter", "targets" }, descKey = "Target Radar", mod = "radar", helpCmd = "/sc radar" },
+    { cmd = "/sc tracking", sub = "tracking", aliases = { "keeptracking", "rastreamento", "rastrear", "ktr" }, descKey = "Keep Tracking", takesArgs = true, mod = "keeptracking", helpCmd = "/sc tracking [status|config]" },
     { cmd = "/sc mentions", sub = "mentions", aliases = { "keywords" }, descKey = "Mentions & Keywords Radar", takesArgs = true, mod = "chat", helpCmd = "/sc mentions [config|test]" },
     { cmd = "/sc rolls", sub = "rolls", aliases = { "rollresults", "lootresults" }, descKey = "Open Loot Roll Results", helpCmd = "/sc rolls" },
     { cmd = "/sc roll", sub = "roll", aliases = { "lootroll", "needroll" }, descKey = "Group Loot Roll", takesArgs = true, helpCmd = "/sc roll preview [winner|prompt|clear]", helpDescKey = "Test Group Loot Roll" },
+    { cmd = "/sc drops", sub = "drops", aliases = { "saques", "loottracker", "quempegou", "heldloot", "pecas", "keyitems" }, descKey = "Group Loot Tracker", takesArgs = true, mod = "loottracker", helpCmd = "/sc drops [toggle|clear|config]" },
     { cmd = "/sc copychat", sub = "copychat", aliases = { "copy" }, descKey = "Copy Official Chat", takesArgs = true, helpCmd = "/sc copychat [N]" },
     { cmd = "/sc spam", sub = "spam", aliases = { "filtered" }, descKey = "Filtered Chat Log", mod = "chat", helpCmd = "/sc spam" },
     { cmd = "/sc bar", sub = "bar", aliases = { "quickbar", "barra" }, descKey = "Quick Access Bar", takesArgs = true, helpCmd = "/sc bar [config|rotate]" },
+    { cmd = "/sc combo", sub = "combo", aliases = { "combos", "combinar", "fusao", "macro" }, descKey = "Skill Combiner & Class Advisor", takesArgs = true, helpCmd = "/sc combo [suggest|bar]" },
+    { cmd = "/sc talents", sub = "talents", aliases = { "talent", "talentos", "talento", "spec", "build" }, descKey = "Chromie's Talent Guide", takesArgs = true, helpCmd = "/sc talents [intro|menu]" },
     { cmd = "/sc add", sub = "add", aliases = {}, descKey = "Add to Watchlist", takesArgs = true, playerArgs = true, mod = "watchlist", helpCmd = "/sc add <name>" },
     { cmd = "/sc check", sub = "check", aliases = { "who" }, descKey = "Check Watchlist character", takesArgs = true, playerArgs = true, mod = "watchlist", helpCmd = "/sc check [name]" },
     { cmd = "/sc ignore", sub = "ignore", aliases = { "block" }, descKey = "Account Ignore", takesArgs = true, playerArgs = true, helpCmd = "/sc ignore [name]" },
@@ -572,6 +625,7 @@ ns.SLASH_COMMAND_CATALOG = {
     { cmd = "/sc diplomacy", sub = "diplomacy", aliases = {}, descKey = "Guild Diplomacy Registry", takesArgs = true, helpCmd = "/sc diplomacy [guild]" },
     { cmd = "/sc export", sub = "export", aliases = { "backup" }, descKey = "Export / Import Social Data", helpCmd = "/sc export | import" },
     { cmd = "/sc import", sub = "import", aliases = {}, descKey = "Export / Import Social Data" },
+    { cmd = "/sc text", sub = "text", aliases = { "texto", "font", "fontsize", "fonte" }, descKey = "Window Text Size", takesArgs = true, helpCmd = "/sc text [auto|+| -|12..22]" },
     { cmd = "/sc config", sub = "config", aliases = { "settings" }, descKey = "Settings", helpCmd = "/sc config" },
     { cmd = "/sc update", sub = "update", aliases = { "version" }, descKey = "Update", helpCmd = "/sc update" },
     { cmd = "/sc resetpos", sub = "resetpos", aliases = { "reset" }, descKey = "Reset Window Positions", helpCmd = "/sc resetpos" },
@@ -579,6 +633,7 @@ ns.SLASH_COMMAND_CATALOG = {
     { cmd = "/sc toast", sub = "toast", aliases = { "test", "notify" }, descKey = "Test Notification Toast", takesArgs = true, lowPriority = true, helpCmd = "/sc toast [invite|friend|watchlist|buff|queue|clear]" },
     { cmd = "/sc preview", sub = "preview", aliases = { "msgpreview" }, descKey = "Test Minimap Preview", takesArgs = true, mod = "chat", lowPriority = true, helpCmd = "/sc preview [whisper|bnet|group|guild|room|queue|setup|clear]" },
     { cmd = "/sc demo", sub = "demo", aliases = { "showcase", "cleardemo" }, descKey = "Populate or clear hypothetical demo data across all windows", takesArgs = true, lowPriority = true, helpCmd = "/sc demo [clear]" },
+    { cmd = "/sc commands", sub = "commands", aliases = { "comandos", "ajuda" }, descKey = "Commands & Addons Guide", helpCmd = "/sc commands" },
     { cmd = "/sc help", sub = "help", aliases = { "?" }, descKey = "Help", helpCmd = "/sc help" },
 }
 
@@ -759,6 +814,55 @@ local function HandleSlash(raw)
         elseif ns.LootRoll and ns.LootRoll.RunPreviewSimulation then
             ns.LootRoll:RunPreviewSimulation(rest)
         end
+    elseif cmd == "drops" or cmd == "saques" or cmd == "loottracker" or cmd == "quempegou" or cmd == "heldloot" or cmd == "pecas" or cmd == "keyitems" then
+        if ns.Compat and ns.Compat.IsAddonModuleLoaded and not ns.Compat.IsAddonModuleLoaded("loottracker") then
+            ns:PrintDisabledModuleNotice("general", "loottracker")
+            return
+        end
+        local sub = type(rest) == "string" and rest:lower():match("^%s*(%S*)") or ""
+        if sub == "clear" or sub == "limpar" then
+            if ns.LootTracker and ns.LootTracker.ClearSession then
+                ns.LootTracker:ClearSession()
+                ns:Print("%s", L["Group Loot Tracker cleared."])
+            end
+        elseif sub == "config" or sub == "options" or sub == "settings" then
+            if ns.Settings and ns.Settings.Open then
+                ns.Settings:Open("general", "loottracker")
+            end
+        elseif sub == "on" or sub == "enable" or sub == "ativar" then
+            if ns.LootTracker and ns.LootTracker.SetEnabled then
+                ns.LootTracker:SetEnabled(true, true)
+            end
+            if ns.LootTrackerUI and ns.LootTrackerUI.OpenWindow then
+                ns.LootTrackerUI:OpenWindow()
+            end
+        elseif sub == "off" or sub == "disable" or sub == "desativar" then
+            if ns.LootTracker and ns.LootTracker.SetEnabled then
+                ns.LootTracker:SetEnabled(false, true)
+            end
+            if ns.LootTrackerUI and ns.LootTrackerUI.CloseWindow then
+                ns.LootTrackerUI:CloseWindow()
+            end
+        elseif ns.LootTrackerUI and ns.LootTrackerUI.ToggleWindow then
+            ns.LootTrackerUI:ToggleWindow()
+        end
+    elseif cmd == "tracking" or cmd == "keeptracking" or cmd == "rastreamento" or cmd == "rastrear" or cmd == "ktr" then
+        if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("keeptracking") then
+            ns:PrintDisabledModuleNotice("radar", "keepTracking")
+            return
+        end
+        local sub = type(rest) == "string" and rest:lower():match("^%s*(%S*)") or ""
+        if sub == "status" then
+            if ns.KeepTracking and ns.KeepTracking.PrintStatus then
+                ns.KeepTracking:PrintStatus()
+            end
+        elseif sub == "config" or sub == "options" or sub == "settings" then
+            if ns.Settings and ns.Settings.Open then
+                ns.Settings:Open("radar", "keepTracking")
+            end
+        elseif ns.KeepTracking and ns.KeepTracking.TogglePicker then
+            ns.KeepTracking:TogglePicker()
+        end
     elseif cmd == "ignore" or cmd == "block" then
         if ns.SocialPanels and ns.SocialPanels.OpenAccountIgnoreModal then
             local targetName = (rest and rest ~= "") and rest or nil
@@ -871,6 +975,34 @@ local function HandleSlash(raw)
                 ns.QuickBar:SetEnabled(not curOn)
             end
         end
+    elseif cmd == "combo" or cmd == "combos" or cmd == "combinar" or cmd == "fusao" or cmd == "macro" then
+        local sub = type(rest) == "string" and rest:lower():match("^%s*(%S*)") or ""
+        if sub == "bar" or sub == "barra" then
+            local s = ns.db and ns.db.settings
+            if s then
+                s.skillComboBarEnabled = (s.skillComboBarEnabled == false)
+                ns:Emit("SETTINGS_UPDATED")
+            end
+        elseif sub == "suggest" or sub == "sugestoes" or sub == "dicas" or sub == "chromie" or sub == "crona" then
+            if ns.SkillComboUI and ns.SkillComboUI.OpenManager then
+                ns.SkillComboUI:OpenManager({ tab = "suggest" })
+            end
+        elseif ns.SkillComboUI and ns.SkillComboUI.OpenManager then
+            ns.SkillComboUI:OpenManager({ tab = "combine", fresh = true })
+        end
+    elseif cmd == "talents" or cmd == "talent" or cmd == "talentos" or cmd == "talento" or cmd == "spec" or cmd == "build" then
+        local sub = type(rest) == "string" and rest:lower():match("^%s*(%S*)") or ""
+        if sub == "intro" or sub == "help" or sub == "ajuda" or sub == "classes" then
+            if ns.TalentGuideUI and ns.TalentGuideUI.ShowLevel10Welcome then
+                ns.TalentGuideUI:ShowLevel10Welcome(true)
+            end
+        elseif sub == "menu" or sub == "key" or sub == "atalho" then
+            if ns.TalentGuideUI and ns.TalentGuideUI.ShowOpenMenuGuide then
+                ns.TalentGuideUI:ShowOpenMenuGuide(true)
+            end
+        elseif ns.TalentGuideUI and ns.TalentGuideUI.OpenRolePickerModal then
+            ns.TalentGuideUI:OpenRolePickerModal()
+        end
     elseif cmd == "resetpos" or cmd == "reset" then
         if ns.Theme and ns.Theme.ResetAllWindowPositions then
             ns.Theme:ResetAllWindowPositions()
@@ -888,13 +1020,58 @@ local function HandleSlash(raw)
         else
             ns.DemoShowcase:Enable()
         end
+    elseif cmd == "text" or cmd == "texto" or cmd == "font" or cmd == "fontsize" or cmd == "fonte" then
+        local arg = (type(rest) == "string") and rest:lower():match("^%s*(%S*)") or ""
+        local Theme = ns.Theme
+        if arg == "" then
+            if ns.Settings and ns.Settings.Open then
+                ns.Settings:Open("general", "textSize")
+            elseif ns.UI and ns.UI.ShowHub then
+                ns.UI:ShowHub()
+            end
+            if Theme and Theme.GetUiFontSize and Theme.GetEffectiveUiBaseFontSize then
+                local curUi = Theme:GetUiFontSize()
+                local effUi = Theme:GetEffectiveUiBaseFontSize()
+                local summary = (curUi > 0) and (tostring(curUi) .. "pt") or (L["Auto (Chat)"] .. " · " .. tostring(effUi) .. "pt")
+                ns:Print("%s: |cffffd200%s|r  (/sc text auto | + | - | 12..22)", L["Window Text Size"], summary)
+            end
+        elseif Theme and Theme.SetUiFontSize and Theme.StepUiFontSize then
+            local changedVal
+            if arg == "auto" or arg == "default" or arg == "reset" or arg == "padrao" or arg == "padrão" or arg == "0" then
+                changedVal = Theme:SetUiFontSize(0)
+            elseif arg == "+" or arg == "up" or arg == "larger" or arg == "maior" or arg == "bigger" then
+                changedVal = Theme:StepUiFontSize(1)
+            elseif arg == "-" or arg == "down" or arg == "smaller" or arg == "menor" then
+                changedVal = Theme:StepUiFontSize(-1)
+            else
+                local num = tonumber(arg)
+                if num then
+                    changedVal = Theme:SetUiFontSize(num)
+                else
+                    ns:Print("%s: /sc text [auto | + | - | 12..22]", L["Window Text Size"])
+                    return
+                end
+            end
+            local effUi = Theme.GetEffectiveUiBaseFontSize and Theme:GetEffectiveUiBaseFontSize() or 14
+            local summary = ((changedVal or 0) > 0) and (tostring(changedVal) .. "pt") or (L["Auto (Chat)"] .. " · " .. tostring(effUi) .. "pt")
+            ns:Print("%s: |cff3fb950%s|r", L["Window Text Size"], summary)
+        end
     elseif cmd == "config" or cmd == "settings" then
         if ns.Settings and ns.Settings.Toggle then
             ns.Settings:Toggle()
         elseif ns.Settings and ns.Settings.Open then
             ns.Settings:Open()
         end
+    elseif cmd == "commands" or cmd == "comandos" or cmd == "ajuda" then
+        if ns.UI and ns.UI.OpenCommandsModal then
+            ns.UI:OpenCommandsModal("official")
+        end
     elseif cmd == "help" or cmd == "?" then
+        local cleanRest = (type(rest) == "string") and rest:lower():match("^%s*(.-)%s*$") or ""
+        if cleanRest == "" and (not ns.db or not ns.db.settings or ns.db.settings.slashHelpWindowEnabled ~= false) and ns.UI and ns.UI.OpenCommandsModal then
+            ns.UI:OpenCommandsModal("addons", "SocialCentral")
+            return
+        end
         local function ModOn(m)
             return not (ns.Compat and ns.Compat.IsModuleEnabled) or ns.Compat.IsModuleEnabled(m)
         end
@@ -959,6 +1136,8 @@ local ACCOUNT_TUTORIAL_KEYS = {
     "welcomeMenuShown",
     "themeChosen",
     "dungeonLogPromptShown",
+    "skillComboIntroAck",
+    "talentGuideIntroAck",
 }
 
 local function SyncAccountWideTutorialFlags()
@@ -1061,6 +1240,18 @@ ns.RegisterEvent(boot, "ADDON_LOADED", function(_, _, loaded)
     SocialCentralCharDB = SocialCentralCharDB or {}
     if type(SocialCentralCharDB.lfg) ~= "table" then
         SocialCentralCharDB.lfg = {}
+    end
+    if type(SocialCentralCharDB.skillCombos) ~= "table" then
+        SocialCentralCharDB.skillCombos = {}
+    end
+    if type(SocialCentralCharDB.skillComboDismissed) ~= "table" then
+        SocialCentralCharDB.skillComboDismissed = {}
+    end
+    if type(SocialCentralCharDB.keepTracking) ~= "table" then
+        SocialCentralCharDB.keepTracking = { kept = {}, seeded = false }
+    end
+    if type(SocialCentralCharDB.lootTrackerSession) ~= "table" then
+        SocialCentralCharDB.lootTrackerSession = { startedAt = time(), zone = "", groupSig = "SOLO", items = {}, byKey = {} }
     end
     ApplyDefaults(SocialCentralDB, DEFAULTS)
     if SocialCentralDB.settings and SocialCentralDB.settings.spotterV2Migrated ~= true then
@@ -1598,6 +1789,23 @@ ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
         end
         if ns.Watchlist and ns.Watchlist.NormalizeStoredEntries then
             pcall(ns.Watchlist.NormalizeStoredEntries, ns.Watchlist)
+        end
+        if ns.db and ns.db.settings and not ns.db.settings.watchlistFalseProbeFixedV1 then
+            ns.db.settings.watchlistFalseProbeFixedV1 = true
+            local wlTbl = ns.Store and ns.Store.GetWatchlistTable and ns.Store:GetWatchlistTable()
+            if type(wlTbl) == "table" then
+                for _, entry in pairs(wlTbl) do
+                    if type(entry) == "table" and not entry.isSessionBNet then
+                        entry._needsWhoEnrich = nil
+                        if entry.source == "probe" and entry.status == "online" then
+                            entry.status = "unknown"
+                            entry._expiredOnline = nil
+                            entry._staleSettled = nil
+                            entry.source = nil
+                        end
+                    end
+                end
+            end
         end
         for _, ev in ipairs({ "WATCHLIST_UPDATED", "CHAT_UPDATED", "SOCIAL_UPDATED", "CLAN_UPDATED" }) do
             ns:Emit(ev)

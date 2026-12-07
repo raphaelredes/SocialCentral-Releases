@@ -1029,6 +1029,9 @@ function Nearby:SyncEventRegistration()
 end
 
 function Nearby:Init()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social") then
+        return
+    end
     self:SyncEventRegistration()
     ns:On("SETTINGS_UPDATED", function()
         Nearby:SyncEventRegistration()

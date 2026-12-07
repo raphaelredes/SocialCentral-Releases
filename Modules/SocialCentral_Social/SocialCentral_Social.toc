@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Friends (O), Watchlist & Memory|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Amigos (O), Watchlist e Notas|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Amigos (O), Seguimiento y Notas|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Amigos (O), Seguimiento y Notas|r
+## Notes: Enables Friends (O) side-tab, /who Watchlist, Nearby Players, and Social Memory notes/ratings.
+## Notes-ptBR: Ativa a aba lateral Amigos (O), Watchlist (/who), Jogadores Próximos e Memória Social (notas e alertas).
+## Notes-esES: Activa la pestaña Amigos (O), Seguimiento (/who), Jugadores Cercanos y Memoria Social (notas y avisos).
+## Notes-esMX: Activa la pestaña Amigos (O), Seguimiento (/who), Jugadores Cercanos y Memoria Social (notas y avisos).
+## Author: raphaelredes
+## Version: 0.2.48
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+Module.lua

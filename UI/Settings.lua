@@ -94,6 +94,7 @@ Search.SYNONYM_GROUPS = {
     { "gather", "gatherable", "collectibles", "coleta", "coletaveis", "recolectables", "planta", "plantas", "herb", "erva", "ervas", "hierba", "hierbas", "minerio", "minerios", "ore", "peixe", "fish", "pesca", "sparkle", "sparkles", "particula", "particulas", "destello", "destellos", "brilho", "outline", "contorno" },
     { "loot", "roll", "rolls", "rolagem", "rolagens", "saque", "botin", "tirada", "tiradas", "dado", "dados", "dice", "need", "greed", "disenchant", "desencantar", "necessidade", "ganancia", "codicia" },
     { "quickbar", "bar", "barra", "barrinha", "atalho", "atalhos", "atajo", "atajos", "shortcut", "shortcuts", "horizontal", "vertical", "dock", "botoes", "buttons", "botones" },
+    { "combo", "combos", "habilidade", "habilidades", "spell", "spells", "macro", "macros", "fusao", "juntar", "combinar", "combinador", "rotacao", "rotation", "rotacion", "chromie", "crona", "trainer", "treinador", "instructor" },
 }
 
 Search.synonymLookup = nil
@@ -243,11 +244,15 @@ end
 function Search.IsEntryModuleEnabled(entry)
     local modKey = entry and entry.widget and entry.widget._scDepMod
     if not modKey then return true end
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded(modKey) then
+        return false
+    end
     local s = ns.db and ns.db.settings
     if not s then return true end
     if modKey == "wb" then return s.embedWorldMap ~= false
     elseif modKey == "radar" then return s.spotterEnabled ~= false
     elseif modKey == "gather" then return s.gatherHighlightEnabled == true
+    elseif modKey == "keeptracking" then return s.keepTrackingEnabled ~= false
     elseif modKey == "guild" then return (not Compat or not Compat.IsWindowIntegrationEnabled) or Compat.IsWindowIntegrationEnabled("J")
     elseif modKey == "lfg" then return s.embedLfgWindow ~= false
     elseif modKey == "social" then return s.embedSocialWindow ~= false
@@ -257,7 +262,10 @@ function Search.IsEntryModuleEnabled(entry)
     elseif modKey == "chat" then return s.moduleChatEnabled ~= false
     elseif modKey == "officialChat" then return s.embedOfficialChat ~= false
     elseif modKey == "group" then return s.moduleGroupEnabled ~= false
+    elseif modKey == "lootroll" then return s.lootRollHelperEnabled == true
+    elseif modKey == "loottracker" then return (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("loottracker")) and s.lootTrackerEnabled == true
     elseif modKey == "quickbar" then return s.quickBarEnabled ~= false
+    elseif modKey == "skillcombo" then return s.skillComboEnabled ~= false
     end
     return true
 end
@@ -531,7 +539,7 @@ function Search.EnsureCard(index)
     helpBtn:SetPoint("RIGHT", locateBtn, "LEFT", -6, 0)
     card.helpBtn = helpBtn
 
-    local breadLbl = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local breadLbl = card:CreateFontString(nil, "OVERLAY", ns.Theme:GetFontObject("meta"))
     breadLbl:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -8)
     breadLbl:SetPoint("RIGHT", helpBtn, "LEFT", -6, 0)
     breadLbl:SetJustifyH("LEFT")
@@ -553,11 +561,11 @@ function Search.EnsureCard(index)
     cb:Hide()
     card.cb = cb
 
-    local titleLbl = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    local titleLbl = card:CreateFontString(nil, "OVERLAY", ns.Theme:GetFontObject("highlight"))
     titleLbl:SetPoint("TOPLEFT", card, "TOPLEFT", 36, -29)
     titleLbl:SetPoint("RIGHT", helpBtn, "LEFT", -6, 0)
     titleLbl:SetJustifyH("LEFT")
-    titleLbl:SetWordWrap(false)
+    titleLbl:SetWordWrap(true)
     card.titleLbl = titleLbl
 
     local choiceHolder = CreateFrame("Frame", nil, card)
@@ -587,7 +595,7 @@ function Search.EnsureCard(index)
     stepperHolder:Hide()
     local sMinus = ns.Theme:CreateButton(stepperHolder, 24, 20, "-", "default")
     sMinus:SetPoint("LEFT", stepperHolder, "LEFT", 0, 0)
-    local sVal = stepperHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local sVal = stepperHolder:CreateFontString(nil, "OVERLAY", ns.Theme:GetFontObject("body"))
     sVal:SetPoint("LEFT", sMinus, "RIGHT", 6, 0)
     sVal:SetWidth(86)
     sVal:SetJustifyH("CENTER")
@@ -627,19 +635,19 @@ function Search.EnsureCard(index)
     actionBtn:Hide()
     card.actionBtn = actionBtn
 
-    local inputPreviewLbl = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local inputPreviewLbl = card:CreateFontString(nil, "OVERLAY", ns.Theme:GetFontObject("body"))
     inputPreviewLbl:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -50)
     inputPreviewLbl:SetPoint("RIGHT", card, "RIGHT", -16, 0)
     inputPreviewLbl:SetJustifyH("LEFT")
-    inputPreviewLbl:SetWordWrap(false)
+    inputPreviewLbl:SetWordWrap(true)
     inputPreviewLbl:Hide()
     card.inputPreviewLbl = inputPreviewLbl
 
-    local descLbl = card:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    descLbl:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 8)
-    descLbl:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -12, 8)
+    local descLbl = card:CreateFontString(nil, "OVERLAY", ns.Theme:GetFontObject("meta"))
+    descLbl:SetPoint("TOPLEFT", titleLbl, "BOTTOMLEFT", 0, -6)
+    descLbl:SetPoint("RIGHT", card, "RIGHT", -12, 0)
     descLbl:SetJustifyH("LEFT")
-    descLbl:SetWordWrap(false)
+    descLbl:SetWordWrap(true)
     card.descLbl = descLbl
 
     Search.cardPool[index] = card
@@ -855,6 +863,14 @@ function Search.RenderResults()
             card:SetPoint("TOPLEFT", sp, "TOPLEFT", 8, yCursor)
             card:SetWidth(maxW - 8)
 
+            local hiFontSz = (ns.Theme and ns.Theme.GetRoleFontSize and ns.Theme:GetRoleFontSize("highlight")) or 13
+            local metaFontSz = (ns.Theme and ns.Theme.GetRoleFontSize and ns.Theme:GetRoleFontSize("meta")) or 11
+            local ctrlBtnH = math.max(22, math.ceil(hiFontSz + 8))
+            local locateW = ns.Theme:AutoFitButton(card.locateBtn, 58, 14, 140)
+            card.locateBtn:SetHeight(ctrlBtnH)
+            card.breadLbl:SetWidth(math.max(140, (maxW - 8) - locateW - 44))
+            local breadH = math.max(14, math.ceil(card.breadLbl:GetStringHeight() or metaFontSz))
+            local titleTopY = -(8 + breadH + 6)
             local hiTitle = Search.HighlightTitle(entry.title, tokens)
             card.titleLbl:SetText(hiTitle)
 
@@ -864,20 +880,27 @@ function Search.RenderResults()
             card.actionBtn:Hide()
             if card.inputPreviewLbl then card.inputPreviewLbl:Hide() end
 
-            local hasSubCtrl = false
-            local extraChoiceH = 0
+            local subCtrlH = 0
+            local subAnchor = card.titleLbl
             if entry.kind == "checkbox" then
                 card.cb:Show()
+                card.cb:ClearAllPoints()
+                card.cb:SetPoint("TOPLEFT", card, "TOPLEFT", 10, titleTopY + 2)
                 card.titleLbl:ClearAllPoints()
-                card.titleLbl:SetPoint("LEFT", card.cb, "RIGHT", 6, 0)
-                card.titleLbl:SetPoint("RIGHT", card.helpBtn, "LEFT", -8, 0)
+                card.titleLbl:SetPoint("TOPLEFT", card, "TOPLEFT", 36, titleTopY - 2)
+                card.titleLbl:SetWidth(math.max(150, (maxW - 8) - locateW - 76))
+                subAnchor = card.titleLbl
             else
                 card.titleLbl:ClearAllPoints()
-                card.titleLbl:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -26)
-                card.titleLbl:SetPoint("RIGHT", card.helpBtn, "LEFT", -8, 0)
+                card.titleLbl:SetPoint("TOPLEFT", card, "TOPLEFT", 12, titleTopY)
+                card.titleLbl:SetWidth(math.max(160, (maxW - 8) - locateW - 52))
+                local tHnow = math.max(16, math.ceil(card.titleLbl:GetStringHeight() or hiFontSz))
+                local subTopOffset = math.abs(titleTopY) + tHnow + 6
                 if entry.kind == "choice" and type(entry.options) == "table" then
-                    hasSubCtrl = true
                     card.choiceHolder:Show()
+                    card.choiceHolder:ClearAllPoints()
+                    card.choiceHolder:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -subTopOffset)
+                    card.choiceHolder:SetPoint("TOPRIGHT", card, "TOPRIGHT", -10, -subTopOffset)
                     local bx, by = 0, 0
                     local rowMaxW = maxW - 36
                     for ci, cbtn in ipairs(card.choiceBtns) do
@@ -885,10 +908,11 @@ function Search.RenderResults()
                         if opt then
                             cbtn._optValue = opt.value
                             ns.Theme:SetButtonText(cbtn, opt.label)
-                            local bw = ns.Theme:AutoFitButton(cbtn, 64, 14, math.floor(rowMaxW * 0.60))
+                            local bw = ns.Theme:AutoFitButton(cbtn, 64, 14, math.floor(rowMaxW * 0.72))
+                            cbtn:SetHeight(ctrlBtnH)
                             if bx > 0 and (bx + bw) > rowMaxW then
                                 bx = 0
-                                by = by - 24
+                                by = by - (ctrlBtnH + 5)
                             end
                             cbtn:ClearAllPoints()
                             cbtn:SetPoint("TOPLEFT", card.choiceHolder, "TOPLEFT", bx, by)
@@ -898,26 +922,47 @@ function Search.RenderResults()
                             cbtn:Hide()
                         end
                     end
-                    extraChoiceH = math.abs(by)
-                    card.choiceHolder:SetHeight(22 + extraChoiceH)
+                    subCtrlH = math.abs(by) + ctrlBtnH
+                    card.choiceHolder:SetHeight(subCtrlH)
+                    subAnchor = card.choiceHolder
                 elseif entry.kind == "stepper" then
-                    hasSubCtrl = true
                     card.stepperHolder:Show()
+                    card.stepperHolder:ClearAllPoints()
+                    card.stepperHolder:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -subTopOffset)
+                    card.stepperHolder:SetHeight(ctrlBtnH)
+                    card.sMinus:SetHeight(ctrlBtnH)
+                    card.sPlus:SetHeight(ctrlBtnH)
+                    card.sVal:SetWidth(math.max(86, math.ceil(hiFontSz * 5.2)))
+                    subCtrlH = ctrlBtnH
+                    subAnchor = card.stepperHolder
                 elseif entry.kind == "input" then
-                    hasSubCtrl = true
                     if card.inputPreviewLbl then
                         card.inputPreviewLbl:Show()
+                        card.inputPreviewLbl:ClearAllPoints()
+                        card.inputPreviewLbl:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -subTopOffset)
+                        card.inputPreviewLbl:SetWidth(math.max(160, maxW - 34))
+                        subCtrlH = math.max(16, math.ceil(card.inputPreviewLbl:GetStringHeight() or hiFontSz))
+                        subAnchor = card.inputPreviewLbl
                     end
                 elseif entry.kind == "action" and entry.onTrigger then
-                    hasSubCtrl = true
                     ns.Theme:SetButtonText(card.actionBtn, entry.actionLabel or entry.title)
-                    ns.Theme:AutoFitButton(card.actionBtn, 96, 16, 260)
+                    ns.Theme:AutoFitButton(card.actionBtn, 96, 16, math.max(200, maxW - 44))
+                    card.actionBtn:SetHeight(ctrlBtnH)
+                    card.actionBtn:ClearAllPoints()
+                    card.actionBtn:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -subTopOffset)
                     card.actionBtn:Show()
+                    subCtrlH = ctrlBtnH
+                    subAnchor = card.actionBtn
                 end
             end
 
+            local titleH = math.max(16, math.ceil(card.titleLbl:GetStringHeight() or hiFontSz))
             local hasDesc = (entry.description and entry.description ~= "")
+            card.descLbl:ClearAllPoints()
             if hasDesc then
+                local descLeftX = (entry.kind == "checkbox") and 36 or 12
+                card.descLbl:SetPoint("TOPLEFT", subAnchor, "BOTTOMLEFT", 0, -6)
+                card.descLbl:SetWidth(math.max(150, (maxW - 8) - descLeftX - 16))
                 card.descLbl:SetText(entry.description)
                 card.descLbl:Show()
             else
@@ -925,8 +970,11 @@ function Search.RenderResults()
                 card.descLbl:Hide()
             end
 
-            local cardH = (hasSubCtrl and (hasDesc and 92 or 76) or (hasDesc and 68 or 52)) + (extraChoiceH or 0)
-            card:SetHeight(cardH)
+            local descH = hasDesc and math.max(14, math.ceil(card.descLbl:GetStringHeight() or metaFontSz)) or 0
+            local contentStart = math.abs(titleTopY)
+            local blockH = (entry.kind == "checkbox") and math.max(24, titleH) or (titleH + (subCtrlH > 0 and (6 + subCtrlH) or 0))
+            local cardH = contentStart + blockH + (hasDesc and (6 + descH) or 0) + 12
+            card:SetHeight(math.max(54, cardH))
             card:Show()
             shownCards = i
             yCursor = yCursor - (cardH + 6)
@@ -944,12 +992,187 @@ function Search.RenderResults()
     Search.RefreshCardStates()
 end
 
+local function GetActiveBodyFontSize()
+    if ns.Theme and ns.Theme.GetRoleFontSize then
+        return tonumber(ns.Theme:GetRoleFontSize("highlight")) or 13
+    end
+    return 13
+end
+
+local function CaptureAndPropagateAnchor(region)
+    if not (region and region.GetPoint and region.SetPoint) then
+        return
+    end
+    if not region._scFlowInitDone then
+        region._scFlowInitDone = true
+        local p1, rel, p2, xOff, yOff = region:GetPoint(1)
+        if p1 == "TOPLEFT" and rel and p2 == "BOTTOMLEFT" then
+            region._scFlowRel = rel
+            region._scFlowX = tonumber(xOff) or 0
+            region._scFlowY = tonumber(yOff) or 0
+        end
+    end
+    local rel = region._scFlowRel
+    if rel then
+        local extra = tonumber(rel._scExtraBottom) or 0
+        region:SetPoint("TOPLEFT", rel, "BOTTOMLEFT", region._scFlowX, region._scFlowY - extra)
+    end
+end
+
+local function PropagateChildrenList(n, ...)
+    for i = 1, n do
+        local obj = select(i, ...)
+        if obj then
+            CaptureAndPropagateAnchor(obj)
+        end
+    end
+end
+
+local function PropagateContainerFlow(container)
+    if not container then return end
+    if container.GetRegions then
+        PropagateChildrenList(select("#", container:GetRegions()), container:GetRegions())
+    end
+    if container.GetChildren then
+        PropagateChildrenList(select("#", container:GetChildren()), container:GetChildren())
+    end
+end
+
+local function MeasureFlowContainerHeight(container, minHeight)
+    if not container then
+        return minHeight or 60
+    end
+    local cTop = container.GetTop and container:GetTop()
+    local maxH = minHeight or 24
+    if container.GetChildren then
+        local n = select("#", container:GetChildren())
+        local sumFallback = 0
+        for i = 1, n do
+            local kid = select(i, container:GetChildren())
+            if kid and (not kid.IsShown or kid:IsShown()) then
+                local extra = tonumber(kid._scExtraBottom) or 0
+                local kH = (kid.GetHeight and kid:GetHeight()) or 24
+                local gap = math.abs((kid._scFlowY) or 4)
+                sumFallback = sumFallback + kH + extra + gap
+                if cTop and kid.GetBottom then
+                    local kb = kid:GetBottom()
+                    if kb then
+                        local span = (cTop - kb) + extra + 4
+                        if span > maxH then
+                            maxH = span
+                        end
+                    end
+                end
+            end
+        end
+        if not cTop and sumFallback > maxH then
+            maxH = sumFallback
+        end
+    end
+    return math.ceil(maxH)
+end
+
+local function RegisterFlowInputRow(row, lbl, editBox, helpBtn, parentContainer, leftOffset)
+    if not (row and lbl and editBox) then return end
+    local function SyncRow()
+        local pW = (parentContainer and parentContainer.GetWidth and parentContainer:GetWidth()) or 590
+        local maxW = math.max(300, math.floor(pW - 24))
+        local fontSz = GetActiveBodyFontSize()
+        local ebH = math.max(22, math.ceil(fontSz + 9))
+        row:SetWidth(maxW)
+        lbl:ClearAllPoints()
+        lbl:SetPoint("TOPLEFT", row, "TOPLEFT", leftOffset or 2, 0)
+        lbl:SetWidth(math.max(180, maxW - (leftOffset or 2) - 8))
+        lbl:SetJustifyH("LEFT")
+        lbl:SetWordWrap(true)
+        local lblH = math.max(14, math.ceil(lbl:GetStringHeight() or fontSz))
+        editBox:SetHeight(ebH)
+        editBox:ClearAllPoints()
+        editBox:SetPoint("TOPLEFT", lbl, "BOTTOMLEFT", 0, -4)
+        local rowWMax = maxW - (helpBtn and 36 or 12)
+        if editBox._scBaseWidth == nil then
+            editBox._scBaseWidth = (editBox.GetWidth and editBox:GetWidth()) or 280
+        end
+        editBox:SetWidth(math.min(editBox._scBaseWidth, math.max(160, rowWMax)))
+        if helpBtn then
+            helpBtn:ClearAllPoints()
+            helpBtn:SetPoint("LEFT", editBox, "RIGHT", 8, 0)
+        end
+        row:SetHeight(lblH + 4 + ebH + 6)
+    end
+    SyncRow()
+    syncFns[#syncFns + 1] = SyncRow
+end
+
+local function RegisterFlowActionRow(row, entries, parentContainer, leftPad)
+    if not (row and type(entries) == "table" and #entries > 0) then return end
+    local xStart = leftPad or 0
+    for _, item in ipairs(entries) do
+        if item and item.btn then
+            item.btn._scInFlowRow = true
+        end
+    end
+    local function SyncRow()
+        local pW = (parentContainer and parentContainer.GetWidth and parentContainer:GetWidth()) or 590
+        local maxW = math.max(300, math.floor(pW - 24))
+        local fontSz = GetActiveBodyFontSize()
+        local btnH = math.max(22, math.ceil(fontSz + 10))
+        row:SetWidth(maxW)
+        local x, y = xStart, 0
+        for _, item in ipairs(entries) do
+            local btn = item.btn
+            local help = item.help
+            if btn then
+                btn:SetHeight(btnH)
+                if ns.Theme and ns.Theme.AutoFitButton then
+                    ns.Theme:AutoFitButton(btn, item.minW or 100, item.padX or 16, math.min(item.maxW or 320, maxW - xStart - (help and 32 or 8)))
+                end
+                local bw = (btn.GetWidth and btn:GetWidth()) or 140
+                local groupW = bw + (help and 26 or 0)
+                if x > xStart and (x + groupW) > maxW then
+                    x = xStart
+                    y = y - (btnH + 6)
+                end
+                btn:ClearAllPoints()
+                btn:SetPoint("TOPLEFT", row, "TOPLEFT", x, y)
+                if help then
+                    help:ClearAllPoints()
+                    help:SetPoint("LEFT", btn, "RIGHT", 6, 0)
+                end
+                x = x + groupW + 10
+            end
+        end
+        row:SetHeight(math.abs(y) + btnH + 4)
+    end
+    SyncRow()
+    syncFns[#syncFns + 1] = SyncRow
+end
+
 local function HelpBtn(parent, anchorTo, title, whatText, howText, opts)
     if not (ns.Theme and ns.Theme.CreateHelpButton) then
         return nil
     end
     local h = ns.Theme:CreateHelpButton(parent, title, whatText, howText, 18, opts)
     h:SetPoint("LEFT", anchorTo, "RIGHT", 8, 0)
+    if anchorTo and anchorTo.GetObjectType and anchorTo:GetObjectType() == "FontString"
+        and anchorTo.GetParent and anchorTo:GetParent() == parent then
+        anchorTo:SetJustifyH("LEFT")
+        anchorTo:SetWordWrap(true)
+        local function FitRawFs()
+            local pw = (parent and parent.GetWidth and parent:GetWidth()) or 590
+            local avail = math.max(160, pw - 54)
+            local rw = (anchorTo.GetUnboundedStringWidth and anchorTo:GetUnboundedStringWidth()) or anchorTo:GetStringWidth() or 0
+            if rw > avail then
+                anchorTo:SetWidth(avail)
+            else
+                anchorTo:SetWidth(math.max(10, rw + 2))
+            end
+            h:ClearAllPoints()
+            h:SetPoint("LEFT", anchorTo, "RIGHT", 8, 0)
+        end
+        FitRawFs()
+        syncFns[#syncFns + 1] = FitRawFs
+    end
     return h
 end
 
@@ -1041,29 +1264,36 @@ local function ReflowPageSectionBar(pageFrame)
     if ns.Theme and ns.Theme.ApplyBackdrop then
         ns.Theme:ApplyBackdrop(bar, "surface", p)
     end
-    local maxW = math.max(460, ((pageFrame.GetWidth and pageFrame:GetWidth()) or 590) - 24)
+    local maxW = math.max(360, ((pageFrame.GetWidth and pageFrame:GetWidth()) or 590) - 24)
     bar:SetWidth(maxW)
-    local x, y, rowH = 8, -22, 20
+    local fontSz = GetActiveBodyFontSize()
+    local btnH = math.max(22, math.ceil(fontSz + 9))
+    local hdrH = (bar.hdr and bar.hdr.GetStringHeight and bar.hdr:GetStringHeight()) or fontSz
     local innerMax = maxW - 16
+    if bar.hdr then
+        bar.hdr:SetWidth(innerMax)
+    end
+    local x, y = 8, -math.max(22, math.ceil(hdrH + 10))
     for idx, sec in ipairs(pageFrame._scSections) do
         local btn = sec.btn
         if btn then
             local lbl = string.format("%d. %s", idx, sec.title or "")
             ns.Theme:SetButtonText(btn, lbl)
-            ns.Theme:AutoFitButton(btn, 84, 12, math.min(265, innerMax))
+            btn:SetHeight(btnH)
+            ns.Theme:AutoFitButton(btn, 84, 14, math.floor(innerMax))
             ns.Theme:StyleButton(btn, "default")
             local bw = btn:GetWidth() or 110
-            if x > 8 and (x + bw) > innerMax then
+            if x > 8 and (x + bw) > (8 + innerMax) then
                 x = 8
-                y = y - (rowH + 4)
+                y = y - (btnH + 5)
             end
             btn:ClearAllPoints()
             btn:SetPoint("TOPLEFT", bar, "TOPLEFT", x, y)
             btn:Show()
-            x = x + bw + 5
+            x = x + bw + 6
         end
     end
-    bar:SetHeight(math.abs(y) + rowH + 6)
+    bar:SetHeight(math.abs(y) + btnH + 7)
 end
 
 local function EnsurePageSectionBar(pageFrame)
@@ -1076,7 +1306,7 @@ local function EnsurePageSectionBar(pageFrame)
     local bar = CreateFrame("Frame", nil, pageFrame, "BackdropTemplate")
     bar:SetPoint("TOPLEFT", pageFrame, "TOPLEFT", 10, -4)
     bar:SetSize(566, 52)
-    local hdr = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local hdr = bar:CreateFontString(nil, "OVERLAY", ns.Theme:GetFontObject("caption"))
     hdr:SetPoint("TOPLEFT", bar, "TOPLEFT", 8, -5)
     hdr:SetText("|cffffd24d" .. L["Quick Jump to Section:"] .. "|r")
     bar.hdr = hdr
@@ -1104,10 +1334,10 @@ local function AddSectionHeader(parent, text, anchorTo, yOffset, helpTitle, help
         ns.Theme:ApplyBackdrop(secStrip, "surface")
     end
 
-    local fs = secStrip:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    local fs = secStrip:CreateFontString(nil, "ARTWORK", ns.Theme:GetFontObject("heading"))
     fs:SetPoint("LEFT", secStrip, "LEFT", 8, 0)
     fs:SetJustifyH("LEFT")
-    fs:SetWordWrap(false)
+    fs:SetWordWrap(true)
     local secIdx = (parent and parent._scSections) and (#parent._scSections + 1) or nil
     local displayHeading = secIdx and string.format("%d. %s", secIdx, text or "") or (text or "")
     fs:SetText(displayHeading)
@@ -1118,6 +1348,7 @@ local function AddSectionHeader(parent, text, anchorTo, yOffset, helpTitle, help
     if helpTitle then
         hdrHelpBtn = HelpBtn(secStrip, fs, helpTitle, helpWhat, helpHow)
     end
+    local topBtn = nil
     if secBar and parent._scSections then
         local jBtn = ns.Theme:CreateButton(secBar, 120, 20, displayHeading, "default")
         jBtn:SetScript("OnClick", function()
@@ -1129,14 +1360,9 @@ local function AddSectionHeader(parent, text, anchorTo, yOffset, helpTitle, help
             btn = jBtn,
         }
         if #parent._scSections >= 2 then
-            local topBtn = ns.Theme:CreateButton(secStrip, 56, 18, L["Top"], "default")
-            ns.Theme:AutoFitButton(topBtn, 46, 12, 88)
+            topBtn = ns.Theme:CreateButton(secStrip, 56, 18, L["Top"], "default")
+            ns.Theme:AutoFitButton(topBtn, 46, 12, 96)
             topBtn:SetPoint("RIGHT", secStrip, "RIGHT", -6, 0)
-            local maxHeadingW = math.max(240, ((parent:GetWidth() or 590) - 24) - (topBtn:GetWidth() or 56) - (hdrHelpBtn and 42 or 20))
-            local rawHeadingW = (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth() or 0
-            if rawHeadingW > maxHeadingW then
-                fs:SetWidth(maxHeadingW)
-            end
             topBtn:SetScript("OnClick", function()
                 if Search.scrollFrame and Search.scrollFrame.SetVerticalScroll then
                     Search.scrollFrame:SetVerticalScroll(0)
@@ -1153,20 +1379,36 @@ local function AddSectionHeader(parent, text, anchorTo, yOffset, helpTitle, help
             topBtn:SetScript("OnLeave", function()
                 if GameTooltip then GameTooltip:Hide() end
             end)
-            syncFns[#syncFns + 1] = function()
-                if ns.Theme and ns.Theme.ApplyBackdrop then ns.Theme:ApplyBackdrop(secStrip, "surface") end
-                ns.Theme:StyleButton(topBtn, "default")
-                local stripW = (secStrip.GetWidth and secStrip:GetWidth()) or 560
-                local lim = math.max(200, stripW - (topBtn:GetWidth() or 56) - (hdrHelpBtn and 44 or 22))
-                local rw = (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth() or 0
-                fs:SetWidth(rw > lim and lim or 0)
-            end
-        else
-            syncFns[#syncFns + 1] = function()
-                if ns.Theme and ns.Theme.ApplyBackdrop then ns.Theme:ApplyBackdrop(secStrip, "surface") end
-            end
         end
     end
+
+    local function SyncSectionHeaderLayout()
+        if ns.Theme and ns.Theme.ApplyBackdrop then
+            ns.Theme:ApplyBackdrop(secStrip, "surface")
+        end
+        local fontSz = GetActiveBodyFontSize()
+        if topBtn then
+            ns.Theme:StyleButton(topBtn, "default")
+            topBtn:SetHeight(math.max(18, math.ceil(fontSz + 6)))
+            ns.Theme:AutoFitButton(topBtn, 46, 12, 110)
+        end
+        local stripW = (parent.GetWidth and (parent:GetWidth() - 22)) or 566
+        if stripW < 300 then stripW = 566 end
+        local topW = topBtn and ((topBtn:GetWidth() or 56) + 12) or 8
+        local helpW = hdrHelpBtn and 28 or 0
+        local lim = math.max(180, stripW - topW - helpW - 14)
+        local rw = (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth() or 0
+        if rw > lim then
+            fs:SetWidth(lim)
+        else
+            fs:SetWidth(math.max(10, rw + 2))
+        end
+        local fsH = math.max(16, math.ceil(fs:GetStringHeight() or (fontSz + 2)))
+        secStrip:SetHeight(math.max(26, fsH + 10))
+    end
+    SyncSectionHeaderLayout()
+    syncFns[#syncFns + 1] = SyncSectionHeaderLayout
+
     Search.buildSectionTitle = text or ""
     Search.buildSectionHelp = {
         helpTitle = helpTitle,
@@ -1177,16 +1419,35 @@ local function AddSectionHeader(parent, text, anchorTo, yOffset, helpTitle, help
 end
 
 local function CreateFieldLabel(parent, text, anchorTo, yOffset, helpTitle, helpWhat, helpHow)
-    local fs = parent:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    local fs = parent:CreateFontString(nil, "ARTWORK", ns.Theme:GetFontObject("highlight"))
     if anchorTo then
         fs:SetPoint("TOPLEFT", anchorTo, "BOTTOMLEFT", 0, yOffset or -10)
     else
         fs:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, yOffset or -8)
     end
+    fs:SetJustifyH("LEFT")
+    fs:SetWordWrap(true)
     fs:SetText(text)
+    local helpBtn = nil
     if helpTitle then
-        HelpBtn(parent, fs, helpTitle, helpWhat, helpHow)
+        helpBtn = HelpBtn(parent, fs, helpTitle, helpWhat, helpHow)
     end
+    local function FitFieldLabel()
+        local pw = (parent and parent.GetWidth and parent:GetWidth()) or 590
+        local avail = math.max(180, pw - (helpBtn and 54 or 24))
+        local rawW = (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth() or 0
+        if rawW > avail then
+            fs:SetWidth(avail)
+        else
+            fs:SetWidth(math.max(10, rawW + 2))
+        end
+        if helpBtn then
+            helpBtn:ClearAllPoints()
+            helpBtn:SetPoint("LEFT", fs, "RIGHT", 8, 0)
+        end
+    end
+    FitFieldLabel()
+    syncFns[#syncFns + 1] = FitFieldLabel
     Search.SetPendingMeta(text, helpTitle, helpWhat, helpHow)
     return fs
 end
@@ -1200,8 +1461,8 @@ local function CreateCheckbox(parent, labelText, anchorTo, yOffset, getter, sett
         cb:SetPoint("TOPLEFT", parent, "TOPLEFT", xOffset or 10, yOffset or -8)
     end
 
-    local label = cb:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    label:SetPoint("LEFT", cb, "RIGHT", 6, 0)
+    local label = cb:CreateFontString(nil, "ARTWORK", ns.Theme:GetFontObject("highlight"))
+    label:SetPoint("TOPLEFT", cb, "TOPRIGHT", 6, -4)
     label:SetJustifyH("LEFT")
     label:SetWordWrap(true)
     label:SetText(labelText)
@@ -1209,23 +1470,36 @@ local function CreateCheckbox(parent, labelText, anchorTo, yOffset, getter, sett
     rowHighlight:SetPoint("TOPLEFT", cb, "TOPLEFT", -2, 2)
     rowHighlight:SetPoint("BOTTOMRIGHT", label, "BOTTOMRIGHT", 8, -2)
     rowHighlight:SetColorTexture(1, 0.94, 0.78, 0.06)
+
+    cb._scLabel = label
+    label._scGuideGroup = { cb, label }
+
+    local helpBtn = nil
+    if helpTitle then
+        helpBtn = HelpBtn(parent, label, helpTitle, helpWhat, helpHow)
+    end
+
     local function FitCheckboxLabel()
         local pw = (parent and parent.GetWidth and parent:GetWidth()) or 590
-        local avail = (pw < 420) and math.max(150, pw - 58) or math.max(260, pw - 86)
+        local leftOff = xOffset or (anchorTo and 0 or 10)
+        local helpReserve = helpBtn and 34 or 8
+        local avail = (pw < 420)
+            and math.max(120, pw - leftOff - 34 - helpReserve)
+            or math.max(220, pw - leftOff - 48 - helpReserve)
         local rawW = label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth() or 0
         if rawW > avail then
             label:SetWidth(avail)
         else
-            label:SetWidth(0)
+            label:SetWidth(math.max(10, rawW + 2))
+        end
+        local strH = math.max(14, math.ceil((label.GetStringHeight and label:GetStringHeight()) or 14))
+        cb._scExtraBottom = math.max(0, (strH + 5) - 24)
+        if helpBtn then
+            helpBtn:ClearAllPoints()
+            helpBtn:SetPoint("TOPLEFT", label, "TOPRIGHT", 8, 2)
         end
     end
     FitCheckboxLabel()
-    cb._scLabel = label
-    label._scGuideGroup = { cb, label }
-
-    if helpTitle then
-        HelpBtn(parent, label, helpTitle, helpWhat, helpHow)
-    end
 
     cb:SetScript("OnClick", function(self)
         setter(self:GetChecked() and true or false)
@@ -1285,14 +1559,24 @@ local function CreateChoiceRow(parent, anchorTo, yOffset, options, getter, sette
     end
 
     local function ReflowChoiceRow()
-        local maxW = math.max(320, math.floor(((parent:GetWidth() or 590) - 34) + 0.5))
-        if row._scLastReflowW == maxW then
+        local maxW = math.max(300, math.floor(((parent:GetWidth() or 590) - 30) + 0.5))
+        local fontRev = (ns.Theme and ns.Theme._fontScaleRev) or 0
+        local fontSz = GetActiveBodyFontSize()
+        local rowH = math.max(24, math.ceil(fontSz + 10))
+        if row._scLastReflowW == maxW and row._scLastFontRev == fontRev and row._scLastBtnH == rowH then
             return
         end
         row._scLastReflowW = maxW
-        local x, y, rowH = 0, 0, 24
-        for _, item in ipairs(buttons) do
+        row._scLastFontRev = fontRev
+        row._scLastBtnH = rowH
+        local x, y = 0, 0
+        for idx, item in ipairs(buttons) do
             local btn = item.btn
+            local optMin = (options[idx] and options[idx].width) or 140
+            btn:SetHeight(rowH)
+            if ns.Theme and ns.Theme.AutoFitButton then
+                ns.Theme:AutoFitButton(btn, math.min(optMin, 110), 22, math.min(548, maxW))
+            end
             local bw = math.min(maxW, math.max(80, btn:GetWidth() or 120))
             if x > 0 and (x + bw) > maxW then
                 x = 0
@@ -1368,6 +1652,14 @@ local function CreateStepperRow(parent, anchorTo, yOffset, minVal, maxVal, unit,
             row._scLastValTxt = txt
             valueText:SetText(txt)
         end
+        local fontSz = GetActiveBodyFontSize()
+        local btnH = math.max(24, math.ceil(fontSz + 10))
+        local btnW = math.max(28, math.ceil(fontSz + 15))
+        local valW = math.max(88, math.ceil(fontSz * 5.2))
+        minus:SetSize(btnW, btnH)
+        plus:SetSize(btnW, btnH)
+        valueText:SetWidth(valW)
+        row:SetSize(btnW * 2 + valW + 30, btnH + 2)
         local palKey = (ns.Theme and ns.Theme.GetThemeName and ns.Theme:GetThemeName()) or "blizzard"
         if row._scLastPalKey ~= palKey then
             row._scLastPalKey = palKey
@@ -1715,13 +2007,16 @@ local function BuildShortcutAutoOpenSection(ov, anchor, deps, refs, NotifySettin
         end
     end)
 
-    HelpBtn(
+    local askAgainHelp = HelpBtn(
         scResetRow,
         askAgainBtn,
         L["Help: Ask Again on Shortcuts"],
         L["Clears your saved first-time shortcut choices (O, I, J, C) and resets auto-open back to asking on first open."],
         L["Click to re-enable the confirmation prompt the next time you press an enabled official shortcut key."]
     )
+    RegisterFlowActionRow(scResetRow, {
+        { btn = askAgainBtn, help = askAgainHelp, minW = 168, padX = 16, maxW = 300 },
+    }, ov, 0)
     Search.Register({
         kind = "action",
         title = L["Ask Again on Shortcuts"],
@@ -1828,13 +2123,17 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
         end
     end)
 
-    HelpBtn(
+    local resetProfHelp = HelpBtn(
         charProfActions,
         resetProfBtn,
         L["Help: Profile Actions"],
         L["Copy your shared Account settings into this character profile or reset the currently active profile back to SocialCentral defaults."],
         L["'Copy from Account Profile' is available whenever per-character profile mode is enabled above."]
     )
+    RegisterFlowActionRow(charProfActions, {
+        { btn = copyAccBtn, help = copyAccHelp, minW = 150, padX = 14, maxW = 260 },
+        { btn = resetProfBtn, help = resetProfHelp, minW = 146, padX = 14, maxW = 270 },
+    }, ov, 24)
 
     refs.copyAccBtn = copyAccBtn
     AddDeps(deps.defaultBtns, copyAccBtn, resetProfBtn)
@@ -1938,10 +2237,16 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
     )
     local presetBtnList = { presetFullBtn, presetSocialBtn, presetLiteBtn }
     local function ReflowPresetRow()
-        local maxW = math.max(320, math.floor(((ov:GetWidth() or 590) - 26) + 0.5))
-        local x, y, rowH = 0, 0, 22
+        local maxW = math.max(300, math.floor(((ov:GetWidth() or 590) - 24) + 0.5))
+        local fontSz = GetActiveBodyFontSize()
+        local rowH = math.max(22, math.ceil(fontSz + 10))
+        local x, y = 0, 0
         local lastBtn = presetLiteBtn
         for _, pBtn in ipairs(presetBtnList) do
+            pBtn:SetHeight(rowH)
+            if ns.Theme and ns.Theme.AutoFitButton then
+                ns.Theme:AutoFitButton(pBtn, 118, 16, math.min(280, maxW - 32))
+            end
             local bw = math.min(maxW - 28, math.max(108, pBtn:GetWidth() or 140))
             if x > 0 and (x + bw) > (maxW - 26) then
                 x = 0
@@ -1998,8 +2303,86 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
     refs.sectionTargets = refs.sectionTargets or {}
     refs.sectionTargets.windows = winToggleHeader
 
+    local addonDisabledRow = CreateFrame("Frame", nil, ov, "BackdropTemplate")
+    addonDisabledRow:SetPoint("TOPLEFT", winToggleHeader, "BOTTOMLEFT", 0, -4)
+    addonDisabledRow:SetSize(560, 1)
+    addonDisabledRow:Hide()
+    local addonDisabledLbl = addonDisabledRow:CreateFontString(nil, "ARTWORK", ns.Theme:GetFontObject("caption"))
+    addonDisabledLbl:SetPoint("TOPLEFT", addonDisabledRow, "TOPLEFT", 8, -6)
+    addonDisabledLbl:SetPoint("TOPRIGHT", addonDisabledRow, "TOPRIGHT", -8, -6)
+    addonDisabledLbl:SetJustifyH("LEFT")
+    addonDisabledLbl:SetWordWrap(true)
+    local addonReenableBtn = ns.Theme:CreateButton(addonDisabledRow, 220, 20, L["Re-enable Disabled Modules & Reload"], "primary")
+    addonReenableBtn:SetPoint("BOTTOMLEFT", addonDisabledRow, "BOTTOMLEFT", 8, 6)
+    addonReenableBtn:SetScript("OnClick", function()
+        if InCombatLockdown and InCombatLockdown() then
+            ns:Print("%s", L["Finish combat first before changing add-ons."])
+            return
+        end
+        local keys = { "social", "chat", "guild", "lfg", "alts", "group", "lootroll", "loottracker", "radar", "gather", "keeptracking", "flighttimes", "skillcombo", "quickbar", "chromie" }
+        if Compat and Compat.SetAddonModuleEnabledInList then
+            for _, k in ipairs(keys) do
+                if Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded(k) then
+                    Compat.SetAddonModuleEnabledInList(k, true)
+                end
+            end
+        end
+        if ns.Theme and ns.Theme.ShowReloadPrompt then
+            ns.Theme:ShowReloadPrompt("SocialCentral")
+        elseif ReloadUI then
+            ReloadUI()
+        end
+    end)
+    syncFns[#syncFns + 1] = function()
+        local disabledNames = {}
+        local specs = {
+            { "social", L["Social & Friends (O)"] },
+            { "chat", L["Conversations (Chat)"] },
+            { "guild", L["Guild & Diplomacy (J)"] },
+            { "lfg", L["Group Finder (I)"] },
+            { "alts", L["Character & Alts (C)"] },
+            { "group", L["Group & Companions"] },
+            { "lootroll", L["Group Loot Roll"] },
+            { "loottracker", L["Group Loot Tracker"] },
+            { "radar", L["Screen Target Radar"] },
+            { "gather", L["Collectibles Highlight (Official)"] },
+            { "keeptracking", L["Keep Tracking"] },
+            { "flighttimes", L["Flight Map & Travel"] },
+            { "skillcombo", L["Skill Combiner"] },
+            { "quickbar", L["Quick Access Bar"] },
+            { "chromie", L["Chromie"] },
+        }
+        if Compat and Compat.IsAddonModuleLoaded then
+            for _, sp in ipairs(specs) do
+                if not Compat.IsAddonModuleLoaded(sp[1]) then
+                    disabledNames[#disabledNames + 1] = sp[2]
+                end
+            end
+        end
+        local maxW = math.max(300, math.floor(((ov:GetWidth() or 590) - 24) + 0.5))
+        if #disabledNames == 0 then
+            addonDisabledRow:Hide()
+            addonDisabledRow:SetSize(maxW, 1)
+        else
+            if ns.Theme and ns.Theme.ApplyBackdrop then
+                ns.Theme:ApplyBackdrop(addonDisabledRow, "surface")
+            end
+            local fontSz = GetActiveBodyFontSize()
+            local btnH = math.max(20, math.ceil(fontSz + 8))
+            addonReenableBtn:SetHeight(btnH)
+            ns.Theme:StyleButton(addonReenableBtn, "primary")
+            ns.Theme:AutoFitButton(addonReenableBtn, 180, 16, math.max(220, maxW - 24))
+            addonDisabledRow:SetWidth(maxW)
+            addonDisabledLbl:SetWidth(math.max(180, maxW - 18))
+            addonDisabledLbl:SetText("|cffff9b3d" .. L["Disabled in WoW AddOns window:"] .. "|r " .. table.concat(disabledNames, ", "))
+            local lblH = math.max(16, math.ceil((addonDisabledLbl:GetStringHeight() or fontSz)))
+            addonDisabledRow:SetHeight(lblH + btnH + 20)
+            addonDisabledRow:Show()
+        end
+    end
+
     local winGrid = CreateFrame("Frame", nil, ov)
-    winGrid:SetPoint("TOPLEFT", winToggleHeader, "BOTTOMLEFT", 0, -4)
+    winGrid:SetPoint("TOPLEFT", addonDisabledRow, "BOTTOMLEFT", 0, -4)
     winGrid:SetSize(600, 214)
 
     local winLeft = CreateFrame("Frame", nil, winGrid)
@@ -2264,8 +2647,10 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
 
     refs.jumpButtons = jumpButtons
     refs.ReflowJumpGrid = function()
-        local maxW = math.max(320, (ov:GetWidth() or 590) - 24)
-        local x, y, rowH = 0, 0, 24
+        local maxW = math.max(300, (ov:GetWidth() or 590) - 24)
+        local fontSz = GetActiveBodyFontSize()
+        local rowH = math.max(24, math.ceil(fontSz + 10))
+        local x, y = 0, 0
         for _, item in ipairs(jumpButtons) do
             local modOk = (item.mod == "hub")
                 or (item.mod == "chat" and ((not Compat or not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat")))
@@ -2275,11 +2660,12 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
                 item.btn:Hide()
             else
                 item.btn:Show()
+                item.btn:SetHeight(rowH)
                 if item.mod == "runs" then
                     local rCnt = ns.Group and ns.Group.GetDungeonHistoryCount and ns.Group:GetDungeonHistoryCount() or 0
                     ns.Theme:SetButtonText(item.btn, rCnt > 0 and (L["Dungeon & Raid Log"] .. " (" .. tostring(rCnt) .. ")") or L["Dungeon & Raid Log"])
-                    ns.Theme:AutoFitButton(item.btn, 118, 18, 250)
                 end
+                ns.Theme:AutoFitButton(item.btn, 110, 18, math.min(280, maxW))
                 local bw = math.min(maxW, math.max(96, item.btn:GetWidth() or 140))
                 if x > 0 and (x + bw) > maxW then
                     x = 0
@@ -2335,13 +2721,16 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
             ns.UI:ShowHub("group")
         end
     end)
-    HelpBtn(
+    local openRunsHelp = HelpBtn(
         openRunsRow,
         openRunsBtn,
         L["Help: Dungeon & Raid Log"],
         L["Opens your searchable progression history of started dungeon and raid groups with all teammates and run times."],
         L["You can also open this view anytime via '/sc runs' or from the Group tab inside the main SocialCentral window."]
     )
+    RegisterFlowActionRow(openRunsRow, {
+        { btn = openRunsBtn, help = openRunsHelp, minW = 160, padX = 18, maxW = 280 },
+    }, ov, 24)
     Search.Register({
         kind = "action",
         title = L["Open Dungeon & Raid Log"],
@@ -2438,13 +2827,17 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
             ns.QuickBar:ResetPosition()
         end
     end)
-    HelpBtn(
+    local qbResetHelp = HelpBtn(
         qbActRow,
         qbResetBtn,
         L["Help: Reset Quick Access Bar Position"],
         L["Moves the floating Quick Access Bar back to its default anchored position for your current screen resolution."],
         L["Click anytime if you dragged the bar off-screen or want it snapped back to its default spot."]
     )
+    RegisterFlowActionRow(qbActRow, {
+        { btn = qbCustomBtn, minW = 170, padX = 18, maxW = 290 },
+        { btn = qbResetBtn, help = qbResetHelp, minW = 120, padX = 16, maxW = 210 },
+    }, ov, 0)
     Search.Register({
         kind = "action",
         title = L["Customize Buttons (5-10)..."],
@@ -2730,11 +3123,14 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         end
     end)
 
-    HelpBtn(
+    local testMpHelp = HelpBtn(
         mpBtnRow, testMpBtn, L["Help: Test Minimap Preview"],
         L["Plays a live sample message preview beside your Minimap with expand and close-to-SC-icon animation."],
         L["You can also test specific channels anytime using '/sc preview whisper', 'bnet', 'group', or 'guild'."]
     )
+    RegisterFlowActionRow(mpBtnRow, {
+        { btn = testMpBtn, help = testMpHelp, minW = 126, padX = 14, maxW = 280 },
+    }, nf, 0)
 
     Search.Register({
         kind = "action",
@@ -2773,11 +3169,15 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         end
     end)
 
-    HelpBtn(
+    local moveMpHelp = HelpBtn(
         mpPosRow, resetMpPosBtn, L["Help: Move Preview Position"],
         L["Lets you move the 3-row message preview stack to any location on your screen (or drag any live preview directly), while keeping the smooth launch and return-to-Minimap fusion animation."],
         L["Click 'Move Preview Position' (or type '/sc preview move') to drag the 3-slot guide anywhere on screen, then click 'Done'. Click 'Reset Preview Position' anytime to dock back beside the Minimap."]
     )
+    RegisterFlowActionRow(mpPosRow, {
+        { btn = moveMpPosBtn, minW = 146, padX = 16, maxW = 270 },
+        { btn = resetMpPosBtn, help = moveMpHelp, minW = 134, padX = 16, maxW = 260 },
+    }, nf, 0)
 
     Search.Register({
         kind = "action",
@@ -3279,6 +3679,8 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         { value = 13, label = "13pt", width = 60 },
         { value = 14, label = "14pt", width = 60 },
         { value = 16, label = "16pt", width = 60 },
+        { value = 18, label = "18pt", width = 60 },
+        { value = 20, label = "20pt", width = 60 },
     }, function()
         return (ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyFontSize)) or 0
     end, function(val)
@@ -3392,7 +3794,8 @@ local function BuildMentionsSettingsSection(nf, anchorTo, deps, NotifySettingCha
         if ns.db and ns.db.settings then ns.db.settings.mentionNicknames = ns.Compat.CleanInput(selfBox:GetText() or "") or "" end
         NotifySettingChanged("CHAT_UPDATED")
     end)
-    HelpBtn(nickRow, nickIn, L["Help: Mention Nicknames"], L["Extra personal nicknames or alt names to watch for in addition to your current character's first name."], L["Separate entries with commas (e.g. 'Rapha, MainName'). Matching is case- and accent-insensitive."])
+    local nickHelp = HelpBtn(nickRow, nickIn, L["Help: Mention Nicknames"], L["Extra personal nicknames or alt names to watch for in addition to your current character's first name."], L["Separate entries with commas (e.g. 'Rapha, MainName'). Matching is case- and accent-insensitive."])
+    RegisterFlowInputRow(nickRow, nickLbl, nickIn, nickHelp, nf, 2)
     Search.Register({
         kind = "input",
         title = L["Personal nicknames / alt names (comma-separated):"],
@@ -3426,7 +3829,8 @@ local function BuildMentionsSettingsSection(nf, anchorTo, deps, NotifySettingCha
         if ns.db and ns.db.settings then ns.db.settings.mentionKeywords = ns.Compat.CleanInput(selfBox:GetText() or "") or "" end
         NotifySettingChanged("CHAT_UPDATED")
     end)
-    HelpBtn(kwRow, kwIn, L["Help: Custom Monitored Keywords"], L["Watch selected chat channels for custom words or short phrases such as bosses, dungeons, enchants, or portals."], L["Separate keywords with commas (e.g. 'Onyxia, Crusader, Portal, BRD'). Matching ignores accents and capitalization."])
+    local kwHelp = HelpBtn(kwRow, kwIn, L["Help: Custom Monitored Keywords"], L["Watch selected chat channels for custom words or short phrases such as bosses, dungeons, enchants, or portals."], L["Separate keywords with commas (e.g. 'Onyxia, Crusader, Portal, BRD'). Matching ignores accents and capitalization."])
+    RegisterFlowInputRow(kwRow, kwLbl, kwIn, kwHelp, nf, 2)
     Search.Register({
         kind = "input",
         title = L["Custom monitored keywords (comma-separated):"],
@@ -3485,7 +3889,10 @@ local function BuildMentionsSettingsSection(nf, anchorTo, deps, NotifySettingCha
             ns.Chat:TriggerTestMention()
         end
     end)
-    HelpBtn(testRow, testBtn, L["Help: Test Mention Alert"], L["Sends a local sample mention to preview the Notification Toast, chime, and Mentions Radar log."], L["Zero network messages are sent; purely local preview."])
+    local testMentHelp = HelpBtn(testRow, testBtn, L["Help: Test Mention Alert"], L["Sends a local sample mention to preview the Notification Toast, chime, and Mentions Radar log."], L["Zero network messages are sent; purely local preview."])
+    RegisterFlowActionRow(testRow, {
+        { btn = testBtn, help = testMentHelp, minW = 136, padX = 16, maxW = 260 },
+    }, nf, 4)
     Search.Register({
         kind = "action",
         title = L["Test Mention Alert"],
@@ -3701,13 +4108,17 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
         ns:Emit("CHAT_UPDATED")
         for _, sync in ipairs(syncFns) do sync() end
     end)
-    HelpBtn(
+    local unmutePlayersHelp = HelpBtn(
         mutedBtnRow,
         unmutePlayersBtn,
         L["Help: Unmute All Players"],
         L["Clears notification mutes on all individual players and muted conversations so their whispers and online alerts show again."],
         L["Click to unmute every player and thread you previously silenced via the bell-off button or conversation menu."]
     )
+    RegisterFlowActionRow(mutedBtnRow, {
+        { btn = unmuteAlertsBtn, help = unmuteAlertsHelp, minW = 128, padX = 16, maxW = 240 },
+        { btn = unmutePlayersBtn, help = unmutePlayersHelp, minW = 144, padX = 16, maxW = 260 },
+    }, nf, 0)
     Search.Register({
         kind = "action",
         title = L["Unmute All Players"],
@@ -3888,6 +4299,9 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
         if ns.Theme and ns.Theme.ResetWindowPosition then ns.Theme:ResetWindowPosition("notification_toast") end
     end)
     local rtpHelp = HelpBtn(toastResetRow, resetToastPosBtn, L["Help: Reset Notification Position"], L["Moves the floating notification popup back to its default position beside your Minimap or chat window."], L["Also available anytime by right-clicking any floating notification."])
+    RegisterFlowActionRow(toastResetRow, {
+        { btn = resetToastPosBtn, help = rtpHelp, minW = 160, padX = 18, maxW = 280 },
+    }, nf, 24)
     Search.Register({
         kind = "action",
         title = L["Reset Notification Position"],
@@ -3986,7 +4400,21 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
     end
     syncFns[#syncFns + 1] = function()
         local framesCfg = ns.db and ns.db.settings and ns.db.settings.addonChatFrames
-        local xOff, yOff = 0, -20
+        local maxRowW = math.max(300, ((nf.GetWidth and nf:GetWidth()) or 590) - 24)
+        local fontSz = GetActiveBodyFontSize()
+        local lblMax = math.max(180, maxRowW - (tabsHelpBtn and 36 or 12))
+        tabsRowLbl:SetWordWrap(true)
+        tabsRowLbl:SetJustifyH("LEFT")
+        local rawL = (tabsRowLbl.GetUnboundedStringWidth and tabsRowLbl:GetUnboundedStringWidth()) or tabsRowLbl:GetStringWidth() or 0
+        tabsRowLbl:SetWidth(rawL > lblMax and lblMax or math.max(10, rawL + 2))
+        if tabsHelpBtn then
+            tabsHelpBtn:ClearAllPoints()
+            tabsHelpBtn:SetPoint("LEFT", tabsRowLbl, "RIGHT", 8, 0)
+        end
+        local lblH = math.max(16, math.ceil((tabsRowLbl.GetStringHeight and tabsRowLbl:GetStringHeight()) or fontSz))
+        local rowStepH = math.max(22, math.ceil(fontSz + 9))
+        local xOff, yOff = 0, -(lblH + 6)
+        officialChatTabsRow:SetWidth(maxRowW)
         for cid = 1, 10 do
             local tcb = tabCheckboxes[cid]
             local cf = _G["ChatFrame" .. tostring(cid)]
@@ -3998,12 +4426,12 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
                 tcb.text:SetWidth(0)
                 tcb.text:SetText(label)
                 local rawW = tcb.text:GetStringWidth() or 40
-                local clampedTextW = math.min(100, rawW)
-                if rawW > 100 then tcb.text:SetWidth(100) end
-                local itemW = math.min(130, math.max(58, clampedTextW + 30))
-                if xOff > 0 and (xOff + itemW) > 520 then
+                local clampedTextW = math.min(130, rawW)
+                if rawW > 130 then tcb.text:SetWidth(130) end
+                local itemW = math.min(165, math.max(58, clampedTextW + 30))
+                if xOff > 0 and (xOff + itemW) > (maxRowW - 10) then
                     xOff = 0
-                    yOff = yOff - 22
+                    yOff = yOff - rowStepH
                 end
                 tcb:ClearAllPoints()
                 tcb:SetPoint("TOPLEFT", officialChatTabsRow, "TOPLEFT", xOff, yOff)
@@ -4015,7 +4443,7 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
                 tcb:Hide()
             end
         end
-        officialChatTabsRow:SetHeight(math.max(48, math.abs(yOff) + 26))
+        officialChatTabsRow:SetHeight(math.max(48, math.abs(yOff) + rowStepH + 4))
     end
     AddDeps(deps.chat, tabsRowLbl)
     for cid = 1, 10 do
@@ -4242,6 +4670,8 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
         { value = 13, label = "13pt", width = 60 },
         { value = 14, label = "14pt", width = 60 },
         { value = 16, label = "16pt", width = 60 },
+        { value = 18, label = "18pt", width = 60 },
+        { value = 20, label = "20pt", width = 60 },
     }, function()
         return (ns.db and ns.db.settings and tonumber(ns.db.settings.chatHubFontSize)) or 0
     end, function(val)
@@ -4314,7 +4744,8 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
         if ns.db and ns.db.settings then ns.db.settings.clanLfgAlertFilter = ns.Compat.CleanInput(self:GetText() or "") or "" end
         NotifySettingChanged("CLAN_UPDATED")
     end)
-    HelpBtn(clanFilterRow, clanFilterInput, L["Help: Clan Alert Keywords"], L["Comma-separated dungeon or level keywords (e.g. 'BRD, Strat, tank') so Clan Dungeon Alerts only fire on matching requests."], L["Leave blank to receive alerts for all Dungeon LFG calls inside your guild."])
+    local clanFilterHelp = HelpBtn(clanFilterRow, clanFilterInput, L["Help: Clan Alert Keywords"], L["Comma-separated dungeon or level keywords (e.g. 'BRD, Strat, tank') so Clan Dungeon Alerts only fire on matching requests."], L["Leave blank to receive alerts for all Dungeon LFG calls inside your guild."])
+    RegisterFlowInputRow(clanFilterRow, clanFilterLbl, clanFilterInput, clanFilterHelp, nf, 2)
     Search.Register({
         kind = "input",
         title = L["Dungeon keywords filter (comma-separated, blank = all):"],
@@ -4571,6 +5002,165 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
         onTrigger = function() resetNotifTabBtn:Click() end,
     })
     AddDeps(deps.defaultBtns, resetNotifTabBtn)
+end
+
+local function BuildKeepTrackingSettingsSection(rd, anchorTo, deps, NotifySettingChanged, refs)
+    local ktHeader = AddSectionHeader(
+        rd,
+        L["Keep Tracking (Auto-Reapply Herbs, Minerals & Tracks)"],
+        anchorTo,
+        -14,
+        L["Help: Keep Tracking"],
+        L["Keeps your chosen tracking spell (Find Herbs, Find Minerals, Find Fish, Hunter tracks...) turned on automatically whenever it drops on death, ghost form, or loading screens."],
+        L["Enable below and click 'Choose Tracked Spells' (or type /sc tracking) to select which tracking spell stays active for this character."]
+    )
+    if refs then
+        refs.sectionTargets = refs.sectionTargets or {}
+        refs.sectionTargets.keepTracking = ktHeader
+    end
+
+    local ktAddonOff = Compat and Compat.IsAddonModuleLoaded and (not Compat.IsAddonModuleLoaded("keeptracking"))
+    local ktEnabledCb = CreateCheckbox(
+        rd, L["Enable Keep Tracking inside SocialCentral"], ktHeader, -6,
+        function()
+            if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("keeptracking") then
+                return false
+            end
+            return not ns.db or not ns.db.settings or ns.db.settings.keepTrackingEnabled ~= false
+        end,
+        function(checked)
+            if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("keeptracking") then
+                if checked and Compat.SetAddonModuleEnabledInList then
+                    Compat.SetAddonModuleEnabledInList("keeptracking", true)
+                    if ns.Theme and ns.Theme.ShowReloadPrompt then
+                        ns.Theme:ShowReloadPrompt("Keep Tracking")
+                    end
+                end
+                return
+            end
+            if ns.db and ns.db.settings then
+                ns.db.settings.keepTrackingEnabled = checked
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Enable Keep Tracking"],
+        L["Master toggle for automatically re-applying your character's chosen spell-based minimap tracking (Herbs, Minerals, Fish, Hunter tracks...) without touching Blizzard town filters."],
+        L["Uncheck anytime to stop Keep Tracking without erasing your character's selected spells."]
+    )
+
+    local ktAutoCb = CreateCheckbox(
+        rd, L["Turn tracking back on automatically (uncheck for 1-click button)"], ktEnabledCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.keepTrackingAutoMode ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.keepTrackingAutoMode = checked end
+            NotifySettingChanged()
+        end,
+        L["Help: Keep Tracking Auto Mode"],
+        L["On: SocialCentral restores the tracking automatically as soon as you are alive and out of combat. Off: shows a movable 1-click button whenever your kept tracking drops."],
+        L["Switch to the 1-click button anytime if you prefer manual click confirmation after resurrection or zoning."]
+    )
+
+    local ktAnnounceCb = CreateCheckbox(
+        rd, L["Announce in chat when Keep Tracking re-enables a spell"], ktAutoCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.keepTrackingAnnounce ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.keepTrackingAnnounce = checked end
+            NotifySettingChanged()
+        end,
+        L["Help: Keep Tracking Chat Notice"],
+        L["Prints a short confirmation line in your chat window each time Keep Tracking turns your chosen spell back on."],
+        L["Uncheck for silent automatic tracking restoration."]
+    )
+
+    local ktLockCb = CreateCheckbox(
+        rd, L["Lock Keep Tracking 1-click floating button position"], ktAnnounceCb, -6,
+        function() return ns.db and ns.db.settings and ns.db.settings.keepTrackingButtonLock == true end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.keepTrackingButtonLock = checked end
+            NotifySettingChanged()
+        end,
+        L["Help: Lock Keep Tracking Button"],
+        L["Prevents accidental dragging of the floating Keep Tracking 1-click recovery button."],
+        L["Position the button where you like when shown, then check this to lock it in place."]
+    )
+
+    local ktStatusLbl = rd:CreateFontString(nil, "ARTWORK", ns.Theme:GetFontObject("caption"))
+    ktStatusLbl:SetPoint("TOPLEFT", ktLockCb, "BOTTOMLEFT", 0, -6)
+    ktStatusLbl:SetJustifyH("LEFT")
+    ktStatusLbl:SetWordWrap(true)
+
+    local ktBtnRow = CreateFrame("Frame", nil, rd)
+    ktBtnRow:SetPoint("TOPLEFT", ktStatusLbl, "BOTTOMLEFT", 0, -6)
+    ktBtnRow:SetSize(540, 26)
+
+    local ktPickBtn = ns.Theme:CreateButton(ktBtnRow, 200, 22, L["Choose Tracked Spells (/sc tracking)"], "primary")
+    ktPickBtn:SetScript("OnClick", function()
+        if ns.KeepTracking and ns.KeepTracking.TogglePicker then
+            ns.KeepTracking:TogglePicker()
+        end
+    end)
+    local ktPickHelp = HelpBtn(
+        ktBtnRow, ktPickBtn,
+        L["Help: Choose Tracked Spells"],
+        L["Opens the compact Keep Tracking selector listing every tracking spell learned by this character so you can pick which one stays active."],
+        L["Also accessible anytime via /sc tracking, Minimap right-click menu, or /ktr."]
+    )
+    Search.Register({
+        kind = "action",
+        title = L["Choose Tracked Spells (/sc tracking)"],
+        actionLabel = L["Choose Tracked Spells (/sc tracking)"],
+        widget = ktPickBtn,
+        helpTitle = L["Help: Choose Tracked Spells"],
+        description = L["Opens the compact Keep Tracking selector listing every tracking spell learned by this character so you can pick which one stays active."],
+        howText = L["Also accessible anytime via /sc tracking, Minimap right-click menu, or /ktr."],
+        extraKeywords = "keep tracking rastrear rastreamento ktr herbs minerals ervas minerais hunter",
+        onTrigger = function() ktPickBtn:Click() end,
+    })
+
+    local ktExtBtn = ns.Theme:CreateButton(ktBtnRow, 210, 22, L["Disable External Keep Tracking"], "default")
+    ktExtBtn:SetScript("OnClick", function()
+        if ns.KeepTracking and ns.KeepTracking.SwitchFromExternalAddon then
+            ns.KeepTracking:SwitchFromExternalAddon()
+        end
+    end)
+    RegisterFlowActionRow(ktBtnRow, {
+        { btn = ktPickBtn, help = ktPickHelp, minW = 175, padX = 18, maxW = 310 },
+        { btn = ktExtBtn, minW = 165, padX = 16, maxW = 290 },
+    }, rd, 0)
+
+    syncFns[#syncFns + 1] = function()
+        local extLoaded = ns.KeepTracking and ns.KeepTracking.IsExternalAddonLoaded and ns.KeepTracking:IsExternalAddonLoaded()
+        local modDisabledInList = Compat and Compat.IsAddonModuleLoaded and (not Compat.IsAddonModuleLoaded("keeptracking"))
+        ktExtBtn:SetShown(extLoaded == true)
+        local maxW = math.max(240, ((rd.GetWidth and rd:GetWidth()) or 590) - 36)
+        ktStatusLbl:SetWidth(maxW)
+        if modDisabledInList then
+            ktStatusLbl:SetText("|cffff9b3d" .. L["Disabled in WoW AddOns window (re-check Keep Tracking or click the box above to enable & reload)."] .. "|r")
+        elseif extLoaded then
+            ktStatusLbl:SetText("|cffffd24d" .. L["Standalone Keep Tracking addon is active — click 'Disable External Keep Tracking' to let SocialCentral handle it seamlessly."] .. "|r")
+        else
+            local items = (ns.KeepTracking and ns.KeepTracking.GetStatusSummary) and ns.KeepTracking:GetStatusSummary() or {}
+            if #items == 0 then
+                ktStatusLbl:SetText("|cff9da7b5" .. L["Nothing is kept active right now. Type /sc tracking to choose."] .. "|r")
+            else
+                local parts = {}
+                for _, item in ipairs(items) do
+                    local col = item.active and "|cff4ade80" or "|cff9da7b5"
+                    local st = item.active and L["Active"] or L["Off"]
+                    parts[#parts + 1] = string.format("%s (%s%s|r)", item.name, col, st)
+                end
+                ktStatusLbl:SetText(string.format("|cffe2e8f0%s|r", (L["Keep Tracking: %s."]):format(table.concat(parts, ", "))))
+            end
+        end
+    end
+
+    if ktAddonOff then
+        ktEnabledCb:SetAlpha(0.72)
+    end
+    AddDeps(deps.keeptracking, ktAutoCb, ktAnnounceCb, ktLockCb, ktPickBtn)
+    AddDeps(deps.primaryBtns, ktPickBtn)
+    AddDeps(deps.defaultBtns, ktExtBtn)
+    return ktBtnRow
 end
 
 local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBeforeJump, refs)
@@ -4906,8 +5496,10 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         onTrigger = function() posBeaconBtn:Click() end,
     })
 
+    local ktSectionBottom = BuildKeepTrackingSettingsSection(rd, posBeaconBtn, deps, NotifySettingChanged, refs)
+
     local flightMapHeader = AddSectionHeader(
-        rd, L["Flight Map & Travel"], posBeaconBtn, -14,
+        rd, L["Flight Map & Travel"], ktSectionBottom, -14,
         L["Help: Flight Map & Travel"],
         L["Displays the estimated or recorded flight time in the Flight Map tooltip and shows a live arrival countdown bar at the top of the screen while flying."],
         L["Hover any reachable flight point on the Flight Map to see its duration, then take off to watch the draggable top countdown bar count down to your destination."]
@@ -4982,6 +5574,13 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
                 s.gatherHighlightPromptAnswered = false
                 s.flightMapTimesEnabled = true
                 s.flightTimerBarEnabled = true
+                s.keepTrackingEnabled = true
+                s.keepTrackingAutoMode = true
+                s.keepTrackingAnnounce = true
+                s.keepTrackingButtonLock = false
+                if ns.Theme and ns.Theme.ResetWindowPosition then
+                    ns.Theme:ResetWindowPosition("keep_tracking_btn", true)
+                end
                 if ns.Theme and ns.Theme.ResetWindowPosition then
                     ns.Theme:ResetWindowPosition("flight_timer", true)
                 end
@@ -5086,6 +5685,9 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         function() return not ns.db or not ns.db.settings or ns.db.settings.officialChatShortcutButton ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.officialChatShortcutButton = checked end
+            if ns.Theme and ns.Theme.SyncOfficialFontScale then
+                ns.Theme:SyncOfficialFontScale(true)
+            end
             if ns.Minimap and ns.Minimap.Update then ns.Minimap:Update() end
             if NotifySettingChanged then NotifySettingChanged() else ns:Emit("SETTINGS_UPDATED") end
         end,
@@ -5099,6 +5701,9 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         function() return ns.db and ns.db.settings and ns.db.settings.chatButtonLock == true end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.chatButtonLock = checked end
+            if ns.Theme and ns.Theme.SyncOfficialFontScale then
+                ns.Theme:SyncOfficialFontScale(true)
+            end
             if ns.Minimap and ns.Minimap.Update then ns.Minimap:Update() end
             if NotifySettingChanged then NotifySettingChanged() else ns:Emit("SETTINGS_UPDATED") end
         end,
@@ -5220,10 +5825,73 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
 
     Search.SetPendingMeta(
         nil, nil, nil, nil,
+        "ocultar erros addons chat spam questie dbm origem origin logs"
+    )
+    local hideAddonErrorsCb = CreateCheckbox(
+        gn, L["Hide addon-triggered system errors in chat (keep in Addons log)"], errOriginCb, -6,
+        function() return ns.db and ns.db.settings and ns.db.settings.hideAddonChatErrors == true end,
+        function(checked)
+            if ns.Chat and ns.Chat.SetAddonChatErrorSuppression then
+                ns.Chat:SetAddonChatErrorSuppression(checked, { restoreGeneral = (not checked) })
+            elseif ns.db and ns.db.settings then
+                ns.db.settings.hideAddonChatErrors = checked and true or false
+                ns:Emit("SETTINGS_UPDATED")
+                ns:Emit("CHAT_UPDATED")
+            end
+        end,
+        L["Help: Hide Addon Chat Errors"],
+        L["Silences repetitive yellow system warnings triggered by other addons (such as 'You are not in a party' from Questie or DBM) in Official Chat and General, while archiving every error safely inside Logs -> Addons & Errors."],
+        L["Check anytime to stop addon warning spam without ever hiding Blizzard server alerts or your own messages."]
+    )
+
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
+        "separar aba addons erros chat geral filtro separate tab"
+    )
+    local separateAddonTabCb = CreateCheckbox(
+        gn, L["Separate other addons' notices & errors into dedicated 'Addons' tab"], hideAddonErrorsCb, -6,
+        function() return ns.db and ns.db.settings and ns.db.settings.separateAddonChatTab == true end,
+        function(checked)
+            if ns.Chat and ns.Chat.SetAddonTabSeparated then
+                ns.Chat:SetAddonTabSeparated(checked)
+            elseif ns.db and ns.db.settings then
+                ns.db.settings.separateAddonChatTab = checked and true or false
+                ns:Emit("SETTINGS_UPDATED")
+                ns:Emit("CHAT_UPDATED")
+            end
+        end,
+        L["Help: Separate 'Addons' Chat Tab"],
+        L["Routes announcements and system errors from third-party addons into a dedicated 'Addons' tab inside SC Chat and Full Chat so General stays focused on players and game events."],
+        L["You can also toggle this directly from the General dropdown menu or Chromie's addon error prompt."]
+    )
+
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
+        "mundo registros saque profissoes xp conquistas sistema world log loot crafting progress aba tab geral"
+    )
+    local separateWorldTabCb = CreateCheckbox(
+        gn, L["Separate world logs (loot, crafting, XP, system) into dedicated 'World' tab"], separateAddonTabCb, -6,
+        function() return (not ns.db or not ns.db.settings or ns.db.settings.separateWorldChatTab ~= false) end,
+        function(checked)
+            if ns.Chat and ns.Chat.SetWorldTabSeparated then
+                ns.Chat:SetWorldTabSeparated(checked)
+            elseif ns.db and ns.db.settings then
+                ns.db.settings.separateWorldChatTab = checked and true or false
+                ns:Emit("SETTINGS_UPDATED")
+                ns:Emit("CHAT_UPDATED")
+            end
+        end,
+        L["Help: Separate 'World' Chat Tab"],
+        L["Moves Loot, Money, Crafting, XP/Skill-up Progress, Achievements, and World System notices into a filterable 'World' tab directly inside SC Chat and Conversations instead of cluttering General."],
+        L["Uncheck if you prefer seeing those notices mixed inside General chat, or filter by category directly inside the World tab header."]
+    )
+
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
         "balao baloes bubble chat bubbles overhead fala personagens design tema theme transparência transparencia"
     )
     local worldBubblesCb = CreateCheckbox(
-        gn, L["Style overhead character speech bubbles with SocialCentral Chat design"], errOriginCb, -6,
+        gn, L["Style overhead character speech bubbles with SocialCentral Chat design"], separateWorldTabCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.worldChatBubblesStyled ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.worldChatBubblesStyled = checked end
@@ -5260,10 +5928,48 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
 
     Search.SetPendingMeta(
         nil, nil, nil, nil,
+        "inimigo fugindo medo fear flee emote monstro mundo spam placa alvo bubble balao"
+    )
+    local monsterFleeCb = CreateCheckbox(
+        gn, L["Show fleeing enemy alerts above target instead of chat"], worldBubblesClassCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.monsterFleeBubble ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.monsterFleeBubble = checked end
+            if ns.WorldChatBubbles and ns.WorldChatBubbles.RefreshAll then
+                ns.WorldChatBubbles:RefreshAll(true)
+            end
+            if NotifySettingChanged then NotifySettingChanged("CHAT_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("CHAT_UPDATED") end
+        end,
+        L["Help: Enemy Flee Bubble"],
+        L["Hides repetitive enemy 'attempts to run away in fear!' lines from chat and displays a compact SocialCentral warning bubble directly above the fleeing enemy target."],
+        L["Keep checked to keep General and Official chat clean in dungeons and the open world. Requires Enemy Nameplates enabled (default V key) for 3D overhead tracking, or falls back cleanly near your Target frame."]
+    )
+
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
+        "ausente afk ldt away dnd aviso banner personagem tela chat"
+    )
+    local playerAfkBannerCb = CreateCheckbox(
+        gn, L["Show obvious AFK / LDT indicator above character instead of chat"], monsterFleeCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.playerAfkBanner ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.playerAfkBanner = checked end
+            if ns.WorldChatBubbles and ns.WorldChatBubbles.RefreshAll then
+                ns.WorldChatBubbles:RefreshAll(true)
+            end
+            if NotifySettingChanged then NotifySettingChanged("CHAT_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("CHAT_UPDATED") end
+        end,
+        L["Help: On-Screen AFK / LDT Indicator"],
+        L["Keeps your General and Official chat clean by moving 'You are now AFK' system notices into a clear movable banner above your character with a live timer."],
+        L["Works in English, Portuguese (LDT), and Spanish. Supports custom '/afk note' messages and hides automatically the moment you move or return."]
+    )
+
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
         "outros addons mensagens avisos chat geral filtros system other addons"
     )
     local showOtherAddonsCb = CreateCheckbox(
-        gn, L["Show other addons' info messages in SC Chat (General)"], worldBubblesClassCb, -6,
+        gn, L["Show other addons' info messages in SC Chat (General)"], playerAfkBannerCb, -6,
         function() return (not ns.Chat or not ns.Chat.IsGeneralCategoryEnabled) and true or ns.Chat:IsGeneralCategoryEnabled("otherAddons") end,
         function(checked)
             if ns.Chat and ns.Chat.SetGeneralCategoryEnabled then
@@ -5287,12 +5993,28 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         end,
         L["Help: Other Addons in SC Chat"],
         L["Shows or hides notices and version alerts printed by other addons inside SocialCentral's General chat feed, without hiding Blizzard server notices."],
-        L["Uncheck to stop other addons from cluttering SC Chat (also available anytime under Filters in the General tab)."]
+        L["Uncheck to stop other addons from cluttering SC Chat (also available anytime by clicking General's dropdown menu)."]
+    )
+
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
+        "ajuda help comandos addons slash shift"
+    )
+    local slashHelpCb = CreateCheckbox(
+        gn, L["Open Commands & Addons window on /ajuda (/help) instead of chat spam"], showOtherAddonsCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.slashHelpWindowEnabled ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.slashHelpWindowEnabled = checked end
+            if NotifySettingChanged then NotifySettingChanged("CHAT_UPDATED") else ns:Emit("SETTINGS_UPDATED") end
+        end,
+        L["Help: /ajuda Commands Window"],
+        L["Opens an organized window with Official WoW commands, WoW tips, SocialCentral shortcuts, and installed addons' commands whenever you type /ajuda (/help), avoiding long chat spam."],
+        L["Hold Shift while typing /ajuda or uncheck this option anytime to print Blizzard's classic help lines directly in chat."]
     )
 
     local copyChatRow = CreateFrame("Frame", nil, gn)
     copyChatRow:SetSize(540, 26)
-    copyChatRow:SetPoint("TOPLEFT", showOtherAddonsCb, "BOTTOMLEFT", 0, -6)
+    copyChatRow:SetPoint("TOPLEFT", slashHelpCb, "BOTTOMLEFT", 0, -6)
 
     local copyChatBtn = ns.Theme:CreateButton(copyChatRow, 176, 22, L["Copy Official Chat"], "default")
     ns.Theme:AutoFitButton(copyChatBtn, 150, 16, 220)
@@ -5302,7 +6024,7 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
             ns.Chat:OpenCopyOfficialChat(50, 1)
         end
     end)
-    HelpBtn(
+    local copyHelp = HelpBtn(
         copyChatRow,
         copyChatBtn,
         L["Help: Copy Official Chat"],
@@ -5320,10 +6042,42 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         onTrigger = function() copyChatBtn:Click() end,
     })
 
-    AddDeps(deps.officialChat, quickBtnCb, shortChanCb, senderTagsCb, editHistCb, fastScrollCb, modQuickActionsCb, hideOfficialGroupCb, hideOfficialGuildCb, hideOfficialWhisperCb, errOriginCb, copyChatBtn)
+    local openCmdsBtn = ns.Theme:CreateButton(copyChatRow, 196, 22, L["Official & Addon Commands..."], "default")
+    ns.Theme:AutoFitButton(openCmdsBtn, 168, 16, 260)
+    openCmdsBtn:SetPoint("LEFT", copyChatBtn, "RIGHT", 30, 0)
+    openCmdsBtn:SetScript("OnClick", function()
+        if ns.UI and ns.UI.OpenCommandsModal then
+            ns.UI:OpenCommandsModal("official")
+        end
+    end)
+    local openCmdsHelp = HelpBtn(
+        copyChatRow,
+        openCmdsBtn,
+        L["Help: Official & Addon Commands"],
+        L["Opens a searchable directory with Official WoW commands & tips on one tab and commands from SocialCentral and all installed addons on the second tab."],
+        L["Type /ajuda, /help, /sc commands, or click here anytime."]
+    )
+    RegisterFlowActionRow(copyChatRow, {
+        { btn = copyChatBtn, help = copyHelp, minW = 150, padX = 16, maxW = 240 },
+        { btn = openCmdsBtn, help = openCmdsHelp, minW = 168, padX = 16, maxW = 280 },
+    }, gn, 4)
+    Search.Register({
+        kind = "action",
+        title = L["Official & Addon Commands..."],
+        actionLabel = L["Official & Addon Commands..."],
+        widget = openCmdsBtn,
+        helpTitle = L["Help: Official & Addon Commands"],
+        description = L["Opens a searchable directory with Official WoW commands & tips on one tab and commands from SocialCentral and all installed addons on the second tab."],
+        howText = L["Type /ajuda, /help, /sc commands, or click here anytime."],
+        extraKeywords = "ajuda help comandos addons slash /ajuda /sc",
+        onTrigger = function() openCmdsBtn:Click() end,
+    })
+
+    AddDeps(deps.officialChat, quickBtnCb, shortChanCb, senderTagsCb, editHistCb, fastScrollCb, modQuickActionsCb, hideOfficialGroupCb, hideOfficialGuildCb, hideOfficialWhisperCb, errOriginCb, hideAddonErrorsCb, separateAddonTabCb, showOtherAddonsCb, copyChatBtn)
+    AddDeps(deps.chat, separateWorldTabCb, monsterFleeCb, playerAfkBannerCb)
     AddDeps(deps.officialChatShortcutOn, chatButtonLockCb)
     AddDeps(deps.worldBubblesOn, worldBubblesClassCb)
-    AddDeps(deps.defaultBtns, copyChatBtn)
+    AddDeps(deps.defaultBtns, copyChatBtn, openCmdsBtn)
     return copyChatRow
 end
 
@@ -5400,7 +6154,8 @@ local function BuildChatShieldSettingsSection(gn, anchorTo, deps, NotifySettingC
         if ns.db and ns.db.settings then ns.db.settings.chatAntiSpamKeywords = ns.Compat.CleanInput(selfBox:GetText() or "") or "" end
         if NotifySettingChanged then NotifySettingChanged("CHAT_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("CHAT_UPDATED") end
     end)
-    HelpBtn(spamKwRow, spamKwIn, L["Help: Custom Anti-Spam Words"], L["Add extra words or short phrases to hide in public channels when Anti-Spam Shield is enabled."], L["Separate entries with commas (e.g. 'gdkp, boost, carry'). Ignored for Friends, Guild, and Group members."])
+    local spamKwHelp = HelpBtn(spamKwRow, spamKwIn, L["Help: Custom Anti-Spam Words"], L["Add extra words or short phrases to hide in public channels when Anti-Spam Shield is enabled."], L["Separate entries with commas (e.g. 'gdkp, boost, carry'). Ignored for Friends, Guild, and Group members."])
+    RegisterFlowInputRow(spamKwRow, spamKwLbl, spamKwIn, spamKwHelp, gn, 2)
     Search.Register({
         kind = "input",
         title = L["Custom blocked words for Anti-Spam Shield (comma-separated):"],
@@ -5459,7 +6214,11 @@ local function BuildChatShieldSettingsSection(gn, anchorTo, deps, NotifySettingC
             ns.SocialPanels:OpenFilteredChatModal()
         end
     end)
-    HelpBtn(actRow, btnFiltLog, L["Help: Filtered Chat Log"], L["Shows every message hidden this session by your Account Ignore list or the optional Public Anti-Spam Shield so nothing legitimate is ever lost silently."], L["Click any row to copy the message, edit/remove an Account Ignore, or block a spammer permanently."])
+    local hFiltLog = HelpBtn(actRow, btnFiltLog, L["Help: Filtered Chat Log"], L["Shows every message hidden this session by your Account Ignore list or the optional Public Anti-Spam Shield so nothing legitimate is ever lost silently."], L["Click any row to copy the message, edit/remove an Account Ignore, or block a spammer permanently."])
+    RegisterFlowActionRow(actRow, {
+        { btn = btnManageIgn, help = hIgn, minW = 150, padX = 16, maxW = 250 },
+        { btn = btnFiltLog, help = hFiltLog, minW = 136, padX = 16, maxW = 240 },
+    }, gn, 4)
     Search.Register({
         kind = "action",
         title = L["Filtered Chat Log"],
@@ -5595,12 +6354,15 @@ local function BuildLfgSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
             ns.LFGFrameTab:OpenWhisperTemplateModal()
         end
     end)
-    HelpBtn(
+    local tplHelp = HelpBtn(
         tplRow, tplBtn,
         L["Help: LFG Whisper Templates"],
         L["Customize both the Apply message sent/pre-filled when contacting group leaders and the optional Invite whisper sent to solo players across Group Finder (I) and Find Groups (LFG)."],
         L["Supports {level}, {class}, {class_en}, {role}, {role_en}, {spec}, {spec_en}, {ilvl}, {quests}, {need}, {activity}, {activity_en}, {dungeon}, and {dungeon_en}. Leave Apply blank to send automatically in English and your game language separated by //."]
     )
+    RegisterFlowActionRow(tplRow, {
+        { btn = tplBtn, help = tplHelp, minW = 220, padX = 18, maxW = 460 },
+    }, gn, 4)
     Search.Register({
         kind = "action",
         title = L["Edit LFG Whisper Templates (/w)..."],
@@ -5641,6 +6403,208 @@ local function BuildLoginPresenceCheckbox(parent, prevAnchor, NotifySettingChang
         L["Upon logging in or reloading, automatically prioritizes verifying whether the characters your current character whispers, groups with, trades with, and interacts with most are online or offline."],
         L["Keep checked so your main contacts display live Online or Offline status shortly after login using Blizzard Friends, Guild, Battle.net, Group, and silent availability checks without extra spam."]
     )
+end
+
+local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySettingChanged, refs)
+    local function SetTrackerSetting(key, val)
+        if ns.db and ns.db.settings then
+            ns.db.settings[key] = val
+        end
+        if SocialCentralDB and SocialCentralDB.settings then
+            SocialCentralDB.settings[key] = val
+        end
+        if NotifySettingChanged then
+            NotifySettingChanged("LOOT_TRACKER_UPDATED")
+        elseif ns.Emit then
+            ns:Emit("SETTINGS_UPDATED")
+            ns:Emit("LOOT_TRACKER_UPDATED")
+        end
+    end
+
+    local trackerHdr = AddSectionHeader(
+        gn,
+        L["Group Loot & Key Item Tracker (Who Has What)"],
+        anchorTo,
+        -14,
+        L["Help: Group Loot & Key Item Tracker"],
+        L["Tracks every drop, chest pickup, quest piece, dungeon key, and trade inside your group together with who currently holds each item — and alerts immediately when combinable pieces (such as Uldaman's Shaft of Tsol + Gni'kiv Medallion) split across two players."],
+        L["Enable below (or toggle SocialCentral_LootTracker in Esc -> AddOns), or open the live list anytime with /sc drops, the Quick Access Bar, or Minimap menu."]
+    )
+    if refs then
+        refs.sectionTargets = refs.sectionTargets or {}
+        refs.sectionTargets.loottracker = trackerHdr
+    end
+
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
+        "uldaman tsol gnikiv gni'kiv medallion medalhao maraudon ubrs drops loot saque tracker quem pegou key chave"
+    )
+    local trackerEnabledCb = CreateCheckbox(
+        gn,
+        L["Enable Group Loot & Key Item Tracker (Who Has What)"],
+        trackerHdr,
+        -6,
+        function()
+            if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("loottracker") then
+                return false
+            end
+            return ns.db and ns.db.settings and ns.db.settings.lootTrackerEnabled == true
+        end,
+        function(checked)
+            if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("loottracker") then
+                if checked and Compat.SetAddonModuleEnabledInList then
+                    Compat.SetAddonModuleEnabledInList("loottracker", true)
+                    if ns.Theme and ns.Theme.ShowReloadPrompt then
+                        ns.Theme:ShowReloadPrompt(L["Group Loot Tracker"])
+                    end
+                end
+                return
+            end
+            if ns.Theme and ns.Theme.MarkPromptAnswered then
+                ns.Theme:MarkPromptAnswered("lootTrackerPromptAnswered", "loot_tracker_prompt")
+            elseif ns.db and ns.db.settings then
+                ns.db.settings.lootTrackerPromptAnswered = true
+            end
+            if SocialCentralDB and SocialCentralDB.settings then
+                SocialCentralDB.settings.lootTrackerPromptAnswered = true
+            end
+            SetTrackerSetting("lootTrackerEnabled", checked)
+            if ns.LootTrackerUI and ns.LootTrackerUI.Refresh then
+                ns.LootTrackerUI:Refresh()
+            end
+        end,
+        L["Help: Enable Group Loot Tracker"],
+        L["Records who picked up each dungeon/raid drop, chest item, quest item, or key (works even if teammates don't use SocialCentral, and works independently from Loot Roll cards)."],
+        L["Can be disabled anytime here, from Chromie's intro dialog, or by unchecking SocialCentral_LootTracker in WoW's Esc -> AddOns window."]
+    )
+
+    local trackerToastCb = CreateCheckbox(
+        gn,
+        L["Show floating alert on split combinable pieces or key drops"],
+        trackerEnabledCb,
+        -4,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.lootTrackerAlertSplitToast ~= false end,
+        function(checked)
+            SetTrackerSetting("lootTrackerAlertSplitToast", checked)
+        end,
+        L["Help: Split-Piece & Key Alerts"],
+        L["Pops a non-intrusive toast notification whenever combinable quest pieces go to different players or a dungeon key drops."],
+        L["Click the alert anytime to open the tracker window with a 1-click Notify /p party chat draft."]
+    )
+
+    local trackerAutoOpenCb = CreateCheckbox(
+        gn,
+        L["Auto-open Group Loot Tracker window when combinable pieces split"],
+        trackerToastCb,
+        -4,
+        function() return ns.db and ns.db.settings and ns.db.settings.lootTrackerAutoOpenOnSplit == true end,
+        function(checked)
+            SetTrackerSetting("lootTrackerAutoOpenOnSplit", checked)
+        end,
+        L["Help: Auto-Open on Split"],
+        L["Automatically opens the Group Loot Tracker window if two players hold different halves of a combinable dungeon item (such as Shaft of Tsol + Gni'kiv Medallion in Uldaman)."],
+        L["Leave unchecked if you prefer only the floating alert toast without opening another window automatically."]
+    )
+
+    local trackerImportantCb = CreateCheckbox(
+        gn,
+        L["Filter important drops by default (Quest pieces, Keys, Green+)"],
+        trackerAutoOpenCb,
+        -4,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.lootTrackerImportantOnlyDefault ~= false end,
+        function(checked)
+            SetTrackerSetting("lootTrackerImportantOnlyDefault", checked)
+            if ns.LootTrackerUI then
+                ns.LootTrackerUI.filterMode = checked and "important" or "all"
+                if ns.LootTrackerUI.Refresh then
+                    ns.LootTrackerUI:Refresh()
+                end
+            end
+        end,
+        L["Help: Important Filter Default"],
+        L["Starts the Group Loot Tracker filtered to Quest items, Keys, Split Pieces, and Uncommon+ gear while still recording common white drops under the 'All' tab."],
+        L["You can switch between 'Important' and 'All' inside the tracker window at any time."]
+    )
+
+    local trackerLockCb = CreateCheckbox(
+        gn,
+        L["Lock Group Loot Tracker window position"],
+        trackerImportantCb,
+        -4,
+        function() return ns.db and ns.db.settings and ns.db.settings.lootTrackerWindowLock == true end,
+        function(checked)
+            SetTrackerSetting("lootTrackerWindowLock", checked)
+            if ns.LootTrackerUI and ns.LootTrackerUI.Refresh then
+                ns.LootTrackerUI:Refresh()
+            end
+        end,
+        L["Help: Lock Group Loot Tracker"],
+        L["Locks the floating Group Loot Tracker window in place so you don't move it accidentally during pulls."],
+        L["Also toggleable from the padlock icon in the tracker window title bar."]
+    )
+
+    local trackerStatusLbl = gn:CreateFontString(nil, "ARTWORK", ns.Theme:GetFontObject("caption"))
+    trackerStatusLbl:SetPoint("TOPLEFT", trackerLockCb, "BOTTOMLEFT", 0, -6)
+    trackerStatusLbl:SetJustifyH("LEFT")
+    trackerStatusLbl:SetWordWrap(true)
+
+    local trackerActRow = CreateFrame("Frame", nil, gn)
+    trackerActRow:SetPoint("TOPLEFT", trackerStatusLbl, "BOTTOMLEFT", 0, -6)
+    trackerActRow:SetSize(480, 26)
+    local openTrackerBtn = ns.Theme:CreateButton(trackerActRow, 210, 24, L["Open Group Loot Tracker (/sc drops)"], "primary")
+    ns.Theme:AutoFitButton(openTrackerBtn, 168, 18, 280)
+    openTrackerBtn:SetPoint("LEFT", trackerActRow, "LEFT", 0, 0)
+    openTrackerBtn:SetScript("OnClick", function()
+        if ns.LootTrackerUI and ns.LootTrackerUI.OpenWindow then
+            ns.LootTrackerUI:OpenWindow()
+        end
+    end)
+    local openTrackerHelp = HelpBtn(
+        trackerActRow,
+        openTrackerBtn,
+        L["Help: Open Group Loot Tracker"],
+        L["Opens the live Who-Has-What loot window showing drops grouped by item or by player, plus instant split-piece /p warning drafts."],
+        L["Also accessible via /sc drops, Minimap right-click menu, Group panel menu, or Quick Access Bar."]
+    )
+    RegisterFlowActionRow(trackerActRow, {
+        { btn = openTrackerBtn, help = openTrackerHelp, minW = 168, padX = 18, maxW = 310 },
+    }, gn, 0)
+    Search.Register({
+        kind = "action",
+        title = L["Open Group Loot Tracker (/sc drops)"],
+        actionLabel = L["Open Group Loot Tracker (/sc drops)"],
+        widget = openTrackerBtn,
+        helpTitle = L["Help: Open Group Loot Tracker"],
+        description = L["Opens the live Who-Has-What loot window showing drops grouped by item or by player, plus instant split-piece /p warning drafts."],
+        howText = L["Also accessible via /sc drops, Minimap right-click menu, Group panel menu, or Quick Access Bar."],
+        extraKeywords = "uldaman tsol gnikiv medallion maraudon ubrs drops saque quem pegou loot tracker",
+        onTrigger = function() openTrackerBtn:Click() end,
+    })
+
+    syncFns[#syncFns + 1] = function()
+        local modDisabledInList = Compat and Compat.IsAddonModuleLoaded and (not Compat.IsAddonModuleLoaded("loottracker"))
+        local maxW = math.max(240, ((gn.GetWidth and gn:GetWidth()) or 590) - 36)
+        trackerStatusLbl:SetWidth(maxW)
+        if modDisabledInList then
+            trackerStatusLbl:SetText("|cffff9b3d" .. L["Disabled in WoW AddOns window (re-check SocialCentral_LootTracker or click the box above to enable & reload)."] .. "|r")
+        elseif not (ns.db and ns.db.settings and ns.db.settings.lootTrackerEnabled == true) then
+            trackerStatusLbl:SetText("|cff9da7b5" .. L["Currently off (optional) — check the box above or reply to Chromie on your first dungeon drop to enable."] .. "|r")
+        else
+            local tot, imp = 0, 0
+            if ns.LootTracker and ns.LootTracker.GetCounts then
+                tot, imp = ns.LootTracker:GetCounts()
+            end
+            trackerStatusLbl:SetText(string.format("|cff4ade80" .. L["Active (%d important / %d total drops tracked this session)."] .. "|r", imp or 0, tot or 0))
+        end
+    end
+
+    if deps and deps.primaryBtns then
+        AddDeps(deps.primaryBtns, openTrackerBtn)
+    end
+    if deps and deps.loottracker then
+        AddDeps(deps.loottracker, trackerToastCb, trackerAutoOpenCb, trackerImportantCb, trackerLockCb)
+    end
+    return trackerActRow
 end
 
 local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySettingChanged, refs)
@@ -5971,13 +6935,16 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
                 ns.LootRollUI:OpenResultsWindow()
             end
         end)
-        HelpBtn(
+        local openRollHelp = HelpBtn(
             lootRollActRow,
             openRollResultsBtn,
             L["Help: Open Loot Roll Results"],
             L["Opens Loot Roll Results focused on your last dungeon, raid, or group summary with Win Rate & Roll Luck analytics, rarity/sort filters, and the Raid Leader Group /roll (1-100) console."],
             L["You can also open this window anytime via the Quick Access Bar, floating dice button, Minimap right-click menu, Group panel, or /sc roll."]
         )
+        RegisterFlowActionRow(lootRollActRow, {
+            { btn = openRollResultsBtn, help = openRollHelp, minW = 156, padX = 18, maxW = 280 },
+        }, parent, 0)
         Search.Register({
             kind = "action",
             title = L["Open Loot Roll Results"],
@@ -6015,9 +6982,10 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
     end
 
     local lootRollAnchor = BuildLootRollSettingsSection(gn, rcAuditCb, deps, NotifySettingChanged)
+    local lootTrackerAnchor = BuildLootTrackerSettingsSection(gn, lootRollAnchor, deps, NotifySettingChanged, refs)
 
     local whoHeader = CreateFieldLabel(
-        gn, L["/who mode"], lootRollAnchor, -10,
+        gn, L["/who mode"], lootTrackerAnchor, -10,
         L["Help: /who Mode"],
         L["Controls how manual /who responses are captured silently without interrupting your gameplay."],
         L["Choose 'Silent UI' (hides Blizzard Friends popup outside combat) or 'Chat Filter' (parses chat lines cleanly without touching FriendsFrame)."]
@@ -6047,8 +7015,48 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
 
     local loginPrioAnchor = BuildLoginPresenceCheckbox(gn, cdRow, NotifySettingChanged)
 
+    Search.SetPendingMeta(
+        L["Show in-game WoW friends and favorites in Watchlist"],
+        L["Help: Watchlist In-Game Friends"],
+        L["Passively shows your official WoW Character Friends and Favorited players directly inside the Watchlist tab (no /who queries used)."],
+        L["Keep checked to find newly added in-game friends and favorites right away when pressing O, or uncheck to list only manually saved Watchlist entries."],
+        "watchlist amigos favoritos friend friends game character oficial"
+    )
+    local wlIncludeFriendsCb = CreateCheckbox(
+        gn, L["Show in-game WoW friends and favorites in Watchlist"], loginPrioAnchor, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.watchlistIncludeGameFriends ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.watchlistIncludeGameFriends = checked
+            end
+            NotifySettingChanged("WATCHLIST_UPDATED")
+        end,
+        L["Help: Watchlist In-Game Friends"],
+        L["Passively shows your official WoW Character Friends and Favorited players directly inside the Watchlist tab (no /who queries used)."],
+        L["Keep checked to find newly added in-game friends and favorites right away when pressing O, or uncheck to list only manually saved Watchlist entries."]
+    )
+
+    local presModeHeader = CreateFieldLabel(
+        gn, L["Watchlist online presence detection"], wlIncludeFriendsCb, -10,
+        L["Help: Watchlist Presence Detection"],
+        L["Combines Blizzard Friends, Battle.net (including instant SocialCentral addon links), Guild, Group, and optional quiet verification for non-addon players."],
+        L["Smart (Recommended) prioritizes instant Blizzard & addon sync with slow 2-pass verification (no chat spam). Addon & WoW Lists Only never whisper-pings outside SocialCentral. Manual /who Only checks on click."]
+    )
+    local presModeRow = CreateChoiceRow(gn, presModeHeader, -6, {
+        { value = "smart", label = L["Smart (Recommended)"], width = 188 },
+        { value = "addon_only", label = L["Addon & WoW Lists Only"], width = 184 },
+        { value = "off", label = L["Manual /who Only"], width = 164 },
+    }, function()
+        return (ns.db and ns.db.settings and ns.db.settings.watchlistPresenceMode) or "smart"
+    end, function(val)
+        if ns.db and ns.db.settings then
+            ns.db.settings.watchlistPresenceMode = val
+        end
+        NotifySettingChanged("SETTINGS_UPDATED")
+    end)
+
     local nearbyHeader = CreateFieldLabel(
-        gn, L["Nearby retention (minutes)"], loginPrioAnchor, -10,
+        gn, L["Nearby retention (minutes)"], presModeRow, -10,
         L["Help: Nearby Retention"],
         L["Defines how many minutes passive friendly Nearby sightings remain listed before expiring automatically."],
         L["Adjust from 5 to 60 minutes with '-' and '+'. Older sightings are pruned cleanly to save memory."]
@@ -6167,12 +7175,15 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
             ns.SocialPanels:OpenSocialExportImportModal(false)
         end
     end)
-    HelpBtn(
+    local expHelp = HelpBtn(
         expRow, expBtn,
         L["Help: Export / Import Social Data"],
         L["Generates a compact backup string containing your Account Ignores, Social Cards (nicknames, folders, notes, Good/Avoid flags), and Watchlist entries (no BattleTags saved)."],
         L["Click to export a copyable SC1 backup string or paste one to merge ignores, notes, and Watchlist contacts safely."]
     )
+    RegisterFlowActionRow(expRow, {
+        { btn = expBtn, help = expHelp, minW = 240, padX = 18, maxW = 460 },
+    }, gn, 4)
     Search.Register({
         kind = "action",
         title = L["Export / Import Social Notes & Ignores..."],
@@ -6195,12 +7206,15 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
             ns.SocialMemoryUI:Open({ tab = "all" })
         end
     end)
-    HelpBtn(
+    local histHelp = HelpBtn(
         histBtnRow, histBtn,
         L["Help: Shared Social History"],
         L["Automatically tracks completed dungeons, trades, and duels with each player (capped cleanly to recent history) so you remember who you played or traded with."],
         L["Access anytime via tooltip, right-click menus, /sc history, /sc trades, or the button below."]
     )
+    RegisterFlowActionRow(histBtnRow, {
+        { btn = histBtn, help = histHelp, minW = 240, padX = 18, maxW = 460 },
+    }, gn, 4)
     Search.Register({
         kind = "action",
         title = L["Open Shared History & Trades..."],
@@ -6225,6 +7239,505 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
     return histBtnRow
 end
 
+local function BuildSkillComboSettingsSection(gn, anchorTo, deps, NotifySettingChanged, refs)
+    local scHeader = AddSectionHeader(
+        gn,
+        L["Skill Combiner & Chromie Class Assistant"],
+        anchorTo,
+        -14,
+        L["Help: Skill Combiner"],
+        L["Lets you combine multiple abilities, trinkets, consumables, and combat actions into a single smart shortcut out of combat, with cooldown conflict detection, anti-stall click cycling, a floating Combo Bar, and Chromie's researched WoW Forever suggestions."],
+        L["Hold Alt + drag any ability onto another occupied slot on your action bars (out of combat), or open the Skill Combiner below to configure Smart Cycle (Keep Clicking), Simultaneous, Strict Sequence, Modifier, or Enemy/Ally combos."]
+    )
+    if refs then
+        refs.sectionTargets = refs.sectionTargets or {}
+        refs.sectionTargets.skillcombo = scHeader
+    end
+
+    local scEnableCb = CreateCheckbox(
+        gn, L["Enable Multi-Skill Combiner & Drag-Drop Bar Fusion"], scHeader, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.skillComboEnabled ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.skillComboEnabled = checked
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Enable Skill Combiner"],
+        L["Master toggle for multi-ability smart shortcuts (2 to 8 skills, trinkets, consumables, and actions), action bar drag-drop interception, keybind inheritance, and the floating Skill Combo Bar."],
+        L["Uncheck to pause all combined shortcuts and hide the Skill Combo Bar without deleting your saved combos."]
+    )
+
+    local scDragCb = CreateCheckbox(
+        gn, L["Open Combine Dialog when dropping a spell onto another while holding key"], scEnableCb, -4,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.skillComboDragDropEnabled ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.skillComboDragDropEnabled = checked
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Drag-Drop Fusion Gesture"],
+        L["Out of combat, holding the chosen modifier key while dropping a spell onto an occupied action bar slot restores both slots cleanly and opens the Combine Dialog."],
+        L["Works with both unlocked and locked action bars. Uncheck if you only want to create combos from the Skill Combiner window or Combo Bar '+' button."]
+    )
+
+    local scModLbl = CreateFieldLabel(
+        gn, L["Modifier key to trigger Combine Dialog on drop"], scDragCb, -8,
+        L["Help: Combine Drag Modifier"],
+        L["Selects which key you hold while dropping Ability 1 onto Ability 2 on your official action bars."],
+        L["Alt is recommended because Shift is used by WoW to move buttons on locked action bars."]
+    )
+    Search.SetPendingMeta(
+        L["Combine Drag Modifier"],
+        L["Help: Combine Drag Modifier"],
+        L["Selects which key you hold while dropping Ability 1 onto Ability 2 on your official action bars."],
+        L["Alt is recommended because Shift is used by WoW to move buttons on locked action bars."]
+    )
+    local scModRow = CreateChoiceRow(gn, scModLbl, -6, {
+        { value = "ALT", label = "Alt", width = 88 },
+        { value = "CTRL", label = "Ctrl", width = 88 },
+        { value = "ALT_SHIFT", label = "Alt + Shift", width = 122 },
+        { value = "CTRL_ALT", label = "Ctrl + Alt", width = 116 },
+    }, function()
+        return (ns.db and ns.db.settings and ns.db.settings.skillComboModifier) or "ALT"
+    end, function(val)
+        if ns.db and ns.db.settings then
+            ns.db.settings.skillComboModifier = val
+        end
+        NotifySettingChanged()
+    end)
+
+    local scAutoSuggestCb = CreateCheckbox(
+        gn, L["Chromie suggests WoW Forever class combos when learning new spells"], scModRow, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.skillComboAutoSuggest ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.skillComboAutoSuggest = checked
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Chromie Class Combo Suggestions"],
+        L["Automatically detects your class and newly trained spells at the trainer, letting Chromie offer researched WoW Forever ability combinations when both spells become available."],
+        L["Uncheck to silence automatic trainer popups while keeping manual Class Suggestions and [?] help available."]
+    )
+
+    local scBarCb = CreateCheckbox(
+        gn, L["Show floating Skill Combo Bar (smart cooldowns & shortcuts)"], scAutoSuggestCb, -4,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.skillComboBarEnabled ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.skillComboBarEnabled = checked
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Floating Skill Combo Bar"],
+        L["Displays a compact, movable bar for your combined shortcuts showing smart cooldown countdowns, anti-stall status, mode badges, keyboard shortcuts, and drag-to-official-bar support."],
+        L["Drag any icon from this bar onto Blizzard's official action bars, right-click to bind any key quickly, or hold Alt + drag spells together out of combat."]
+    )
+
+    local scOrientLbl = CreateFieldLabel(
+        gn, L["Skill Combo Bar orientation"], scBarCb, -8,
+        L["Help: Combo Bar Orientation"],
+        L["Arranges the floating Skill Combo Bar horizontally or vertically."],
+        L["You can also right-click the bar grip anytime to rotate or lock it."]
+    )
+    Search.SetPendingMeta(
+        L["Combo Bar Orientation"],
+        L["Help: Combo Bar Orientation"],
+        L["Arranges the floating Skill Combo Bar horizontally or vertically."],
+        L["You can also right-click the bar grip anytime to rotate or lock it."]
+    )
+    local scOrientRow = CreateChoiceRow(gn, scOrientLbl, -6, {
+        { value = "horizontal", label = L["Horizontal"], width = 128 },
+        { value = "vertical", label = L["Vertical"], width = 128 },
+    }, function()
+        return (ns.db and ns.db.settings and ns.db.settings.skillComboBarOrientation) or "horizontal"
+    end, function(val)
+        if ns.db and ns.db.settings then
+            ns.db.settings.skillComboBarOrientation = val
+        end
+        NotifySettingChanged()
+    end)
+
+    local scLockCb = CreateCheckbox(
+        gn, L["Lock Skill Combo Bar position"], scOrientRow, -6,
+        function() return ns.db and ns.db.settings and ns.db.settings.skillComboBarLocked == true end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.skillComboBarLocked = checked
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Lock Combo Bar"],
+        L["Prevents accidental dragging of the Skill Combo Bar during combat."],
+        L["Toggle anytime from here or via the padlock button on the Combo Bar."]
+    )
+
+    local scBadgesCb = CreateCheckbox(
+        gn, L["Show combo count corner indicator on linked official action bar slots"], scLockCb, -4,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.skillComboShowActionBarBadges ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.skillComboShowActionBarBadges = checked
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Official Bar Slot Indicator"],
+        L["Draws a tiny non-intrusive step-count badge (2x, 3x...) in the corner of any Blizzard action slot whose keybind is linked to a Skill Combo."],
+        L["Uncheck for completely untouched Blizzard action bar button visuals."]
+    )
+
+    local scBtnRow = CreateFrame("Frame", nil, gn)
+    scBtnRow:SetPoint("TOPLEFT", scBadgesCb, "BOTTOMLEFT", 0, -8)
+    scBtnRow:SetSize(590, 26)
+
+    local scOpenBtn = ns.Theme:CreateButton(scBtnRow, 240, 24, L["Open Skill Combiner & Suggestions..."], "primary")
+    ns.Theme:AutoFitButton(scOpenBtn, 210, 18, 300)
+    scOpenBtn:SetPoint("LEFT", scBtnRow, "LEFT", 0, 0)
+    scOpenBtn:SetScript("OnClick", function()
+        if ns.SkillComboUI and ns.SkillComboUI.OpenManager then
+            ns.SkillComboUI:OpenManager({ tab = "suggest" })
+        end
+    end)
+    local scOpenHelp = HelpBtn(
+        scBtnRow, scOpenBtn,
+        L["Help: Open Skill Combiner"],
+        L["Opens the Skill Combiner window where you can combine abilities, inspect WoW Forever class suggestions, or ask Chromie for advice."],
+        L["Also accessible anytime via /sc combo or the '+' button on the Combo Bar."]
+    )
+    Search.Register({
+        kind = "action",
+        title = L["Open Skill Combiner & Suggestions..."],
+        actionLabel = L["Open Skill Combiner & Suggestions..."],
+        extraKeywords = "combo skill spell macro chromie crona class rotation paladin warrior",
+        widget = scOpenBtn,
+        helpTitle = L["Help: Open Skill Combiner"],
+        description = L["Opens the Skill Combiner window where you can combine abilities, inspect WoW Forever class suggestions, or ask Chromie for advice."],
+        howText = L["Also accessible anytime via /sc combo or the '+' button on the Combo Bar."],
+        onTrigger = function() scOpenBtn:Click() end,
+    })
+
+    local scResetPosBtn = ns.Theme:CreateButton(scBtnRow, 180, 24, L["Reset Combo Bar Position"], "default")
+    ns.Theme:AutoFitButton(scResetPosBtn, 148, 16, 240)
+    scResetPosBtn:SetPoint("LEFT", scOpenBtn, "RIGHT", 28, 0)
+    scResetPosBtn:SetScript("OnClick", function()
+        if ns.Theme and ns.Theme.ResetWindowPosition then
+            ns.Theme:ResetWindowPosition("skill_combo_bar", true)
+        end
+        if ns.SkillComboUI and ns.SkillComboUI.RefreshComboBar then
+            ns.SkillComboUI:RefreshComboBar()
+        end
+    end)
+    local scResetHelp = HelpBtn(
+        scBtnRow, scResetPosBtn,
+        L["Help: Reset Combo Bar Position"],
+        L["Snaps the floating Skill Combo Bar back to its default position above your action bars."],
+        L["Click if you moved the Skill Combo Bar off-screen."]
+    )
+    RegisterFlowActionRow(scBtnRow, {
+        { btn = scOpenBtn, help = scOpenHelp, minW = 200, padX = 18, maxW = 310 },
+        { btn = scResetPosBtn, help = scResetHelp, minW = 148, padX = 16, maxW = 260 },
+    }, gn, 0)
+    Search.Register({
+        kind = "action",
+        title = L["Reset Combo Bar Position"],
+        actionLabel = L["Reset Combo Bar Position"],
+        extraKeywords = "combo bar position reset",
+        widget = scResetPosBtn,
+        helpTitle = L["Help: Reset Combo Bar Position"],
+        description = L["Snaps the floating Skill Combo Bar back to its default position above your action bars."],
+        howText = L["Click if you moved the Skill Combo Bar off-screen."],
+        onTrigger = function() scResetPosBtn:Click() end,
+    })
+
+    AddDeps(deps.skillcombo, scDragCb, scModLbl, scModRow, scAutoSuggestCb, scBarCb, scOrientLbl, scOrientRow, scLockCb, scBadgesCb, scResetPosBtn)
+    AddDeps(deps.primaryBtns, scOpenBtn)
+    AddDeps(deps.defaultBtns, scResetPosBtn)
+    return scBtnRow
+end
+
+local function BuildTalentGuideSettingsSection(gn, anchorTo, deps, NotifySettingChanged, refs)
+    local tgHeader = AddSectionHeader(
+        gn,
+        L["Chromie's Talent Guide (Level 10+)"],
+        anchorTo,
+        -14,
+        L["Help: Chromie's Talent Guide"],
+        L["Automatically welcomes players at level 10 when the first talent point unlocks, explains how talents work with examples for every class, asks which role you want to play, points to the official Talents menu and shortcut key, and highlights your next talent."],
+        L["Choose your class role anytime below, inside the official Talents window, or with /sc talents. Chromie never spends talent points automatically."]
+    )
+    if refs then
+        refs.sectionTargets = refs.sectionTargets or {}
+        refs.sectionTargets.talentguide = tgHeader
+    end
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "talent talentos crona chromie build spec role level 10")
+    local tgEnableCb = CreateCheckbox(
+        gn, L["Enable Chromie's Talent Guide"], tgHeader, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.talentGuideEnabled ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.talentGuideEnabled = checked
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Enable Talent Guide"],
+        L["Enables the role selector bar and pass-through talent highlights inside Blizzard's official Talents window."],
+        L["Uncheck to hide all Talent Guide overlays and the bar on the official Talents window."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "level 10 nivel 10 talent intro chromie crona")
+    local tgAuto10Cb = CreateCheckbox(
+        gn, L["Greet automatically at Level 10 with Chromie"], tgEnableCb, -4,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.talentGuideAutoLevel10 ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.talentGuideAutoLevel10 = checked
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Level 10 Chromie Welcome"],
+        L["When a character reaches level 10 (or logs in at level 10+ with unspent points and no role chosen), Chromie explains talents and asks which role you want to play."],
+        L["Respects combat pause and the global 'Disable all tips' setting."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "talent glow highlight next official window")
+    local tgGlowCb = CreateCheckbox(
+        gn, L["Highlight recommended next talent in official window"], tgAuto10Cb, -4,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.talentGuideShowGlow ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.talentGuideShowGlow = checked
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Highlight Recommended Talent"],
+        L["Shows a pulsing border and NEXT tag over the recommended talent (or tree tab) inside the official Talents window without blocking your clicks."],
+        L["Uncheck if you prefer using only Chromie's speech bubble without visual icon highlights."]
+    )
+
+    local tgBtnRow = CreateFrame("Frame", nil, gn)
+    tgBtnRow:SetPoint("TOPLEFT", tgGlowCb, "BOTTOMLEFT", 0, -8)
+    tgBtnRow:SetSize(590, 26)
+
+    local tgRoleBtn = ns.Theme:CreateButton(tgBtnRow, 210, 24, L["Choose Class Role..."], "primary")
+    ns.Theme:AutoFitButton(tgRoleBtn, 160, 18, 260)
+    tgRoleBtn:SetPoint("LEFT", tgBtnRow, "LEFT", 0, 0)
+    tgRoleBtn:SetScript("OnClick", function()
+        if ns.TalentGuideUI and ns.TalentGuideUI.OpenRolePickerModal then
+            ns.TalentGuideUI:OpenRolePickerModal()
+        end
+    end)
+    local tgRoleHelp = HelpBtn(
+        tgBtnRow, tgRoleBtn,
+        L["Help: Choose Class Role"],
+        L["Opens Chromie's role selector so you can pick or switch your intended specialization for this character."],
+        L["Also accessible via /sc talents or the 'Role' button inside the official Talents window."]
+    )
+    Search.Register({
+        kind = "action",
+        title = L["Choose Class Role..."],
+        actionLabel = L["Choose Class Role..."],
+        extraKeywords = "talent role spec build chromie crona tank healer dps",
+        widget = tgRoleBtn,
+        helpTitle = L["Help: Choose Class Role"],
+        description = L["Opens Chromie's role selector so you can pick or switch your intended specialization for this character."],
+        howText = L["Also accessible via /sc talents or the 'Role' button inside the official Talents window."],
+        onTrigger = function() tgRoleBtn:Click() end,
+    })
+
+    local tgIntroBtn = ns.Theme:CreateButton(tgBtnRow, 210, 24, L["Open Chromie's Talent Explanation"], "default")
+    ns.Theme:AutoFitButton(tgIntroBtn, 180, 16, 280)
+    tgIntroBtn:SetPoint("LEFT", tgRoleBtn, "RIGHT", 28, 0)
+    tgIntroBtn:SetScript("OnClick", function()
+        if ns.TalentGuideUI and ns.TalentGuideUI.ShowLevel10Welcome then
+            ns.TalentGuideUI:ShowLevel10Welcome(true)
+        end
+    end)
+    local tgIntroHelp = HelpBtn(
+        tgBtnRow, tgIntroBtn,
+        L["Help: Chromie's Talent Explanation"],
+        L["Opens Chromie's explanation of how talents work in WoW Forever, including examples for your class and all 9 classes."],
+        L["Useful anytime you want to review talent roles or check your official Talents shortcut key."]
+    )
+    RegisterFlowActionRow(tgBtnRow, {
+        { btn = tgRoleBtn, help = tgRoleHelp, minW = 160, padX = 18, maxW = 260 },
+        { btn = tgIntroBtn, help = tgIntroHelp, minW = 180, padX = 16, maxW = 280 },
+    }, gn, 0)
+    Search.Register({
+        kind = "action",
+        title = L["Open Chromie's Talent Explanation"],
+        actionLabel = L["Open Chromie's Talent Explanation"],
+        extraKeywords = "talent guide chromie crona level 10 classes explanation",
+        widget = tgIntroBtn,
+        helpTitle = L["Help: Chromie's Talent Explanation"],
+        description = L["Opens Chromie's explanation of how talents work in WoW Forever, including examples for your class and all 9 classes."],
+        howText = L["Useful anytime you want to review talent roles or check your official Talents shortcut key."],
+        onTrigger = function() tgIntroBtn:Click() end,
+    })
+
+    AddDeps(deps.talentguide, tgAuto10Cb, tgGlowCb, tgRoleBtn, tgIntroBtn)
+    AddDeps(deps.primaryBtns, tgRoleBtn)
+    AddDeps(deps.defaultBtns, tgIntroBtn)
+    return tgBtnRow
+end
+
+local function BuildWindowTextSizeSection(gn, anchorTo, deps, refs, NotifySettingChanged)
+    local uiFontHeader = CreateFieldLabel(
+        gn, L["Window Text Size"], anchorTo, -10,
+        L["Help: Window Text Size"],
+        L["Adjusts the size of titles, tabs, buttons, lists, tooltips, and Chromie tips across all SocialCentral windows independently of Blizzard Official Chat."],
+        L["Pick Auto (Chat) to match your game chat size, choose a preset below, or tap A- / A+ anytime. You can also click 'Aa' at the top of the Main Window or type '/sc text'."]
+    )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.textSize = uiFontHeader
+    Search.SetPendingMeta(
+        L["Window Text Size"],
+        L["Help: Window Text Size"],
+        L["Adjusts the size of titles, tabs, buttons, lists, tooltips, and Chromie tips across all SocialCentral windows independently of Blizzard Official Chat."],
+        L["Pick Auto (Chat) to match your game chat size, choose a preset below, or tap A- / A+ anytime. You can also click 'Aa' at the top of the Main Window or type '/sc text'."],
+        "font size fonte tamanho texto letra readability accessibility Aa escala scale"
+    )
+    local uiFontRow = CreateChoiceRow(gn, uiFontHeader, -6, {
+        { value = 0, label = L["Auto (Chat)"], width = 114 },
+        { value = 12, label = "12pt", width = 62 },
+        { value = 14, label = "14pt", width = 62 },
+        { value = 16, label = "16pt", width = 62 },
+        { value = 18, label = "18pt", width = 62 },
+        { value = 20, label = "20pt", width = 62 },
+        { value = 22, label = "22pt", width = 62 },
+    }, function()
+        return (ns.Theme and ns.Theme.GetUiFontSize and ns.Theme:GetUiFontSize()) or 0
+    end, function(val)
+        if ns.Theme and ns.Theme.SetUiFontSize then
+            ns.Theme:SetUiFontSize(val)
+        elseif ns.db and ns.db.settings then
+            ns.db.settings.uiFontSize = tonumber(val) or 0
+        end
+        NotifySettingChanged("SETTINGS_UPDATED")
+    end)
+
+    local ctrlBar = CreateFrame("Frame", nil, gn)
+    ctrlBar:SetPoint("TOPLEFT", uiFontRow, "BOTTOMLEFT", 0, -6)
+    ctrlBar:SetSize(560, 28)
+
+    local minusBtn = ns.Theme:CreateButton(ctrlBar, 42, 24, "A-", "default")
+    minusBtn:SetPoint("LEFT", ctrlBar, "LEFT", 0, 0)
+    minusBtn:SetScript("OnClick", function()
+        if ns.Theme and ns.Theme.StepUiFontSize then
+            ns.Theme:StepUiFontSize(-1)
+        end
+        for _, sync in ipairs(syncFns) do sync() end
+    end)
+
+    local statusLbl = ctrlBar:CreateFontString(nil, "OVERLAY", ns.Theme:GetFontObject("highlight"))
+    statusLbl:SetPoint("LEFT", minusBtn, "RIGHT", 10, 0)
+    statusLbl:SetWidth(155)
+    statusLbl:SetJustifyH("CENTER")
+    statusLbl:SetWordWrap(false)
+
+    local plusBtn = ns.Theme:CreateButton(ctrlBar, 42, 24, "A+", "default")
+    plusBtn:SetPoint("LEFT", statusLbl, "RIGHT", 10, 0)
+    plusBtn:SetScript("OnClick", function()
+        if ns.Theme and ns.Theme.StepUiFontSize then
+            ns.Theme:StepUiFontSize(1)
+        end
+        for _, sync in ipairs(syncFns) do sync() end
+    end)
+
+    local resetAutoBtn = ns.Theme:CreateButton(ctrlBar, 130, 24, L["Reset to Auto"], "default")
+    ns.Theme:AutoFitButton(resetAutoBtn, 112, 18, 190)
+    resetAutoBtn:SetPoint("LEFT", plusBtn, "RIGHT", 12, 0)
+    resetAutoBtn:SetScript("OnClick", function()
+        if ns.Theme and ns.Theme.SetUiFontSize then
+            ns.Theme:SetUiFontSize(0)
+        end
+        for _, sync in ipairs(syncFns) do sync() end
+    end)
+
+    local previewBox = CreateFrame("Frame", nil, gn, "BackdropTemplate")
+    previewBox:SetPoint("TOPLEFT", ctrlBar, "BOTTOMLEFT", 0, -6)
+    previewBox:SetSize(560, 48)
+    ns.Theme:ApplyBackdrop(previewBox, "surface")
+
+    local previewTag = previewBox:CreateFontString(nil, "OVERLAY", ns.Theme:GetFontObject("meta"))
+    previewTag:SetPoint("TOPLEFT", previewBox, "TOPLEFT", 10, -7)
+    previewTag:SetText(L["Live Preview"] .. ":")
+
+    local previewTitle = previewBox:CreateFontString(nil, "OVERLAY", ns.Theme:GetFontObject("highlight"))
+    previewTitle:SetPoint("TOPLEFT", previewTag, "TOPRIGHT", 8, 1)
+    previewTitle:SetPoint("RIGHT", previewBox, "RIGHT", -10, 0)
+    previewTitle:SetJustifyH("LEFT")
+    previewTitle:SetWordWrap(false)
+    previewTitle:SetText(L["Sample Title · SocialCentral"])
+
+    local previewBody = previewBox:CreateFontString(nil, "OVERLAY", ns.Theme:GetFontObject("caption"))
+    previewBody:SetPoint("TOPLEFT", previewBox, "TOPLEFT", 10, -25)
+    previewBody:SetPoint("RIGHT", previewBox, "RIGHT", -10, 0)
+    previewBody:SetJustifyH("LEFT")
+    previewBody:SetWordWrap(false)
+    previewBody:SetText(L["Adjust anytime via Settings, the 'Aa' button, or /sc text."])
+
+    local function SyncUiFontControls()
+        local curUi = (ns.Theme and ns.Theme.GetUiFontSize and ns.Theme:GetUiFontSize()) or 0
+        local offSz = (ns.Theme and ns.Theme.GetOfficialChatFontSize and ns.Theme:GetOfficialChatFontSize()) or 14
+        local effSz = (ns.Theme and ns.Theme.GetEffectiveUiBaseFontSize and ns.Theme:GetEffectiveUiBaseFontSize()) or offSz
+        local fontSz = GetActiveBodyFontSize()
+        local btnH = math.max(24, math.ceil(fontSz + 10))
+        local btnW = math.max(42, math.ceil(fontSz + 26))
+        local statusW = math.max(145, math.ceil(fontSz * 8.5))
+        ns.Theme:StyleButton(minusBtn, "default")
+        ns.Theme:StyleButton(plusBtn, "default")
+        ns.Theme:StyleButton(resetAutoBtn, "default")
+        minusBtn:SetSize(btnW, btnH)
+        plusBtn:SetSize(btnW, btnH)
+        resetAutoBtn:SetHeight(btnH)
+        statusLbl:SetWidth(statusW)
+        ns.Theme:AutoFitButton(resetAutoBtn, 112, 18, 220)
+        minusBtn:SetEnabled(effSz > 11)
+        plusBtn:SetEnabled(effSz < 22)
+        resetAutoBtn:SetEnabled(curUi > 0)
+        if curUi > 0 then
+            statusLbl:SetText(string.format("|cffffd200%s|r", L["Active: %dpt"]:format(curUi)))
+        else
+            statusLbl:SetText(string.format("|cff86efac%s · %dpt|r", L["Auto (Chat)"], offSz))
+        end
+        local maxW = math.min(560, math.max(300, math.floor(((gn:GetWidth() or 590) - 28) + 0.5)))
+        local hiSz = (ns.Theme and ns.Theme.GetRoleFontSize and ns.Theme:GetRoleFontSize("highlight")) or 13
+        local capSz = (ns.Theme and ns.Theme.GetRoleFontSize and ns.Theme:GetRoleFontSize("caption")) or 12
+        ctrlBar:SetWidth(maxW)
+        local row1W = btnW + 10 + statusW + 10 + btnW
+        resetAutoBtn:ClearAllPoints()
+        if (row1W + 12 + (resetAutoBtn:GetWidth() or 130)) <= maxW then
+            resetAutoBtn:SetPoint("LEFT", plusBtn, "RIGHT", 12, 0)
+            ctrlBar:SetHeight(btnH + 4)
+        else
+            resetAutoBtn:SetPoint("TOPLEFT", minusBtn, "BOTTOMLEFT", 0, -6)
+            ctrlBar:SetHeight(btnH * 2 + 12)
+        end
+        ns.Theme:ApplyBackdrop(previewBox, "surface")
+        previewTag:SetWidth(0)
+        local tagW = (previewTag:GetStringWidth() or 60)
+        previewTitle:ClearAllPoints()
+        previewTitle:SetPoint("TOPLEFT", previewTag, "TOPRIGHT", 8, 0)
+        previewTitle:SetWidth(math.max(140, maxW - tagW - 30))
+        previewTitle:SetWordWrap(true)
+        local tH = math.max(hiSz + 2, previewTitle:GetStringHeight() or (hiSz + 2))
+        previewBody:ClearAllPoints()
+        previewBody:SetPoint("TOPLEFT", previewBox, "TOPLEFT", 10, -math.floor(tH + 13))
+        previewBody:SetWidth(math.max(180, maxW - 22))
+        previewBody:SetWordWrap(true)
+        local bH = math.max(capSz + 2, previewBody:GetStringHeight() or (capSz + 2))
+        previewBox:SetSize(maxW, math.max(48, math.floor(tH + bH + 22)))
+    end
+    SyncUiFontControls()
+    syncFns[#syncFns + 1] = SyncUiFontControls
+    AddDeps(deps.defaultBtns, minusBtn, plusBtn, resetAutoBtn)
+
+    return previewBox
+end
+
 local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     local langHeader = AddSectionHeader(
         gn, L["Language"], nil, -6,
@@ -6234,6 +7747,8 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     )
     local langValue = gn:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     langValue:SetPoint("TOPLEFT", langHeader, "BOTTOMLEFT", 0, -4)
+    langValue:SetJustifyH("LEFT")
+    langValue:SetWordWrap(true)
     local langLabelByVal = { auto = L["Auto (WoW)"], enUS = "English", ptBR = "Português (BR)", esES = "Español" }
     local function SyncLangValueLabel()
         local langModeNote = ns.langOverridden and L["Manual Override"] or L["Auto (WoW)"]
@@ -6242,6 +7757,8 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         if (savedLang ~= "auto" and savedLang ~= ns.activeLocale) or (savedLang == "auto" and ns.langOverridden) then
             pendingTag = "  |cffffd24d(" .. (langLabelByVal[savedLang] or savedLang) .. " - /reload)|r"
         end
+        local maxW = math.max(240, ((gn.GetWidth and gn:GetWidth()) or 590) - 32)
+        langValue:SetWidth(maxW)
         langValue:SetText(L["Active Language: %s (%s)"]:format(ns.activeLangLabel or "English", ns.activeLocale or "enUS") .. "  [" .. langModeNote .. "]" .. pendingTag)
     end
     SyncLangValueLabel()
@@ -6353,21 +7870,10 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         end
     end)
     local resetPosHelp = HelpBtn(themeActionsRow, resetPosBtn, L["Help: Reset Window Positions"], L["Restores the default screen positions of the Main Window, Target Radar HUD, and all popup dialogs."], L["Use this if any window was moved off-screen or after changing screen resolution."])
-    local function ReflowThemeActionsRow()
-        local maxW = math.max(320, math.floor(((gn:GetWidth() or 590) - 24) + 0.5))
-        local w1 = (themePickerBtn:GetWidth() or 200) + (themePickerHelp and 26 or 0)
-        local w2 = (resetPosBtn:GetWidth() or 200) + (resetPosHelp and 26 or 0)
-        resetPosBtn:ClearAllPoints()
-        if (w1 + 12 + w2) <= maxW then
-            resetPosBtn:SetPoint("LEFT", themePickerHelp or themePickerBtn, "RIGHT", 12, 0)
-            themeActionsRow:SetSize(maxW, 24)
-        else
-            resetPosBtn:SetPoint("TOPLEFT", themePickerBtn, "BOTTOMLEFT", 0, -6)
-            themeActionsRow:SetSize(maxW, 52)
-        end
-    end
-    ReflowThemeActionsRow()
-    syncFns[#syncFns + 1] = ReflowThemeActionsRow
+    RegisterFlowActionRow(themeActionsRow, {
+        { btn = themePickerBtn, help = themePickerHelp, minW = 190, padX = 18, maxW = 290 },
+        { btn = resetPosBtn, help = resetPosHelp, minW = 170, padX = 18, maxW = 290 },
+    }, gn, 0)
     Search.Register({
         kind = "action",
         title = L["Open Theme Preview Picker"],
@@ -6389,8 +7895,10 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         onTrigger = function() resetPosBtn:Click() end,
     })
 
+    local textSizeAnchor = BuildWindowTextSizeSection(gn, themeActionsRow, deps, refs, NotifySettingChanged)
+
     local mmCb = CreateCheckbox(
-        gn, L["Show minimap button"], themeActionsRow, -12,
+        gn, L["Show minimap button"], textSizeAnchor, -12,
         function() return not (ns.db and ns.db.settings.minimap.hide) end,
         function(checked)
             ns.db.settings.minimap.hide = not checked
@@ -6413,12 +7921,24 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     local tutorialPromptsCb = CreateCheckbox(
         gn, L["Show Chromie first-time tutorial prompts automatically"], lockCb, -6,
         function()
+            if ns.Theme and ns.Theme.IsChromieAddonEnabled and not ns.Theme:IsChromieAddonEnabled() then
+                return false
+            end
             if ns.Theme and ns.Theme.IsTutorialsDismissedAll then
                 return not ns.Theme:IsTutorialsDismissedAll()
             end
             return not (ns.db and ns.db.settings and ns.db.settings.tutorialDismissAll == true)
         end,
         function(checked)
+            if checked and ns.Theme and ns.Theme.IsChromieAddonEnabled and not ns.Theme:IsChromieAddonEnabled() then
+                if Compat and Compat.SetAddonModuleEnabledInList then
+                    Compat.SetAddonModuleEnabledInList("chromie", true)
+                    if ns.Theme.ShowReloadPrompt then
+                        ns.Theme:ShowReloadPrompt("Chromie")
+                    end
+                end
+                return
+            end
             local dismiss = not checked
             if ns.Theme and ns.Theme.SetTutorialsDismissedAll then
                 ns.Theme:SetTutorialsDismissedAll(dismiss, { silent = true })
@@ -6439,6 +7959,9 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         L["Asks once when you open a SocialCentral window or tab for the first time whether you want Chromie's interactive tour."],
         L["Uncheck (or click 'Disable all tips' on any Chromie dialog) to silence automatic first-time tips everywhere; manual [?] help buttons remain available anytime, and you can reactivate Chromie anytime from here or the Quick Access Bar's fixed Chromie button without losing saved progress."]
     )
+    if ns.Theme and ns.Theme.IsChromieAddonEnabled and not ns.Theme:IsChromieAddonEnabled() and tutorialPromptsCb._scLabel then
+        tutorialPromptsCb._scLabel:SetText(L["Show Chromie first-time tutorial prompts automatically"] .. "  |cffff9b3d(" .. L["Disabled in AddOns"] .. ")|r")
+    end
     refs.sectionTargets = refs.sectionTargets or {}
     refs.sectionTargets.guides = tutorialPromptsCb
 
@@ -6663,10 +8186,12 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
 
     local officialChatAnchor = BuildOfficialChatSettingsSection(gn, updateLinkBtn, deps, NotifySettingChanged, refs)
     local shieldAnchor = BuildChatShieldSettingsSection(gn, officialChatAnchor, deps, NotifySettingChanged, refs)
+    local skillComboAnchor = BuildSkillComboSettingsSection(gn, shieldAnchor, deps, NotifySettingChanged, refs)
+    local talentGuideAnchor = BuildTalentGuideSettingsSection(gn, skillComboAnchor, deps, NotifySettingChanged, refs)
 
     local resetGeneralTabBtn = ns.Theme:CreateButton(gn, 190, 22, L["Restore Defaults (This Tab)"], "default")
     ns.Theme:AutoFitButton(resetGeneralTabBtn, 160, 16, 276)
-    resetGeneralTabBtn:SetPoint("TOPLEFT", shieldAnchor, "BOTTOMLEFT", 4, -14)
+    resetGeneralTabBtn:SetPoint("TOPLEFT", talentGuideAnchor, "BOTTOMLEFT", 4, -14)
     resetGeneralTabBtn:SetScript("OnClick", function()
         local function DoReset()
             local s = ns.db and ns.db.settings
@@ -6702,9 +8227,16 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 s.lootRollAutoHideWithQuickBar = false
                 s.lootRollResultsButtonLock = false
                 s.lootRollCardLock = false
+                s.lootTrackerEnabled = false
+                s.lootTrackerAlertSplitToast = true
+                s.lootTrackerAutoOpenOnSplit = false
+                s.lootTrackerImportantOnlyDefault = true
+                s.lootTrackerWindowLock = false
                 s.whoMode = "silent_ui"
                 s.whoCooldown = 6
                 s.loginPriorityPresenceCheck = true
+                s.watchlistIncludeGameFriends = true
+                s.watchlistPresenceMode = "smart"
                 s.nearbyRetentionMin = 15
                 s.chatHistoryLimit = 300
                 s.guildChatHistorySave = true
@@ -6713,6 +8245,7 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 s.groupChatHistorySave = true
                 s.chatGroupReconnectSync = true
                 s.generalChatHistoryLimit = 300
+                s.uiFontSize = 0
                 s.compactListRows = false
                 s.socialGroupByFolder = true
                 s.socialOfficialPopupAlerts = true
@@ -6734,16 +8267,38 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 s.officialHideGuild = false
                 s.officialHideWhispers = false
                 s.chatErrorOriginTags = true
+                s.hideAddonChatErrors = false
+                s.separateAddonChatTab = false
+                s.separateWorldChatTab = true
+                s.worldTabFilter = "all"
+                s.slashHelpWindowEnabled = true
                 s.worldChatBubblesStyled = true
                 s.worldChatBubblesClassColors = true
+                s.monsterFleeBubble = true
+                s.playerAfkBanner = true
                 if type(s.generalFeedFilters) == "table" then
                     s.generalFeedFilters.otherAddons = true
+                    s.generalFeedFilters.addonErrors = true
                 end
                 s.chatAntiSpamEnabled = false
                 s.chatAntiSpamBlockFlood = true
                 s.chatAntiSpamKeywords = ""
                 s.accountIgnoreHideChat = true
                 s.chatClickableUrls = true
+                s.skillComboEnabled = true
+                s.skillComboDragDropEnabled = true
+                s.skillComboModifier = "ALT"
+                s.skillComboAutoSuggest = true
+                s.skillComboBarEnabled = true
+                s.skillComboBarOrientation = "horizontal"
+                s.skillComboBarLocked = false
+                s.skillComboShowActionBarBadges = true
+                s.talentGuideEnabled = true
+                s.talentGuideAutoLevel10 = true
+                s.talentGuideShowGlow = true
+            end
+            if ns.Theme and ns.Theme.SyncOfficialFontScale then
+                ns.Theme:SyncOfficialFontScale(true)
             end
             if ns.Minimap and ns.Minimap.Update then ns.Minimap:Update() end
             if ns.Clan and ns.Clan.SyncOfficialLfgEvents then
@@ -6953,11 +8508,7 @@ local function DockRootContainer(hostFrame, tabId)
     end
 end
 
-local function BuildPanel()
-    if panelBuilt then
-        return
-    end
-    panelBuilt = true
+local function BuildPanelUnsafe()
     EnsurePanelFrame()
     wipe(syncFns)
 
@@ -6990,6 +8541,8 @@ local function BuildPanel()
     tabBar:SetPoint("TOPLEFT", subtitle, "BOTTOMLEFT", 0, -8)
     tabBar:SetPoint("RIGHT", headerArea, "RIGHT", -10, 0)
     tabBar:SetHeight(26)
+
+    local pages = {}
 
     local headerHelpBtn = HelpBtn(
         headerArea,
@@ -7037,12 +8590,11 @@ local function BuildPanel()
     content:SetSize(610, 1220)
     scrollFrame:SetScrollChild(content)
 
-    local pages = {}
     local pageHeights = {
         overview = 1480,
         notifications = 3800,
         radar = 1360,
-        general = 4100,
+        general = 4680,
     }
     local catTabs = {
         { id = "overview", label = L["Summary & Windows"] },
@@ -7070,6 +8622,7 @@ local function BuildPanel()
         wb = { _scModKey = "wb" },
         radar = { _scModKey = "radar" },
         gather = { _scModKey = "gather" },
+        keeptracking = { _scModKey = "keeptracking" },
         guild = { _scModKey = "guild" },
         lfg = { _scModKey = "lfg" },
         social = { _scModKey = "social" },
@@ -7078,9 +8631,12 @@ local function BuildPanel()
         officialChat = { _scModKey = "officialChat" },
         group = { _scModKey = "group" },
         lootroll = { _scModKey = "lootroll" },
+        loottracker = { _scModKey = "loottracker" },
         alts = { _scModKey = "alts" },
         nearby = { _scModKey = "nearby" },
         quickbar = { _scModKey = "quickbar" },
+        skillcombo = { _scModKey = "skillcombo" },
+        talentguide = {},
         mpActive = {},
         qrActive = {},
         qrFade = {},
@@ -7170,16 +8726,69 @@ local function BuildPanel()
         if ns.Theme and ns.Theme.StyleScrollFrame then
             ns.Theme:StyleScrollFrame(scrollFrame)
         end
+        local function SyncAllLayoutFlow()
+            local curW = (scrollFrame and scrollFrame._scLastW) or (content and content:GetWidth()) or 600
+            if builtTabs.overview then
+                local colW = math.floor((curW - 22) * 0.5)
+                if refs.scAutoGrid then
+                    refs.scAutoGrid:SetWidth(curW - 8)
+                    if refs.scAutoLeft then
+                        refs.scAutoLeft:SetWidth(colW)
+                        PropagateContainerFlow(refs.scAutoLeft)
+                        local lh = MeasureFlowContainerHeight(refs.scAutoLeft, 56)
+                        refs.scAutoLeft:SetHeight(lh)
+                    end
+                    if refs.scAutoRight then
+                        refs.scAutoRight:SetWidth(colW)
+                        PropagateContainerFlow(refs.scAutoRight)
+                        local rh = MeasureFlowContainerHeight(refs.scAutoRight, 56)
+                        refs.scAutoRight:SetHeight(rh)
+                    end
+                    local gH = math.max((refs.scAutoLeft and refs.scAutoLeft:GetHeight()) or 56, (refs.scAutoRight and refs.scAutoRight:GetHeight()) or 56) + 6
+                    refs.scAutoGrid:SetHeight(gH)
+                end
+                if refs.winGrid then
+                    refs.winGrid:SetWidth(curW - 8)
+                    if refs.winLeft then
+                        refs.winLeft:SetWidth(colW)
+                        PropagateContainerFlow(refs.winLeft)
+                        local lh = MeasureFlowContainerHeight(refs.winLeft, 180)
+                        refs.winLeft:SetHeight(lh)
+                    end
+                    if refs.winRight then
+                        refs.winRight:SetWidth(colW)
+                        PropagateContainerFlow(refs.winRight)
+                        local rh = MeasureFlowContainerHeight(refs.winRight, 180)
+                        refs.winRight:SetHeight(rh)
+                    end
+                    local gH = math.max((refs.winLeft and refs.winLeft:GetHeight()) or 180, (refs.winRight and refs.winRight:GetHeight()) or 180) + 6
+                    refs.winGrid:SetHeight(gH)
+                end
+            end
+            for id, pFrame in pairs(pages) do
+                if builtTabs[id] then
+                    ReflowPageSectionBar(pFrame)
+                    PropagateContainerFlow(pFrame)
+                end
+            end
+            if Search.query == "" then
+                UpdateActivePageScrollHeight(activeCategoryTab)
+            end
+        end
+        panel._scSyncFlowFn = SyncAllLayoutFlow
         for _, sync in ipairs(syncFns) do
             sync()
         end
-        UpdateActivePageScrollHeight(tabId)
+        SyncAllLayoutFlow()
         if scrollFrame.SetVerticalScroll then
             scrollFrame:SetVerticalScroll(0)
         end
-        if not wasBuiltBefore and C_Timer and C_Timer.After then
+        if C_Timer and C_Timer.After then
             local targetId = tabId
             C_Timer.After(0, function()
+                if panel and panel._scSyncFlowFn then
+                    panel._scSyncFlowFn()
+                end
                 if activeCategoryTab == targetId and Search.query == "" then
                     UpdateActivePageScrollHeight(targetId)
                 end
@@ -7190,22 +8799,40 @@ local function BuildPanel()
 
     local prevTabBtn
     local function ReflowSettingsTabs()
-        local availW = (tabBar.GetWidth and tabBar:GetWidth()) or 580
+        local availW = (headerArea.GetWidth and (headerArea:GetWidth() - 20)) or 580
         if availW < 320 then availW = 580 end
-        local totalBtns = #catButtons
-        local maxEach = math.max(96, math.floor((availW - (math.max(0, totalBtns - 1) * 5)) / math.max(1, totalBtns)))
-        local prev = nil
+        local fontSz = GetActiveBodyFontSize()
+        local tabH = math.max(24, math.ceil(fontSz + 11))
+        local titleH = math.max(18, math.ceil((title.GetStringHeight and title:GetStringHeight()) or 18))
+        local subH = math.max(12, math.ceil((subtitle.GetStringHeight and subtitle:GetStringHeight()) or 12))
+        if subtitle and subtitle.SetWidth then
+            subtitle:SetWidth(math.max(220, availW))
+        end
+        tabBar:ClearAllPoints()
+        tabBar:SetPoint("TOPLEFT", subtitle, "BOTTOMLEFT", 0, -8)
+        tabBar:SetPoint("RIGHT", headerArea, "RIGHT", -10, 0)
+        local x, y = 0, 0
         for _, item in ipairs(catButtons) do
             local btn = item.btn
-            ns.Theme:AutoFitButton(btn, 88, 18, maxEach)
-            btn:ClearAllPoints()
-            if not prev then
-                btn:SetPoint("TOPLEFT", tabBar, "TOPLEFT", 0, 0)
-            else
-                btn:SetPoint("LEFT", prev, "RIGHT", 5, 0)
+            btn:SetHeight(tabH)
+            ns.Theme:AutoFitButton(btn, 88, 16, math.min(280, availW))
+            local bw = btn:GetWidth() or 120
+            if x > 0 and (x + bw) > availW then
+                x = 0
+                y = y - (tabH + 5)
             end
-            prev = btn
+            btn:ClearAllPoints()
+            btn:SetPoint("TOPLEFT", tabBar, "TOPLEFT", x, y)
+            x = x + bw + 5
         end
+        local tabBarH = math.abs(y) + tabH
+        tabBar:SetHeight(tabBarH)
+        local searchH = math.max(24, math.ceil(fontSz + 10))
+        if Search.searchBox and Search.searchBox.SetHeight then
+            Search.searchBox:SetHeight(searchH)
+        end
+        local totalHdrH = math.ceil(8 + titleH + 2 + subH + 8 + tabBarH + 6 + searchH + 10)
+        headerArea:SetHeight(math.max(108, totalHdrH))
     end
     for _, spec in ipairs(catTabs) do
         local btn = ns.Theme:CreateButton(tabBar, 134, 24, spec.label, "tab")
@@ -7260,20 +8887,26 @@ local function BuildPanel()
         if not tabId or builtTabs[tabId] then
             return
         end
-        builtTabs[tabId] = true
-        if tabId == "overview" then
-            Search.SetBuildContext("overview", L["Summary & Windows"], 1)
-            BuildOverviewTab(pages.overview, deps, refs, NotifySettingChanged, CloseSettingsBeforeJump)
-        elseif tabId == "notifications" then
-            Search.SetBuildContext("notifications", L["Notifications"], 2)
-            BuildNotificationsTab(pages.notifications, deps, refs, NotifySettingChanged)
-        elseif tabId == "radar" then
-            Search.SetBuildContext("radar", L["Radar & Map"], 3)
-            BuildRadarTab(pages.radar, deps, NotifySettingChanged, CloseSettingsBeforeJump, refs)
-        elseif tabId == "general" then
-            Search.SetBuildContext("general", L["General & Tools"], 4)
-            BuildGeneralTab(pages.general, deps, NotifySettingChanged, refs)
+        local errHandler = (geterrorhandler and geterrorhandler()) or print
+        local okTab = xpcall(function()
+            if tabId == "overview" then
+                Search.SetBuildContext("overview", L["Summary & Windows"], 1)
+                BuildOverviewTab(pages.overview, deps, refs, NotifySettingChanged, CloseSettingsBeforeJump)
+            elseif tabId == "notifications" then
+                Search.SetBuildContext("notifications", L["Notifications"], 2)
+                BuildNotificationsTab(pages.notifications, deps, refs, NotifySettingChanged)
+            elseif tabId == "radar" then
+                Search.SetBuildContext("radar", L["Radar & Map"], 3)
+                BuildRadarTab(pages.radar, deps, NotifySettingChanged, CloseSettingsBeforeJump, refs)
+            elseif tabId == "general" then
+                Search.SetBuildContext("general", L["General & Tools"], 4)
+                BuildGeneralTab(pages.general, deps, NotifySettingChanged, refs)
+            end
+        end, errHandler)
+        if not okTab then
+            return
         end
+        builtTabs[tabId] = true
         local curW = scrollFrame._scLastW
         if curW and curW > 0 then
             local colW = math.floor((curW - 22) * 0.5)
@@ -7383,13 +9016,22 @@ local function BuildPanel()
             refs.ReflowSettingsTabs()
         end
 
+        local btnFontH = math.max(22, math.ceil(GetActiveBodyFontSize() + 10))
         for _, b in ipairs(deps.defaultBtns) do
+            b:SetHeight(btnFontH)
+            if not b._scInFlowRow and ns.Theme and ns.Theme.AutoFitButton then
+                ns.Theme:AutoFitButton(b, 120, 18, 480)
+            end
             if b._scVariant ~= "default" or b._scThemeKey ~= curPalKey then
                 ns.Theme:StyleButton(b, "default")
                 ns.Theme:SetButtonActive(b, false, "default")
             end
         end
         for _, pb in ipairs(deps.primaryBtns) do
+            pb:SetHeight(btnFontH)
+            if not pb._scInFlowRow and ns.Theme and ns.Theme.AutoFitButton then
+                ns.Theme:AutoFitButton(pb, 120, 18, 480)
+            end
             if pb._scVariant ~= "primary" or pb._scThemeKey ~= curPalKey then
                 ns.Theme:StyleButton(pb, "primary")
                 ns.Theme:SetButtonActive(pb, false, "primary")
@@ -7413,19 +9055,23 @@ local function BuildPanel()
         local s = ns.db and ns.db.settings
         local modStates = {
             wb = not s or s.embedWorldMap ~= false,
-            radar = not s or s.spotterEnabled ~= false,
-            gather = (s ~= nil and s.gatherHighlightEnabled == true),
+            radar = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("radar")) and (not s or s.spotterEnabled ~= false),
+            gather = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("gather")) and (s ~= nil and s.gatherHighlightEnabled == true),
+            keeptracking = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("keeptracking")) and (not s or s.keepTrackingEnabled ~= false),
             guild = (not Compat or not Compat.IsWindowIntegrationEnabled) or Compat.IsWindowIntegrationEnabled("J"),
-            lfg = not s or s.embedLfgWindow ~= false,
-            social = not s or s.embedSocialWindow ~= false,
-            alts = not s or s.embedCharacterWindow ~= false,
-            watch = not s or s.moduleWatchlistEnabled ~= false,
-            nearby = not s or s.moduleNearbyEnabled ~= false,
+            lfg = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("lfg")) and (not s or s.embedLfgWindow ~= false),
+            social = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("social")) and (not s or s.embedSocialWindow ~= false),
+            alts = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("alts")) and (not s or s.embedCharacterWindow ~= false),
+            watch = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("social")) and (not s or s.moduleWatchlistEnabled ~= false),
+            nearby = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("social")) and (not s or s.moduleNearbyEnabled ~= false),
             chat = (not Compat or not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat"),
-            officialChat = not s or s.embedOfficialChat ~= false,
-            group = not s or s.moduleGroupEnabled ~= false,
-            lootroll = (not s or s.moduleGroupEnabled ~= false) and (s ~= nil and s.lootRollHelperEnabled == true),
-            quickbar = not s or s.quickBarEnabled ~= false,
+            officialChat = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("chat")) and (not s or s.embedOfficialChat ~= false),
+            group = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("group")) and (not s or s.moduleGroupEnabled ~= false),
+            lootroll = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("lootroll")) and (s ~= nil and s.lootRollHelperEnabled == true),
+            loottracker = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("loottracker")) and (s ~= nil and s.lootTrackerEnabled == true),
+            quickbar = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("quickbar")) and (not s or s.quickBarEnabled ~= false),
+            skillcombo = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("skillcombo")) and (not s or s.skillComboEnabled ~= false),
+            talentguide = (not s or s.talentGuideEnabled ~= false),
         }
         for bucket, enabled in pairs(modStates) do
             for _, w in ipairs(deps[bucket]) do
@@ -7480,6 +9126,9 @@ local function BuildPanel()
         for _, sync in ipairs(syncFns) do
             sync()
         end
+        if panel and panel._scSyncFlowFn then
+            panel._scSyncFlowFn()
+        end
         if Search.query ~= "" then
             Search.RenderResults()
         else
@@ -7498,7 +9147,8 @@ local function BuildPanel()
         end
     end
 
-    if ns.Theme and ns.Theme.RegisterListener then
+    if ns.Theme and ns.Theme.RegisterListener and not panel._scThemeListenerAdded then
+        panel._scThemeListenerAdded = true
         ns.Theme:RegisterListener(function()
             if rootContainer and rootContainer:IsVisible() then
                 if ns.Theme.ApplyBackdrop then
@@ -7508,12 +9158,35 @@ local function BuildPanel()
                     ns.Theme:StyleScrollFrame(scrollFrame)
                 end
                 for _, sync in ipairs(syncFns) do sync() end
+                if panel and panel._scSyncFlowFn then
+                    panel._scSyncFlowFn()
+                end
                 if Search.query ~= "" then
                     Search.RenderResults()
                 end
             end
         end)
     end
+    panelBuilt = true
+end
+
+local function BuildPanel()
+    if panelBuilt then
+        return
+    end
+    local ok = xpcall(BuildPanelUnsafe, (geterrorhandler and geterrorhandler()) or print)
+    if ok and panelBuilt then
+        return
+    end
+    panelBuilt = false
+    if rootContainer then
+        pcall(rootContainer.Hide, rootContainer)
+        pcall(rootContainer.SetParent, rootContainer, nil)
+        rootContainer = nil
+    end
+    wipe(syncFns)
+    selectCategoryTabFn = nil
+    focusSectionFn = nil
 end
 
 local function SyncPanelControls(force)
@@ -7524,6 +9197,9 @@ local function SyncPanelControls(force)
         panel._scLastSyncedAt = nowT
         for _, sync in ipairs(syncFns) do
             sync()
+        end
+        if panel._scSyncFlowFn then
+            panel._scSyncFlowFn()
         end
     end
 end
@@ -7581,6 +9257,12 @@ function SettingsMod:Register()
 
     ns:On("SETTINGS_UPDATED", function()
         SettingsMod:Refresh()
+    end)
+    ns:On("OFFICIAL_CHAT_FONT_CHANGED", function()
+        SettingsMod:Refresh()
+        if Search and Search.searchPage and Search.searchPage:IsShown() and Search.RenderResults then
+            Search.RenderResults()
+        end
     end)
     ns.RegisterEvent(panel, "PLAYER_GUILD_UPDATE", function(_, _, unit)
         local cleanUnit = (unit ~= nil and ns.Safe and ns.Safe.String) and ns.Safe.String(unit) or nil

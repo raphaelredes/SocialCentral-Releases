@@ -641,7 +641,8 @@ local function OpenMemoryRowMenu(anchor, item)
         return
     end
     MenuUtil.CreateContextMenu(anchor, function(_, root)
-        root:CreateTitle(item.playerName or item.title or L["Shared History & Trades"])
+        local t = root:CreateTitle(item.playerName or item.title or L["Shared History & Trades"])
+        if ns.Theme and ns.Theme.AttachMenuElevationInitializer then ns.Theme:AttachMenuElevationInitializer(t, anchor) end
         if item.playerKey and not SocialMemoryUI._playerKey then
             root:CreateButton(L["View Player Timeline"], function()
                 OpenPlayerTimeline(item.playerKey, item.playerName)
@@ -708,7 +709,8 @@ local function OpenTradeFilterMenu(anchor)
         return
     end
     MenuUtil.CreateContextMenu(anchor, function(_, root)
-        root:CreateTitle(L["Filter Trades"])
+        local t = root:CreateTitle(L["Filter Trades"])
+        if ns.Theme and ns.Theme.AttachMenuElevationInitializer then ns.Theme:AttachMenuElevationInitializer(t, anchor) end
         for _, opt in ipairs(TRADE_FILTER_OPTIONS) do
             root:CreateRadio(L[opt.labelKey], function()
                 return (SocialMemoryUI._tradeFilter or "all") == opt.id
@@ -726,7 +728,8 @@ local function OpenItemContextMenu(anchor, itemInfo, rowItem)
     end
     MenuUtil.CreateContextMenu(anchor, function(_, root)
         local cntBadge = ((itemInfo.count or 1) > 1) and (" x" .. tostring(itemInfo.count)) or ""
-        root:CreateTitle(itemInfo.qualityHex .. (itemInfo.name or "?") .. "|r" .. cntBadge)
+        local t = root:CreateTitle(itemInfo.qualityHex .. (itemInfo.name or "?") .. "|r" .. cntBadge)
+        if ns.Theme and ns.Theme.AttachMenuElevationInitializer then ns.Theme:AttachMenuElevationInitializer(t, anchor) end
         if itemInfo.link then
             root:CreateButton(L["Link in Chat"], function()
                 InsertTextIntoActiveChat(itemInfo.link)
@@ -1756,8 +1759,8 @@ function SocialMemoryUI:Refresh(resetScroll)
         local memList = (ns.SocialMemory and ns.SocialMemory.GetRememberedPlayersList) and ns.SocialMemory:GetRememberedPlayersList() or {}
         local tradeList = (ns.SocialMemory and ns.SocialMemory.GetAllTrades) and ns.SocialMemory:GetAllTrades((self._tab == "trades") and (self._query ~= "" and self._query or nil) or nil, (self._tab == "trades") and self._tradeFilter or nil) or {}
         local sumParts = {
-            string.format("%d %s", #memList, L["Players"]),
-            string.format("%d %s", #tradeList, L["Trades"]),
+            string.format("%d %s", #memList, (#memList == 1) and L["Player"] or L["Players"]),
+            string.format("%d %s", #tradeList, (#tradeList == 1) and L["Trade"] or L["Trades"]),
         }
         if #tradeList > 0 and ns.SocialMemory and ns.SocialMemory.ComputeTradeStats then
             local stats = ns.SocialMemory:ComputeTradeStats(tradeList)

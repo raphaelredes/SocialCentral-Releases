@@ -198,6 +198,28 @@ try {
             Copy-Item -LiteralPath "$srcDir\*" -Destination $destSub -Recurse -Force
         }
     }
+
+    $companionSources = @{}
+    $modDir = Join-Path $sourceDir "Modules"
+    if (Test-Path $modDir) {
+        Get-ChildItem -LiteralPath $modDir -Directory -Filter "SocialCentral_*" | ForEach-Object {
+            $companionSources[$_.Name] = $_.FullName
+        }
+    }
+    $srcParent = Split-Path -Path $sourceDir -Parent
+    if ($srcParent -and (Test-Path $srcParent)) {
+        Get-ChildItem -LiteralPath $srcParent -Directory -Filter "SocialCentral_*" | ForEach-Object {
+            $companionSources[$_.Name] = $_.FullName
+        }
+    }
+    if ($companionSources.Count -gt 0) {
+        Get-ChildItem -LiteralPath $targetAddons -Directory -Filter "SocialCentral_*" -ErrorAction SilentlyContinue | ForEach-Object {
+            Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($compName in $companionSources.Keys) {
+            Copy-Item -LiteralPath $companionSources[$compName] -Destination (Join-Path $targetAddons $compName) -Recurse -Force
+        }
+    }
 } finally {
     if ($tempRoot -and (Test-Path $tempRoot)) {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

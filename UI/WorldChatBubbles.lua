@@ -64,6 +64,9 @@ local function ReadBubbleCVarBool(cvarName)
 end
 
 local function IsFeatureEnabled()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat") then
+        return false
+    end
     local s = ns.db and ns.db.settings
     if s and s.worldChatBubblesStyled == false then
         return false
@@ -113,7 +116,7 @@ local function NormalizeSpeechKey(raw)
     if Safe and Safe.IsSecret and Safe.IsSecret(raw) then
         return nil
     end
-    local s = (Safe and Safe.String and Safe.String(raw)) or (type(raw) == "string" and raw or nil)
+    local s = (Safe and Safe.String) and Safe.String(raw) or nil
     if type(s) ~= "string" or s == "" then
         return nil
     end
@@ -950,7 +953,750 @@ local function TriggerBurstScan(duration)
     EnsureWatcherOnUpdate()
 end
 
+function WorldChatBubbles:IsMonsterFleeEnabled()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat") then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    return (not s) or s.monsterFleeBubble ~= false
+end
+
+local function IsPlateAnchorSafe(plate)
+    if not CanAccessObj(plate) then
+        return false
+    end
+    if plate.IsAnchoringRestricted then
+        local okR, restricted = pcall(plate.IsAnchoringRestricted, plate)
+        if (not okR) or restricted then
+            return false
+        end
+    end
+    return true
+end
+
+local function CreateFleeBubbleFrame()
+    local f = CreateFrame("Frame", nil, UIParent)
+    f:SetFrameStrata("MEDIUM")
+    f:SetFrameLevel(42)
+    f:SetClampedToScreen(true)
+    f:EnableMouse(false)
+    f:Hide()
+
+    local function MakeTex(subLevel, path)
+        local t = f:CreateTexture(nil, "BACKGROUND", nil, subLevel)
+        if path then
+            t:SetTexture(path)
+        end
+        return t
+    end
+
+    f.topFill = MakeTex(-6, WHITE8X8)
+    f.botFill = MakeTex(-6, WHITE8X8)
+    f.midFill = MakeTex(-6, WHITE8X8)
+    f.tlFill = MakeTex(-6, BUBBLE_CORNER_TEX)
+    f.tlFill:SetTexCoord(0, 1, 0, 1)
+    f.trFill = MakeTex(-6, BUBBLE_CORNER_TEX)
+    f.trFill:SetTexCoord(1, 0, 0, 1)
+    f.blFill = MakeTex(-6, BUBBLE_CORNER_TEX)
+    f.blFill:SetTexCoord(0, 1, 1, 0)
+    f.brFill = MakeTex(-6, BUBBLE_CORNER_TEX)
+    f.brFill:SetTexCoord(1, 0, 1, 0)
+    f.tailFill = MakeTex(-6, BUBBLE_TAIL_TEX)
+    f.tailFill:SetTexCoord(1.0, 0.14, 0.13, 1.0)
+    f.sheenStrip = MakeTex(-5, WHITE8X8)
+    f.fillList = {
+        f.topFill, f.botFill, f.midFill,
+        f.tlFill, f.trFill, f.blFill, f.brFill,
+        f.tailFill,
+    }
+
+    f.ico = f:CreateTexture(nil, "OVERLAY", nil, 2)
+    f.ico:SetSize(14, 14)
+    f.ico:SetTexture("Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew")
+    f.ico:SetPoint("LEFT", f, "LEFT", 10, 0)
+
+    local fontObj = (Theme and Theme.GetFontObject and Theme:GetFontObject("highlight")) or "GameFontHighlightSmall"
+    f.txt = f:CreateFontString(nil, "OVERLAY", fontObj)
+    f.txt:SetJustifyH("LEFT")
+    f.txt:SetPoint("LEFT", f.ico, "RIGHT", 6, 0)
+    f.txt:SetTextColor(1.0, 0.84, 0.34, 1.0)
+    if Theme and Theme.GetAddonChatFontSpec then
+        local fPath, fSize, fFlags = Theme:GetAddonChatFontSpec()
+        if fPath and fSize then
+            f.txt:SetFont(fPath, math.max(12, math.min(18, fSize)), fFlags or "OUTLINE")
+        end
+    end
+    return f
+end
+
+local function LayoutAndThemeFleeFrame(f, msgText)
+    if Theme and Theme.GetAddonChatFontSpec and f.txt and f.txt.SetFont then
+        local fPath, fSize, fFlags = Theme:GetAddonChatFontSpec()
+        if fPath and fSize then
+            f.txt:SetFont(fPath, math.max(12, math.min(18, fSize)), fFlags or "OUTLINE")
+        end
+    end
+    f.txt:SetText(msgText or "")
+    f.txt:SetWidth(0)
+    local rawStrW = (f.txt.GetUnboundedStringWidth and f.txt:GetUnboundedStringWidth()) or f.txt:GetStringWidth() or 120
+    local wrapW = math.min(240, math.max(72, math.ceil(rawStrW) + 4))
+    f.txt:SetWidth(wrapW)
+    local textH = math.max(14, math.ceil(f.txt:GetStringHeight() or 14))
+    local bw = math.max(98, wrapW + 40)
+    local bh = math.max(26, textH + 12)
+    local r = math.max(6, math.min(9, math.floor(bh * 0.38)))
+    local midH = math.max(0, bh - (r * 2))
+
+    f:SetSize(bw, bh)
+    f.tlFill:ClearAllPoints(); f.tlFill:SetSize(r, r); f.tlFill:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+    f.trFill:ClearAllPoints(); f.trFill:SetSize(r, r); f.trFill:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
+    f.blFill:ClearAllPoints(); f.blFill:SetSize(r, r); f.blFill:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
+    f.brFill:ClearAllPoints(); f.brFill:SetSize(r, r); f.brFill:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
+
+    f.topFill:ClearAllPoints()
+    f.topFill:SetPoint("TOPLEFT", f, "TOPLEFT", r, 0)
+    f.topFill:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", -r, -r)
+
+    f.botFill:ClearAllPoints()
+    f.botFill:SetPoint("TOPLEFT", f, "BOTTOMLEFT", r, r)
+    f.botFill:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -r, 0)
+
+    f.midFill:ClearAllPoints()
+    if midH >= 1 then
+        f.midFill:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -r)
+        f.midFill:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, r)
+        f.midFill:Show()
+    else
+        f.midFill:Hide()
+    end
+
+    f.sheenStrip:ClearAllPoints()
+    f.sheenStrip:SetPoint("TOPLEFT", f, "TOPLEFT", r + 1, -1)
+    f.sheenStrip:SetPoint("TOPRIGHT", f, "TOPRIGHT", -(r + 1), -1)
+    f.sheenStrip:SetHeight(1.5)
+
+    f.tailFill:ClearAllPoints()
+    f.tailFill:SetSize(TAIL_W, TAIL_H)
+    f.tailFill:SetPoint("TOP", f, "BOTTOM", 0, 1)
+
+    local pal = Theme and Theme.GetPalette and Theme:GetPalette() or nil
+    local pKey = (pal and pal.key) or "dark"
+    local fr, fg, fb = 0.165, 0.088, 0.082
+    if pKey == "blizzard" then
+        fr, fg, fb = 0.185, 0.120, 0.080
+    elseif pKey == "native" then
+        fr, fg, fb = 0.180, 0.085, 0.095
+    end
+    for i = 1, #f.fillList do
+        f.fillList[i]:SetVertexColor(fr, fg, fb, 0.90)
+    end
+    f.sheenStrip:SetVertexColor(0.98, 0.56, 0.22, 0.55)
+end
+
+local function EvaluateFleeUnitCandidate(unit, npcLow, guid, wantIsTarget)
+    if not unit or not UnitExists then
+        return nil, nil, -1
+    end
+    local exists = Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitExists, unit))
+    if not exists then
+        return nil, nil, -1
+    end
+    local isDead = Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsDead, unit))
+    if isDead then
+        return nil, nil, -1
+    end
+    local isFriend = Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsFriend, "player", unit))
+    local canAtk = Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitCanAttack, "player", unit))
+    if isFriend and not canAtk then
+        return nil, nil, -1
+    end
+
+    local uGuid = Safe and Safe.String and Safe.String(Safe.Call(UnitGUID, unit))
+    local uName = Safe and Safe.String and Safe.String(Safe.Call(UnitName, unit))
+    local uLow = uName and NormalizeSpeechKey(uName) or nil
+    local guidHit = (guid and guid ~= "" and uGuid and uGuid == guid) == true
+    local nameHit = (npcLow and npcLow ~= "" and uLow and uLow == npcLow) == true
+    if (not guidHit) and (not nameHit) then
+        return nil, nil, -1
+    end
+
+    local score = guidHit and 1200 or 200
+    if wantIsTarget then
+        score = score + 140
+    elseif UnitIsUnit and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsUnit, unit, "target")) == true then
+        score = score + 130
+    end
+    if Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitAffectingCombat, unit)) == true then
+        score = score + 100
+    end
+    local hp = Safe and Safe.Number and Safe.Number(Safe.Call(UnitHealth, unit))
+    local hpMax = Safe and Safe.Number and Safe.Number(Safe.Call(UnitHealthMax, unit))
+    if hp and hpMax and hpMax > 0 then
+        local ratio = math.max(0, math.min(1, hp / hpMax))
+        if ratio <= 0.22 then
+            score = score + 600
+        elseif ratio <= 0.35 then
+            score = score + 450
+        end
+        score = score + math.floor((1.0 - ratio) * 100)
+    end
+
+    local safePlate = nil
+    if C_NamePlate and C_NamePlate.GetNamePlateForUnit then
+        local okP, pl = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+        if okP and IsPlateAnchorSafe(pl) and SafeIsShown(pl) then
+            safePlate = pl
+            score = score + 50
+        end
+    end
+    return unit, safePlate, score
+end
+
+local function ResolveEnemyFleeAnchor(npcLow, guid)
+    local bestUnit, bestPlate, bestScore = nil, nil, -1
+    local function consider(u, isTgt)
+        local ru, rp, sc = EvaluateFleeUnitCandidate(u, npcLow, guid, isTgt)
+        if ru and sc > bestScore then
+            bestUnit, bestPlate, bestScore = ru, rp, sc
+        end
+    end
+    consider("target", true)
+    consider("focus", false)
+    consider("mouseover", false)
+    for i = 1, 40 do
+        consider("nameplate" .. tostring(i), false)
+    end
+    if bestUnit and (not bestPlate) and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
+        local okP, pl = pcall(C_NamePlate.GetNamePlateForUnit, bestUnit)
+        if okP and IsPlateAnchorSafe(pl) then
+            bestPlate = pl
+        end
+    end
+    if bestUnit and (not bestPlate) then
+        local isTgtUnit = (bestUnit == "target")
+            or (UnitIsUnit and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsUnit, bestUnit, "target")) == true)
+        if isTgtUnit and _G.TargetFrame and CanAccessObj(_G.TargetFrame) and SafeIsShown(_G.TargetFrame) then
+            return bestUnit, _G.TargetFrame, true
+        end
+    end
+    return bestUnit, bestPlate, false
+end
+
+local function ClearAllFleeBubbles()
+    if WorldChatBubbles._activeFlees then
+        wipe(WorldChatBubbles._activeFlees)
+    end
+    if WorldChatBubbles._fleePool then
+        for _, f in ipairs(WorldChatBubbles._fleePool) do
+            if f and f.Hide then
+                f._curAnchor = nil
+                f._lastAnchorBelow = nil
+                f:Hide()
+            end
+        end
+    end
+    if WorldChatBubbles._fleeWatcher then
+        WorldChatBubbles._fleeWatcher:SetScript("OnUpdate", nil)
+    end
+end
+
+local function SyncFleeBubbles()
+    local list = WorldChatBubbles._activeFlees
+    local pool = WorldChatBubbles._fleePool
+    if type(list) ~= "table" or #list == 0 then
+        ClearAllFleeBubbles()
+        return false
+    end
+    local nowMono = (GetTime and GetTime()) or 0
+    local idx = 1
+    while idx <= #list do
+        local rec = list[idx]
+        if (not rec) or nowMono >= (rec.expiresAt or 0) then
+            table.remove(list, idx)
+        else
+            local unit, anchorFrame, isTgtFrameFallback = ResolveEnemyFleeAnchor(rec.npcLow, rec.guid)
+            rec.unit = unit
+            rec.anchor = anchorFrame
+            rec.isFallback = isTgtFrameFallback
+            idx = idx + 1
+        end
+    end
+    if #list == 0 then
+        ClearAllFleeBubbles()
+        return false
+    end
+
+    pool = pool or {}
+    WorldChatBubbles._fleePool = pool
+    local usedAnchor = {}
+    local slotIdx = 0
+    local activePal = (Theme and Theme.GetPalette and Theme:GetPalette().key) or "dark"
+    for i = 1, #list do
+        local rec = list[i]
+        if rec.anchor and CanAccessObj(rec.anchor) and (rec.isFallback or (IsPlateAnchorSafe(rec.anchor) and SafeIsShown(rec.anchor))) then
+            if not usedAnchor[rec.anchor] then
+                usedAnchor[rec.anchor] = true
+                slotIdx = slotIdx + 1
+                if slotIdx <= 4 then
+                    local frame = pool[slotIdx]
+                    if not frame then
+                        frame = CreateFleeBubbleFrame()
+                        pool[slotIdx] = frame
+                    end
+                    if frame._lastMsg ~= rec.text or frame._lastPal ~= activePal then
+                        frame._lastMsg = rec.text
+                        frame._lastPal = activePal
+                        LayoutAndThemeFleeFrame(frame, rec.text)
+                    end
+                    local rem = (rec.expiresAt or nowMono) - nowMono
+                    local alpha = (rem < 0.65) and math.max(0, rem / 0.65) or 1.0
+                    frame:SetAlpha(alpha)
+                    local anchorBelow = false
+                    if rec.isFallback and UIParent and UIParent.GetTop and rec.anchor.GetTop then
+                        local okT, aTop = pcall(rec.anchor.GetTop, rec.anchor)
+                        local okU, uTop = pcall(UIParent.GetTop, UIParent)
+                        if okT and okU and type(aTop) == "number" and type(uTop) == "number" and aTop > (uTop - 110) then
+                            anchorBelow = true
+                        end
+                    end
+                    if frame._curAnchor ~= rec.anchor or frame._lastAnchorBelow ~= anchorBelow then
+                        frame._curAnchor = rec.anchor
+                        frame._lastAnchorBelow = anchorBelow
+                        frame:ClearAllPoints()
+                        if anchorBelow then
+                            frame:SetPoint("TOP", rec.anchor, "BOTTOM", -12, -14)
+                            if frame.tailFill then frame.tailFill:Hide() end
+                        else
+                            frame:SetPoint("BOTTOM", rec.anchor, "TOP", 0, rec.isFallback and 6 or 14)
+                            if frame.tailFill then frame.tailFill:Show() end
+                        end
+                    end
+                    frame:Show()
+                end
+            end
+        end
+    end
+    for k = slotIdx + 1, #pool do
+        if pool[k] and pool[k].Hide then
+            pool[k]._curAnchor = nil
+            pool[k]._lastAnchorBelow = nil
+            pool[k]:Hide()
+        end
+    end
+    return true
+end
+
+local function OnFleeWatcherUpdate(selfFrame, elapsed)
+    local acc = (selfFrame._fleeAccum or 0) + (elapsed or 0)
+    if acc < 0.04 then
+        selfFrame._fleeAccum = acc
+        return
+    end
+    selfFrame._fleeAccum = 0
+    SyncFleeBubbles()
+end
+
+local function UpdateFleeBubblesAndWatcher()
+    if SyncFleeBubbles() and WorldChatBubbles._fleeWatcher and not WorldChatBubbles._fleeWatcher:GetScript("OnUpdate") then
+        WorldChatBubbles._fleeWatcher._fleeAccum = 0
+        WorldChatBubbles._fleeWatcher:SetScript("OnUpdate", OnFleeWatcherUpdate)
+    end
+end
+
+function WorldChatBubbles:ShowMonsterFleeBubble(npcName, msgText, guid)
+    if not self:IsMonsterFleeEnabled() then
+        return
+    end
+    local cleanTxt = Safe and Safe.String and Safe.String(msgText) or nil
+    if not cleanTxt or cleanTxt == "" then
+        cleanTxt = L["Attempts to run away in fear!"]
+    end
+    local cleanNpc = Safe and Safe.String and Safe.String(npcName) or nil
+    if cleanNpc == "" then cleanNpc = nil end
+    local npcLow = cleanNpc and NormalizeSpeechKey(cleanNpc) or nil
+    local cleanGuid = Safe and Safe.String and Safe.String(guid) or nil
+    if cleanGuid == "" then cleanGuid = nil end
+    if (not npcLow or npcLow == "") and (not cleanGuid or cleanGuid == "") then
+        return
+    end
+
+    local nowMono = (GetTime and GetTime()) or 0
+    self._activeFlees = self._activeFlees or {}
+    local list = self._activeFlees
+    for i = 1, #list do
+        local existing = list[i]
+        if existing and ((cleanGuid and existing.guid == cleanGuid) or ((not cleanGuid) and npcLow and existing.npcLow == npcLow)) then
+            existing.text = cleanTxt
+            existing.expiresAt = nowMono + 3.8
+            UpdateFleeBubblesAndWatcher()
+            return
+        end
+    end
+    if #list >= 4 then
+        table.remove(list, 1)
+    end
+    list[#list + 1] = {
+        guid = cleanGuid,
+        npcLow = npcLow,
+        text = cleanTxt,
+        expiresAt = nowMono + 3.8,
+    }
+    UpdateFleeBubblesAndWatcher()
+end
+
+function WorldChatBubbles:IsPlayerAfkBannerEnabled()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat") then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    return (not s) or s.playerAfkBanner ~= false
+end
+
+local function IsDefaultAfkReason(rawReason)
+    if type(rawReason) ~= "string" then
+        return true
+    end
+    local clean = (Compat and Compat.Trim and Compat.Trim(rawReason)) or rawReason:gsub("^%s*(.-)%s*$", "%1")
+    if clean == "" then
+        return true
+    end
+    local low = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(clean)) or clean:lower()
+    if low == "ldt" or low == "afk" or low == "aus" or low == "ausente" or low == "away" then
+        return true
+    end
+    if type(_G.DEFAULT_AFK_MESSAGE) == "string" and _G.DEFAULT_AFK_MESSAGE ~= "" then
+        local defLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(_G.DEFAULT_AFK_MESSAGE)) or _G.DEFAULT_AFK_MESSAGE:lower()
+        if low == defLow then
+            return true
+        end
+    end
+    return false
+end
+
+local function FormatAfkElapsedText(secRaw)
+    local sec = math.max(0, math.floor(tonumber(secRaw) or 0))
+    local hrs = math.floor(sec / 3600)
+    local mins = math.floor((sec % 3600) / 60)
+    local secs = sec % 60
+    if hrs > 0 then
+        return string.format("%d:%02d:%02d", hrs, mins, secs)
+    end
+    return string.format("%02d:%02d", mins, secs)
+end
+
+local function EnsureAfkBannerFrame()
+    if WorldChatBubbles._afkBanner then
+        return WorldChatBubbles._afkBanner
+    end
+    local f = CreateFrame("Frame", "SocialCentralAfkBanner", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    f:Hide()
+    f:SetFrameStrata("MEDIUM")
+    f:SetFrameLevel(45)
+    f:SetClampedToScreen(true)
+    f:SetSize(296, 54)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 128)
+
+    local solidBg = f:CreateTexture(nil, "BACKGROUND", nil, -8)
+    solidBg:SetAllPoints()
+    solidBg:SetTexture(WHITE8X8)
+    f._solidOpaqueBg = solidBg
+
+    local topGlow = f:CreateTexture(nil, "ARTWORK", nil, 1)
+    topGlow:SetHeight(2.5)
+    topGlow:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -1)
+    topGlow:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -1)
+    topGlow:SetTexture(WHITE8X8)
+    topGlow:SetVertexColor(1.0, 0.74, 0.22, 0.95)
+    f.topGlow = topGlow
+
+    if topGlow.CreateAnimationGroup then
+        local ag = topGlow:CreateAnimationGroup()
+        ag:SetLooping("REPEAT")
+        local fadeDown = ag:CreateAnimation("Alpha")
+        fadeDown:SetFromAlpha(0.95)
+        fadeDown:SetToAlpha(0.45)
+        fadeDown:SetDuration(1.1)
+        fadeDown:SetOrder(1)
+        local fadeUp = ag:CreateAnimation("Alpha")
+        fadeUp:SetFromAlpha(0.45)
+        fadeUp:SetToAlpha(0.95)
+        fadeUp:SetDuration(1.1)
+        fadeUp:SetOrder(2)
+        f._pulseAnim = ag
+    end
+
+    local iconBox = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    iconBox:SetSize(28, 28)
+    iconBox:SetPoint("LEFT", f, "LEFT", 11, 0)
+    f.iconBox = iconBox
+
+    local iconAura = iconBox:CreateTexture(nil, "BACKGROUND", nil, 0)
+    iconAura:SetSize(38, 38)
+    iconAura:SetPoint("CENTER", iconBox, "CENTER", 0, 0)
+    iconAura:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\toast-glow")
+    iconAura:SetVertexColor(1.0, 0.74, 0.22, 0.35)
+    f.iconAura = iconAura
+
+    local ico = iconBox:CreateTexture(nil, "OVERLAY", nil, 2)
+    ico:SetSize(20, 20)
+    ico:SetPoint("CENTER", iconBox, "CENTER", 0, 0)
+    ico:SetTexture(_G.FRIENDS_TEXTURE_AFK or "Interface\\FriendsFrame\\StatusIcon-Away")
+    f.ico = ico
+
+    local closeBtn = Theme and Theme.CreateButton and Theme:CreateButton(f, 18, 18, "X", "default") or CreateFrame("Button", nil, f)
+    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -7, -7)
+    closeBtn:SetScript("OnClick", function()
+        WorldChatBubbles._afkDismissedSession = true
+        WorldChatBubbles:HidePlayerAfkBanner()
+    end)
+    closeBtn:HookScript("OnEnter", function(btn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(btn, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        GameTooltip:SetText(L["Hide AFK notice for now"], 1, 1, 1)
+        GameTooltip:AddLine(L["Hides this banner until you return and go Away (AFK) again."], 0.85, 0.88, 0.92, true)
+        GameTooltip:Show()
+    end)
+    closeBtn:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    f.closeBtn = closeBtn
+
+    if Theme and Theme.CreateHelpButton then
+        local helpBtn = Theme:CreateHelpButton(
+            f,
+            L["Help: On-Screen AFK / LDT Banner"],
+            L["Displays a clear floating SocialCentral status banner above your character whenever you are marked Away (AFK / LDT), replacing repetitive system chat lines."],
+            L["Drag anywhere to reposition (saved per resolution). Type '/afk reason' to display a custom note, move/type '/afk' to return, or click [X] to hide temporarily. Toggle anytime in Settings > Chat."],
+            18
+        )
+        helpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
+        f.helpBtn = helpBtn
+    end
+
+    local titleFont = (Theme and Theme.GetFontObject and Theme:GetFontObject("header")) or "GameFontNormal"
+    local titleTxt = f:CreateFontString(nil, "OVERLAY", titleFont)
+    titleTxt:SetJustifyH("LEFT")
+    titleTxt:SetPoint("TOPLEFT", iconBox, "TOPRIGHT", 10, -1)
+    titleTxt:SetTextColor(1.0, 0.84, 0.34, 1.0)
+    f.titleTxt = titleTxt
+
+    local subFont = (Theme and Theme.GetFontObject and Theme:GetFontObject("small")) or "GameFontHighlightSmall"
+    local subTxt = f:CreateFontString(nil, "OVERLAY", subFont)
+    subTxt:SetJustifyH("LEFT")
+    subTxt:SetPoint("TOPLEFT", titleTxt, "BOTTOMLEFT", 0, -2)
+    subTxt:SetTextColor(0.86, 0.89, 0.94, 1.0)
+    f.subTxt = subTxt
+
+    if Theme and Theme.MakeMovable then
+        Theme:MakeMovable(f, {
+            key = "afk_banner",
+            allowLockedRestore = true,
+            onReset = function(w)
+                w:ClearAllPoints()
+                w:SetPoint("CENTER", UIParent, "CENTER", 0, 128)
+            end,
+        })
+        if not (Theme.GetSavedWindowPosition and Theme:GetSavedWindowPosition("afk_banner")) then
+            f:ClearAllPoints()
+            f:SetPoint("CENTER", UIParent, "CENTER", 0, 128)
+        end
+    end
+
+    WorldChatBubbles._afkBanner = f
+    return f
+end
+
+local function LayoutAndStyleAfkBanner()
+    local f = WorldChatBubbles._afkBanner
+    if not f then return end
+
+    local pal = (Theme and Theme.GetPalette and Theme:GetPalette()) or nil
+    if Theme and Theme.ApplyBackdrop then
+        Theme:ApplyBackdrop(f, "window", pal)
+        Theme:ApplyBackdrop(f.iconBox, "inset", pal)
+    end
+    local wBg = pal and pal.windowBg
+    if f._solidOpaqueBg then
+        if wBg then
+            f._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
+        else
+            f._solidOpaqueBg:SetVertexColor(0.08, 0.09, 0.12, 1.0)
+        end
+    end
+    if Theme and Theme.StyleButton and f.closeBtn then
+        Theme:StyleButton(f.closeBtn, "default")
+    end
+
+    if Theme and Theme.GetAddonChatFontSpec then
+        local fPath, fSize, fFlags = Theme:GetAddonChatFontSpec()
+        if fPath and fSize then
+            f.titleTxt:SetFont(fPath, math.max(13, math.min(20, fSize + 1)), fFlags or "")
+            f.subTxt:SetFont(fPath, math.max(11, math.min(16, fSize - 1)), fFlags or "")
+        end
+    end
+
+    local titleStr = L["Away (AFK)"]
+    local reason = WorldChatBubbles._afkCustomReason
+    if type(reason) == "string" and reason ~= "" and not IsDefaultAfkReason(reason) then
+        titleStr = titleStr .. " · " .. reason
+    end
+    f.titleTxt:SetText(titleStr)
+
+    local enteredAt = WorldChatBubbles._afkEnteredAt or time()
+    local elapsedStr = FormatAfkElapsedText(math.max(0, time() - enteredAt))
+    f.subTxt:SetText(string.format(L["Away for %s · Move or type /afk to return"], elapsedStr))
+
+    f.titleTxt:SetWidth(0)
+    f.subTxt:SetWidth(0)
+    local tw1 = (f.titleTxt.GetUnboundedStringWidth and f.titleTxt:GetUnboundedStringWidth()) or f.titleTxt:GetStringWidth() or 120
+    local tw2 = (f.subTxt.GetUnboundedStringWidth and f.subTxt:GetUnboundedStringWidth()) or f.subTxt:GetStringWidth() or 180
+    local maxTextW = math.min(420, math.max(150, math.ceil(math.max(tw1 + 44, tw2))))
+    f.titleTxt:SetWidth(math.max(120, maxTextW - 44))
+    f.subTxt:SetWidth(maxTextW)
+
+    local th1 = math.max(16, math.ceil(f.titleTxt:GetStringHeight() or 16))
+    local th2 = math.max(14, math.ceil(f.subTxt:GetStringHeight() or 14))
+    local boxW = math.max(264, maxTextW + 66)
+    local boxH = math.max(52, th1 + th2 + 20)
+    if math.abs((f:GetWidth() or 0) - boxW) > 1 or math.abs((f:GetHeight() or 0) - boxH) > 1 then
+        f:SetSize(boxW, boxH)
+    end
+end
+
+local function StopAfkTicker()
+    if WorldChatBubbles._afkTicker and WorldChatBubbles._afkTicker.Cancel then
+        WorldChatBubbles._afkTicker:Cancel()
+    end
+    WorldChatBubbles._afkTicker = nil
+end
+
+function WorldChatBubbles:HidePlayerAfkBanner()
+    StopAfkTicker()
+    local f = self._afkBanner
+    if f then
+        if f._pulseAnim and f._pulseAnim.Stop then
+            f._pulseAnim:Stop()
+        end
+        if f:IsShown() then
+            f:Hide()
+        end
+    end
+end
+
+function WorldChatBubbles:ShowPlayerAfkBanner()
+    if not self:IsPlayerAfkBannerEnabled() or self._afkDismissedSession then
+        self:HidePlayerAfkBanner()
+        return
+    end
+    local f = EnsureAfkBannerFrame()
+    LayoutAndStyleAfkBanner()
+    if not f:IsShown() then
+        local restored = Theme and Theme.RestoreWindowPosition and Theme:RestoreWindowPosition(f, "afk_banner", false, { allowLockedRestore = true })
+        if not restored then
+            f:ClearAllPoints()
+            f:SetPoint("CENTER", UIParent, "CENTER", 0, 128)
+        end
+        f:Show()
+    end
+    if f._pulseAnim and not f._pulseAnim:IsPlaying() then
+        f._pulseAnim:Play()
+    end
+    if not self._afkTicker and C_Timer and C_Timer.NewTicker then
+        self._afkTicker = C_Timer.NewTicker(1.0, function()
+            if not WorldChatBubbles._afkActive or not WorldChatBubbles:IsPlayerAfkBannerEnabled() or WorldChatBubbles._afkDismissedSession then
+                WorldChatBubbles:HidePlayerAfkBanner()
+                return
+            end
+            LayoutAndStyleAfkBanner()
+        end)
+    end
+end
+
+function WorldChatBubbles:OnAfkSystemLine(isEntering, reasonText)
+    if not self:IsPlayerAfkBannerEnabled() then
+        return
+    end
+    local monoNow = (GetTime and GetTime()) or 0
+    if isEntering then
+        self._afkSysFallbackActive = true
+        self._afkSysGuardUntil = monoNow + 1.0
+        if not self._afkActive then
+            self._afkActive = true
+            self._afkEnteredAt = time()
+            self._afkDismissedSession = false
+        end
+        self._afkCustomReason = (not IsDefaultAfkReason(reasonText)) and reasonText or nil
+        self:ShowPlayerAfkBanner()
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.4, function()
+                if WorldChatBubbles and WorldChatBubbles.SyncPlayerAfkBanner then
+                    WorldChatBubbles:SyncPlayerAfkBanner()
+                end
+            end)
+        end
+    else
+        self._afkSysFallbackActive = false
+        self._afkSysGuardUntil = 0
+        self._afkActive = false
+        self._afkEnteredAt = nil
+        self._afkCustomReason = nil
+        self._afkDismissedSession = false
+        self:HidePlayerAfkBanner()
+    end
+end
+
+function WorldChatBubbles:SyncPlayerAfkBanner()
+    if not self:IsPlayerAfkBannerEnabled() then
+        self:HidePlayerAfkBanner()
+        return
+    end
+    local resolvedAfk = nil
+    if UnitIsAFK then
+        local okU, rawU = pcall(UnitIsAFK, "player")
+        if okU and not (Safe and Safe.IsSecret and Safe.IsSecret(rawU)) then
+            resolvedAfk = (Safe and Safe.Bool and Safe.Bool(rawU) == true) or (rawU == true)
+        end
+    end
+
+    if resolvedAfk == true then
+        if not self._afkActive then
+            self._afkActive = true
+            self._afkEnteredAt = time()
+            self._afkDismissedSession = false
+        end
+        self:ShowPlayerAfkBanner()
+    elseif resolvedAfk == false then
+        local monoNow = (GetTime and GetTime()) or 0
+        if self._afkSysGuardUntil and monoNow < self._afkSysGuardUntil and self._afkSysFallbackActive then
+            self:ShowPlayerAfkBanner()
+            return
+        end
+        self._afkSysFallbackActive = false
+        self._afkActive = false
+        self._afkEnteredAt = nil
+        self._afkCustomReason = nil
+        self._afkDismissedSession = false
+        self:HidePlayerAfkBanner()
+    elseif self._afkSysFallbackActive then
+        self:ShowPlayerAfkBanner()
+    else
+        self:HidePlayerAfkBanner()
+    end
+end
+
 function WorldChatBubbles:RefreshAll(forceRestyle)
+    if not self:IsMonsterFleeEnabled() then
+        ClearAllFleeBubbles()
+    elseif forceRestyle and self._fleePool then
+        for _, f in ipairs(self._fleePool) do
+            if f then
+                f._lastPal = nil
+            end
+        end
+        UpdateFleeBubblesAndWatcher()
+    end
+    self:SyncPlayerAfkBanner()
     if not IsFeatureEnabled() then
         RestoreAllBubbles()
         if watchFrame then
@@ -973,8 +1719,13 @@ function WorldChatBubbles:Init()
     if isBooted then
         return
     end
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat") then
+        isBooted = true
+        return
+    end
     isBooted = true
     watchFrame = CreateFrame("Frame")
+    WorldChatBubbles._fleeWatcher = CreateFrame("Frame")
 
     for evName in pairs(CHAT_EVENT_KIND) do
         local ev = evName
@@ -985,11 +1736,41 @@ function WorldChatBubbles:Init()
         end)
     end
 
+    ns.RegisterEvent(WorldChatBubbles, "CHAT_MSG_MONSTER_EMOTE", function(_, _, msgRaw, authorRaw, ...)
+        if not WorldChatBubbles:IsMonsterFleeEnabled() then
+            return
+        end
+        if ns.Chat and ns.Chat.IsMonsterFleeEmote then
+            local isFlee, bubbleTxt, parsedNpc = ns.Chat:IsMonsterFleeEmote(msgRaw, authorRaw)
+            if isFlee then
+                local guidRaw = Safe and Safe.String and Safe.String(select(10, ...)) or nil
+                WorldChatBubbles:ShowMonsterFleeBubble(parsedNpc or authorRaw, bubbleTxt, guidRaw)
+            end
+        end
+    end)
+    for _, fleeEv in ipairs({ "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "PLAYER_TARGET_CHANGED" }) do
+        ns.RegisterEvent(WorldChatBubbles, fleeEv, function()
+            if WorldChatBubbles._activeFlees and #WorldChatBubbles._activeFlees > 0 then
+                UpdateFleeBubblesAndWatcher()
+            end
+        end)
+    end
+
+    ns.RegisterEvent(WorldChatBubbles, "PLAYER_FLAGS_CHANGED", function(_, _, unitToken)
+        local u = Safe and Safe.String and Safe.String(unitToken) or nil
+        if u == "player" or not u then
+            WorldChatBubbles:SyncPlayerAfkBanner()
+        end
+    end)
+
     ns.RegisterEvent(WorldChatBubbles, "PLAYER_ENTERING_WORLD", function()
+        ClearAllFleeBubbles()
         RestoreAllBubbles()
         wipe(recentSpeech)
+        WorldChatBubbles:SyncPlayerAfkBanner()
         if C_Timer and C_Timer.After then
             C_Timer.After(0.35, function()
+                WorldChatBubbles:SyncPlayerAfkBanner()
                 if IsFeatureEnabled() then
                     TriggerBurstScan(0.5)
                 end

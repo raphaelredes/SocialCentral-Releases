@@ -559,11 +559,17 @@ local function PruneSocialMemoryBucket(tbl)
 end
 
 function SocialMemory:IsEnabled()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social") then
+        return false
+    end
     local s = ns.db and ns.db.settings
     return (not s) or (s.socialMemoryEnabled ~= false)
 end
 
 function SocialMemory:IsTradeHistoryEnabled()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social") then
+        return false
+    end
     local s = ns.db and ns.db.settings
     return (not s) or (s.tradeHistoryEnabled ~= false)
 end
