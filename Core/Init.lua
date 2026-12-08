@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.50"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.50" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.51"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.51" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -502,6 +502,7 @@ local DEFAULTS = {
     chatRooms = {},                -- [scopeKey] = { [roomId] = { id, name, owner, scope, members } }
     chatFolders = {},              -- [scopeKey] = { [i] = { id, name, threads, kinds } }
     chatScheduled = {},            -- [scopeKey] = { [i] = { id, threadKey, text, dueAt, triggerType, repeatRule, ... } } (never stores BattleTags/Real IDs)
+    mailOutbox = {},               -- [scopeKey] = { [i] = { id, targetDisplay, targetLookupKey, threadKey, subject, body, createdAt } } (same-faction in-game chars only; zero BattleTags/Real IDs)
     chatStarred = {},              -- [scopeKey] = { [i] = { id, threadKey, threadTitle, refId, sender, text, ts, starredAt } }
     chatArchived = {},             -- [scopeKey] = { [threadKey] = true }
     chatThreadTtl = {},            -- [scopeKey] = { [threadKey] = "24h" | "7d" | "30d" | "session" }

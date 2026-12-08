@@ -13984,6 +13984,9 @@ function Theme:RefreshInlineNoticeOverlayTheme(overlay, pal)
     if card._actionBtn and card._actionBtn:IsShown() then
         self:StyleButton(card._actionBtn, overlay._actionVariant or "primary")
     end
+    if card._secondaryBtn and card._secondaryBtn:IsShown() then
+        self:StyleButton(card._secondaryBtn, overlay._secondaryActionVariant or "default")
+    end
 end
 
 function Theme:ReflowInlineNoticeOverlay(overlay)
@@ -14005,51 +14008,101 @@ function Theme:ReflowInlineNoticeOverlay(overlay)
     if availH <= 40 then availH = 180 end
 
     local maxCardW = overlay._maxWidth or 390
+    local hasAction = (overlay._onActionFn ~= nil and card._actionBtn ~= nil)
+    local hasSecondary = (overlay._onSecondaryFn ~= nil and card._secondaryBtn ~= nil)
+    if hasSecondary and maxCardW < 450 then
+        maxCardW = 450
+    end
     local cardW = math.max(196, math.min(maxCardW, availW - 24))
     txt:SetWidth(math.max(140, cardW - 24))
     local txtH = math.max(16, math.ceil((txt.GetStringHeight and txt:GetStringHeight()) or 16))
-    local hasAction = (overlay._onActionFn ~= nil and card._actionBtn ~= nil)
+    local btnMaxW = math.max(96, cardW - 24)
     if hasAction then
         self:SetButtonText(card._actionBtn, overlay._actionLabel or L["Settings"])
-        self:AutoFitButton(card._actionBtn, 72, 16, math.max(96, cardW - 24))
+        self:AutoFitButton(card._actionBtn, 68, 16, btnMaxW)
         card._actionBtn:SetHeight(22)
         self:StyleButton(card._actionBtn, overlay._actionVariant or "primary")
         card._actionBtn:Show()
     elseif card._actionBtn then
         card._actionBtn:Hide()
     end
-    local footNeed = hasAction and 32 or 24
+    if hasSecondary then
+        self:SetButtonText(card._secondaryBtn, overlay._secondaryActionLabel or L["Cancel"])
+        self:AutoFitButton(card._secondaryBtn, 68, 16, btnMaxW)
+        card._secondaryBtn:SetHeight(22)
+        self:StyleButton(card._secondaryBtn, overlay._secondaryActionVariant or "default")
+        card._secondaryBtn:Show()
+    elseif card._secondaryBtn then
+        card._secondaryBtn:Hide()
+    end
+    local actW = hasAction and (card._actionBtn:GetWidth() or 90) or 0
+    local secW = hasSecondary and (card._secondaryBtn:GetWidth() or 90) or 0
+    local rowBtnW = actW + (hasSecondary and (secW + 6) or 0)
+    if (rowBtnW + 24) > cardW and cardW < (availW - 10) then
+        cardW = math.min(availW - 10, math.max(cardW, rowBtnW + 24))
+        txt:SetWidth(math.max(140, cardW - 24))
+        txtH = math.max(16, math.ceil((txt.GetStringHeight and txt:GetStringHeight()) or 16))
+        btnMaxW = math.max(96, cardW - 24)
+        if hasAction then
+            self:AutoFitButton(card._actionBtn, 68, 16, btnMaxW)
+            card._actionBtn:SetHeight(22)
+            actW = card._actionBtn:GetWidth() or actW
+        end
+        if hasSecondary then
+            self:AutoFitButton(card._secondaryBtn, 68, 16, btnMaxW)
+            card._secondaryBtn:SetHeight(22)
+            secW = card._secondaryBtn:GetWidth() or secW
+        end
+        rowBtnW = actW + (hasSecondary and (secW + 6) or 0)
+    end
+    local twoRowBtns = hasAction and hasSecondary and ((rowBtnW + 22) > cardW)
+    local footNeed = (twoRowBtns and 58) or (hasAction and 32) or (hasSecondary and 32) or 24
     local needWithHint = 34 + txtH + footNeed
     if needWithHint > math.max(82, availH - 12) and cardW < (availW - 10) then
         cardW = math.max(cardW, math.floor(availW - 10))
         txt:SetWidth(math.max(140, cardW - 24))
         txtH = math.max(16, math.ceil((txt.GetStringHeight and txt:GetStringHeight()) or 16))
-        if hasAction then
-            self:AutoFitButton(card._actionBtn, 72, 16, math.max(96, cardW - 24))
-            card._actionBtn:SetHeight(22)
-        end
+        twoRowBtns = hasAction and hasSecondary and ((rowBtnW + 22) > cardW)
+        footNeed = (twoRowBtns and 58) or (hasAction and 32) or (hasSecondary and 32) or 24
         needWithHint = 34 + txtH + footNeed
     end
-    local actW = hasAction and (card._actionBtn:GetWidth() or 90) or 0
-    local remHintW = hasAction and (cardW - actW - 28) or (cardW - 24)
-    local showHint = (remHintW >= 78) and ((hasAction and (needWithHint <= math.max(92, availH - 8))) or (not hasAction and (needWithHint <= math.max(82, availH - 10))))
+    if hasAction and card._actionBtn then
+        card._actionBtn:ClearAllPoints()
+        card._actionBtn:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 7)
+    end
+    if hasSecondary and card._secondaryBtn then
+        card._secondaryBtn:ClearAllPoints()
+        if twoRowBtns and hasAction and card._actionBtn then
+            card._secondaryBtn:SetPoint("BOTTOMRIGHT", card._actionBtn, "TOPRIGHT", 0, 4)
+        elseif hasAction and card._actionBtn then
+            card._secondaryBtn:SetPoint("RIGHT", card._actionBtn, "LEFT", -6, 0)
+        else
+            card._secondaryBtn:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 7)
+        end
+    end
+    local leftMostBtn = (hasSecondary and not twoRowBtns and card._secondaryBtn) or (hasAction and card._actionBtn) or (hasSecondary and card._secondaryBtn)
+    local occupiedW = twoRowBtns and math.max(actW, secW) or rowBtnW
+    local remHintW = (hasAction or hasSecondary) and (cardW - occupiedW - 28) or (cardW - 24)
+    local showHint = (remHintW >= 72) and (((hasAction or hasSecondary) and (needWithHint <= math.max(92, availH - 8))) or ((not hasAction and not hasSecondary) and (needWithHint <= math.max(82, availH - 10))))
     if card._hint then
         card._hint:ClearAllPoints()
-        card._hint:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, hasAction and 11 or 7)
-        if hasAction and card._actionBtn then
+        card._hint:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, (hasAction or hasSecondary) and 11 or 7)
+        if leftMostBtn and (not twoRowBtns) then
+            card._hint:SetPoint("RIGHT", leftMostBtn, "LEFT", -8, 0)
+        elseif hasAction and card._actionBtn then
             card._hint:SetPoint("RIGHT", card._actionBtn, "LEFT", -8, 0)
         else
             card._hint:SetPoint("RIGHT", card, "RIGHT", -12, 0)
         end
         card._hint:SetShown(showHint)
     end
-    local footerReserve = hasAction and 34 or (showHint and 24 or 8)
+    local footerReserve = twoRowBtns and 60 or ((hasAction or hasSecondary) and 34 or (showHint and 24 or 8))
     if card._textClip then
         card._textClip:ClearAllPoints()
         card._textClip:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -32)
         card._textClip:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -12, footerReserve)
     end
-    local needH = 34 + txtH + (hasAction and 32 or (showHint and 24 or 10))
+    local needH = 34 + txtH + (twoRowBtns and 58 or ((hasAction or hasSecondary) and 32 or (showHint and 24 or 10)))
     local cardH = math.min(math.max(66, needH), math.max(66, availH - 10))
     card:SetSize(cardW, cardH)
     SyncInlineNoticeProgressBar(overlay)
@@ -14185,6 +14238,29 @@ function Theme:CreateInlineNoticeOverlay(parentFrame, opts)
     actionBtn:Hide()
     card._actionBtn = actionBtn
 
+    local secondaryBtn = self:CreateButton(card, 110, 22, L["Cancel"], "default")
+    secondaryBtn:SetPoint("RIGHT", actionBtn, "LEFT", -6, 0)
+    secondaryBtn:HookScript("OnEnter", function(selfBtn)
+        if GameTooltip and overlay._secondaryActionTip and overlay._secondaryActionTip ~= "" then
+            GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+            GameTooltip:SetText(overlay._secondaryActionLabel or L["Action"], 1.0, 0.85, 0.25, 1, true)
+            GameTooltip:AddLine(overlay._secondaryActionTip, 0.88, 0.90, 0.94, true)
+            GameTooltip:Show()
+        end
+    end)
+    secondaryBtn:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    secondaryBtn:SetScript("OnClick", function()
+        local fn = overlay._onSecondaryFn
+        overlay:Hide()
+        if type(fn) == "function" then
+            pcall(fn)
+        end
+    end)
+    secondaryBtn:Hide()
+    card._secondaryBtn = secondaryBtn
+
     local progressBar = card:CreateTexture(nil, "OVERLAY", nil, 3)
     progressBar:SetHeight(2)
     progressBar:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 2, 1)
@@ -14207,7 +14283,7 @@ function Theme:CreateInlineNoticeOverlay(parentFrame, opts)
         selfOv:SetScript("OnUpdate", nil)
         selfOv._pausedVisual = nil
         if GameTooltip and GameTooltip.IsOwned then
-            if (closeBtn and GameTooltip:IsOwned(closeBtn)) or (actionBtn and GameTooltip:IsOwned(actionBtn)) then
+            if (closeBtn and GameTooltip:IsOwned(closeBtn)) or (actionBtn and GameTooltip:IsOwned(actionBtn)) or (secondaryBtn and GameTooltip:IsOwned(secondaryBtn)) then
                 GameTooltip:Hide()
             end
         end
@@ -14239,6 +14315,10 @@ function Theme:ShowInlineNoticeOverlay(overlay, msgText, opts)
     overlay._actionTip = opts.actionTip
     overlay._actionVariant = opts.actionVariant or "primary"
     overlay._onActionFn = opts.onAction
+    overlay._secondaryActionLabel = opts.secondaryActionLabel
+    overlay._secondaryActionTip = opts.secondaryActionTip
+    overlay._secondaryActionVariant = opts.secondaryActionVariant or "default"
+    overlay._onSecondaryFn = opts.onSecondaryAction
     self:RefreshInlineNoticeOverlayTheme(overlay)
     if not opts.preserveLevel then
         local pFrm = overlay._parentFrame

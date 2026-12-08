@@ -11624,6 +11624,12 @@ function Chat:MarkQuickReplyThreadOpened(threadKey)
     end
     self.sessionQuickReplyOpened = self.sessionQuickReplyOpened or {}
     self.sessionQuickReplyOpened[threadKey] = true
+    if self._closedDueDismissed then
+        self._closedDueDismissed[threadKey] = nil
+    end
+    if self._quickReplyClosedMsgCounts then
+        self._quickReplyClosedMsgCounts[threadKey] = nil
+    end
     return true
 end
 
@@ -11645,6 +11651,9 @@ function Chat:CloseQuickReplyTab(threadKey)
         self.pendingDraftThreadKey = nil
         self.focusInputPending = nil
     end
+    if self.activeThreadKey == threadKey then
+        self.activeThreadKey = nil
+    end
     if self.pendingOfficialOpen then
         self.pendingOfficialOpen[threadKey] = nil
     end
@@ -11660,6 +11669,8 @@ function Chat:CloseQuickReplyTab(threadKey)
     if self._dungeonAutoChannelKey == threadKey then
         self._dungeonAutoChannelKey = nil
     end
+    self._closedDueDismissed = self._closedDueDismissed or {}
+    self._closedDueDismissed[threadKey] = true
     if threadKey == "ch:say" or threadKey == "ch:yell" then
         self._quickReplyClosedMsgCounts = self._quickReplyClosedMsgCounts or {}
         self._quickReplyClosedMsgCounts[threadKey] = #(t and t.messages or {})
@@ -12148,7 +12159,7 @@ function Chat:GetQuickReplyThreads()
                 if (not isWorld) and (not isLoot) and (not isSc) and (not isAddons) and self.GetScheduledCountForThread then
                     schedTot, schedDue = self:GetScheduledCountForThread(key)
                 end
-                local hasDueSched = (schedDue or 0) > 0
+                local hasDueSched = ((schedDue or 0) > 0) and not (self._closedDueDismissed and self._closedDueDismissed[key])
                 if isAddons and not showAddonTab then
                     isPinned = false
                 end
@@ -13097,6 +13108,17 @@ local function MergeDirectThreadInto(canonThread, oldThread)
     Chat.threads[oldKey] = nil
     if Chat.activeThreadKey == oldKey then
         Chat.activeThreadKey = canonThread.key
+    end
+    if ns.QuickReply and ns.QuickReply.activeKey == oldKey then
+        ns.QuickReply.activeKey = canonThread.key
+    end
+    if Chat.sessionQuickReplyOpened and Chat.sessionQuickReplyOpened[oldKey] then
+        Chat.sessionQuickReplyOpened[canonThread.key] = true
+        Chat.sessionQuickReplyOpened[oldKey] = nil
+    end
+    if Chat._closedDueDismissed and Chat._closedDueDismissed[oldKey] then
+        Chat._closedDueDismissed[canonThread.key] = Chat._closedDueDismissed[oldKey]
+        Chat._closedDueDismissed[oldKey] = nil
     end
 
     local hist = GetHistoryScopeTable()
@@ -16504,6 +16526,17 @@ function Chat:ScheduleMessage(opts)
         isReminder = isReminder or nil,
         silent = (opts.silent == true) or nil,
     }
+    if triggerType == "online" and (not isReminder)
+        and (not opts.skipWatchlistAuto)
+        and ns.Watchlist and ns.Watchlist.IsWatched and ns.Watchlist.Add
+        and (not ns.db or not ns.db.settings or ns.db.settings.moduleWatchlistEnabled ~= false)
+        and type(targetDisp) == "string" and targetDisp ~= "" and not targetDisp:find("#", 1, true)
+        and threadKey:sub(1, 2) == "w:"
+    then
+        if not ns.Watchlist:IsWatched(targetLk or targetDisp) then
+            pcall(ns.Watchlist.Add, ns.Watchlist, targetDisp, L["Scheduled offline message"], { silent = true })
+        end
+    end
     store[#store + 1] = rec
     self:SyncScheduleTimer()
     self:CheckScheduledMessages("create")
@@ -16830,6 +16863,9 @@ function Chat:CheckScheduledMessages(triggerEvent)
                         if shouldTrigger then
                             rec.status = "due"
                             triggeredAny = true
+                            if rec.threadKey and self._closedDueDismissed then
+                                self._closedDueDismissed[rec.threadKey] = nil
+                            end
                             if not rec._notifiedAt then
                                 shouldAlertNow = true
                             end
@@ -20735,6 +20771,22 @@ function Chat:StepPresenceProbes()
                 end
             end
         end
+
+        for _, sRec in ipairs(Chat._ext.GetScopedArray("chatScheduled")) do
+            if type(sRec) == "table" and sRec.status == "pending" and sRec.triggerType == "online" then
+                local rawTarget = sRec.targetDisplay or (type(sRec.threadKey) == "string" and sRec.threadKey:sub(1, 2) == "w:" and sRec.threadKey:sub(3)) or nil
+                if type(rawTarget) == "string" and rawTarget ~= "" and not rawTarget:find("#", 1, true) then
+                    local sParsed = Compat.ParseCharacterName and Compat.ParseCharacterName(rawTarget) or nil
+                    if sParsed and sParsed.lookupKey and (not IsRosterConfirmed(sParsed.lookupKey, sParsed.displayName)) then
+                        local fullDisp = ResolveChatSenderDisplay(sParsed.displayName, nil, sParsed.displayName)
+                        local fParsed = (fullDisp and Compat.ParseCharacterName) and Compat.ParseCharacterName(fullDisp) or sParsed
+                        if fParsed and fParsed.surname and fParsed.surname ~= "" then
+                            considerCand(fParsed.lookupKey, fParsed.displayName, true, "unknown", true, 1, 60, true)
+                        end
+                    end
+                end
+            end
+        end
     end
 
     if not chosenLk or not chosenDisp then
@@ -21015,6 +21067,15 @@ function Chat:ResolveTargetOnlineStatus(opts)
     if opts.online == false or opts.isOnline == false then
         return false, dispName
     end
+    local selfParsed = (lookupOrTarget and Compat and Compat.ParseCharacterName) and Compat.ParseCharacterName(lookupOrTarget) or nil
+    if selfParsed then
+        local onSelf, srcSelf = IsCharacterOnlineOrReachable(selfParsed, nil)
+        if onSelf and srcSelf ~= "unknown" and srcSelf ~= "offline" then
+            return true, dispName
+        elseif (not onSelf) and srcSelf == "offline" then
+            return false, dispName
+        end
+    end
     if normLookup and ns.Social and ns.Social.GetDirectoryEntry then
         local dir = ns.Social:GetDirectoryEntry(normLookup)
         if type(dir) == "table" and dir.sources and (dir.sources.friend or dir.sources.guild or dir.sources.bnet) then
@@ -21028,12 +21089,372 @@ function Chat:ResolveTargetOnlineStatus(opts)
     return nil, dispName
 end
 
-function Chat:NotifyTargetOffline(targetDisplay)
+function Chat:GetMailOutboxScopeKey()
+    local pool = (Compat and Compat.RealmPool and Compat.RealmPool())
+        or (Compat and Compat.Realm and Compat.Realm())
+        or "default"
+    local fac = (Compat and Compat.PlayerFaction and Compat.PlayerFaction()) or "Neutral"
+    return "pool:" .. tostring(pool) .. ":" .. tostring(fac)
+end
+
+function Chat:CanUseOfflineMailOutbox(targetNameOrOpts)
+    local targetName = type(targetNameOrOpts) == "table" and (targetNameOrOpts.targetName or targetNameOrOpts.targetDisplay) or targetNameOrOpts
+    if type(targetName) ~= "string" or targetName == "" or targetName:find("#", 1, true) then
+        return false, nil, "invalid"
+    end
+    local bnetId = type(targetNameOrOpts) == "table" and targetNameOrOpts.bnetAccountID or nil
+    local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(targetName) or nil
+    local disp = (parsed and parsed.displayName) or (Compat.Trim and Compat.Trim(targetName)) or targetName
+    local lk = (parsed and parsed.lookupKey) or (type(targetNameOrOpts) == "table" and targetNameOrOpts.lookupKey) or nil
+    if not disp or disp == "" or disp:find("#", 1, true) then
+        return false, nil, "invalid"
+    end
+    if Compat.IsMe and Compat.IsMe(disp) then
+        return false, disp, "self"
+    end
+    if lk and ns.Social and ns.Social.GetDirectoryEntry then
+        local dir = ns.Social:GetDirectoryEntry(lk)
+        if type(dir) == "table" then
+            if dir.sameFaction == false then
+                return false, disp, "cross_faction"
+            end
+            if dir.samePool == false then
+                return false, disp, "cross_pool"
+            end
+        end
+    end
+    local knownFac = self.GetKnownCharacterFaction and self:GetKnownCharacterFaction(disp, nil, bnetId) or nil
+    local myFac = Compat.PlayerFaction and Compat.PlayerFaction() or nil
+    if knownFac and myFac and knownFac ~= myFac then
+        return false, disp, "cross_faction"
+    end
+    return true, disp, nil
+end
+
+function Chat:GetPendingMailOutbox()
+    local dbTbl = ns.db and ns.db.mailOutbox
+    if type(dbTbl) ~= "table" then
+        return {}
+    end
+    local list = dbTbl[self:GetMailOutboxScopeKey()]
+    if type(list) ~= "table" then
+        return {}
+    end
+    local out = {}
+    for i = 1, #list do
+        local rec = list[i]
+        if type(rec) == "table" and type(rec.targetDisplay) == "string" and rec.targetDisplay ~= "" and not rec.targetDisplay:find("#", 1, true) then
+            out[#out + 1] = rec
+        end
+    end
+    return out
+end
+
+function Chat:QueueOfflineMail(opts)
+    if type(opts) ~= "table" then
+        return nil, "invalid"
+    end
+    local okMail, dispTarget, reason = self:CanUseOfflineMailOutbox(opts)
+    if not okMail or not dispTarget then
+        return nil, reason or "invalid"
+    end
+    local rawBody = type(opts.body) == "string" and opts.body or ""
+    local bodyClean = (Compat.CleanInput and Compat.CleanInput(rawBody, 1500)) or (Compat.Trim and Compat.Trim(rawBody)) or rawBody
+    if type(bodyClean) ~= "string" or bodyClean == "" then
+        return nil, "empty"
+    end
+    bodyClean = bodyClean:sub(1, 1500)
+    local rawSubj = type(opts.subject) == "string" and opts.subject or ""
+    local subjClean = (Compat.CleanInput and Compat.CleanInput(rawSubj, 64)) or (Compat.Trim and Compat.Trim(rawSubj)) or rawSubj
+    if type(subjClean) ~= "string" or subjClean == "" then
+        subjClean = bodyClean:gsub("[\r\n]+", " "):sub(1, 44)
+        if #bodyClean > 44 then
+            subjClean = subjClean .. "..."
+        end
+        if subjClean == "" then
+            subjClean = L["Offline Message"]
+        end
+    end
+    if not ns.db then
+        return nil, "storage"
+    end
+    if type(ns.db.mailOutbox) ~= "table" then
+        ns.db.mailOutbox = {}
+    end
+    local scopeKey = self:GetMailOutboxScopeKey()
+    if type(ns.db.mailOutbox[scopeKey]) ~= "table" then
+        ns.db.mailOutbox[scopeKey] = {}
+    end
+    local list = ns.db.mailOutbox[scopeKey]
+    if #list >= 40 then
+        return nil, "limit"
+    end
+    local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(dispTarget) or nil
+    local normTarget = (parsed and parsed.displayName) or dispTarget
+    local normLk = (parsed and parsed.lookupKey) or opts.lookupKey or nil
+    local tKey = opts.threadKey
+    if (not tKey or tKey == "") and self.EnsureWhisperThread then
+        local tNew = self:EnsureWhisperThread(normTarget)
+        tKey = tNew and tNew.key or nil
+    elseif tKey and tKey:sub(1, 3) == "bn:" and normTarget ~= "" and self.EnsureWhisperThread then
+        local tNew = self:EnsureWhisperThread(normTarget)
+        tKey = (tNew and tNew.key) or tKey
+    end
+    self._mailSeq = (self._mailSeq or 0) + 1
+    local rec = {
+        id = "mail_" .. tostring(time()) .. "_" .. tostring(self._mailSeq) .. "_" .. tostring(math.random(100, 999)),
+        targetDisplay = normTarget:sub(1, 48),
+        targetLookupKey = normLk,
+        threadKey = (type(tKey) == "string" and tKey:sub(1, 2) == "w:") and tKey or nil,
+        subject = subjClean:sub(1, 64),
+        body = bodyClean,
+        createdAt = time(),
+    }
+    list[#list + 1] = rec
+    if rec.threadKey and opts.logToThread ~= false then
+        local thr = self.threads and self.threads[rec.threadKey]
+        if thr then
+            local snip = bodyClean:gsub("[\r\n]+", " "):sub(1, 70)
+            if #bodyClean > 70 then snip = snip .. "..." end
+            AppendMessage(thr, L["System"], string.format(L["Saved for Mailbox (%s): \"%s\""], rec.targetDisplay, snip), false, nil, true, true, {
+                isStatusNotice = true,
+            })
+        end
+    end
+    ns:Emit("MAIL_OUTBOX_UPDATED")
+    ns:Emit("CHAT_UPDATED")
+    return rec
+end
+
+function Chat:RemoveQueuedMail(mailId)
+    if not mailId or not (ns.db and type(ns.db.mailOutbox) == "table") then
+        return false
+    end
+    local list = ns.db.mailOutbox[self:GetMailOutboxScopeKey()]
+    if type(list) ~= "table" then
+        return false
+    end
+    for i = #list, 1, -1 do
+        if list[i] and list[i].id == mailId then
+            table.remove(list, i)
+            if self._armedOutboxMail and self._armedOutboxMail.id == mailId then
+                self._armedOutboxMail = nil
+            end
+            ns:Emit("MAIL_OUTBOX_UPDATED")
+            return true
+        end
+    end
+    return false
+end
+
+function Chat:ClearPendingMailOutbox()
+    if not (ns.db and type(ns.db.mailOutbox) == "table") then
+        return false
+    end
+    local scopeKey = self:GetMailOutboxScopeKey()
+    if type(ns.db.mailOutbox[scopeKey]) == "table" and #ns.db.mailOutbox[scopeKey] > 0 then
+        wipe(ns.db.mailOutbox[scopeKey])
+        self._armedOutboxMail = nil
+        ns:Emit("MAIL_OUTBOX_UPDATED")
+        return true
+    end
+    return false
+end
+
+function Chat:ArmOutboxMailSelection(rec)
+    if type(rec) == "table" and rec.id then
+        self._armedOutboxMail = {
+            id = rec.id,
+            targetDisplay = rec.targetDisplay,
+            targetLookupKey = rec.targetLookupKey,
+            threadKey = rec.threadKey,
+            subject = rec.subject,
+            body = rec.body,
+            armedAt = (GetTime and GetTime()) or 0,
+        }
+    end
+end
+
+function Chat:RecordOutboxMailSubmit(recipient, subject, body)
+    local cleanRec = (type(recipient) == "string" and not (Safe.IsSecret and Safe.IsSecret(recipient))) and recipient or (Safe.String and Safe.String(recipient)) or ""
+    cleanRec = (Compat.Trim and Compat.Trim(cleanRec)) or cleanRec
+    if cleanRec == "" then
+        return
+    end
+    local cleanSubj = (type(subject) == "string" and not (Safe.IsSecret and Safe.IsSecret(subject))) and subject or (Safe.String and Safe.String(subject)) or ""
+    local cleanBody = (type(body) == "string" and not (Safe.IsSecret and Safe.IsSecret(body))) and body or (Safe.String and Safe.String(body)) or ""
+    self._pendingSendMailAttempt = {
+        recipient = cleanRec,
+        lookupKey = Compat.ParseCharacterFields and Compat.ParseCharacterFields(cleanRec) or cleanRec:lower(),
+        subject = cleanSubj,
+        body = cleanBody,
+        outboxId = self._armedOutboxMail and self._armedOutboxMail.id or nil,
+        at = (GetTime and GetTime()) or 0,
+    }
+end
+
+function Chat:ConfirmPendingOutboxMailSent()
+    local att = self._pendingSendMailAttempt
+    self._pendingSendMailAttempt = nil
+    if type(att) ~= "table" then
+        return false
+    end
+    local monoNow = (GetTime and GetTime()) or 0
+    if (monoNow - (att.at or 0)) > 15.0 then
+        return false
+    end
+    local list = self:GetPendingMailOutbox()
+    local matchedRec = nil
+    for i = 1, #list do
+        local rec = list[i]
+        if rec and ((att.outboxId and rec.id == att.outboxId)
+            or ((att.body ~= "" and rec.body == att.body) and (
+                (rec.targetLookupKey and att.lookupKey and rec.targetLookupKey == att.lookupKey)
+                or (rec.targetDisplay and att.recipient and rec.targetDisplay:lower() == att.recipient:lower())
+            )))
+        then
+            matchedRec = rec
+            break
+        end
+    end
+    if not matchedRec then
+        return false
+    end
+    self:RemoveQueuedMail(matchedRec.id)
+    local tKey = matchedRec.threadKey
+    if (not tKey or tKey == "") and matchedRec.targetDisplay and self.EnsureWhisperThread then
+        local t = self:EnsureWhisperThread(matchedRec.targetDisplay)
+        tKey = t and t.key or nil
+    end
+    local thr = tKey and self.threads and self.threads[tKey]
+    if thr then
+        local meDisp = GetMyInfo()
+        AppendMessage(thr, meDisp, "[" .. L["Sent via Mail"] .. "]: " .. tostring(att.body ~= "" and att.body or matchedRec.body), false, nil, not self:ShouldSaveGeneralHistory(), false, {
+            isStatusNotice = false,
+            echoToOfficial = false,
+        })
+        ns:Emit("CHAT_UPDATED")
+    end
+    return true
+end
+
+function Chat:NotifyTargetOffline(targetDisplay, offlineCtx)
     if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     local who = (type(targetDisplay) == "string" and targetDisplay ~= "") and targetDisplay or L["Player"]
+    local ctx = type(offlineCtx) == "table" and offlineCtx or nil
+    local draftRaw = ctx and type(ctx.draftText) == "string" and ctx.draftText or ""
+    local draftTrim = (Compat and Compat.Trim and Compat.Trim(draftRaw)) or draftRaw:match("^%s*(.-)%s*$") or ""
+    local hasDraft = (draftTrim ~= "")
+    local effKey = ctx and ctx.threadKey or nil
+    if (not effKey or effKey == "") and ctx and type(ctx.targetName) == "string" and ctx.targetName ~= "" and not ctx.targetName:find("#", 1, true) then
+        local p = Compat.ParseCharacterName and Compat.ParseCharacterName(ctx.targetName)
+        if p and p.lookupKey then
+            effKey = "w:" .. p.lookupKey
+        end
+    elseif (not effKey or effKey == "") and ctx and ctx.bnetAccountID then
+        effKey = "bn:" .. tostring(ctx.bnetAccountID)
+    end
+    local canMail, mailTarget = self:CanUseOfflineMailOutbox({
+        targetName = (ctx and ctx.targetName) or targetDisplay,
+        lookupKey = ctx and ctx.lookupKey,
+        bnetAccountID = ctx and ctx.bnetAccountID,
+    })
+
     local msg = string.format(L["%s is offline right now."], who)
     local opts = nil
-    if (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("social")) and ns.UI and ns.UI.ShowHub then
+    if effKey then
+        if hasDraft then
+            msg = msg .. "\n" .. (canMail
+                and L["WoW delivers whispers only while players are online. Choose 'Send When Online' for a 1-click alert when they log on, or 'Queue for Mail' for your next Mailbox visit."]
+                or L["WoW delivers whispers only while players are online. Choose 'Send When Online' for a 1-click alert as soon as they log in."])
+            opts = {
+                duration = 9.5,
+                actionLabel = L["Send When Online"],
+                actionVariant = "primary",
+                actionTip = L["Saves this message with 'When player comes online' trigger and notifies you with a 1-click Send Now button as soon as they log in."],
+                onAction = function()
+                    local ensured = (effKey:sub(1, 2) == "w:" and ctx and ctx.targetName and Chat.EnsureWhisperThread) and Chat:EnsureWhisperThread(ctx.targetName) or nil
+                    local useKey = (ensured and ensured.key) or effKey
+                    local rec = Chat:ScheduleMessage({
+                        threadKey = useKey,
+                        targetDisplay = (ctx and ctx.targetName) or who,
+                        targetLookupKey = ctx and ctx.lookupKey,
+                        text = draftTrim,
+                        triggerType = "online",
+                    })
+                    if rec then
+                        if Chat.SetQuickReplyDraft then
+                            Chat:SetQuickReplyDraft(useKey, "")
+                        end
+                        ns:Emit("CHAT_OFFLINE_DRAFT_CONSUMED", {
+                            threadKey = useKey,
+                            mode = "scheduled",
+                            targetDisplay = who,
+                        })
+                        if ns.QuickReply and ns.QuickReply.ShowTransientStatus then
+                            ns.QuickReply:ShowTransientStatus("|cff4ade80" .. string.format(L["Armed for when %s comes online."], who) .. "|r", 3.2, "offline_sched")
+                        end
+                    end
+                end,
+            }
+            if canMail and mailTarget then
+                opts.secondaryActionLabel = L["Queue for Mail"]
+                opts.secondaryActionVariant = "default"
+                opts.secondaryActionTip = L["Saves this message in your Mail Outbox so you can pre-fill To:, Subject, and Body in 1 click at any Mailbox."]
+                opts.onSecondaryAction = function()
+                    local mRec = Chat:QueueOfflineMail({
+                        targetDisplay = mailTarget,
+                        targetLookupKey = ctx and ctx.lookupKey,
+                        threadKey = effKey,
+                        body = draftTrim,
+                    })
+                    if mRec then
+                        if Chat.SetQuickReplyDraft then
+                            Chat:SetQuickReplyDraft(effKey, "")
+                        end
+                        ns:Emit("CHAT_OFFLINE_DRAFT_CONSUMED", {
+                            threadKey = effKey,
+                            mode = "mail",
+                            targetDisplay = mailTarget,
+                        })
+                        if ns.QuickReply and ns.QuickReply.ShowTransientStatus then
+                            ns.QuickReply:ShowTransientStatus("|cffffd24d" .. string.format(L["Saved in Mail Outbox for %s."], mailTarget) .. "|r", 3.2, "offline_mail")
+                        end
+                    end
+                end
+            end
+        else
+            msg = msg .. "\n" .. (canMail
+                and L["You can schedule a message for when they come online or save a note to send at the Mailbox."]
+                or L["You can schedule a message to send in 1 click as soon as they come online."])
+            opts = {
+                duration = 8.5,
+                actionLabel = L["Schedule When Online"],
+                actionVariant = "primary",
+                onAction = function()
+                    local useKey = effKey
+                    if effKey:sub(1, 2) == "w:" and ctx and ctx.targetName and Chat.EnsureWhisperThread then
+                        local ensured = Chat:EnsureWhisperThread(ctx.targetName)
+                        if ensured and ensured.key then
+                            useKey = ensured.key
+                        end
+                    end
+                    if ns.SocialPanels and ns.SocialPanels.OpenScheduleMessageModal then
+                        ns.SocialPanels:OpenScheduleMessageModal(useKey, nil, { triggerType = "online" })
+                    end
+                end,
+            }
+            if canMail and mailTarget then
+                opts.secondaryActionLabel = L["Queue for Mail"]
+                opts.secondaryActionVariant = "default"
+                opts.onSecondaryAction = function()
+                    if ns.SocialPanels and ns.SocialPanels.OpenOfflineMailModal then
+                        ns.SocialPanels:OpenOfflineMailModal(mailTarget, effKey)
+                    end
+                end
+            end
+        end
+    elseif (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("social")) and ns.UI and ns.UI.ShowHub then
         opts = {
             actionLabel = L["Open Social"],
             onAction = function()
@@ -21045,7 +21466,7 @@ function Chat:NotifyTargetOffline(targetDisplay)
     end
     local shownInline = self:NotifyChatInlineFeedback(msg, opts)
     if (not shownInline) and _G.UIErrorsFrame and _G.UIErrorsFrame.AddMessage then
-        pcall(_G.UIErrorsFrame.AddMessage, _G.UIErrorsFrame, msg, 1.0, 0.35, 0.35, 1.0)
+        pcall(_G.UIErrorsFrame.AddMessage, _G.UIErrorsFrame, string.format(L["%s is offline right now."], who), 1.0, 0.35, 0.35, 1.0)
     end
 end
 
@@ -21059,7 +21480,20 @@ function Chat:OpenPreferredConversation(opts)
     local draftText = opts.draftText
     local isOnline, resolvedWho = self:ResolveTargetOnlineStatus(opts)
     if isOnline == false then
-        self:NotifyTargetOffline(resolvedWho or targetName or bnetName)
+        local pName = (type(targetName) == "string" and not targetName:find("#", 1, true) and Compat.ParseCharacterName)
+            and Compat.ParseCharacterName(targetName)
+            or nil
+        local offKey = (pName and pName.lookupKey and ("w:" .. pName.lookupKey))
+            or (bnetAccId and ("bn:" .. tostring(bnetAccId)))
+            or nil
+        self:NotifyTargetOffline(resolvedWho or targetName or bnetName, {
+            threadKey = offKey,
+            targetName = resolvedWho or targetName,
+            lookupKey = opts.lookupKey or (pName and pName.lookupKey) or nil,
+            bnetAccountID = bnetAccId,
+            bnetName = bnetName,
+            draftText = draftText,
+        })
         return false
     end
     local isCrossFaction = opts.isCrossFaction == true
@@ -21786,7 +22220,14 @@ function Chat:SendOrOpenReply(threadKey, rawText, isHardwareEvent, opts)
                 bnetName = t.bnetName,
             })
             if isOnline == false then
-                self:NotifyTargetOffline(resolvedWho or t.title or t.targetName or t.bnetName)
+                self:NotifyTargetOffline(resolvedWho or t.title or t.targetName or t.bnetName, {
+                    threadKey = threadKey,
+                    targetName = resolvedWho or t.targetName,
+                    lookupKey = t.lookupKey,
+                    bnetAccountID = t.bnetAccountID,
+                    bnetName = t.bnetName,
+                    draftText = rawText,
+                })
                 return false, "target_offline"
             end
         end
@@ -29199,6 +29640,17 @@ function Chat:Init()
                 Chat:QueueLoginBNetDiscovery()
             end)
         end
+    end)
+
+    ns.RegisterEvent(self, "MAIL_SEND_SUCCESS", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+        Chat:ConfirmPendingOutboxMailSent()
+    end)
+    ns.RegisterEvent(self, "MAIL_FAILED", function()
+        Chat._pendingSendMailAttempt = nil
+    end)
+    ns.RegisterEvent(self, "MAIL_CLOSED", function()
+        Chat._pendingSendMailAttempt = nil
     end)
 
     ns:Emit("CHAT_UPDATED")

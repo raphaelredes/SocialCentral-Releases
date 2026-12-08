@@ -3150,7 +3150,7 @@ local function RegisterItemTooltipIntegration()
     end
 end
 
-local mailPickerBar, mailPickerBtn, mailQuickBtn, mailHelpBtn
+local mailPickerBar, mailPickerBtn, mailOutboxBtn, mailQuickBtn, mailHelpBtn
 
 local function SyncMailPickerBar(mailComposeFrame)
     mailComposeFrame = mailComposeFrame or _G["SendMailFrame"]
@@ -3158,8 +3158,12 @@ local function SyncMailPickerBar(mailComposeFrame)
     local mailAnchor = mailRoot or mailComposeFrame
     local s = ns.db and ns.db.settings
     local addonOff = Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()
-    if addonOff or not (mailComposeFrame and mailAnchor) or (s and (s.embedCharacterWindow == false or s.embedMailPicker == false)) then
+    local pendingOutbox = (ns.Chat and ns.Chat.GetPendingMailOutbox) and ns.Chat:GetPendingMailOutbox() or {}
+    local outboxCount = type(pendingOutbox) == "table" and #pendingOutbox or 0
+    local pickerDisabled = (s and (s.embedCharacterWindow == false or s.embedMailPicker == false)) == true
+    if addonOff or not (mailComposeFrame and mailAnchor) or (pickerDisabled and outboxCount == 0) then
         if mailPickerBar then mailPickerBar:Hide() end
+        if mailOutboxBtn then mailOutboxBtn:Hide() end
         if mailPickerBtn then mailPickerBtn:Hide() end
         if mailQuickBtn then mailQuickBtn:Hide() end
         if mailHelpBtn then mailHelpBtn:Hide() end
@@ -3189,7 +3193,32 @@ local function SyncMailPickerBar(mailComposeFrame)
         mailPickerBar:SetParent(mailComposeFrame)
     end
 
-    if mailPickerBtn then
+    local prevBarCtrl = nil
+    if mailOutboxBtn then
+        if outboxCount > 0 then
+            if mailOutboxBtn.GetParent and mailOutboxBtn:GetParent() ~= mailPickerBar then
+                mailOutboxBtn:SetParent(mailPickerBar)
+            end
+            if ns.Theme and ns.Theme.SetButtonText then
+                ns.Theme:SetButtonText(mailOutboxBtn, string.format(L["Outbox (%d) v"], outboxCount))
+            end
+            if ns.Theme and ns.Theme.StyleButton then
+                ns.Theme:StyleButton(mailOutboxBtn, "primary")
+            end
+            if ns.Theme and ns.Theme.AutoFitButton then
+                ns.Theme:AutoFitButton(mailOutboxBtn, 78, 12, 160)
+            end
+            mailOutboxBtn:SetHeight(20)
+            mailOutboxBtn:ClearAllPoints()
+            mailOutboxBtn:SetPoint("LEFT", mailPickerBar, "LEFT", 5, 0)
+            mailOutboxBtn:Show()
+            prevBarCtrl = mailOutboxBtn
+        else
+            mailOutboxBtn:Hide()
+        end
+    end
+
+    if mailPickerBtn and not pickerDisabled then
         if mailPickerBtn.GetParent and mailPickerBtn:GetParent() ~= mailPickerBar then
             mailPickerBtn:SetParent(mailPickerBar)
         end
@@ -3201,7 +3230,13 @@ local function SyncMailPickerBar(mailComposeFrame)
         end
         mailPickerBtn:SetHeight(20)
         mailPickerBtn:ClearAllPoints()
-        mailPickerBtn:SetPoint("LEFT", mailPickerBar, "LEFT", 5, 0)
+        if prevBarCtrl then
+            mailPickerBtn:SetPoint("LEFT", prevBarCtrl, "RIGHT", 4, 0)
+        else
+            mailPickerBtn:SetPoint("LEFT", mailPickerBar, "LEFT", 5, 0)
+        end
+        mailPickerBtn:Show()
+        prevBarCtrl = mailPickerBtn
         if not mailPickerBtn._scBarSyncHooked and mailPickerBtn.HookScript then
             mailPickerBtn._scBarSyncHooked = true
             mailPickerBtn:HookScript("OnShow", function()
@@ -3210,9 +3245,11 @@ local function SyncMailPickerBar(mailComposeFrame)
                 end
             end)
         end
+    elseif mailPickerBtn then
+        mailPickerBtn:Hide()
     end
 
-    if mailQuickBtn then
+    if mailQuickBtn and not pickerDisabled then
         if mailQuickBtn.GetParent and mailQuickBtn:GetParent() ~= mailPickerBar then
             mailQuickBtn:SetParent(mailPickerBar)
         end
@@ -3220,19 +3257,23 @@ local function SyncMailPickerBar(mailComposeFrame)
             mailQuickBtn:RefreshTheme()
         end
         mailQuickBtn:ClearAllPoints()
-        if mailPickerBtn then
-            mailQuickBtn:SetPoint("LEFT", mailPickerBtn, "RIGHT", 4, 0)
+        if prevBarCtrl then
+            mailQuickBtn:SetPoint("LEFT", prevBarCtrl, "RIGHT", 4, 0)
         else
             mailQuickBtn:SetPoint("LEFT", mailPickerBar, "LEFT", 5, 0)
         end
+        mailQuickBtn:Show()
+        prevBarCtrl = mailQuickBtn
+    elseif mailQuickBtn then
+        mailQuickBtn:Hide()
     end
 
     if not mailHelpBtn and ns.Theme and ns.Theme.CreateHelpButton then
         local hBtn = ns.Theme:CreateHelpButton(
             mailPickerBar,
-            L["Official Mailbox (Alts)"],
-            L["Lists your saved characters from the same world and compatible faction, showing class color, level, and a [Mailbox] tag whenever an alt already has pending mail waiting."],
-            L["Click 'Alts v' above the Mail window to fill To: in 1 click without affecting the window layout. Use [SC] beside it anytime to adjust or hide this helper."],
+            L["Official Mailbox (Alts & Outbox)"],
+            L["Lists your saved characters for 1-click To: fill and, whenever offline letters are saved in your Outbox, lets you pre-fill To:, Subject, and Message in 1 click without sending automatically."],
+            L["Click 'Outbox (N) v' to fill a saved offline letter or 'Alts v' to pick a saved alt on this world & faction, then review and click Blizzard's Send button."],
             18,
             {
                 target = function()
@@ -3243,13 +3284,24 @@ local function SyncMailPickerBar(mailComposeFrame)
             }
         )
         mailHelpBtn = hBtn
+    elseif mailHelpBtn and ns.Theme and ns.Theme.SetHelpButtonInfo then
+        ns.Theme:SetHelpButtonInfo(
+            mailHelpBtn,
+            L["Official Mailbox (Alts & Outbox)"],
+            L["Lists your saved characters for 1-click To: fill and, whenever offline letters are saved in your Outbox, lets you pre-fill To:, Subject, and Message in 1 click without sending automatically."],
+            L["Click 'Outbox (N) v' to fill a saved offline letter or 'Alts v' to pick a saved alt on this world & faction, then review and click Blizzard's Send button."]
+        )
     end
     if mailHelpBtn then
         if mailHelpBtn.GetParent and mailHelpBtn:GetParent() ~= mailPickerBar then
             mailHelpBtn:SetParent(mailPickerBar)
         end
         mailHelpBtn:ClearAllPoints()
-        mailHelpBtn:SetPoint("LEFT", mailQuickBtn or mailPickerBtn or mailPickerBar, (mailQuickBtn or mailPickerBtn) and "RIGHT" or "LEFT", (mailQuickBtn or mailPickerBtn) and 4 or 5, 0)
+        if prevBarCtrl then
+            mailHelpBtn:SetPoint("LEFT", prevBarCtrl, "RIGHT", 4, 0)
+        else
+            mailHelpBtn:SetPoint("LEFT", mailPickerBar, "LEFT", 5, 0)
+        end
         if mailHelpBtn.RefreshTheme then
             mailHelpBtn:RefreshTheme()
         end
@@ -3269,10 +3321,11 @@ local function SyncMailPickerBar(mailComposeFrame)
         mailPickerBar:SetBackdropBorderColor(bc[1], bc[2], bc[3], 0.95)
     end
 
-    local btnW = (mailPickerBtn and mailPickerBtn.GetWidth and mailPickerBtn:GetWidth()) or 78
-    local qW = (mailQuickBtn and ((mailQuickBtn.GetWidth and mailQuickBtn:GetWidth() or 20) + 4)) or 0
-    local hW = (mailHelpBtn and ((mailHelpBtn.GetWidth and mailHelpBtn:GetWidth() or 18) + 4)) or 0
-    mailPickerBar:SetSize(math.floor(btnW + qW + hW + 10 + 0.5), 26)
+    local outW = (mailOutboxBtn and mailOutboxBtn:IsShown()) and ((mailOutboxBtn.GetWidth and mailOutboxBtn:GetWidth() or 78) + 4) or 0
+    local btnW = (mailPickerBtn and mailPickerBtn:IsShown()) and (mailPickerBtn.GetWidth and mailPickerBtn:GetWidth() or 78) or 0
+    local qW = (mailQuickBtn and mailQuickBtn:IsShown()) and ((mailQuickBtn.GetWidth and mailQuickBtn:GetWidth() or 20) + 4) or 0
+    local hW = (mailHelpBtn and mailHelpBtn:IsShown()) and ((mailHelpBtn.GetWidth and mailHelpBtn:GetWidth() or 18) + 4) or 0
+    mailPickerBar:SetSize(math.floor(outW + btnW + qW + hW + 10 + 0.5), 26)
 
     local strata = (mailAnchor.GetFrameStrata and mailAnchor:GetFrameStrata())
         or (mailComposeFrame.GetFrameStrata and mailComposeFrame:GetFrameStrata())
@@ -3281,6 +3334,7 @@ local function SyncMailPickerBar(mailComposeFrame)
     local nsLvl = (mailRoot and mailRoot.NineSlice and mailRoot.NineSlice.GetFrameLevel and mailRoot.NineSlice:GetFrameLevel()) or 0
     local barLvl = math.min(9500, math.max(16, (mailComposeFrame:GetFrameLevel() or 1) + 14, (mailAnchor:GetFrameLevel() or 1) + 14, (nsLvl > 0) and (nsLvl + 14) or 0))
     mailPickerBar:SetFrameLevel(barLvl)
+    if mailOutboxBtn and mailOutboxBtn.SetFrameLevel then mailOutboxBtn:SetFrameLevel(barLvl + 2) end
     if mailPickerBtn and mailPickerBtn.SetFrameLevel then mailPickerBtn:SetFrameLevel(barLvl + 2) end
     if mailQuickBtn and mailQuickBtn.SetFrameLevel then mailQuickBtn:SetFrameLevel(barLvl + 3) end
     if mailHelpBtn and mailHelpBtn.SetFrameLevel then mailHelpBtn:SetFrameLevel(barLvl + 3) end
@@ -3289,8 +3343,6 @@ local function SyncMailPickerBar(mailComposeFrame)
     mailPickerBar:SetPoint("BOTTOMRIGHT", mailAnchor, "TOPRIGHT", -6, 2)
     mailPickerBar._scSyncing = true
     mailPickerBar:Show()
-    if mailPickerBtn then mailPickerBtn:Show() end
-    if mailQuickBtn then mailQuickBtn:Show() end
     mailPickerBar._scSyncing = nil
     return mailPickerBar
 end
@@ -3300,14 +3352,104 @@ local function EnsureMailRecipientPicker()
     local recipientInput = _G["SendMailNameEditBox"]
     if not (mailComposeFrame and recipientInput) then return end
     local sCheck = ns.db and ns.db.settings
-    if sCheck and (sCheck.embedCharacterWindow == false or sCheck.embedMailPicker == false) then
+    local pickerDisabled = (sCheck and (sCheck.embedCharacterWindow == false or sCheck.embedMailPicker == false)) == true
+    local pendingCheck = (ns.Chat and ns.Chat.GetPendingMailOutbox) and ns.Chat:GetPendingMailOutbox() or {}
+    if pickerDisabled and #pendingCheck == 0 then
         if mailPickerBar then mailPickerBar:Hide() end
-    end
-    local s = ns.db and ns.db.settings
-    if s and (s.embedCharacterWindow == false or s.embedMailPicker == false) then
+        if mailOutboxBtn then mailOutboxBtn:Hide() end
         if mailPickerBtn then mailPickerBtn:Hide() end
         if mailQuickBtn then mailQuickBtn:Hide() end
         return
+    end
+    if not mailOutboxBtn and ns.Theme and ns.Theme.CreateButton then
+        local oBtn = ns.Theme:CreateButton(mailComposeFrame, 84, 20, string.format(L["Outbox (%d) v"], 0), "primary")
+        oBtn:HookScript("OnEnter", function(selfBtn)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+            GameTooltip:ClearLines()
+            GameTooltip:AddLine(L["Queued Offline Mail Outbox"], 1, 0.88, 0.35, true)
+            GameTooltip:AddLine(L["Pick a saved offline message below to pre-fill To:, Subject, and Message in 1 click. Nothing is sent until you click Send."], 0.85, 0.88, 0.94, true)
+            GameTooltip:Show()
+        end)
+        oBtn:HookScript("OnLeave", function(selfBtn)
+            if GameTooltip and GameTooltip:IsOwned(selfBtn) then GameTooltip:Hide() end
+        end)
+        oBtn:SetScript("OnClick", function(selfBtn)
+            if InCombatLockdown and InCombatLockdown() then return end
+            local list = (ns.Chat and ns.Chat.GetPendingMailOutbox) and ns.Chat:GetPendingMailOutbox() or {}
+            if MenuUtil and MenuUtil.CreateContextMenu then
+                MenuUtil.CreateContextMenu(selfBtn, function(_, root)
+                    root:CreateTitle(L["Queued Offline Mail Outbox"])
+                    if #list == 0 then
+                        root:CreateTitle("|cff8d98a6" .. L["No queued offline messages."] .. "|r")
+                        return
+                    end
+                    for _, item in ipairs(list) do
+                        local rec = item
+                        local snippet = tostring(rec.body or ""):gsub("[\r\n]+", " ")
+                        if #snippet > 28 then
+                            snippet = snippet:sub(1, 28) .. "..."
+                        end
+                        local lbl = "|cffffd24d" .. tostring(rec.targetDisplay or "?") .. "|r · |cffc6ceda" .. snippet .. "|r"
+                        local entryBtn = root:CreateButton(lbl, function()
+                            if recipientInput and recipientInput.SetText and rec.targetDisplay then
+                                recipientInput:SetText(rec.targetDisplay)
+                            end
+                            local subjBox = _G["SendMailSubjectEditBox"]
+                            if subjBox and subjBox.SetText then
+                                subjBox:SetText(tostring(rec.subject or L["Offline Message"]))
+                            end
+                            local bodyBox = _G["SendMailBodyEditBox"]
+                            if bodyBox and bodyBox.SetText then
+                                bodyBox:SetText(tostring(rec.body or ""))
+                                if bodyBox.SetFocus then
+                                    pcall(bodyBox.SetFocus, bodyBox)
+                                end
+                            elseif subjBox and subjBox.SetFocus then
+                                pcall(subjBox.SetFocus, subjBox)
+                            end
+                            if ns.Chat and ns.Chat.ArmOutboxMailSelection then
+                                ns.Chat:ArmOutboxMailSelection(rec)
+                            end
+                        end)
+                        if entryBtn then
+                            entryBtn:CreateButton(L["Fill Send Mail Form"], function()
+                                if recipientInput and recipientInput.SetText and rec.targetDisplay then
+                                    recipientInput:SetText(rec.targetDisplay)
+                                end
+                                local subjBox = _G["SendMailSubjectEditBox"]
+                                if subjBox and subjBox.SetText then
+                                    subjBox:SetText(tostring(rec.subject or L["Offline Message"]))
+                                end
+                                local bodyBox = _G["SendMailBodyEditBox"]
+                                if bodyBox and bodyBox.SetText then
+                                    bodyBox:SetText(tostring(rec.body or ""))
+                                end
+                                if ns.Chat and ns.Chat.ArmOutboxMailSelection then
+                                    ns.Chat:ArmOutboxMailSelection(rec)
+                                end
+                            end)
+                            entryBtn:CreateButton("|cfff54747" .. L["Remove from Outbox"] .. "|r", function()
+                                if ns.Chat and ns.Chat.RemoveQueuedMail then
+                                    ns.Chat:RemoveQueuedMail(rec.id)
+                                end
+                            end)
+                        end
+                    end
+                    root:CreateDivider()
+                    root:CreateButton("|cfff54747" .. L["Clear Outbox"] .. "|r", function()
+                        if ns.Chat and ns.Chat.ClearPendingMailOutbox then
+                            ns.Chat:ClearPendingMailOutbox()
+                        end
+                    end)
+                    if ns.Theme and ns.Theme.AttachMenuElevationToRoot then
+                        ns.Theme:AttachMenuElevationToRoot(root, mailPickerBar or selfBtn)
+                    end
+                end)
+            end
+        end)
+        oBtn:Hide()
+        mailOutboxBtn = oBtn
     end
     if not mailPickerBtn and ns.Theme and ns.Theme.CreateButton then
         local btn = ns.Theme:CreateButton(mailComposeFrame, 78, 20, L["Alts"] .. " v", "default")
@@ -3437,6 +3579,24 @@ local function EnsureMailRecipientPicker()
     SyncMailPickerBar(mailComposeFrame)
     if mailComposeFrame.HookScript and not mailComposeFrame._scMailPickerPromptHooked then
         mailComposeFrame._scMailPickerPromptHooked = true
+        local sendBtn = _G["SendMailMailButton"]
+        if sendBtn and sendBtn.HookScript and not sendBtn._scOutboxHooked then
+            sendBtn._scOutboxHooked = true
+            sendBtn:HookScript("OnClick", function()
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+                if ns.Chat and ns.Chat.RecordOutboxMailSubmit then
+                    local rawTo = recipientInput and recipientInput.GetText and recipientInput:GetText() or ""
+                    local subjBox = _G["SendMailSubjectEditBox"]
+                    local bodyBox = _G["SendMailBodyEditBox"]
+                    local rawSubj = subjBox and subjBox.GetText and subjBox:GetText() or ""
+                    local rawBody = bodyBox and bodyBox.GetText and bodyBox:GetText() or ""
+                    local toTxt = (Safe and Safe.String and Safe.String(rawTo)) or ""
+                    local subjTxt = (Safe and Safe.String and Safe.String(rawSubj)) or ""
+                    local bodyTxt = (Safe and Safe.String and Safe.String(rawBody)) or ""
+                    ns.Chat:RecordOutboxMailSubmit(toTxt, subjTxt, bodyTxt)
+                end
+            end)
+        end
         mailComposeFrame:HookScript("OnShow", function()
             SyncMailPickerBar(mailComposeFrame)
             Alts:MaybeShowMailPickerPrompt()
@@ -3883,11 +4043,20 @@ function Alts:Init()
         end
     end
 
+    ns:On("MAIL_OUTBOX_UPDATED", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+        if _G["SendMailFrame"] and _G["SendMailFrame"].IsVisible and _G["SendMailFrame"]:IsVisible() then
+            EnsureMailRecipientPicker()
+        end
+    end)
+
     ns:On("SETTINGS_UPDATED", function()
         local disabled = (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
             or (ns.db and ns.db.settings and (ns.db.settings.embedCharacterWindow == false or ns.db.settings.embedMailPicker == false))
-        if disabled then
+        local pendingCount = (ns.Chat and ns.Chat.GetPendingMailOutbox) and #(ns.Chat:GetPendingMailOutbox()) or 0
+        if disabled and pendingCount == 0 then
             if mailPickerBar then mailPickerBar:Hide() end
+            if mailOutboxBtn then mailOutboxBtn:Hide() end
             if mailPickerBtn then mailPickerBtn:Hide() end
             if mailQuickBtn then mailQuickBtn:Hide() end
             if mailHelpBtn then mailHelpBtn:Hide() end

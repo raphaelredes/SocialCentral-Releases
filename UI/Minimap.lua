@@ -11006,6 +11006,16 @@ function QuickReply:ReleaseKeyboardFocus(preserveOfficial)
     if self.SyncEnterBinding then
         self:SyncEnterBinding()
     end
+    if self.SyncQuickReplyHotkeys then
+        self:SyncQuickReplyHotkeys()
+    end
+    if _G.C_Timer and _G.C_Timer.After then
+        _G.C_Timer.After(0, function()
+            if QuickReply.SyncQuickReplyHotkeys then
+                QuickReply:SyncQuickReplyHotkeys()
+            end
+        end)
+    end
 end
 
 local QUICK_REPLY_MOUSE_BUTTONS = { "LeftButton", "RightButton", "MiddleButton", "Button4", "Button5" }
@@ -12765,10 +12775,17 @@ function QuickReply:CloseTabNow(threadKey)
     if threadKey == "ch:general" or threadKey == "ch:world" or threadKey == "ch:loot" or threadKey == "ch:sc" or threadKey == "ch:addons" or threadKey == "notes:self" or threadKey == "mentions:radar" then
         return false
     end
+    self._ownMenuOpen = false
+    self._menuActionPicked = false
     local wasActive = (self.activeKey == threadKey)
+    local hadFocus = self.IsInputFocused and self:IsInputFocused() == true
+    local nowClose = (GetTime and GetTime()) or 0
+    if self.drafts then
+        self.drafts[threadKey] = nil
+    end
     self._closingThreadKey = threadKey
     self._closedThreadSuppressAt = self._closedThreadSuppressAt or {}
-    self._closedThreadSuppressAt[threadKey] = (GetTime and GetTime()) or 0
+    self._closedThreadSuppressAt[threadKey] = nowClose
     if self._composeState and self._composeState.threadKey == threadKey and self.ClearComposeState then
         self:ClearComposeState(true)
     end
@@ -12804,14 +12821,18 @@ function QuickReply:CloseTabNow(threadKey)
                 ebMatchThread = true
             end
         end
-        if ebMatchThread then
-            eb1._scDraftThreadKey = nil
-            eb1._scLastLiveDraftKey = nil
-            eb1._scPreSendKey = nil
-            eb1._scLastLiveDraftBody = nil
-            eb1._scHadLiveDraftInSession = nil
-            eb1._scPreSendText = nil
-            eb1._scPreSendAt = nil
+        local clearUnfocusedTell = wasActive and (ebType == "WHISPER" or ebType == "BN_WHISPER")
+            and not (eb1.HasFocus and eb1:HasFocus() == true)
+        if ebMatchThread or clearUnfocusedTell then
+            if ebMatchThread then
+                eb1._scDraftThreadKey = nil
+                eb1._scLastLiveDraftKey = nil
+                eb1._scPreSendKey = nil
+                eb1._scLastLiveDraftBody = nil
+                eb1._scHadLiveDraftInSession = nil
+                eb1._scPreSendText = nil
+                eb1._scPreSendAt = nil
+            end
             if not (eb1.HasFocus and eb1:HasFocus() == true) then
                 eb1._scCombatLockedOfficialSession = nil
                 if not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")))
@@ -12848,11 +12869,13 @@ function QuickReply:CloseTabNow(threadKey)
     local fallbackKey = nil
     if wasActive then
         fallbackKey = "ch:general"
-        local remainingPre = ns.Chat.GetQuickReplyThreads and ns.Chat:GetQuickReplyThreads() or {}
-        for _, it in ipairs(remainingPre) do
-            if it and it.key and it.key ~= threadKey and ns.Chat.threads and ns.Chat.threads[it.key] then
-                fallbackKey = it.key
-                break
+        if not (ns.Chat.threads and ns.Chat.threads[fallbackKey] and fallbackKey ~= threadKey) then
+            local remainingPre = ns.Chat.GetQuickReplyThreads and ns.Chat:GetQuickReplyThreads() or {}
+            for _, it in ipairs(remainingPre) do
+                if it and it.key and it.key ~= threadKey and ns.Chat.threads and ns.Chat.threads[it.key] then
+                    fallbackKey = it.key
+                    break
+                end
             end
         end
         if ns.Chat.threads and ns.Chat.threads[fallbackKey] and fallbackKey ~= threadKey then
@@ -12870,9 +12893,11 @@ function QuickReply:CloseTabNow(threadKey)
         return false
     end
     if wasActive then
-        local remaining = ns.Chat.GetQuickReplyThreads and ns.Chat:GetQuickReplyThreads() or {}
-        if remaining[1] and remaining[1].key and remaining[1].key ~= threadKey and ns.Chat.threads and ns.Chat.threads[remaining[1].key] then
-            fallbackKey = remaining[1].key
+        if not (fallbackKey and fallbackKey ~= threadKey and ns.Chat.threads and ns.Chat.threads[fallbackKey]) then
+            local remaining = ns.Chat.GetQuickReplyThreads and ns.Chat:GetQuickReplyThreads() or {}
+            if remaining[1] and remaining[1].key and remaining[1].key ~= threadKey and ns.Chat.threads and ns.Chat.threads[remaining[1].key] then
+                fallbackKey = remaining[1].key
+            end
         end
         if ns.Chat.threads and ns.Chat.threads[fallbackKey] and fallbackKey ~= threadKey then
             self:SelectThread(fallbackKey, false)
@@ -12894,6 +12919,26 @@ function QuickReply:CloseTabNow(threadKey)
     self.interactedOutside = false
     self.lastInputAt = GetTime()
     self.idleCountdown = nil
+    if (not hadFocus) and self.ReleaseKeyboardFocus then
+        self:ReleaseKeyboardFocus(false)
+    end
+    if self.InvalidateBindingCaches then
+        self:InvalidateBindingCaches()
+    end
+    if self.SyncEnterBinding then
+        self:SyncEnterBinding()
+    end
+    if self.SyncQuickReplyHotkeys then
+        self:SyncQuickReplyHotkeys()
+    end
+    if _G.C_Timer and _G.C_Timer.After then
+        _G.C_Timer.After(0, function()
+            if QuickReply.frame and QuickReply.frame:IsShown() and QuickReply.SyncQuickReplyHotkeys then
+                QuickReply:InvalidateBindingCaches()
+                QuickReply:SyncQuickReplyHotkeys()
+            end
+        end)
+    end
     UpdateBadge(false)
     return true
 end
@@ -13004,9 +13049,13 @@ function QuickReply:OpenClosePinnedTabConfirm(threadKey, threadTitle)
         local bg = (p and p.windowBg) or { 0.08, 0.08, 0.09, 1.0 }
         mod._solidOpaqueBg:SetVertexColor(bg[1], bg[2], bg[3], 1.0)
     end
-    mod:ClearAllPoints()
+        mod:ClearAllPoints()
     mod:SetPoint("CENTER", f, "CENTER", 0, 0)
-    Theme:PrepareTopOverlayModal(mod, 865)
+    local topLvl = math.max(865, ((f.GetFrameLevel and f:GetFrameLevel()) or 320) + 60)
+    Theme:PrepareTopOverlayModal(mod, topLvl)
+    if mod.SetFrameStrata then
+        pcall(mod.SetFrameStrata, mod, "FULLSCREEN_DIALOG")
+    end
     mod:Show()
     if mod.Raise then
         mod:Raise()
@@ -13304,6 +13353,7 @@ local function OpenQuickReplyPinsMenu(anchorBtn, threadKey, threadTitle)
                 end
             end)
             root:CreateButton(L["Close Tab"], function()
+                QuickReply._ownMenuOpen = false
                 QuickReply._menuActionPicked = true
                 QuickReply:RequestCloseTab(threadKey, titleStr)
             end)
@@ -13383,6 +13433,9 @@ local function OpenQuickReplyPinsMenu(anchorBtn, threadKey, threadTitle)
                     end
                 end)
             end
+        end
+        if ns.Theme and ns.Theme.AttachMenuElevationToRoot then
+            ns.Theme:AttachMenuElevationToRoot(root, QuickReply.frame or anchorBtn)
         end
     end)
 end
@@ -13832,6 +13885,9 @@ function QuickReply:RedirectExternalWhisperToAddon(cType, rawTarget, rawInitialT
     if not wKey then
         return false
     end
+    if self._closingThreadKey == wKey then
+        return false
+    end
 
     if eb then
         eb._scWhisperRedirectDoneAt = (GetTime and GetTime()) or 0
@@ -14010,7 +14066,14 @@ function QuickReply:HandleBlizzardEditBoxSlashTrigger(editBox)
                 if postType == "WHISPER" then
                     resolvedTgt, resolvedInit = QuickReply:RecombineSplitForeverWhisper(resolvedTgt, resolvedInit)
                 end
-                QuickReply:RedirectExternalWhisperToAddon(postType, resolvedTgt, resolvedInit, editBox)
+                local chkKey = (postType == "BN_WHISPER" and ns.Chat and ns.Chat.EnsureBNetWhisperThreadByTarget)
+                    and ns.Chat:EnsureBNetWhisperThreadByTarget(resolvedTgt)
+                    or (QuickReply.ResolveLiveSlashThread and QuickReply:ResolveLiveSlashThread("/w", "WHISPER", resolvedTgt, false))
+                local closedAt = (chkKey and QuickReply._closedThreadSuppressAt) and QuickReply._closedThreadSuppressAt[chkKey] or nil
+                local nowChk = (GetTime and GetTime()) or 0
+                if (not closedAt) or (nowChk - closedAt) >= 1.5 then
+                    QuickReply:RedirectExternalWhisperToAddon(postType, resolvedTgt, resolvedInit, editBox)
+                end
             end
         end)
     end
@@ -18648,6 +18711,7 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
             end)
             if k ~= "notes:self" then
                 root:CreateButton(L["Close Tab"], function()
+                    QuickReply._ownMenuOpen = false
                     QuickReply._menuActionPicked = true
                     QuickReply:RequestCloseTab(k, titleStr)
                 end)
@@ -18774,6 +18838,9 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
                     QuickReply:Refresh()
                 end
             end)
+        end
+        if ns.Theme and ns.Theme.AttachMenuElevationToRoot then
+            ns.Theme:AttachMenuElevationToRoot(root, QuickReply.frame or anchorBtn)
         end
     end)
 end
@@ -20585,6 +20652,9 @@ local function BuildQuickReplyFrameUnsafe(self, f)
                 if QuickReply.SyncEnterBinding then
     QuickReply:SyncEnterBinding()
                 end
+                if QuickReply.SyncQuickReplyHotkeys then
+                    QuickReply:SyncQuickReplyHotkeys()
+                end
             end)
         end
         QuickReply:SyncQuickReplyHotkeys()
@@ -22264,11 +22334,10 @@ function QuickReply:Refresh()
             self.drafts[deadKey] = nil
         end
         local fallbackKey = nil
-        local actKey = ns.Chat.activeThreadKey
-        if actKey and actKey ~= deadKey and ns.Chat.threads and ns.Chat.threads[actKey] then
-            fallbackKey = actKey
-        elseif ns.Chat.threads and ns.Chat.threads["ch:general"] then
+        if ns.Chat.threads and ns.Chat.threads["ch:general"] and "ch:general" ~= deadKey then
             fallbackKey = "ch:general"
+        elseif ns.Chat.activeThreadKey and ns.Chat.activeThreadKey ~= deadKey and ns.Chat.threads and ns.Chat.threads[ns.Chat.activeThreadKey] then
+            fallbackKey = ns.Chat.activeThreadKey
         elseif ns.Chat.GetQuickReplyThreads then
             local list = ns.Chat:GetQuickReplyThreads()
             if list and list[1] and list[1].key then
@@ -23851,8 +23920,21 @@ function QuickReply:CloseActiveUnpinnedTabByCtrlW()
     local ownInput = self.frame.inputBox
     local kbFocus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus() or nil
     if kbFocus and kbFocus ~= ownInput and not (self.IsDockedOfficialFocused and self:IsDockedOfficialFocused()) then
-        if self:IsFocusObjectVisibleSafe(kbFocus) then
-            return false
+        local visFocus, forbFocus = self:IsFocusObjectVisibleSafe(kbFocus)
+        if visFocus then
+            if forbFocus then
+                return false
+            end
+            local isEditObj = true
+            if kbFocus.GetObjectType then
+                local okT, objT = pcall(kbFocus.GetObjectType, kbFocus)
+                if okT and objT ~= "EditBox" then
+                    isEditObj = false
+                end
+            end
+            if isEditObj then
+                return false
+            end
         end
     end
     local key = self.activeKey
@@ -24042,8 +24124,30 @@ function QuickReply:SyncCtrlWBinding()
             wantCtrlW = false
         else
             local kbFocus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus() or nil
-            if kbFocus and self:IsFocusObjectVisibleSafe(kbFocus) then
-                wantCtrlW = false
+            if kbFocus then
+                local visFocus, forbFocus = self:IsFocusObjectVisibleSafe(kbFocus)
+                if visFocus then
+                    if forbFocus then
+                        wantCtrlW = false
+                    else
+                        local isBlockingFocus = true
+                        if kbFocus.GetObjectType then
+                            local okT, objT = pcall(kbFocus.GetObjectType, kbFocus)
+                            if okT and objT ~= "EditBox" then
+                                isBlockingFocus = false
+                            end
+                        end
+                        if isBlockingFocus and self.frame and kbFocus == self.frame.inputBox and kbFocus.IsKeyboardEnabled then
+                            local okKE, ke = pcall(kbFocus.IsKeyboardEnabled, kbFocus)
+                            if okKE and ke == false then
+                                isBlockingFocus = false
+                            end
+                        end
+                        if isBlockingFocus then
+                            wantCtrlW = false
+                        end
+                    end
+                end
             end
             if wantCtrlW and self:HasExternalCtrlWBinding() then
                 wantCtrlW = false
@@ -25252,6 +25356,19 @@ function QuickReply:Init()
             end
         end)
     end
+    ns:On("CHAT_OFFLINE_DRAFT_CONSUMED", function(payload)
+        local tKey = type(payload) == "table" and payload.threadKey or nil
+        if tKey and QuickReply.frame and QuickReply.frame:IsShown() and QuickReply.activeKey == tKey and QuickReply.frame.inputBox then
+            QuickReply.suppressDraftSave = true
+            QuickReply.frame.inputBox:SetText("")
+            if QuickReply.frame.inputBox.UpdatePlaceholder then
+                QuickReply.frame.inputBox:UpdatePlaceholder()
+            end
+            QuickReply.suppressDraftSave = false
+            QuickReply:ReleaseKeyboardFocus(false)
+            QuickReply:Refresh()
+        end
+    end)
     ns:On("OTHER_ADDON_CHAT_DETECTED", function()
         QuickReply:MaybeShowOtherAddonChatIntervention()
     end)
@@ -25688,8 +25805,14 @@ function QuickReply:Init()
                 elseif cType == "WHISPER" then
                     useTgt, useInit = QuickReply:RecombineSplitForeverWhisper(useTgt, useInit)
                 end
-                if QuickReply:RedirectExternalWhisperToAddon(cType, useTgt, useInit, eb) then
-                    return
+                local chkKey = (cType == "BN_WHISPER" and ns.Chat and ns.Chat.EnsureBNetWhisperThreadByTarget)
+                    and ns.Chat:EnsureBNetWhisperThreadByTarget(useTgt)
+                    or (QuickReply.ResolveLiveSlashThread and QuickReply:ResolveLiveSlashThread("/w", "WHISPER", useTgt, false))
+                local closedAt = (chkKey and QuickReply._closedThreadSuppressAt) and QuickReply._closedThreadSuppressAt[chkKey] or nil
+                if fromOpenChatHook or (not closedAt) or (nowAct - closedAt) >= 1.5 then
+                    if QuickReply:RedirectExternalWhisperToAddon(cType, useTgt, useInit, eb) then
+                        return
+                    end
                 end
             elseif curTxt:sub(1, 1) == "/" then
                 local curTgt, curRest = QuickReply:ExtractExplicitSlashWhisperTarget(curTxt, fromOpenChatHook == true, false)

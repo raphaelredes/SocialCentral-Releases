@@ -7085,7 +7085,9 @@ local function OpenScheduleTargetPickerMenu(m)
     end)
 end
 
-function SocialPanels:OpenScheduleMessageModal(threadKey, initialText, editRec)
+function SocialPanels:OpenScheduleMessageModal(threadKey, initialText, editRecOrOpts)
+    local editRec = (type(editRecOrOpts) == "table" and editRecOrOpts.id ~= nil) and editRecOrOpts or nil
+    local optTrig = (type(editRecOrOpts) == "table" and editRecOrOpts.id == nil) and editRecOrOpts.triggerType or nil
     local rawPick = (editRec and editRec.threadKey) or threadKey or (ns.Chat and ns.Chat.activeThreadKey) or "notes:self"
     local targetKey = ResolveWritableScheduleTarget(rawPick)
     local thr = ns.Chat and ns.Chat.threads and ns.Chat.threads[targetKey]
@@ -7712,6 +7714,9 @@ function SocialPanels:OpenScheduleMessageModal(threadKey, initialText, editRec)
     m._selectedTrig = (editRec and editRec.triggerType == "online" and "online")
         or (editRec and editRec.triggerType == "login" and "login")
         or (editRec and editRec.triggerType == "out_of_combat" and "combat")
+        or (optTrig == "online" and "online")
+        or (optTrig == "login" and "login")
+        or (optTrig == "out_of_combat" and "combat")
         or "15m"
     m._selectedRepeat = (editRec and editRec.repeatRule) or "none"
 
@@ -7777,6 +7782,165 @@ function SocialPanels:OpenScheduleMessageModal(threadKey, initialText, editRec)
     m:Show()
     if m.Raise then m:Raise() end
     m.msgIn:SetFocus()
+end
+
+function SocialPanels:OpenOfflineMailModal(targetName, threadKey, prefillBody)
+    if type(targetName) ~= "string" or targetName == "" then
+        return
+    end
+    if not SocialPanels._offlineMailModal then
+        local m = CreateFrame("Frame", "SocialCentralOfflineMailModal", UIParent, "BackdropTemplate")
+        m:Hide()
+        m:SetSize(410, 266)
+        m:SetPoint("CENTER")
+        Theme:PrepareTopOverlayModal(m, 855)
+        Theme:MakeMovable(m, { key = "modal_offline_mail" })
+        table.insert(UISpecialFrames, "SocialCentralOfflineMailModal")
+
+        local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", 16, -14)
+        title:SetPoint("TOPRIGHT", -64, -14)
+        title:SetJustifyH("LEFT")
+        title:SetWordWrap(false)
+        title:SetText(L["Queue for Mail"])
+        m.title = title
+
+        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
+        topClose:SetPoint("TOPRIGHT", -10, -10)
+        topClose:SetScript("OnClick", function()
+            if m.subjIn then m.subjIn:ClearFocus() end
+            if m.bodyIn then m.bodyIn:ClearFocus() end
+            m:Hide()
+        end)
+        m.topClose = topClose
+
+        m.helpBtn = AddHelp(
+            m, topClose,
+            L["Help: Queue for Offline Mail"],
+            L["Saves an offline message for any in-game character on the same realm pool and faction so you can send it cleanly in 1 click next time you visit a Mailbox."],
+            L["Fill an optional Subject and your Message below, then click Queue for Mail. At any Mailbox, click the queued letter above Send Mail to fill To:, Subject, and Body automatically."],
+            "RIGHT", "LEFT", -6, 0
+        )
+
+        local destLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        destLbl:SetPoint("TOPLEFT", 16, -42)
+        destLbl:SetPoint("TOPRIGHT", -16, -42)
+        destLbl:SetJustifyH("LEFT")
+        destLbl:SetWordWrap(false)
+        m.destLbl = destLbl
+
+        local subjLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        subjLbl:SetPoint("TOPLEFT", 16, -64)
+        subjLbl:SetText(L["Subject (optional)"])
+        m.subjLbl = subjLbl
+
+        local subjIn = Theme:CreateEditBox(m, 376, 24, L["Offline Message"])
+        subjIn:SetPoint("TOPLEFT", 16, -82)
+        subjIn:SetPoint("TOPRIGHT", -16, -82)
+        subjIn:SetMaxLetters(64)
+        m.subjIn = subjIn
+
+        local bodyLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        bodyLbl:SetPoint("TOPLEFT", 16, -114)
+        bodyLbl:SetText(L["Message"])
+        m.bodyLbl = bodyLbl
+
+        local bodyIn = Theme:CreateEditBox(m, 376, 56, L["Write your message to send by Mailbox..."])
+        bodyIn:SetPoint("TOPLEFT", 16, -132)
+        bodyIn:SetPoint("TOPRIGHT", -16, -132)
+        bodyIn:SetMultiLine(true)
+        bodyIn:SetMaxLetters(500)
+        m.bodyIn = bodyIn
+
+        local errLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        errLbl:SetPoint("BOTTOMLEFT", 16, 42)
+        errLbl:SetPoint("BOTTOMRIGHT", -16, 42)
+        errLbl:SetJustifyH("LEFT")
+        errLbl:SetWordWrap(false)
+        m.errLbl = errLbl
+
+        local btnClose = Theme:CreateButton(m, 88, 24, L["Cancel"], "default")
+        Theme:AutoFitButton(btnClose, 76, 16, 130)
+        btnClose:SetPoint("BOTTOMRIGHT", -16, 12)
+        btnClose:SetScript("OnClick", function()
+            if m.subjIn then m.subjIn:ClearFocus() end
+            if m.bodyIn then m.bodyIn:ClearFocus() end
+            m:Hide()
+        end)
+        m.btnClose = btnClose
+
+        local btnSave = Theme:CreateButton(m, 128, 24, L["Queue for Mail"], "primary")
+        Theme:AutoFitButton(btnSave, 96, 18, 200)
+        btnSave:SetPoint("RIGHT", btnClose, "LEFT", -8, 0)
+        m.btnSave = btnSave
+
+        local function SubmitOfflineMail()
+            local rawBody = m.bodyIn and m.bodyIn:GetText() or ""
+            local cleanBody = (Compat and Compat.Trim and Compat.Trim(rawBody)) or rawBody
+            if cleanBody == "" then
+                m.errLbl:SetText("|cfff54747" .. L["Write a message first."] .. "|r")
+                return
+            end
+            if ns.Chat and ns.Chat.QueueOfflineMail then
+                local rec, reason = ns.Chat:QueueOfflineMail({
+                    targetDisplay = m._targetName,
+                    threadKey = m._threadKey,
+                    subject = m.subjIn and m.subjIn:GetText() or "",
+                    body = cleanBody,
+                })
+                if not rec then
+                    m.errLbl:SetText("|cfff54747" .. tostring(reason == "cross_faction" and L["Cross-faction targets cannot receive in-game mail."] or L["Could not save message for Mailbox."]) .. "|r")
+                    return
+                end
+                if ns.Chat.SetQuickReplyDraft and m._threadKey then
+                    ns.Chat:SetQuickReplyDraft(m._threadKey, "")
+                end
+                ns:Emit("CHAT_OFFLINE_DRAFT_CONSUMED", {
+                    threadKey = m._threadKey,
+                    mode = "mail",
+                    targetDisplay = m._targetName,
+                })
+                m:Hide()
+                if ns.Chat.NotifyChatInlineFeedback then
+                    ns.Chat:NotifyChatInlineFeedback(string.format(L["Saved in Mail Outbox for %s."], m._targetName), { duration = 4.0 })
+                end
+            end
+        end
+
+        btnSave:SetScript("OnClick", SubmitOfflineMail)
+        subjIn:SetScript("OnEnterPressed", function()
+            if m.bodyIn and m.bodyIn.SetFocus then m.bodyIn:SetFocus() end
+        end)
+        subjIn:SetScript("OnEscapePressed", function() subjIn:ClearFocus(); m:Hide() end)
+        bodyIn:SetScript("OnEscapePressed", function() bodyIn:ClearFocus(); m:Hide() end)
+
+        SocialPanels._offlineMailModal = m
+    end
+
+    local m = SocialPanels._offlineMailModal
+    m._targetName = targetName
+    m._threadKey = threadKey
+    local p = Theme:GetPalette()
+    Theme:PrepareTopOverlayModal(m, 855)
+    Theme:ApplyBackdrop(m, "window", p)
+    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+    m.title:SetTextColor(gc[1], gc[2], gc[3])
+    Theme:StyleButton(m.topClose, "default")
+    Theme:StyleButton(m.btnClose, "default")
+    Theme:StyleButton(m.btnSave, "primary")
+    if Theme.StyleEditBox then
+        Theme:StyleEditBox(m.subjIn)
+        Theme:StyleEditBox(m.bodyIn)
+    end
+    if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
+    m.destLbl:SetText(L["Recipient"] .. ": |cff58a6ff" .. tostring(targetName) .. "|r")
+    m.subjIn:SetText("")
+    m.bodyIn:SetText(tostring(prefillBody or ""))
+    m.errLbl:SetText("")
+    Theme:SyncSubtreeLayers(m, 8)
+    m:Show()
+    if m.Raise then m:Raise() end
+    m.bodyIn:SetFocus()
 end
 
 function SocialPanels:OpenForwardMessageModal(srcThreadKey, msgIdx)
@@ -12413,7 +12577,7 @@ function SocialPanels:CreateChatPanel(parent)
         composer,
         composer,
         L["Help: Safe Chat Composer"],
-        L["In Addon Private Rooms and verified 1-on-1 SocialCentral chats, messages send directly inside the addon via SCentral1 packets."],
+        L["In Addon Private Rooms and verified 1-on-1 SocialCentral chats, messages send directly inside the addon via SCentral1 packets. When whispering an offline player, you can arm 'Send When Online' or 'Queue for Mail' in 1 click."],
         L["Type your message and press Enter, or start with '/' for command & player suggestions (Tab or Enter completes). Double-click a bubble to quote reply, right-click for reactions, pins, edit or delete (<=15m)."] .. "\n\n" .. L["Right-click Send (or type /sil) to send quietly without sound or alert popup."],
         "RIGHT",
         "RIGHT",
@@ -15380,6 +15544,24 @@ function SocialPanels:CreateChatPanel(parent)
             end
         end)
     end
+    ns:On("CHAT_OFFLINE_DRAFT_CONSUMED", function(payload)
+        local tKey = type(payload) == "table" and payload.threadKey or nil
+        if tKey and panel._drafts then
+            panel._drafts[tKey] = nil
+        end
+        local cw = panel._cw
+        if tKey and cw and cw.replyInput and ns.Chat and ns.Chat.activeThreadKey == tKey then
+            panel._suppressHubDraftSave = true
+            cw.replyInput:SetText("")
+            panel._suppressHubDraftSave = false
+            if cw.replyInput.ClearFocus then
+                cw.replyInput:ClearFocus()
+            end
+            if panel.IsShown and panel:IsShown() and panel.Refresh then
+                panel:Refresh(false)
+            end
+        end
+    end)
     ns:On("CHAT_DRAFT_STATE_CHANGED", function(threadKey, hasDraft)
         if type(threadKey) == "string" and panel._drafts and not hasDraft then
             panel._drafts[threadKey] = nil
