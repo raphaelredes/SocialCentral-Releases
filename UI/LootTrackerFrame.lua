@@ -2177,8 +2177,14 @@ function LootTrackerUI:SyncAutoVisibility()
 end
 
 function LootTrackerUI:ShowIntroPrompt(ctx)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     local Theme = GetTheme()
     if not (Theme and (Theme.QueueNpcIntervention or Theme.ShowNpcGuide)) then
+        return
+    end
+    if Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then
         return
     end
     local tracker = ns.LootTracker
@@ -2263,6 +2269,9 @@ function LootTrackerUI:Init()
     end
     if ns.On then
         ns:On("LOOT_TRACKER_FIRST_PROMPT", function(ctx)
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                return
+            end
             LootTrackerUI:ShowIntroPrompt(ctx)
         end)
         ns:On("LOOT_TRACKER_UPDATED", function(reason)
@@ -2270,16 +2279,26 @@ function LootTrackerUI:Init()
                 LootTrackerUI._needsScrollReset = true
             end
             LootTrackerUI:SyncAutoVisibility()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                return
+            end
             LootTrackerUI:Refresh(reason == "CLEARED")
         end)
         ns:On("THEME_CHANGED", function()
-            LootTrackerUI:Refresh()
+            if self.frame and self.frame:IsShown() then
+                LootTrackerUI:Refresh()
+            end
         end)
         ns:On("OFFICIAL_CHAT_FONT_CHANGED", function()
-            LootTrackerUI:Refresh()
+            if self.frame and self.frame:IsShown() then
+                LootTrackerUI:Refresh()
+            end
         end)
         ns:On("SETTINGS_UPDATED", function()
             LootTrackerUI:SyncAutoVisibility()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                return
+            end
             LootTrackerUI:Refresh()
         end)
     end

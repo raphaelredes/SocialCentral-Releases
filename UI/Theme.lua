@@ -704,6 +704,9 @@ local function EnsureOfficialFontSyncInstalled()
         fontSyncHookFrame = CreateFrame("Frame")
         if ns and ns.RegisterEvent then
             local function OnChatFontEnvEvent()
+                if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+                    return
+                end
                 Theme:SyncOfficialFontScale(false)
             end
             ns.RegisterEvent(fontSyncHookFrame, "PLAYER_ENTERING_WORLD", OnChatFontEnvEvent)
@@ -714,10 +717,16 @@ local function EnsureOfficialFontSyncInstalled()
     if type(_G.FCF_SetChatWindowFontSize) == "function" and type(hooksecurefunc) == "function" and not Theme._fcfFontHooked then
         Theme._fcfFontHooked = true
         hooksecurefunc("FCF_SetChatWindowFontSize", function(_, chatFrame)
+            if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+                return
+            end
             if (not chatFrame) or chatFrame == _G.ChatFrame1 then
                 Theme:SyncOfficialFontScale(false)
                 if C_Timer and C_Timer.After then
                     C_Timer.After(0.05, function()
+                        if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+                            return
+                        end
                         Theme:SyncOfficialFontScale(false)
                     end)
                 end
@@ -727,8 +736,14 @@ local function EnsureOfficialFontSyncInstalled()
     if type(_G.FCF_ResetChatWindows) == "function" and type(hooksecurefunc) == "function" and not Theme._fcfResetHooked then
         Theme._fcfResetHooked = true
         hooksecurefunc("FCF_ResetChatWindows", function()
+            if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+                return
+            end
             if C_Timer and C_Timer.After then
                 C_Timer.After(0.05, function()
+                    if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+                        return
+                    end
                     Theme:SyncOfficialFontScale(false)
                 end)
             else
@@ -2667,6 +2682,10 @@ function Theme:InstallEditBoxLinkHook()
     if self._editBoxLinkHooked then return end
     self._editBoxLinkHooked = true
     local function HandleChatEditInsertLink(text)
+        if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            Theme._explicitChatLinkOnce = nil
+            return
+        end
         if ns.Safe and ns.Safe.IsSecret and ns.Safe.IsSecret(text) then
             Theme._explicitChatLinkOnce = nil
             return
@@ -4791,6 +4810,9 @@ function Theme:HandleViewportChanged()
 end
 
 function Theme:QueueViewportChanged()
+    if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        return
+    end
     if self._viewportTimerPending then return end
     self._viewportTimerPending = true
     if C_Timer and C_Timer.After then
@@ -6553,7 +6575,9 @@ local function EnsureNpcGuidePopup()
         end
     end)
     local function SchedulePendingTutorialFlush(selfFrame, delaySec)
-        if Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then
+        if (ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled())
+            or (Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+        then
             Theme._pendingNpcInterventions = nil
             Theme._pendingTutorialPrompts = nil
             return
@@ -6567,7 +6591,9 @@ local function EnsureNpcGuidePopup()
         local pTok = selfFrame._combatPromptToken
         local function FlushPendingPrompts()
             if selfFrame._combatPromptToken ~= pTok or IsNpcGuideInCombat() then return end
-            if Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then
+            if (ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled())
+                or (Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+            then
                 Theme._pendingNpcInterventions = nil
                 Theme._pendingTutorialPrompts = nil
                 return
@@ -6948,6 +6974,9 @@ function Theme:FlushPendingNpcGuides(delaySec)
 end
 
 function Theme:QueueNpcIntervention(spec)
+    if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        return false
+    end
     if type(spec) ~= "table" or not spec.key or type(spec.steps) ~= "table" or #spec.steps == 0 then
         return false
     end
@@ -7004,6 +7033,9 @@ function Theme:ShowNpcGuide(spec, opts)
         return nil
     end
     if type(spec) ~= "table" or type(spec.steps) ~= "table" or #spec.steps == 0 then
+        return nil
+    end
+    if not (spec.manual == true or spec.key == "help_popup") and ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
         return nil
     end
     if not (spec.manual == true or spec.key == "help_popup") and self.IsTutorialsDismissedAll and self:IsTutorialsDismissedAll() then
@@ -7072,6 +7104,9 @@ function Theme:ShowNpcGuide(spec, opts)
 end
 
 function Theme:PromptWindowTutorial(spec)
+    if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        return nil
+    end
     if type(spec) ~= "table" or not spec.tutorialKey or not spec.guideSpec then
         return nil
     end
@@ -7917,10 +7952,34 @@ local WELCOME_FEATURE_ITEMS = {
                 and (not s or s.tooltipPlayerNotes ~= false)
         end,
     },
+    {
+        id = "keeptracking",
+        titleKey = "Keep Tracking Auto-Reapply",
+        descKey = "Keeps your selected minimap tracking spell active after login or zone changes.",
+        defaultOn = true,
+        getter = function(s) return not s or s.keepTrackingEnabled ~= false end,
+    },
+    {
+        id = "skillcombo",
+        titleKey = "Skill Combiner & Combo Bar",
+        descKey = "Smart multi-ability combiner, floating combo bar & bar badges.",
+        defaultOn = true,
+        getter = function(s) return not s or s.skillComboEnabled ~= false end,
+    },
+    {
+        id = "talentguide",
+        titleKey = "Chromie Talent Guide",
+        descKey = "Recommended talent suggestions & highlight inside the Talents window.",
+        defaultOn = true,
+        getter = function(s) return not s or s.talentGuideEnabled ~= false end,
+    },
 }
 
 --- Return true when first-load Welcome Setup modal still needs to finish before other onboarding prompts open.
 function Theme:IsWelcomeSetupPending()
+    if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        return false
+    end
     local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("welcomeMenuShown"))
         or (ns.db and ns.db.settings and ns.db.settings.welcomeMenuShown == true)
     return not done
@@ -7942,6 +8001,9 @@ end
 
 --- Run serialized first-load onboarding cleanly (Features Welcome Menu first, then Visual Theme Picker if needed).
 function Theme:RunFirstLoadOnboarding()
+    if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        return
+    end
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
     if inCombat then
         if ns.RunAfterCombat then
@@ -7976,6 +8038,9 @@ local function MarkWelcomeSetupDone()
 end
 
 local function ContinueOnboardingAfterWelcome(fromFirstLoad)
+    if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        return
+    end
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
     if inCombat then
         if ns.RunAfterCombat then
@@ -8090,6 +8155,27 @@ local function ApplyWelcomeSelections(draftMap)
     s.tooltipItemAlts = tipOn
     s.tooltipRecipeAlts = tipOn
     s.tooltipPlayerNotes = tipOn
+    s.tooltipSocialHistory = tipOn
+
+    local keepTrackOn = pick("keeptracking", true)
+    s.keepTrackingEnabled = keepTrackOn
+    if ns.KeepTracking and ns.KeepTracking.Evaluate then
+        pcall(ns.KeepTracking.Evaluate, ns.KeepTracking)
+    end
+
+    local comboOn = pick("skillcombo", true)
+    s.skillComboEnabled = comboOn
+    s.skillComboBarEnabled = comboOn
+    s.skillComboShowActionBarBadges = comboOn
+    if ns.SkillComboUI and ns.SkillComboUI.SyncAll then
+        pcall(ns.SkillComboUI.SyncAll, ns.SkillComboUI)
+    end
+
+    local talentOn = pick("talentguide", true)
+    s.talentGuideEnabled = talentOn
+    if ns.TalentGuideUI and ns.TalentGuideUI.RefreshOfficialWindow then
+        pcall(ns.TalentGuideUI.RefreshOfficialWindow, ns.TalentGuideUI)
+    end
 
     if ns.Minimap and ns.Minimap.SetChatUiMode then
         ns.Minimap:SetChatUiMode(wantAddonChat and "addon" or "official", true)
@@ -8122,7 +8208,7 @@ function Theme:ShowWelcomeSetupMenu(fromFirstLoad)
     local screenH = (UIParent and UIParent.GetHeight and UIParent:GetHeight())
         or (GetScreenHeight and GetScreenHeight())
         or 768
-    local modalW = 580
+    local modalW = 620
     local modalH = math.min(620, math.max(390, math.floor(screenH - 110)))
 
     if not welcomeSetupPopup then
@@ -8151,8 +8237,8 @@ function Theme:ShowWelcomeSetupMenu(fromFirstLoad)
         local helpBtn = self:CreateHelpButton(
             hdr,
             L["Help: Initial Setup"],
-            L["Lets you quickly enable or disable each main SocialCentral feature the first time you load the addon."],
-            L["Check or uncheck any feature, then click 'Save & Start'. Everything remains changeable anytime inside Addon Settings."],
+            L["Lets you quickly enable or disable each main SocialCentral feature the first time you load the addon, or choose 'Leave Disabled' to keep everything off in-game."],
+            L["Check or uncheck any feature, then click 'Save & Start' — or click 'Leave Disabled' to hide all SocialCentral UI untouched. Everything remains changeable anytime via /sc or Esc -> Options -> AddOns -> SocialCentral."],
             20,
             { target = m }
         )
@@ -8293,13 +8379,18 @@ function Theme:ShowWelcomeSetupMenu(fromFirstLoad)
         footSep:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -16, 42)
         m.footSep = footSep
 
-        local keepBtn = self:CreateButton(m, 146, 24, L["Keep Defaults"], "default")
-        self:AutoFitButton(keepBtn, 124, 18, 210)
+        local keepBtn = self:CreateButton(m, 140, 24, L["Keep Defaults"], "default")
+        self:AutoFitButton(keepBtn, 118, 16, 195)
         keepBtn:SetPoint("BOTTOMLEFT", m, "BOTTOMLEFT", 16, 12)
         m.keepBtn = keepBtn
 
-        local saveBtn = self:CreateButton(m, 168, 24, L["Save & Start"], "primary")
-        self:AutoFitButton(saveBtn, 140, 18, 230)
+        local disableAllBtn = self:CreateButton(m, 152, 24, L["Leave Disabled"], "default")
+        self:AutoFitButton(disableAllBtn, 124, 16, 200)
+        disableAllBtn:SetPoint("BOTTOM", m, "BOTTOM", -6, 12)
+        m.disableAllBtn = disableAllBtn
+
+        local saveBtn = self:CreateButton(m, 160, 24, L["Save & Start"], "primary")
+        self:AutoFitButton(saveBtn, 134, 16, 205)
         saveBtn:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -16, 12)
         m.saveBtn = saveBtn
 
@@ -8335,6 +8426,28 @@ function Theme:ShowWelcomeSetupMenu(fromFirstLoad)
                 ContinueOnboardingAfterWelcome(nextFromFirst)
             end
         end
+
+        disableAllBtn:SetScript("OnClick", function()
+            m._handledChoice = true
+            MarkWelcomeSetupDone()
+            if ns.SetAccountTutorialShown then
+                ns:SetAccountTutorialShown("themeChosen", true)
+            end
+            if ns.db and ns.db.settings then
+                ns.db.settings.themeChosen = true
+            end
+            m:Hide()
+            if ns.Compat and ns.Compat.SetAddonEnabled then
+                ns.Compat.SetAddonEnabled(false)
+            elseif ns.db and ns.db.settings then
+                ns.db.settings.addonEnabled = false
+            end
+            if ns.Print then
+                ns._allowPrintWhileDisabled = true
+                ns:Print("|cffff9b3d%s|r", L["SocialCentral disabled inside the game. Official windows and chat are untouched. Type /sc on or use Esc -> Options -> AddOns -> SocialCentral anytime to re-enable."])
+                ns._allowPrintWhileDisabled = nil
+            end
+        end)
 
         saveBtn:SetScript("OnClick", function()
             FinishWelcome(true)
@@ -8377,6 +8490,7 @@ function Theme:ShowWelcomeSetupMenu(fromFirstLoad)
                 Theme:StyleButton(m.allBtn, "default")
                 Theme:StyleButton(m.recBtn, "default")
                 Theme:StyleButton(m.keepBtn, "default")
+                if m.disableAllBtn then Theme:StyleButton(m.disableAllBtn, "default") end
                 Theme:StyleButton(m.saveBtn, "primary")
                 if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
                 local br = (p and p.surfaceBorder) or { 0.30, 0.36, 0.44, 0.5 }
@@ -9461,6 +9575,9 @@ local counterFontHooksInstalled = false
 local counterFontEventFrame
 
 local function RefreshAllCounterBadges()
+    if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        return
+    end
     for badge in pairs(activeCounterBadges) do
         if badge and badge.IsShown and badge:IsShown() and (badge._count or 0) > 0 then
             if badge._isMulti and badge.SetCountMulti and badge._multiTones then
@@ -11292,6 +11409,9 @@ function Theme:ElevateOpenBlizzardMenus(owner)
 end
 
 local function OnBlizzardMenuTriggered(owner)
+    if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        return
+    end
     local isSC = IsSocialCentralMenuOwner(owner) or (Theme:GetHighestShownOverlayLevel(owner) > 0)
     Theme._lastMenuWasSocialCentral = isSC and true or false
     if not isSC then
@@ -13501,9 +13621,6 @@ function Theme:AcceptSlashAutocomplete(idx, triggerKind)
     if eb.SetCursorPosition then
         eb:SetCursorPosition(#insertText)
     end
-    if eb.SetFocus then
-        eb:SetFocus()
-    end
     p._accepting = false
     p._acceptingPlayerTarget = false
 
@@ -13516,14 +13633,21 @@ function Theme:AcceptSlashAutocomplete(idx, triggerKind)
     end
     if handledByCallback then
         self:HideSlashAutocomplete()
-    elseif keepSuggestions and eb.IsShown and eb:IsShown() then
-        self:UpdateSlashAutocomplete(eb, threadKey, {
-            anchorFrame = anchorFrame,
-            onAccept = onAccept,
-            isBlizzEditBox = isBlizz,
-        })
-    elseif not keepSuggestions then
-        self:HideSlashAutocomplete()
+    else
+        local ebReady = (eb.IsShown == nil or eb:IsShown() == true)
+            and (eb.IsEnabled == nil or eb:IsEnabled() == true)
+        if ebReady and eb.SetFocus then
+            eb:SetFocus()
+        end
+        if keepSuggestions and ebReady then
+            self:UpdateSlashAutocomplete(eb, threadKey, {
+                anchorFrame = anchorFrame,
+                onAccept = onAccept,
+                isBlizzEditBox = isBlizz,
+            })
+        elseif not keepSuggestions then
+            self:HideSlashAutocomplete()
+        end
     end
     return true
 end
@@ -13531,6 +13655,12 @@ end
 --- Update and anchor the slash autocomplete popover for the active chat EditBox.
 function Theme:UpdateSlashAutocomplete(editBox, threadKey, opts)
     if self._slashAutocomplete and self._slashAutocomplete._accepting then
+        return false
+    end
+    if (ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled())
+        or (ns and ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+    then
+        self:HideSlashAutocomplete()
         return false
     end
     if not (editBox and ns.Chat and ns.Chat.GetSlashSuggestions) then
@@ -14182,6 +14312,160 @@ function Theme:GetBubbleStyleSpec(opts)
     end
 
     return fr, fg, fb, sr, sg, sb, sheenA
+end
+
+--- Hide all SocialCentral overlays, HUDs, popups, and official-window UI overlays when the user disables the addon in-game.
+function Theme:HideAllOverlaysForDisable()
+    if self.CancelPendingNpcInterventions then
+        self:CancelPendingNpcInterventions()
+    end
+    if self.HideNpcGuide then
+        self:HideNpcGuide(true)
+    end
+    for _, fr in ipairs({ welcomeSetupPopup, themeWelcomePopup, staticHelpBox, reloadPopup, updatePopup }) do
+        if fr and fr.IsShown and fr:IsShown() then
+            pcall(fr.Hide, fr)
+        end
+    end
+    for _, gName in ipairs({
+        "SocialCentralFrame",
+        "SocialCentralWelcomeMenu",
+        "SocialCentralThemePicker",
+        "SocialCentralMinimapButton",
+        "SocialCentralMinimapLeftChooser",
+        "SocialCentralChatShortcutButton",
+        "SocialCentralQuickReplyFrame",
+        "SocialCentralQuickReplyCloseConfirm",
+        "SocialCentralQuickReplyConfigModal",
+        "SocialCentralQuickReplyWhispersPopup",
+        "SocialCentralChatModePrompt",
+        "SocialCentralMsgPreviewAnchor",
+        "SocialCentralMsgPreviewConfirmPopup",
+        "SocialCentralMsgPreviewSetupModal",
+        "SocialCentralNotificationToastAnchor",
+        "SocialCentralToastConfirmPopup",
+        "SocialCentralCombatLogFrame",
+        "SocialCentralCommandsModal",
+        "SocialCentralGuideFrame",
+        "SocialCentralHistoryModal",
+        "SocialCentralSpotterFrame",
+        "SocialCentralSpotterCombatArrow",
+        "SocialCentralQuickBarFrame",
+        "SocialCentralQuickBarCustomizeModal",
+        "SocialCentralSkillComboBar",
+        "SocialCentralSkillComboModal",
+        "SocialCentralSkillKeyCaptureOverlay",
+        "SocialCentralSkillSpellPickerModal",
+        "SocialCentralOfficialSlotPickBanner",
+        "SocialCentralTalentGuideBar",
+        "SocialCentralTalentNextOverlay",
+        "SocialCentralTalentTabOverlay",
+        "SocialCentralTalentRoleModal",
+        "SocialCentralLootRollFrame",
+        "SocialCentralLootRollResultsButton",
+        "SocialCentralLootRollResultsFrame",
+        "SocialCentralLootEpicWinFrame",
+        "SocialCentralLootTrackerFrame",
+        "SocialCentralFlightTimerFrame",
+        "SocialCentralGatherBeaconFrame",
+        "SocialCentralGatherToggleButton",
+        "SocialCentralGatherPromptModal",
+        "SocialCentralKeepTrackingButton",
+        "SocialCentralKeepTrackingPicker",
+        "SocialCentralMailAltBar",
+        "SocialCentralLFGStandaloneHost",
+        "SocialCentralLFGSideDrawer",
+        "SocialCentralLFGNativeBridgeBar",
+        "SocialCentralLFGWhisperTemplateModal",
+        "SocialCentralOfficialChatTabToggle",
+        "SocialCentralPopupAlertBanner",
+        "SocialCentralAfkBanner",
+        "SocialCentralHelpPopup",
+        "SocialCentralSlashAutocomplete",
+        "SocialCentralUpdatePopup",
+        "SocialCentralMetaModal",
+        "SocialCentralAccountIgnoreModal",
+        "SocialCentralAddAvoidModal",
+        "SocialCentralBNetPickerModal",
+        "SocialCentralChatFolderModal",
+        "SocialCentralChecklistModal",
+        "SocialCentralCreateRoomModal",
+        "SocialCentralDeleteThreadModal",
+        "SocialCentralDungeonLogPromptModal",
+        "SocialCentralExportImportModal",
+        "SocialCentralFilteredChatModal",
+        "SocialCentralFolderBatchModal",
+        "SocialCentralForwardMsgModal",
+        "SocialCentralGroupBuffAuditModal",
+        "SocialCentralMentionKeywordsModal",
+        "SocialCentralNewChatModal",
+        "SocialCentralPollModal",
+        "SocialCentralProfModal",
+        "SocialCentralRemoveAltModal",
+        "SocialCentralRoomInvModal",
+        "SocialCentralScheduleMsgModal",
+        "SocialCentralStarredMsgsModal",
+        "SocialCentralAllianceModal",
+        "SocialCentralClanAbsenceModal",
+        "SocialCentralClanInfoModal",
+        "SocialCentralConfirmModal",
+        "SocialCentralCreatePollModal",
+        "SocialCentralDiplomacyModal",
+        "SocialCentralDisambigModal",
+        "SocialCentralEventModal",
+        "SocialCentralGuildPollsModal",
+        "SocialCentralGuildRecruitModal",
+        "SocialCentralModal",
+        "SocialCentralMyProfileModal",
+        "SocialCentralRosterHistoryModal",
+    }) do
+        local gf = _G[gName]
+        if gf and gf.IsShown and gf:IsShown() and gf.Hide then
+            pcall(gf.Hide, gf)
+        end
+    end
+    if ns.UI and ns.UI.Hide then
+        pcall(ns.UI.Hide, ns.UI)
+    end
+    if ns.NotificationToast and ns.NotificationToast.DismissAll then
+        pcall(ns.NotificationToast.DismissAll, ns.NotificationToast)
+    end
+    if ns.MinimapPreview and ns.MinimapPreview.ClearAll then
+        pcall(ns.MinimapPreview.ClearAll, ns.MinimapPreview)
+    end
+    if ns.LFGFrameTab and ns.LFGFrameTab.HideAllIntegrations then
+        pcall(ns.LFGFrameTab.HideAllIntegrations, ns.LFGFrameTab)
+    end
+    if ns.FlightTimes and ns.FlightTimes.RefreshTimerVisibility then
+        pcall(ns.FlightTimes.RefreshTimerVisibility, ns.FlightTimes)
+    end
+    if ns.QuickBar and ns.QuickBar.Refresh then
+        pcall(ns.QuickBar.Refresh, ns.QuickBar)
+    end
+    if ns.LootRollUI and ns.LootRollUI.SyncOfficialRollBarVisibility then
+        pcall(ns.LootRollUI.SyncOfficialRollBarVisibility, ns.LootRollUI)
+    end
+    if ns.LootRollUI and ns.LootRollUI.SyncResultsButton then
+        pcall(ns.LootRollUI.SyncResultsButton, ns.LootRollUI)
+    end
+    if ns.LootTrackerUI and ns.LootTrackerUI.SyncAutoVisibility then
+        pcall(ns.LootTrackerUI.SyncAutoVisibility, ns.LootTrackerUI)
+    end
+    if ns.GatherUI and ns.GatherUI.SyncToggleButton then
+        pcall(ns.GatherUI.SyncToggleButton, ns.GatherUI)
+    end
+    if ns.GatherUI and ns.GatherUI.RefreshNodeVisuals then
+        pcall(ns.GatherUI.RefreshNodeVisuals, ns.GatherUI, nil)
+    end
+    if ns.TalentGuideUI and ns.TalentGuideUI.RefreshOfficialWindow then
+        pcall(ns.TalentGuideUI.RefreshOfficialWindow, ns.TalentGuideUI)
+    end
+    if ns.Spotter and ns.Spotter.Clear then
+        pcall(ns.Spotter.Clear, ns.Spotter, false)
+    end
+    if ns.SpotterHUD and ns.SpotterHUD.Hide then
+        pcall(ns.SpotterHUD.Hide, ns.SpotterHUD)
+    end
 end
 
 --- Quarantine and clean up an aborted frame construction so zombie empty windows never persist.

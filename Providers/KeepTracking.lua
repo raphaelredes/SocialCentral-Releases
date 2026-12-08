@@ -247,6 +247,11 @@ local function ApplyRecoveryButtonTheme(btn)
 end
 
 local function ScheduleEvaluate(delaySec)
+    if not (KeepTracking:IsEnabled() and not KeepTracking:IsExternalAddonLoaded()) then
+        KeepTracking.timerToken = (KeepTracking.timerToken or 0) + 1
+        KeepTracking:Evaluate()
+        return
+    end
     if not (C_Timer and C_Timer.After) then
         return
     end
@@ -956,6 +961,16 @@ local function EnsureSlashAlias()
     end
     _G.SLASH_SCKEEPTRACKING1 = "/ktr"
     _G.SlashCmdList.SCKEEPTRACKING = function(msg)
+        if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("keeptracking") then
+            if ns.PrintDisabledModuleNotice and Compat.IsAddonEnabled and Compat.IsAddonEnabled() then
+                ns:PrintDisabledModuleNotice("radar", "keepTracking")
+            elseif ns.Print then
+                ns._allowPrintWhileDisabled = true
+                ns:Print("|cffff9b3d%s|r", L["SocialCentral is currently disabled in-game. Type /sc on or open Esc -> Options -> AddOns -> SocialCentral to re-enable."])
+                ns._allowPrintWhileDisabled = nil
+            end
+            return
+        end
         local sub = (type(msg) == "string") and msg:lower():match("^%s*(%S*)") or ""
         if sub == "status" then
             KeepTracking:PrintStatus()
@@ -994,10 +1009,12 @@ function KeepTracking:Init()
             KeepTracking.loading = true
         end)
         ns.RegisterEvent(eventHost, "MINIMAP_UPDATE_TRACKING", function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             ScheduleEvaluate(0.45)
             KeepTracking:RefreshPicker()
         end)
         ns.RegisterEvent(eventHost, "SPELLS_CHANGED", function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             ScheduleEvaluate(0.45)
             KeepTracking:RefreshPicker()
         end)
@@ -1018,11 +1035,13 @@ function KeepTracking:Init()
             ScheduleEvaluate(0.45)
         end)
         ns.RegisterEvent(eventHost, "UNIT_SPELLCAST_STOP", function(_, _, unit)
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             if unit == "player" then
                 ScheduleEvaluate(0.45)
             end
         end)
         ns.RegisterEvent(eventHost, "UNIT_SPELLCAST_CHANNEL_STOP", function(_, _, unit)
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             if unit == "player" then
                 ScheduleEvaluate(0.45)
             end

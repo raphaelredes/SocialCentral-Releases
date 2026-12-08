@@ -8,7 +8,7 @@
 ## Notes-esES: Activa la duración estimada en el Mapa de Vuelo y la barra de cuenta regresiva de llegada.
 ## Notes-esMX: Activa la duración estimada en el Mapa de Vuelo y la barra de cuenta regresiva de llegada.
 ## Author: raphaelredes
-## Version: 0.2.49
+## Version: 0.2.50
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

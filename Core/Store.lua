@@ -598,7 +598,13 @@ end
 function Store:NotifyWatchlistOnline(entry, opts)
     if not entry then return false end
     if opts and opts.suppressAlert then return false end
-    if (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false) or (Compat.IsFocusSilenced and Compat.IsFocusSilenced(entry.id or entry.displayName)) then
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("watchlist"))
+        or (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false)
+        or (Compat.IsFocusSilenced and Compat.IsFocusSilenced(entry.id or entry.displayName))
+    then
         return false
     end
     local alerts = ns.db and ns.db.settings and ns.db.settings.alerts
@@ -818,6 +824,199 @@ function Store:InvalidateWatchlistIndex()
     end
 end
 
+function Store:RecordSessionOffline(rawNameOrKey, source, ttlSec)
+    if type(rawNameOrKey) ~= "string" or rawNameOrKey == "" then return false end
+    local lk, _, disp
+    if Compat and Compat.ParseCharacterFields then
+        lk, _, disp = Compat.ParseCharacterFields(rawNameOrKey)
+    end
+    if (not lk or lk == "") and Compat and Compat.ParseCharacterName then
+        local p = Compat.ParseCharacterName(rawNameOrKey)
+        if p then
+            lk = p.lookupKey
+            disp = p.displayName
+        end
+    end
+    if not lk or lk == "" then return false end
+
+    local nowWall = time()
+    local nowMono = (GetTime and GetTime()) or nowWall
+    local ttl = tonumber(ttlSec) or 120
+
+    self._sessionOfflineByLookup = self._sessionOfflineByLookup or {}
+    local offCount = 0
+    for k, rec in pairs(self._sessionOfflineByLookup) do
+        if type(rec) ~= "table" or nowMono > (rec.untilMono or 0) then
+            self._sessionOfflineByLookup[k] = nil
+        else
+            offCount = offCount + 1
+        end
+    end
+    if offCount > 240 then
+        self._sessionOfflineByLookup = {}
+    end
+    self._sessionOfflineByLookup[lk] = {
+        wallAt = nowWall,
+        monoAt = nowMono,
+        untilMono = nowMono + ttl,
+        source = source or "offline",
+    }
+
+    if self.liveUnitObs then
+        self.liveUnitObs[lk] = nil
+    end
+    if type(self.nearby) == "table" and type(self.nearby[lk]) == "table" then
+        self.nearby[lk].online = false
+        self.nearby[lk].offlineAt = nowWall
+    end
+
+    if source == "who" or source == "probe" or source == "whisper_miss" or source == "addon_bye" or source == "friend" or source == "guild" or source == "group" or source == "bnet" then
+        self._sessionWhoPresence = self._sessionWhoPresence or {}
+        local wCount = 0
+        for wk, wv in pairs(self._sessionWhoPresence) do
+            if type(wv) ~= "table" or (nowWall - (wv.checkedAt or 0)) > 900 then
+                self._sessionWhoPresence[wk] = nil
+            else
+                wCount = wCount + 1
+            end
+        end
+        if wCount > 240 then
+            self._sessionWhoPresence = {}
+        end
+        local prevWho = self._sessionWhoPresence[lk]
+        self._sessionWhoPresence[lk] = {
+            online = false,
+            checkedAt = nowWall,
+            source = source,
+            displayName = disp or (prevWho and prevWho.displayName) or rawNameOrKey,
+            level = prevWho and prevWho.level or nil,
+            classFile = prevWho and prevWho.classFile or nil,
+            area = prevWho and prevWho.area or nil,
+            guild = prevWho and prevWho.guild or nil,
+        }
+    end
+    return true
+end
+
+function Store:RecordSessionOnline(rawNameOrKey, info)
+    if type(rawNameOrKey) ~= "string" or rawNameOrKey == "" then return false end
+    local lk, _, disp
+    if Compat and Compat.ParseCharacterFields then
+        lk, _, disp = Compat.ParseCharacterFields(rawNameOrKey)
+    end
+    if (not lk or lk == "") and Compat and Compat.ParseCharacterName then
+        local p = Compat.ParseCharacterName(rawNameOrKey)
+        if p then
+            lk = p.lookupKey
+            disp = p.displayName
+        end
+    end
+    if not lk or lk == "" then return false end
+
+    local nowWall = time()
+    info = type(info) == "table" and info or {}
+    local src = info.source or "online"
+    if src == "probe" then
+        return false
+    end
+
+    if self._sessionOfflineByLookup then
+        self._sessionOfflineByLookup[lk] = nil
+    end
+    if type(self.nearby) == "table" and type(self.nearby[lk]) == "table" then
+        self.nearby[lk].offlineAt = nil
+        if src == "who" or src == "target" or src == "group" or src == "chat" or src == "addon" then
+            self.nearby[lk].online = true
+        end
+    end
+
+    if src == "who" or src == "chat_who" or src == "addon" or src == "target" or src == "group" or src == "friend" or src == "guild" or src == "bnet" then
+        self._sessionWhoPresence = self._sessionWhoPresence or {}
+        local prev = self._sessionWhoPresence[lk]
+        self._sessionWhoPresence[lk] = {
+            online = true,
+            checkedAt = nowWall,
+            source = src,
+            displayName = disp or (prev and prev.displayName) or rawNameOrKey,
+            level = (info.level and info.level > 0 and info.level) or (prev and prev.level) or nil,
+            classFile = info.classFile or (prev and prev.classFile) or nil,
+            area = (info.area and info.area ~= "" and info.area) or (prev and prev.area) or nil,
+            guild = (info.guild and info.guild ~= "" and info.guild) or (prev and prev.guild) or nil,
+        }
+    end
+    return true
+end
+
+function Store:GetSessionWhoPresence(rawNameOrKey)
+    if type(rawNameOrKey) ~= "string" or rawNameOrKey == "" or type(self._sessionWhoPresence) ~= "table" then
+        return nil
+    end
+    local lk = nil
+    if Compat and Compat.ParseCharacterFields then
+        lk = Compat.ParseCharacterFields(rawNameOrKey)
+    end
+    if not lk or lk == "" then
+        lk = rawNameOrKey:lower()
+    end
+    local rec = self._sessionWhoPresence[lk]
+    if type(rec) ~= "table" then return nil end
+    if (time() - (rec.checkedAt or 0)) > 900 then
+        self._sessionWhoPresence[lk] = nil
+        return nil
+    end
+    return rec
+end
+
+function Store:IsSessionOfflineAfter(lookupKey, refWallTs)
+    if type(lookupKey) ~= "string" or lookupKey == "" or type(self._sessionOfflineByLookup) ~= "table" then
+        return false, nil
+    end
+    local rec = self._sessionOfflineByLookup[lookupKey]
+    if type(rec) ~= "table" then
+        return false, nil
+    end
+    local nowMono = (GetTime and GetTime()) or time()
+    if nowMono > (rec.untilMono or 0) then
+        self._sessionOfflineByLookup[lookupKey] = nil
+        return false, nil
+    end
+    local ref = tonumber(refWallTs) or 0
+    if ref <= 0 or (rec.wallAt or 0) >= ref then
+        return true, rec.source
+    end
+    return false, nil
+end
+
+function Store:IsAuthoritativeOffline(lookupKey, displayName, guid)
+    local lk = (type(lookupKey) == "string" and lookupKey ~= "") and lookupKey:lower() or nil
+    if not lk and type(displayName) == "string" and displayName ~= "" and Compat and Compat.ParseCharacterFields then
+        lk = Compat.ParseCharacterFields(displayName)
+    end
+    if Compat and Compat.GetMyGroupMemberConnection and displayName then
+        local grpConn = Compat.GetMyGroupMemberConnection(displayName, guid)
+        if grpConn == false then
+            return true, "group"
+        end
+    end
+    if lk then
+        if self.guildOfflineByLookup and self.guildOfflineByLookup[lk] == true then
+            return true, "guild"
+        end
+        local dirRow = self.socialDirectoryByLookup and self.socialDirectoryByLookup[lk]
+        if dirRow and dirRow.sources and dirRow.sources.friend == true and dirRow.friendOnline ~= true then
+            return true, "friend"
+        end
+        local bInfo = ns.Social and ns.Social.GetBNetLinkInfo and ns.Social:GetBNetLinkInfo(lk)
+        if bInfo and bInfo.isBNet and bInfo.online == true and bInfo.activeLookupKey and bInfo.activeLookupKey ~= lk then
+            local isAct = (bInfo.activeLookupKeys and bInfo.activeLookupKeys[lk] == true)
+            if not isAct then
+                return true, "bnet"
+            end
+        end
+    end
+    return false, nil
+end
+
 -- Cross-pollinate Watchlist rows whenever live Social or Nearby detects a watched player.
 function Store:SyncWatchlistObservation(rawName, data, opts)
     if ns.DemoShowcase and ns.DemoShowcase.IsActive and ns.DemoShowcase:IsActive() then return end
@@ -913,6 +1112,15 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
         if isLinkedAltTarget and not exactMatch then
             local obsOn = data.online
             if obsOn == true then
+                if data.source == "probe" then
+                    return
+                end
+                if self:IsAuthoritativeOffline(parsed.lookupKey, parsed.displayName, data.guid) then
+                    return
+                end
+                if (data.source == "guild_sighting" or data.source == "nearby") and self:IsSessionOfflineAfter(parsed.lookupKey, now - 60) then
+                    return
+                end
                 local prevSt = entry.status
                 local wasExp = (entry._expiredOnline == true)
                 entry.status = "online"
@@ -925,6 +1133,7 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
                 if data.source then entry.source = data.source end
                 entry.lastSeen = now
                 entry.lastChecked = now
+                self:RecordSessionOnline(parsed.displayName, data)
                 if not (opts and opts.suppressAlert) and prevSt ~= "online" and not wasExp then
                     self:NotifyWatchlistOnline(entry, opts)
                 end
@@ -936,6 +1145,7 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
                 entry.activeAltLevel = nil
                 entry.status = "offline"
                 entry._expiredOnline = nil
+                self:RecordSessionOffline(parsed.displayName, data.source or "offline", 120)
                 changed = true
             end
             return
@@ -952,10 +1162,36 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
 
         local prevStatus = entry.status
         local obsOnline = data.online
+        if obsOnline == true then
+            -- Never mark a player online from silent probe timeouts; only positive confirmation is trusted.
+            if data.source == "probe" then
+                return
+            end
+            if Compat.GetMyGroupMemberConnection and Compat.GetMyGroupMemberConnection(parsed.displayName, data.guid) == false then
+                return
+            end
+            if data.source ~= "who" and data.source ~= "friend" and data.source ~= "guild" and data.source ~= "bnet" then
+                if data.source == "guild_sighting" or data.source == "nearby" then
+                    if self:IsAuthoritativeOffline(parsed.lookupKey, parsed.displayName, data.guid)
+                        or self:IsSessionOfflineAfter(parsed.lookupKey, now - 60)
+                    then
+                        return
+                    end
+                elseif data.source == "chat" then
+                    if self:IsAuthoritativeOffline(parsed.lookupKey, parsed.displayName, data.guid)
+                        or self:IsSessionOfflineAfter(parsed.lookupKey, now - 5)
+                    then
+                        return
+                    end
+                end
+            end
+        end
         if obsOnline == false and entry.watchAllAlts == true and entry.activeAltLookup and entry.activeAltLookup ~= parsed.lookupKey then
             local altLiveSoc = self.socialByLookup and self.socialByLookup[entry.activeAltLookup]
             local altLiveGrp = Compat.IsInMyGroupConnected and Compat.IsInMyGroupConnected(entry.activeAltName or entry.activeAltLookup)
-            if (altLiveSoc and altLiveSoc.online == true) or altLiveGrp then
+            if (altLiveSoc and altLiveSoc.online == true and (altLiveSoc.friendOnline == true or altLiveSoc.guildOnline == true or (altLiveSoc.bnetOnline == true and altLiveSoc.bnetState == "wow_forever")))
+                or altLiveGrp
+            then
                 return
             end
         end
@@ -978,10 +1214,13 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
                 end
             end
         end
-        local trustedSurnameSource = (data.source == "friend" or data.source == "bnet" or data.source == "guild" or data.source == "target" or data.source == "who" or data.source == "probe" or data.source == "addon")
+        local trustedSurnameSource = (data.source == "friend" or data.source == "bnet" or data.source == "guild" or data.source == "target" or data.source == "who" or data.source == "addon")
             or (data.guid and entry.guid and data.guid == entry.guid)
         if data.status == "unknown" and obsOnline == nil then
             entry.status = "unknown"
+            if data.source == nil then
+                entry.source = nil
+            end
             entry.truncatedWarning = nil
         elseif obsOnline ~= nil then
             entry.status = obsOnline and "online" or "offline"
@@ -989,7 +1228,7 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
             entry.truncatedWarning = nil
         end
         if obsOnline == true then
-            if (data.area and data.area ~= "") or data.source == "who" or data.source == "bnet" or data.source == "friend" or data.source == "guild" or data.source == "addon" or data.source == "probe" then
+            if (data.area and data.area ~= "") or data.source == "who" or data.source == "bnet" or data.source == "friend" or data.source == "guild" or data.source == "addon" then
                 entry._needsWhoEnrich = nil
             end
         elseif obsOnline == false then
@@ -1050,6 +1289,7 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
             entry._staleSettled = nil
             entry.lastSeen = now
             entry.lastChecked = now
+            self:RecordSessionOnline(parsed.displayName, data)
             local allowUnknown = ((opts and opts.allowUnknownTransition == true) or data.source == "addon" or data.source == "who" or data.source == "friend" or data.source == "guild" or data.source == "bnet")
                 and (now - (entry.addedAt or 0)) >= 3
                 and not wasExpired
@@ -1063,9 +1303,7 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
             if obsLastSeen and obsLastSeen > 0 and obsLastSeen <= now and ((not entry.lastSeen) or entry.lastSeen <= 0 or (obsLastSeen > entry.lastSeen + 3600)) then
                 entry.lastSeen = obsLastSeen
             end
-            if self.liveUnitObs and parsed and parsed.lookupKey then
-                self.liveUnitObs[parsed.lookupKey] = nil
-            end
+            self:RecordSessionOffline(parsed.displayName, data.source or "offline", 120)
         end
         changed = true
     end

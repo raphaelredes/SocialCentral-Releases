@@ -3204,6 +3204,9 @@ function SkillCombo:HandleActionSlotChanged(slot)
     if self._restoringSlots or IsCombatLocked() then
         return
     end
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     local slotNum = tonumber(slot)
     if not slotNum or slotNum < 1 or slotNum > MAX_BAR_SLOTS then
         return
@@ -3272,6 +3275,9 @@ function SkillCombo:HandleActionSlotChanged(slot)
 end
 
 function SkillCombo:CheckForNewlyLearnedSuggestions()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     local s = GetSettings()
     if s and (s.skillComboEnabled == false or s.skillComboAutoSuggest == false) then
         return
@@ -3347,6 +3353,11 @@ function SkillCombo:Init()
     self:RefreshActionSlotCache()
 
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (ns.db and ns.db.settings and ns.db.settings.skillComboEnabled == false)
+        then
+            return
+        end
         SkillCombo:GetPlayerClass()
         SkillCombo:ScanSpellbook()
         if (SkillCombo._baselineKnown == nil or not next(SkillCombo._baselineKnown)) and #SkillCombo.knownList > 0 then
@@ -3357,6 +3368,11 @@ function SkillCombo:Init()
         end
         if C_Timer and C_Timer.After then
             C_Timer.After(0.4, function()
+                if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                    or (ns.db and ns.db.settings and ns.db.settings.skillComboEnabled == false)
+                then
+                    return
+                end
                 SkillCombo:ScanSpellbook()
                 if (SkillCombo._baselineKnown == nil or not next(SkillCombo._baselineKnown)) and #SkillCombo.knownList > 0 then
                     SkillCombo._baselineKnown = {}
@@ -3372,16 +3388,32 @@ function SkillCombo:Init()
     end)
 
     ns.RegisterEvent(self, "CURSOR_CHANGED", function()
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (ns.db and ns.db.settings and ns.db.settings.skillComboEnabled == false)
+        then
+            return
+        end
         SkillCombo:SnapshotCursor()
     end)
 
     ns.RegisterEvent(self, "ACTIONBAR_SLOT_CHANGED", function(_, _, slot)
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (ns.db and ns.db.settings and ns.db.settings.skillComboEnabled == false)
+        then
+            return
+        end
         SkillCombo:HandleActionSlotChanged(slot)
     end)
 
     ns.RegisterEvent(self, "ACTIONBAR_PAGE_CHANGED", function()
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (ns.db and ns.db.settings and ns.db.settings.skillComboEnabled == false)
+        then
+            return
+        end
         if C_Timer and C_Timer.After then
             C_Timer.After(0.05, function()
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
                 SkillCombo:RefreshActionSlotCache()
                 ns:Emit("SKILL_COMBO_SLOTS_REFRESHED")
             end)
@@ -3392,8 +3424,14 @@ function SkillCombo:Init()
     end)
 
     ns.RegisterEvent(self, "UPDATE_BONUS_ACTIONBAR", function()
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (ns.db and ns.db.settings and ns.db.settings.skillComboEnabled == false)
+        then
+            return
+        end
         if C_Timer and C_Timer.After then
             C_Timer.After(0.05, function()
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
                 SkillCombo:RefreshActionSlotCache()
                 ns:Emit("SKILL_COMBO_SLOTS_REFRESHED")
             end)
@@ -3404,6 +3442,11 @@ function SkillCombo:Init()
     end)
 
     ns.RegisterEvent(self, "TRAINER_SHOW", function()
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (ns.db and ns.db.settings and ns.db.settings.skillComboEnabled == false)
+        then
+            return
+        end
         SkillCombo._trainerOpen = true
         SkillCombo._trainerPendingSuggest = false
     end)
@@ -3411,10 +3454,21 @@ function SkillCombo:Init()
     ns.RegisterEvent(self, "TRAINER_CLOSED", function()
         if not SkillCombo._trainerOpen then return end
         SkillCombo._trainerOpen = false
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (ns.db and ns.db.settings and ns.db.settings.skillComboEnabled == false)
+        then
+            SkillCombo._trainerPendingSuggest = false
+            return
+        end
         if SkillCombo._trainerPendingSuggest then
             SkillCombo._trainerPendingSuggest = false
             if C_Timer and C_Timer.After then
                 C_Timer.After(0.45, function()
+                    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                        or (ns.db and ns.db.settings and ns.db.settings.skillComboEnabled == false)
+                    then
+                        return
+                    end
                     SkillCombo:CheckForNewlyLearnedSuggestions()
                 end)
             else
@@ -3424,12 +3478,22 @@ function SkillCombo:Init()
     end)
 
     local function OnSpellLearned()
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (ns.db and ns.db.settings and ns.db.settings.skillComboEnabled == false)
+        then
+            return
+        end
         if SkillCombo._trainerOpen then
             SkillCombo._trainerPendingSuggest = true
             return
         end
         if C_Timer and C_Timer.After then
             C_Timer.After(0.35, function()
+                if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                    or (ns.db and ns.db.settings and ns.db.settings.skillComboEnabled == false)
+                then
+                    return
+                end
                 SkillCombo:CheckForNewlyLearnedSuggestions()
             end)
         else
@@ -3440,6 +3504,11 @@ function SkillCombo:Init()
     ns.RegisterEvent(self, "LEARNED_SPELL_IN_SKILL_LINE", OnSpellLearned)
     ns.RegisterEvent(self, "LEARNED_SPELL_IN_TAB", OnSpellLearned)
     ns.RegisterEvent(self, "SPELLS_CHANGED", function()
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (ns.db and ns.db.settings and ns.db.settings.skillComboEnabled == false)
+        then
+            return
+        end
         if SkillCombo._trainerOpen then
             SkillCombo._trainerPendingSuggest = true
             return
@@ -3449,6 +3518,11 @@ function SkillCombo:Init()
             if C_Timer and C_Timer.After then
                 C_Timer.After(0.45, function()
                     SkillCombo._spellsDebounce = false
+                    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                        or (ns.db and ns.db.settings and ns.db.settings.skillComboEnabled == false)
+                    then
+                        return
+                    end
                     SkillCombo:CheckForNewlyLearnedSuggestions()
                 end)
             else

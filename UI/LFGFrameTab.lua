@@ -2219,8 +2219,8 @@ local function SyncHostNativeTabs(parentFrame, scTab, isEmbeddedActive, namedKey
     if IsCombatLocked() then
         return
     end
-    local nativeTabs = DiscoverRightSideTabs(parentFrame, scTab, namedKeys)
     if isEmbeddedActive then
+        local nativeTabs = DiscoverRightSideTabs(parentFrame, scTab, namedKeys)
         parentFrame._scDimmedNativeTabs = parentFrame._scDimmedNativeTabs or {}
         for _, nt in ipairs(nativeTabs) do
             if IsSafeUiObj(nt) then
@@ -2229,14 +2229,11 @@ local function SyncHostNativeTabs(parentFrame, scTab, isEmbeddedActive, namedKey
             end
         end
     else
-        for _, nt in ipairs(nativeTabs) do
-            if IsSafeUiObj(nt) then
-                DimNativeTabSelectionVisual(nt, false)
-            end
-        end
-        if type(parentFrame._scDimmedNativeTabs) == "table" then
+        if type(parentFrame._scDimmedNativeTabs) == "table" and next(parentFrame._scDimmedNativeTabs) ~= nil then
             for nt in pairs(parentFrame._scDimmedNativeTabs) do
-                DimNativeTabSelectionVisual(nt, false)
+                if IsSafeUiObj(nt) then
+                    DimNativeTabSelectionVisual(nt, false)
+                end
                 parentFrame._scDimmedNativeTabs[nt] = nil
             end
         end
@@ -11281,6 +11278,12 @@ end
 
 function LFGFrameTab:ScheduleShortcutOpenChecks(winKey, parentFrame, ensureTabFn, openSeq)
     if not parentFrame or not winKey then return end
+    if not self:IsShortcutEligible(winKey) then
+        if ensureTabFn then
+            ensureTabFn()
+        end
+        return
+    end
     local seq = openSeq or ((self._hostOpenState[parentFrame] and self._hostOpenState[parentFrame].openSeq) or 0)
     local function RunPass(isSettlePass)
         local combatNow = IsCombatLocked()
@@ -11364,6 +11367,13 @@ function LFGFrameTab:AttachHooks()
     self.hooked = true
 
     parent:HookScript("OnShow", function()
+        if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("I") then
+            if LFGFrameTab.active then LFGFrameTab:HideSubPanel(false) end
+            if ns.UI and ns.UI.CloseEmbeddedIfHost then ns.UI:CloseEmbeddedIfHost(parent) end
+            if LFGFrameTab.sideTab then LFGFrameTab.sideTab:Hide() end
+            if LFGFrameTab.nativeBridgeBar then LFGFrameTab.nativeBridgeBar:Hide() end
+            return
+        end
         local openSeq = LFGFrameTab:MarkHostOpening(parent, "I")
         if LFGFrameTab.standaloneHost and LFGFrameTab.standaloneHost:IsShown() then
             LFGFrameTab.standaloneHost:Hide()
@@ -11399,6 +11409,11 @@ function LFGFrameTab:AttachHooks()
     if hooksecurefunc and type(parent.UpdateTabs) == "function" and not parent._scHookedUpdateTabs then
         parent._scHookedUpdateTabs = true
         hooksecurefunc(parent, "UpdateTabs", function()
+            if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("I") then
+                if not LFGFrameTab.active and not (LFGFrameTab.sideTab and LFGFrameTab.sideTab:IsShown()) and not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
+                    return
+                end
+            end
             LFGFrameTab:EnsureSideTab()
             if LFGFrameTab.active then
                 local now = (GetTime and GetTime()) or 0
@@ -11467,6 +11482,12 @@ function LFGFrameTab:AttachHooks()
     if _G.LFGListingFrame and _G.LFGListingFrame.HookScript and not _G.LFGListingFrame._scArtHooked then
         _G.LFGListingFrame._scArtHooked = true
         _G.LFGListingFrame:HookScript("OnShow", function()
+            if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("I") then
+                if LFGFrameTab.nativeBridgeBar then
+                    LFGFrameTab.nativeBridgeBar:Hide()
+                end
+                return
+            end
             LFGFrameTab._lastListingTabShownAt = (GetTime and GetTime()) or 0
             if C_Timer and C_Timer.After then
                 C_Timer.After(0, function()
@@ -11618,6 +11639,12 @@ function LFGFrameTab:AttachSocialUI()
             self.socialHooked = true
 
             parent:HookScript("OnShow", function()
+                if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("O") then
+                    if ns.UI and ns.UI.CloseEmbeddedIfHost then ns.UI:CloseEmbeddedIfHost(parent) end
+                    local sTab = LFGFrameTab._socialTabsByHost and LFGFrameTab._socialTabsByHost[parent]
+                    if sTab then sTab:Hide() end
+                    return
+                end
                 local openSeq = LFGFrameTab:MarkHostOpening(parent, "O")
                 if not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
                     if ns.UI and ns.UI.CloseEmbeddedIfHost then
@@ -11637,6 +11664,13 @@ function LFGFrameTab:AttachSocialUI()
                 for _, methodName in ipairs({ "SelectTab", "SetTab", "OnTabSelected", "ShowTab" }) do
                     if type(parent[methodName]) == "function" then
                         hooksecurefunc(parent, methodName, function()
+                            if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("O") then
+                                local hasTab = (LFGFrameTab._socialTabsByHost and LFGFrameTab._socialTabsByHost[parent] and LFGFrameTab._socialTabsByHost[parent]:IsShown())
+                                    or (LFGFrameTab.socialTab and LFGFrameTab.socialTab:IsShown())
+                                if not hasTab and not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
+                                    return
+                                end
+                            end
                             if LFGFrameTab:IsHostInOpenGrace(parent) then
                                 if ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent) and ns.UI.HideEmbeddedHostSubframes then
                                     ns.UI:HideEmbeddedHostSubframes(parent)
@@ -11660,6 +11694,13 @@ function LFGFrameTab:AttachSocialUI()
                 for _, resetMethod in ipairs({ "ResetTabs", "UpdateTabs" }) do
                     if type(parent[resetMethod]) == "function" then
                         hooksecurefunc(parent, resetMethod, function()
+                            if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("O") then
+                                local hasTab = (LFGFrameTab._socialTabsByHost and LFGFrameTab._socialTabsByHost[parent] and LFGFrameTab._socialTabsByHost[parent]:IsShown())
+                                    or (LFGFrameTab.socialTab and LFGFrameTab.socialTab:IsShown())
+                                if not hasTab and not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
+                                    return
+                                end
+                            end
                             if C_Timer and C_Timer.After then
                                 C_Timer.After(0, function()
                                     if parent and parent:IsShown() then
@@ -11694,6 +11735,9 @@ function LFGFrameTab:AttachSocialUI()
         self._globalSocialHooksAttached = true
         if type(_G.FriendsFrame_ShowSubFrame) == "function" then
             hooksecurefunc("FriendsFrame_ShowSubFrame", function()
+                if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("O") then
+                    return
+                end
                 local host = LFGFrameTab:GetPrimarySocialHost()
                 if host and host.IsShown and host:IsShown() and not LFGFrameTab:IsHostInOpenGrace(host) then
                     if ns.UI and ns.UI.CloseEmbeddedIfHost then
@@ -11824,6 +11868,12 @@ function LFGFrameTab:AttachCommunitiesUI()
             self.guildHooked = true
 
             parent:HookScript("OnShow", function()
+                if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("J") then
+                    if ns.UI and ns.UI.CloseEmbeddedIfHost then ns.UI:CloseEmbeddedIfHost(parent) end
+                    local gTab = LFGFrameTab._guildTabsByHost and LFGFrameTab._guildTabsByHost[parent]
+                    if gTab then gTab:Hide() end
+                    return
+                end
                 local openSeq = LFGFrameTab:MarkHostOpening(parent, "J")
                 if not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
                     if ns.UI and ns.UI.CloseEmbeddedIfHost then
@@ -11846,6 +11896,13 @@ function LFGFrameTab:AttachCommunitiesUI()
                 for _, methodName in ipairs({ "SetDisplayMode", "SelectTab", "SetTab", "OnTabSelected" }) do
                     if type(parent[methodName]) == "function" then
                         hooksecurefunc(parent, methodName, function()
+                            if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("J") then
+                                local hasTab = (LFGFrameTab._guildTabsByHost and LFGFrameTab._guildTabsByHost[parent] and LFGFrameTab._guildTabsByHost[parent]:IsShown())
+                                    or (LFGFrameTab.guildTab and LFGFrameTab.guildTab:IsShown())
+                                if not hasTab and not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
+                                    return
+                                end
+                            end
                             if LFGFrameTab:IsHostInOpenGrace(parent) then
                                 if ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent) and ns.UI.HideEmbeddedHostSubframes then
                                     ns.UI:HideEmbeddedHostSubframes(parent)
@@ -11868,6 +11925,13 @@ function LFGFrameTab:AttachCommunitiesUI()
                 end
                 if type(parent.OnClubSelected) == "function" then
                     hooksecurefunc(parent, "OnClubSelected", function()
+                        if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("J") then
+                            local hasTab = (LFGFrameTab._guildTabsByHost and LFGFrameTab._guildTabsByHost[parent] and LFGFrameTab._guildTabsByHost[parent]:IsShown())
+                                or (LFGFrameTab.guildTab and LFGFrameTab.guildTab:IsShown())
+                            if not hasTab and not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
+                                return
+                            end
+                        end
                         if C_Timer and C_Timer.After then
                             C_Timer.After(0, function()
                                 if parent and parent:IsShown() then
@@ -11883,6 +11947,13 @@ function LFGFrameTab:AttachCommunitiesUI()
                 for _, resetMethod in ipairs({ "ResetTabs", "UpdateTabs" }) do
                     if type(parent[resetMethod]) == "function" then
                         hooksecurefunc(parent, resetMethod, function()
+                            if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("J") then
+                                local hasTab = (LFGFrameTab._guildTabsByHost and LFGFrameTab._guildTabsByHost[parent] and LFGFrameTab._guildTabsByHost[parent]:IsShown())
+                                    or (LFGFrameTab.guildTab and LFGFrameTab.guildTab:IsShown())
+                                if not hasTab and not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
+                                    return
+                                end
+                            end
                             if C_Timer and C_Timer.After then
                                 C_Timer.After(0, function()
                                     if parent and parent:IsShown() then
@@ -12001,6 +12072,11 @@ function LFGFrameTab:AttachCharacterUI()
 
     local function QueueEnsureCharTab()
         if IsCombatLocked() then return end
+        if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("C") then
+            if not (LFGFrameTab.charTab and LFGFrameTab.charTab:IsShown()) and not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
+                return
+            end
+        end
         if C_Timer and C_Timer.After then
             C_Timer.After(0, function()
                 if not IsCombatLocked() and parent and parent:IsShown() then
@@ -12013,6 +12089,13 @@ function LFGFrameTab:AttachCharacterUI()
     end
 
     parent:HookScript("OnShow", function()
+        if ns.Compat and ns.Compat.IsWindowIntegrationEnabled and not ns.Compat.IsWindowIntegrationEnabled("C") then
+            if not IsCombatLocked() and ns.UI and ns.UI.CloseEmbeddedIfHost then
+                ns.UI:CloseEmbeddedIfHost(parent)
+            end
+            if LFGFrameTab.charTab then LFGFrameTab.charTab:Hide() end
+            return
+        end
         local openSeq = LFGFrameTab:MarkHostOpening(parent, "C")
         if not IsCombatLocked() and not (ns.UI and ns.UI.IsEmbeddedFor and ns.UI:IsEmbeddedFor(parent)) then
             if ns.UI and ns.UI.CloseEmbeddedIfHost then
@@ -12299,8 +12382,11 @@ function LFGFrameTab:RefreshOfficialChatQuickButton()
     local btn = self.officialChatBtn
     local s = ns.db and ns.db.settings
     local cf = _G.ChatFrame1
+    local addonOn = (not ns.Compat or not ns.Compat.IsAddonEnabled or ns.Compat.IsAddonEnabled())
+        and (not ns.Compat or not ns.Compat.IsAddonModuleLoaded or ns.Compat.IsAddonModuleLoaded("chat"))
     local unifiedActive = (not s or s.officialChatShortcutButton ~= false) and (_G.SocialCentralChatShortcutButton ~= nil)
-    local shouldShow = (not unifiedActive)
+    local shouldShow = addonOn
+        and (not unifiedActive)
         and cf and cf.IsShown and cf:IsShown()
         and (not s or (s.embedOfficialChat ~= false and s.officialChatQuickButton ~= false))
     if not btn then return end
@@ -12319,6 +12405,10 @@ function LFGFrameTab:AttachChatButton()
         _G.SocialCentralChatButton:Hide()
     end
     self.chatBtn = nil
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        if self.officialChatBtn then self.officialChatBtn:Hide() end
+        return
+    end
     local cf = _G.ChatFrame1
     if not cf then return end
 
@@ -12528,7 +12618,9 @@ function LFGFrameTab:RefreshProfessionQuickButton()
     local btn = self.profQuickBtn
     local s = ns.db and ns.db.settings
     local host = ResolveVisibleProfessionHost()
-    local shouldShow = (host ~= nil) and (not s or s.embedProfessionWindow ~= false)
+    local addonOn = (not ns.Compat or not ns.Compat.IsAddonEnabled or ns.Compat.IsAddonEnabled())
+        and (not ns.Compat or not ns.Compat.IsAddonModuleLoaded or ns.Compat.IsAddonModuleLoaded("alts"))
+    local shouldShow = addonOn and (host ~= nil) and (not s or s.embedProfessionWindow ~= false)
     if not btn then
         if shouldShow then
             self:AttachProfessionButton()
@@ -12549,6 +12641,10 @@ function LFGFrameTab:RefreshProfessionQuickButton()
 end
 
 function LFGFrameTab:AttachProfessionButton()
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        if self.profQuickBtn then self.profQuickBtn:Hide() end
+        return
+    end
     for _, gName in ipairs({ "ProfessionsFrame", "TradeSkillFrame", "CraftFrame" }) do
         local f = _G[gName]
         if f and f.HookScript and not hookedProfHosts[f] then
@@ -13308,8 +13404,34 @@ function LFGFrameTab:OpenOfficialModule(moduleId, forceKeepOpen)
     end
 end
 
+function LFGFrameTab:HideAllIntegrations()
+    if self.active and self.HideSubPanel then
+        pcall(self.HideSubPanel, self)
+    end
+    if ns.UI and ns.UI.CloseEmbeddedIfHost then
+        pcall(ns.UI.CloseEmbeddedIfHost, ns.UI, nil)
+    end
+    if self.sideTab then self.sideTab:Hide() end
+    if self.socialTab then self.socialTab:Hide() end
+    if self.guildTab then self.guildTab:Hide() end
+    if self.charTab then self.charTab:Hide() end
+    if self.nativeBridgeBar then self.nativeBridgeBar:Hide() end
+    if self.officialChatBtn then self.officialChatBtn:Hide() end
+    if self.profQuickBtn then self.profQuickBtn:Hide() end
+    for _, sTab in pairs(self._socialTabsByHost or {}) do
+        if sTab then sTab:Hide() end
+    end
+    for _, gTab in pairs(self._guildTabsByHost or {}) do
+        if gTab then gTab:Hide() end
+    end
+    self:SyncAllEmbeddedTabStates(true)
+end
+
 function LFGFrameTab:Init()
     Theme:RegisterListener(function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
         LFGFrameTab:RefreshTheme()
     end)
 
@@ -13347,6 +13469,9 @@ function LFGFrameTab:Init()
         end
     end
     local function RefreshIfOpen()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
         if C_Timer and C_Timer.After then
             if refreshQueued then return end
             refreshQueued = true
@@ -13366,6 +13491,9 @@ function LFGFrameTab:Init()
     ns.RegisterEvent(self, "GROUP_ROSTER_UPDATE", RefreshIfOpen)
     ns.RegisterEvent(self, "PARTY_LEADER_CHANGED", RefreshIfOpen)
     ns.RegisterEvent(self, "LFG_LIST_ACTIVE_ENTRY_UPDATE", function(_, _, created)
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            return
+        end
         RefreshIfOpen()
         LFGFrameTab:HandleOfficialActiveEntryUpdate(created)
     end)
@@ -13396,6 +13524,10 @@ function LFGFrameTab:Init()
     local tryAttachPending = false
     local function TryAttachAll()
         tryAttachPending = false
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            LFGFrameTab:HideAllIntegrations()
+            return
+        end
         if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
             if ns.RunAfterCombat then
                 ns:RunAfterCombat("lfg_try_attach_all", TryAttachAll, false)
@@ -13444,6 +13576,10 @@ function LFGFrameTab:Init()
                 end
             end
         end
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            LFGFrameTab:HideAllIntegrations()
+            return
+        end
         QueueTryAttachAll()
         SyncEmbeddedIfAnyHostShown()
     end)
@@ -13479,6 +13615,10 @@ function LFGFrameTab:Init()
 
     for _, profEv in ipairs({ "TRADE_SKILL_SHOW", "CRAFT_SHOW" }) do
         ns.RegisterEvent(self, profEv, function()
+            if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+                if LFGFrameTab.profQuickBtn then LFGFrameTab.profQuickBtn:Hide() end
+                return
+            end
             if C_Timer and C_Timer.After then
                 C_Timer.After(0.05, function() LFGFrameTab:AttachProfessionButton() end)
             else

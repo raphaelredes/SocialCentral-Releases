@@ -538,8 +538,14 @@ end
 -- 1. First-Roll Activation Prompt (Chromie Guide)
 -- ============================================================================
 function LootRollUI:ShowFirstRollPrompt(rec)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     local Theme = ns.Theme
     if not (Theme and (Theme.QueueNpcIntervention or Theme.ShowNpcGuide)) then
+        return
+    end
+    if Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then
         return
     end
     if ns.LootRoll and ns.LootRoll.HasAnsweredPrompt and ns.LootRoll:HasAnsweredPrompt() then
@@ -3122,6 +3128,12 @@ end
 -- 5. Fixed Floating Roll Results Shortcut Button
 -- ============================================================================
 function LootRollUI:ShouldShowResultsButton()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("lootroll") then
+        return false
+    end
     local s = ns.db and ns.db.settings
     local mode = (s and s.lootRollResultsButtonMode) or "when_enabled"
     if mode == "hidden" then
@@ -3129,6 +3141,10 @@ function LootRollUI:ShouldShowResultsButton()
     end
     if mode == "always" then
         return true
+    end
+    local rollEnabled = (ns.LootRoll and ns.LootRoll.IsEnabled and ns.LootRoll:IsEnabled() == true)
+    if not rollEnabled and not (ns.LootRoll and ns.LootRoll.GetActiveCount and ns.LootRoll:GetActiveCount() > 0) then
+        return false
     end
     if s and s.lootRollAutoHideWithQuickBar == true and s.quickBarEnabled ~= false then
         local qbIds = (ns.QuickBar and ns.QuickBar.GetSelectedIdsCached and ns.QuickBar:GetSelectedIdsCached()) or nil
@@ -6609,6 +6625,12 @@ function LootRollUI:Init()
     end
 
     ns.RegisterEvent(self, "START_LOOT_ROLL", function(_, _, rollID, rollTime)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
+        if ns.LootRoll and (not ns.LootRoll:IsEnabled()) and ns.LootRoll.HasAnsweredPrompt and ns.LootRoll:HasAnsweredPrompt() then
+            return
+        end
         self._userClosedActive = nil
         if self:ShouldSuppressOfficialRollBar() then
             self:SyncOfficialRollBarVisibility()
@@ -6623,6 +6645,9 @@ function LootRollUI:Init()
         end
     end)
     ns.RegisterEvent(self, "LOOT_ITEM_ROLL_WON", function(_, _, itemLink)
+        if not self:ShouldSuppressOfficialRollBar() then
+            return
+        end
         local safeLink = Safe.String(itemLink)
         ScheduleSuppressWonToast(safeLink and { link = safeLink } or nil)
     end)
@@ -6642,6 +6667,9 @@ function LootRollUI:Init()
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
         self:SyncOfficialRollBarVisibility()
         self:SyncResultsButton()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
         self:Refresh()
     end)
     ns.RegisterEvent(self, "ZONE_CHANGED_NEW_AREA", function()
@@ -6652,6 +6680,9 @@ function LootRollUI:Init()
         self:SyncResultsButton()
     end)
     ns:On("LOOT_ROLL_FIRST_PROMPT", function(rec)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
         if self:ShouldSuppressOfficialRollBar() then
             self:SyncOfficialRollBarVisibility()
         end
@@ -6664,6 +6695,9 @@ function LootRollUI:Init()
         self:Refresh(rollIdArg, reasonArg)
     end)
     ns:On("LOOT_ROLL_WINNER", function(rec)
+        if not (ns.LootRoll and ns.LootRoll.IsEnabled and ns.LootRoll:IsEnabled()) then
+            return
+        end
         if rec and rec.winnerIsMe == true and self:ShouldSuppressOfficialRollBar() then
             ScheduleSuppressWonToast(rec)
         end
@@ -6685,6 +6719,11 @@ function LootRollUI:Init()
     end)
     ns:On("SETTINGS_UPDATED", function()
         self:SyncOfficialRollBarVisibility()
+        self:SyncResultsButton()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            if self.frame and self.frame:IsShown() then self.frame:Hide() end
+            if self.resultsWindow and self.resultsWindow:IsShown() then self.resultsWindow:Hide() end
+        end
         self:Refresh()
     end)
     if ns.Theme and ns.Theme.RegisterListener then

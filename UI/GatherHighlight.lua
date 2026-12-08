@@ -862,7 +862,9 @@ function GatherUI:ToggleClassicSparklesFromButton()
 end
 
 function GatherUI:SyncToggleButton()
-    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather") then
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather"))
+    then
         if self.toggleBtnFrame and self.toggleBtnFrame:IsShown() then
             self.toggleBtnFrame:Hide()
         end
@@ -947,6 +949,16 @@ function GatherUI:SyncToggleButton()
 end
 
 function GatherUI:RefreshNodeVisuals(node)
+    local addonOff = (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather"))
+    if addonOff then
+        ApplyPlateGlow(nil)
+        self.beaconPreviewMode = nil
+        if self.beaconFrame then
+            self.beaconFrame:Hide()
+        end
+        return
+    end
     ApplyPlateGlow(node)
 
     local s = ns.db and ns.db.settings
@@ -1146,7 +1158,25 @@ local function EnsurePromptFrame()
     return m
 end
 
+local function IsTutorialsDismissedAll()
+    if Theme and Theme.IsTutorialsDismissedAll then
+        return Theme:IsTutorialsDismissedAll()
+    end
+    return (ns.db and ns.db.settings and ns.db.settings.tutorialDismissAll == true)
+        or (SocialCentralDB and SocialCentralDB.settings and SocialCentralDB.settings.tutorialDismissAll == true)
+        or (SocialCentralCharDB and SocialCentralCharDB.settings and SocialCentralCharDB.settings.tutorialDismissAll == true)
+end
+
 function GatherUI:ShowTrackingPrompt(trackInfo)
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather"))
+        or IsTutorialsDismissedAll()
+    then
+        if GatherUI.promptFrame and GatherUI.promptFrame:IsShown() then
+            GatherUI.promptFrame:Hide()
+        end
+        return
+    end
     local m = EnsurePromptFrame()
     if not m or not Theme then
         return
@@ -1172,16 +1202,12 @@ function GatherUI:ShowTrackingPrompt(trackInfo)
     end
 end
 
-local function IsTutorialsDismissedAll()
-    if Theme and Theme.IsTutorialsDismissedAll then
-        return Theme:IsTutorialsDismissedAll()
-    end
-    return (ns.db and ns.db.settings and ns.db.settings.tutorialDismissAll == true)
-        or (SocialCentralDB and SocialCentralDB.settings and SocialCentralDB.settings.tutorialDismissAll == true)
-        or (SocialCentralCharDB and SocialCentralCharDB.settings and SocialCentralCharDB.settings.tutorialDismissAll == true)
-end
-
 function GatherUI:ShowGatherTutorial(force)
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather"))
+    then
+        return false
+    end
     if not Theme or not Theme.ShowNpcGuide then
         return false
     end
@@ -1274,12 +1300,18 @@ function GatherUI:ShowGatherTutorial(force)
 end
 
 function GatherUI:MaybePromptGatherTutorial()
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather"))
+    then
+        return
+    end
     local s = ns.db and ns.db.settings
     if not s or s.gatherHighlightEnabled ~= true then
         return
     end
     self:SyncToggleButton()
-    if s.gatherHighlightQuickButton == false then
+    if s.gatherHighlightQuickButton == false or IsTutorialsDismissedAll() then
+        self._pendingTradeoffTutorial = nil
         return
     end
     if ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("gatherSoftDetectIntroAck") then
@@ -1295,6 +1327,12 @@ function GatherUI:MaybePromptGatherTutorial()
         self._gatherTutQueued = true
         C_Timer.After(0.6, function()
             GatherUI._gatherTutQueued = nil
+            if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather"))
+                or IsTutorialsDismissedAll()
+            then
+                return
+            end
             local cur = ns.db and ns.db.settings
             if cur and cur.gatherHighlightEnabled == true and cur.gatherHighlightQuickButton ~= false then
                 if not (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("gatherSoftDetectIntroAck")) then
@@ -1578,6 +1616,13 @@ function GatherUI:ScanActiveInteractHelpTip()
     if self._interactTipSessionShown then
         return
     end
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather"))
+        or IsTutorialsDismissedAll()
+    then
+        self._pendingInteractTipGuide = nil
+        return
+    end
     local s = ns.db and ns.db.settings
     if (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("gatherInteractTipExplained"))
         or (s and s.gatherInteractTipExplained == true)
@@ -1615,6 +1660,9 @@ function GatherUI:InstallInteractHelpTipWatcher()
         if GatherUI._interactTipSessionShown then
             return
         end
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
         local s = ns.db and ns.db.settings
         if not s or s.gatherHighlightEnabled ~= true or s.gatherHighlightEnhanceRange == false then
             return
@@ -1643,6 +1691,14 @@ function GatherUI:Init()
         local rf = CreateFrame("Frame")
         rf:RegisterEvent("PLAYER_REGEN_ENABLED")
         rf:SetScript("OnEvent", function()
+            if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather"))
+                or IsTutorialsDismissedAll()
+            then
+                GatherUI._pendingInteractTipGuide = nil
+                GatherUI._pendingTradeoffTutorial = nil
+                return
+            end
             if GatherUI._pendingInteractTipGuide then
                 GatherUI._pendingInteractTipGuide = nil
                 if C_Timer and C_Timer.After then
@@ -1677,26 +1733,34 @@ function GatherUI:Init()
 
     ns:On("SETTINGS_UPDATED", function()
         local sCfg = ns.db and ns.db.settings
-        if GatherUI.promptFrame and GatherUI.promptFrame:IsShown() and sCfg
-            and (sCfg.gatherHighlightEnabled == true or sCfg.gatherHighlightPromptAnswered == true) then
+        local addonOff = (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather"))
+        if GatherUI.promptFrame and GatherUI.promptFrame:IsShown()
+            and (addonOff or IsTutorialsDismissedAll() or (sCfg and (sCfg.gatherHighlightEnabled == true or sCfg.gatherHighlightPromptAnswered == true)))
+        then
             GatherUI.promptFrame:Hide()
         end
-        local enhanceNow = (sCfg ~= nil and sCfg.gatherHighlightEnabled == true and sCfg.gatherHighlightEnhanceRange ~= false)
+        local enhanceNow = (not addonOff) and (sCfg ~= nil and sCfg.gatherHighlightEnabled == true and sCfg.gatherHighlightEnhanceRange ~= false)
         if enhanceNow and GatherUI._lastEnhanceRangeOn == false then
             GatherUI._interactTipSessionShown = nil
         end
         GatherUI._lastEnhanceRangeOn = enhanceNow
-        local activeNode = ns.GatherHighlight and ns.GatherHighlight.activeNode
+        local activeNode = (not addonOff) and ns.GatherHighlight and ns.GatherHighlight.activeNode or nil
         GatherUI:RefreshNodeVisuals(activeNode)
         GatherUI:SyncToggleButton()
-        if C_Timer and C_Timer.After then
-            C_Timer.After(0.35, function()
+        if not addonOff and not IsTutorialsDismissedAll() then
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.35, function()
+                    GatherUI:MaybePromptGatherTutorial()
+                    GatherUI:ScanActiveInteractHelpTip()
+                end)
+            else
                 GatherUI:MaybePromptGatherTutorial()
                 GatherUI:ScanActiveInteractHelpTip()
-            end)
+            end
         else
-            GatherUI:MaybePromptGatherTutorial()
-            GatherUI:ScanActiveInteractHelpTip()
+            GatherUI._pendingInteractTipGuide = nil
+            GatherUI._pendingTradeoffTutorial = nil
         end
     end)
 
@@ -1710,6 +1774,12 @@ function GatherUI:Init()
     self:SyncToggleButton()
     if C_Timer and C_Timer.After then
         C_Timer.After(1.6, function()
+            if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather"))
+            then
+                GatherUI:SyncToggleButton()
+                return
+            end
             GatherUI:InstallInteractHelpTipWatcher()
             GatherUI:SyncToggleButton()
             GatherUI:MaybePromptGatherTutorial()

@@ -8,7 +8,7 @@
 ## Notes-esES: Mantiene activo el rastreo elegido (Hierbas, Minerales, Cazador...) y lo reactiva al morir o teletransportarte.
 ## Notes-esMX: Mantiene activo el rastreo elegido (Hierbas, Minerales, Cazador...) y lo reactiva al morir o teletransportarte.
 ## Author: raphaelredes
-## Version: 0.2.49
+## Version: 0.2.50
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

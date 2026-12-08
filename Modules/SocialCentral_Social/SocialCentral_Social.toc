@@ -8,7 +8,7 @@
 ## Notes-esES: Activa la pestaña Amigos (O), Seguimiento (/who), Jugadores Cercanos y Memoria Social (notas y avisos).
 ## Notes-esMX: Activa la pestaña Amigos (O), Seguimiento (/who), Jugadores Cercanos y Memoria Social (notas y avisos).
 ## Author: raphaelredes
-## Version: 0.2.49
+## Version: 0.2.50
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

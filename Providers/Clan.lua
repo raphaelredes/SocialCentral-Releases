@@ -51,6 +51,12 @@ local Clan = {
 }
 
 local function PlayClanAlertSound(self, kit)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
+    if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan") then
+        return
+    end
     if Compat.IsFocusSilenced and Compat.IsFocusSilenced() then
         return
     end
@@ -774,6 +780,7 @@ local function EnsureSilentBackgroundWhisperFilter()
         silentNotFoundPat = BuildSilentNotFoundPattern(_G.ERR_CHAT_PLAYER_NOT_FOUND_S)
     end
     local function filterFnImpl(_, _, msgRaw)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return false end
         if next(silentWhisperTargets) == nil then return false end
         if Safe.IsSecret and Safe.IsSecret(msgRaw) then return false end
         local msg = Safe.String(msgRaw)
@@ -1101,6 +1108,7 @@ function Clan:RequestExternalLFGCatchup()
 end
 
 function Clan:SendVersionHello(preferChannel)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return false end
     if not (ns.db and ns.db.settings and ns.db.settings.versionCheck ~= false) then return false end
     if not IsSaneRemoteSemVer(ns.version) then return false end
 
@@ -1113,6 +1121,9 @@ function Clan:SendVersionHello(preferChannel)
         end
     end
     if not channel then return false end
+    if channel == "GUILD" and Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan") then
+        return false
+    end
 
     return TransmitAddonMessage(self, "VH~" .. ns.version, channel, true)
 end
@@ -5717,6 +5728,9 @@ function Clan:FormatResetDuration(secs)
 end
 
 function Clan:RequestLockoutsRefresh(force)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
         return false
     end
@@ -6810,6 +6824,8 @@ end
 
 function Clan:SyncOfficialActiveLfg(forceResync)
     if self._syncingFromOfficial then return end
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+    if Compat and Compat.IsModuleEnabled and (not Compat.IsModuleEnabled("lfg")) and (not Compat.IsModuleEnabled("clan")) then return end
     if not (C_LFGList and C_LFGList.HasActiveEntryInfo and C_LFGList.GetActiveEntryInfo) then
         return
     end
@@ -10047,6 +10063,7 @@ end
 
 local function OnAddonMessage(_, _, prefix, text, chatType, sender)
     if prefix ~= Clan.PREFIX then return end
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     if chatType ~= "GUILD" and chatType ~= "PARTY" and chatType ~= "RAID" and chatType ~= "INSTANCE_CHAT" and chatType ~= "WHISPER" then
         return
     end
@@ -11373,15 +11390,19 @@ local function OnAddonMessage(_, _, prefix, text, chatType, sender)
                 })
             end
             if Store and Store.SyncWatchlistObservation then
-                Store:SyncWatchlistObservation(sParsed.displayName, {
-                    online = true,
-                    level = sLvl > 0 and sLvl or nil,
-                    classFile = sClass ~= "" and sClass or nil,
-                    area = sZone,
-                    guild = sGuild,
-                    guid = sGuid ~= "" and sGuid or nil,
-                    source = "guild_sighting",
-                }, { allowUnknownTransition = true })
+                local authOff = Store.IsAuthoritativeOffline and Store:IsAuthoritativeOffline(sParsed.lookupKey, sParsed.displayName, sGuid ~= "" and sGuid or nil)
+                local recentOff = Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(sParsed.lookupKey, time() - 60)
+                if not authOff and not recentOff then
+                    Store:SyncWatchlistObservation(sParsed.displayName, {
+                        online = true,
+                        level = sLvl > 0 and sLvl or nil,
+                        classFile = sClass ~= "" and sClass or nil,
+                        area = sZone,
+                        guild = sGuild,
+                        guid = sGuid ~= "" and sGuid or nil,
+                        source = "guild_sighting",
+                    }, { allowUnknownTransition = true })
+                end
             end
         end
     end
@@ -12320,6 +12341,7 @@ local function AcquireGlobalChatSlot(tbl, senderLk)
 end
 
 local function OnExternalChatPassive(_, eventName, text, sender, ...)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     local sTop = ns.db and ns.db.settings
     if sTop and sTop.embedLfgWindow == false then return end
     if Safe.IsSecret(text) or Safe.IsSecret(sender) then return end
@@ -12740,6 +12762,7 @@ function Clan:ScheduleNextEventReminderCheck()
         self._reminderTimer:Cancel()
         self._reminderTimer = nil
     end
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     if not (C_Timer and C_Timer.After) then return end
     local delay = self:CheckUpcomingEventReminders() or 600
     self._reminderTimer = C_Timer.NewTimer(delay, function()
@@ -13031,30 +13054,36 @@ function Clan:Init()
     end)
     if guildModOn then
         ns.RegisterEvent(self, "CALENDAR_UPDATE_EVENT_LIST", function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             Clan:RefreshGameCalendar(false)
             QueueClanEmit(1.0)
         end)
     end
     ns.RegisterEvent(self, "UPDATE_INSTANCE_INFO", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Clan._savedLockoutsDirty = true
         QueueClanEmit(0.8)
     end)
     ns.RegisterEvent(self, "LFG_UPDATE", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         QueueClanEmit(0.8)
     end)
     ns.RegisterEvent(self, "QUEST_LOG_UPDATE", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Clan._activeGroupQuestsDirty = true
         if IsClanOrLFGVisible() then
             QueueClanEmit(0.8)
         end
     end)
     ns.RegisterEvent(self, "PLAYER_LEVEL_UP", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Clan._officialActivitiesCache = nil
         if IsClanOrLFGVisible() then
             QueueClanEmit(0.5)
         end
     end)
     ns.RegisterEvent(self, "GUILD_ROSTER_UPDATE", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         local uiVisible = IsClanOrLFGVisible()
         if Compat.SyncRosterForeverNames then
             Compat.SyncRosterForeverNames(false, not uiVisible)
@@ -13066,9 +13095,16 @@ function Clan:Init()
         QueueClanEmit(1.5)
     end)
     ns.RegisterEvent(self, "GUILD_RANKS_UPDATE", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         QueueClanEmit(0.5)
     end)
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan"))
+        then
+            Clan._intelDrainPendingCombat = false
+            return
+        end
         if Clan._intelDrainPendingCombat and type(Clan.intelQueue) == "table" and #Clan.intelQueue > 0 then
             Clan._intelDrainPendingCombat = false
             if C_Timer and C_Timer.After then
@@ -13081,6 +13117,11 @@ function Clan:Init()
         end
     end)
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan"))
+        then
+            return
+        end
         Clan._pewSeq = (Clan._pewSeq or 0) + 1
         local seq = Clan._pewSeq
         local pewAt = (GetTime and GetTime()) or 0
@@ -13156,9 +13197,11 @@ function Clan:Init()
         Clan:AutoDetectMyProfessions(false)
     end)
     ns:On("ALTS_UPDATED", function()
+        if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan") then return end
         Clan:AutoDetectMyProfessions(false)
     end)
     ns.RegisterEvent(self, "PLAYER_GUILD_UPDATE", function(_, _, unit)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         local cleanUnit = (unit ~= nil and Safe and Safe.String) and Safe.String(unit) or nil
         if unit ~= nil and cleanUnit ~= "player" then return end
         local newTok = ComputeGuildScopeToken()
@@ -13199,10 +13242,12 @@ function Clan:Init()
 
     for _, grpEv in ipairs({ "GROUP_ROSTER_UPDATE", "PARTY_MEMBERS_CHANGED", "RAID_ROSTER_UPDATE", "ROLE_CHANGED_INFORM" }) do
         ns.RegisterEvent(self, grpEv, function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             if C_Timer and C_Timer.After and not Clan._autoCloseLfgQueued then
                 Clan._autoCloseLfgQueued = true
                 C_Timer.After(2.0, function()
                     Clan._autoCloseLfgQueued = false
+                    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
                     Clan:CheckAutoCloseFullDungeonLFG()
                 end)
             end
@@ -13223,6 +13268,7 @@ function Clan:Init()
             Clan._groupVerPending = true
             C_Timer.After(2.8, function()
                 Clan._groupVerPending = false
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
                 local ch = GetActiveGroupChannel()
                 if ch and HasUnverifiedGroupMembers() then
                     Clan:SendVersionHello(ch)
@@ -13232,13 +13278,16 @@ function Clan:Init()
     end
 
     ns.RegisterEvent(self, "ZONE_CHANGED_NEW_AREA", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         C_Timer.After(2.0, function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             Clan:ApplyAutoInstanceStatus()
             Clan:CheckAutoCloseFullDungeonLFG()
         end)
     end)
 
     ns.RegisterEvent(self, "LFG_LIST_ACTIVE_ENTRY_UPDATE", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         QueueClanEmit(0.8)
         if Clan.SyncOfficialActiveLfg then
             Clan:SyncOfficialActiveLfg()
@@ -13246,10 +13295,12 @@ function Clan:Init()
     end)
 
     ns.RegisterEvent(self, "LFG_LIST_APPLICANT_LIST_UPDATED", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         QueueClanEmit(0.25)
     end)
 
     ns.RegisterEvent(self, "LFG_LIST_SEARCH_RESULTS_RECEIVED", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Clan._officialSearchPendingUntil = 0
         if Clan.ScanOfficialLfgResults then
             Clan:ScanOfficialLfgResults()
@@ -13260,6 +13311,7 @@ function Clan:Init()
     end)
 
     ns.RegisterEvent(self, "LFG_LIST_SEARCH_FAILED", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Clan._officialSearchPendingUntil = 0
         if Clan.AdvanceOfficialAllSweep then
             Clan:AdvanceOfficialAllSweep()
@@ -13268,14 +13320,17 @@ function Clan:Init()
     end)
 
     ns.RegisterEvent(self, "CHAT_MSG_WHISPER", function(_, _, text, sender, ...)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Clan:HandlePotentialLfgApplicantWhisper(text, sender, select(10, ...))
     end)
 
     ns.RegisterEvent(self, "CHAT_MSG_BN_WHISPER", function(_, _, text, sender, ...)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Clan:HandlePotentialLfgApplicantWhisper(text, sender, nil, Safe.Number(select(11, ...)))
     end)
 
     ns.RegisterEvent(self, "LFG_LIST_SEARCH_RESULT_UPDATED", function(_, _, searchResultID)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         if not IsGlobalLfgListenerActive() then
             return
         end
@@ -13327,12 +13382,14 @@ function Clan:Init()
 
     ns:On("SETTINGS_UPDATED", function()
         local s = ns.db and ns.db.settings
-        if s and (s.embedLfgWindow == false or s.globalChatLfgScan == false) then
+        local addonOff = Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()
+        if addonOff or (s and (s.embedLfgWindow == false or s.globalChatLfgScan == false)) then
             if Clan.globalChatLFG and next(Clan.globalChatLFG) ~= nil then
                 wipe(Clan.globalChatLFG)
                 ns:Emit("CLAN_UPDATED")
             end
         end
+        Clan:ScheduleNextEventReminderCheck()
     end)
 
     Clan:ScheduleNextEventReminderCheck()

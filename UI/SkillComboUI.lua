@@ -416,7 +416,8 @@ function SkillComboUI:SyncComboBindings()
     end
 
     local s = GetSettings()
-    local masterOn = (not s) or (s.skillComboEnabled ~= false)
+    local addonOn = (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+    local masterOn = addonOn and ((not s) or (s.skillComboEnabled ~= false))
     local combos = (masterOn and ns.SkillCombo and ns.SkillCombo.GetCombos) and ns.SkillCombo:GetCombos() or {}
 
     local sigParts = {}
@@ -1612,7 +1613,8 @@ function SkillComboUI:RefreshComboBar()
     self._barSyncPending = false
 
     local s = GetSettings()
-    local modOn = (not s) or (s.skillComboEnabled ~= false)
+    local addonOn = (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+    local modOn = addonOn and ((not s) or (s.skillComboEnabled ~= false))
     local barOn = modOn and ((not s) or (s.skillComboBarEnabled ~= false))
     if not barOn then
         if self.comboBar and self.comboBar:IsShown() then
@@ -1773,7 +1775,9 @@ function SkillComboUI:RefreshActionBarBadges()
     end
 
     local s = GetSettings()
-    if s and (s.skillComboEnabled == false or s.skillComboShowActionBarBadges == false) then
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (s and (s.skillComboEnabled == false or s.skillComboShowActionBarBadges == false))
+    then
         return
     end
 
@@ -3940,6 +3944,7 @@ function SkillComboUI:OpenManager(opts)
 end
 
 function SkillComboUI:ShowSuggestionWithChromie(payload)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     if type(payload) ~= "table" or type(payload.suggestion) ~= "table" then return end
     if IsCombatLocked() then
         self._suggestPending = payload
@@ -4148,7 +4153,16 @@ function SkillComboUI:ShowClassGuideWithChromie(manual)
     return shown
 end
 
+function SkillComboUI:SyncAll()
+    self:SyncComboBindings()
+    self:RefreshComboBar()
+    self:RefreshActionBarBadges()
+end
+
 function SkillComboUI:MaybeShowIntroTutorial()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     local s = GetSettings()
     if s and (s.skillComboEnabled == false or s.skillComboAutoSuggest == false) then
         return
@@ -4202,6 +4216,15 @@ function SkillComboUI:Init()
 
     -- Handle active Combo Bar drag-to-official-bar / slot-pick AND locked-bar spell merge drop
     ns.RegisterEvent(self, "GLOBAL_MOUSE_UP", function(_, _, mouseBtn)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            if SkillComboUI._slotPickCombo then
+                SkillComboUI:StopOfficialSlotPick()
+            end
+            if SkillComboUI._draggingCombo then
+                SkillComboUI:FinishComboBarDrag(true)
+            end
+            return
+        end
         if mouseBtn == "RightButton" then
             if SkillComboUI._slotPickCombo then
                 SkillComboUI:StopOfficialSlotPick()
@@ -4229,7 +4252,9 @@ function SkillComboUI:Init()
         end
 
         local s = GetSettings()
-        if s and (s.skillComboEnabled == false or s.skillComboDragDropEnabled == false) then
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (s and (s.skillComboEnabled == false or s.skillComboDragDropEnabled == false))
+        then
             return
         end
         if not (ns.SkillCombo and ns.SkillCombo:IsModifierMatch()) then
@@ -4293,6 +4318,11 @@ function SkillComboUI:Init()
         if SkillComboUI._badgeSyncPending then
             SkillComboUI:RefreshActionBarBadges()
         end
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            SkillComboUI._suggestPending = nil
+            SkillComboUI._pendingIntroTutorial = nil
+            return
+        end
         SkillComboUI:UpdateComboCooldowns()
         if SkillComboUI._suggestPending then
             local p = SkillComboUI._suggestPending
@@ -4333,6 +4363,10 @@ function SkillComboUI:Init()
     end)
 
     ns.RegisterEvent(self, "PLAYER_TARGET_CHANGED", function()
+        local sTgt = GetSettings()
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or (sTgt and sTgt.skillComboEnabled == false) then
+            return
+        end
         local canMutate = not IsCombatLocked()
         for idx, rec in ipairs((ns.SkillCombo and ns.SkillCombo.GetCombos) and ns.SkillCombo:GetCombos() or {}) do
             if rec.id and rec.resetTarget ~= false then
@@ -4356,6 +4390,10 @@ function SkillComboUI:Init()
 
     ns.RegisterEvent(self, "UNIT_SPELLCAST_SUCCEEDED", function(_, _, unitTarget, _, spellID)
         if unitTarget ~= "player" then return end
+        local sCast = GetSettings()
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or (sCast and sCast.skillComboEnabled == false) then
+            return
+        end
         local sid = Safe.Number(spellID)
         if not sid then return end
         local spName = (C_Spell and C_Spell.GetSpellName) and Safe.String(Safe.Call(C_Spell.GetSpellName, sid)) or nil
@@ -4397,6 +4435,10 @@ function SkillComboUI:Init()
 
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
         SkillComboUI._appliedBindSig = nil
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            SkillComboUI:SyncAll()
+            return
+        end
         if C_Timer and C_Timer.After then
             C_Timer.After(0.5, function()
                 SkillComboUI:SyncComboBindings()
@@ -4414,6 +4456,7 @@ function SkillComboUI:Init()
     end)
 
     ns:On("SKILL_COMBO_DROP_DETECTED", function(payload)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         if type(payload) ~= "table" then return end
         SkillComboUI:OpenManager({
             tab = "combine",
@@ -4464,7 +4507,10 @@ function SkillComboUI:Init()
         SkillComboUI:SyncComboBindings()
         SkillComboUI:RefreshComboBar()
         SkillComboUI:RefreshActionBarBadges()
-        if not (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("skillComboIntroAck")) then
+        local scOn = ((not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled())
+            and (not ns.db or not ns.db.settings or ns.db.settings.skillComboEnabled ~= false)
+            and (not Theme or not Theme.IsTutorialsDismissedAll or not Theme:IsTutorialsDismissedAll())
+        if scOn and not (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("skillComboIntroAck")) then
             if C_Timer and C_Timer.After and not SkillComboUI._introSettingsQueued then
                 SkillComboUI._introSettingsQueued = true
                 C_Timer.After(0.8, function()

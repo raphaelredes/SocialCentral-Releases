@@ -289,7 +289,7 @@ end
 
 local function InspectUnit(unit, source, fromTicker, bypassCooldown)
     if ns.DemoShowcase and ns.DemoShowcase.IsActive and ns.DemoShowcase:IsActive() then return end
-    if ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false then return end
+    if (Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or (ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false) then return end
     if not unit then return end
     local exists = Safe.Value(Safe.Call(UnitExists, unit))
     if exists ~= true then return end
@@ -445,7 +445,7 @@ local function InspectUnit(unit, source, fromTicker, bypassCooldown)
 end
 
 local function ScanGroup(fromTicker)
-    if ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false then return end
+    if (Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or (ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false) then return end
     if not Compat.IsInGroup() then return end
     local inCombat = (InCombatLockdown and InCombatLockdown()) or false
     if fromTicker and inCombat then return end
@@ -491,7 +491,7 @@ local LOCAL_PROXIMITY_CHAT_EVENTS = {
 local plateScanCursor = 0
 
 local function ScanActiveEnvironment(fromTicker)
-    if ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false then return end
+    if (Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or (ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false) then return end
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
     local uiOpen = IsMainWindowOpen()
     local inInst, instType = Safe.Call(IsInInstance)
@@ -641,7 +641,7 @@ end
 
 local function OnChat(_, eventName, text, sender, ...)
     if ns.DemoShowcase and ns.DemoShowcase.IsActive and ns.DemoShowcase:IsActive() then return end
-    if ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false then return end
+    if (Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or (ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false) then return end
     local cleanSender = Safe.String(sender)
     if not cleanSender then return end
     local guid = select(10, ...)
@@ -912,7 +912,8 @@ local function StopNearbyTicker()
 end
 
 local function SyncNearbyTicker()
-    local enabled = not (ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false)
+    local enabled = ((not Compat.IsAddonEnabled) or Compat.IsAddonEnabled())
+        and not (ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false)
     if not enabled then
         StopNearbyTicker()
         return
@@ -928,7 +929,7 @@ local function SyncNearbyTicker()
         return
     end
     Nearby._scanTicker = C_Timer.NewTicker(8.0, function()
-        if ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false then
+        if (Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or (ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false) then
             StopNearbyTicker()
             return
         end
@@ -953,7 +954,8 @@ function Nearby:SyncActivePolling()
 end
 
 function Nearby:SyncEventRegistration()
-    local enabled = not (ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false)
+    local enabled = ((not Compat.IsAddonEnabled) or Compat.IsAddonEnabled())
+        and not (ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false)
     if not enabled then
         if self._eventsActive then
             self._eventsActive = false
@@ -1090,7 +1092,7 @@ function Nearby:Init()
     self:SyncEventRegistration()
     ns:On("SETTINGS_UPDATED", function()
         Nearby:SyncEventRegistration()
-        if ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false and Nearby.Clear then
+        if ((Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or (ns.db and ns.db.settings and ns.db.settings.moduleNearbyEnabled == false)) and Nearby.Clear then
             Nearby:Clear()
         end
     end)

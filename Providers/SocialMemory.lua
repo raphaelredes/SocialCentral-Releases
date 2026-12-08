@@ -559,6 +559,9 @@ local function PruneSocialMemoryBucket(tbl)
 end
 
 function SocialMemory:IsEnabled()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social") then
         return false
     end
@@ -567,6 +570,9 @@ function SocialMemory:IsEnabled()
 end
 
 function SocialMemory:IsTradeHistoryEnabled()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social") then
         return false
     end
@@ -741,6 +747,11 @@ function SocialMemory:MarkPromptAnswered()
 end
 
 function SocialMemory:MaybeShowFirstEventPrompt(kindLabel, partnerDisp)
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
+    then
+        return
+    end
     local s = ns.db and ns.db.settings
     if not s or (not self:IsEnabled() and not self:IsTradeHistoryEnabled()) then
         return
@@ -768,7 +779,10 @@ function SocialMemory:MaybeShowFirstEventPrompt(kindLabel, partnerDisp)
             local curS = ns.db and ns.db.settings
             local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("socialMemoryPromptAnswered"))
                 or (curS and curS.socialMemoryPromptAnswered == true)
-            return (not done) and (SocialMemory:IsEnabled() or SocialMemory:IsTradeHistoryEnabled())
+            return (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+                and not (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
+                and (not done)
+                and (SocialMemory:IsEnabled() or SocialMemory:IsTradeHistoryEnabled())
         end,
         isAnchorVisible = function()
             return true
@@ -1730,12 +1744,20 @@ function SocialMemory:SyncEvents()
 end
 
 function SocialMemory:Init()
-    self:SeedFromExistingHistory(false)
+    if self:IsEnabled() or self:IsTradeHistoryEnabled() then
+        self:SeedFromExistingHistory(false)
+    end
     self:SyncEvents()
     ns:On("SETTINGS_UPDATED", function()
         SocialMemory:SyncEvents()
+        if (SocialMemory:IsEnabled() or SocialMemory:IsTradeHistoryEnabled()) and not SocialMemory._seeded then
+            SocialMemory:SeedFromExistingHistory(false)
+        end
     end)
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
+        if not (SocialMemory:IsEnabled() or SocialMemory:IsTradeHistoryEnabled()) then
+            return
+        end
         SocialMemory._seeded = false
         SocialMemory:SeedFromExistingHistory(false)
     end)

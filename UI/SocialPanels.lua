@@ -2042,7 +2042,7 @@ local function OpenGroupMemberMenu(anchor, panel, item)
             if isWatched then
                 root:CreateButton(L["Check"], function()
                     if ns.Watchlist and ns.Watchlist.CheckEntry then
-                        ns.Watchlist:CheckEntry(rKey)
+                        ns.Watchlist:CheckEntry(rKey, false, true)
                     end
                 end)
                 root:CreateButton(L["Remove from Watchlist"], function()
@@ -2479,6 +2479,14 @@ end
 local dungeonLogPromptModal = nil
 
 function SocialPanels:ShowDungeonLogFirstRunPrompt(runRec)
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group"))
+        or (Theme and Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+        or (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("dungeonLogPromptShown"))
+    then
+        self._pendingDungeonLogPromptRec = nil
+        return
+    end
     if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
         self._pendingDungeonLogPromptRec = runRec or true
         if not self._dungeonLogCombatFrame then
@@ -2489,6 +2497,12 @@ function SocialPanels:ShowDungeonLogFirstRunPrompt(runRec)
                     if SocialPanels._pendingDungeonLogPromptRec then
                         local rec = SocialPanels._pendingDungeonLogPromptRec
                         SocialPanels._pendingDungeonLogPromptRec = nil
+                        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                            or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group"))
+                            or (Theme and Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+                        then
+                            return
+                        end
                         if C_Timer and C_Timer.After then
                             C_Timer.After(1.8, function()
                                 if not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
@@ -12528,14 +12542,35 @@ function SocialPanels:CreateChatPanel(parent)
         elseif item and item.isChannelSwitch and item.available ~= false and type(item.insert) == "string"
             and ns.Chat and ns.QuickReply and ns.QuickReply.ResolveLiveSlashThread
         then
+            local curActKey = ns.Chat and ns.Chat.activeThreadKey
+            local prevSlotKey = (curActKey == "ch:general" and ns.Chat.GetGeneralSubDraftKey)
+                and ns.Chat:GetGeneralSubDraftKey()
+                or curActKey
             local targetKey = ns.QuickReply:ResolveLiveSlashThread(item.insert, nil, nil, true, nil, true)
             if targetKey then
+                local newSlotKey = (targetKey == "ch:general" and ns.Chat.GetGeneralSubDraftKey)
+                    and ns.Chat:GetGeneralSubDraftKey()
+                    or targetKey
+                if prevSlotKey and prevSlotKey ~= newSlotKey then
+                    panel._drafts = panel._drafts or {}
+                    panel._drafts[prevSlotKey] = nil
+                    if curActKey then
+                        panel._drafts[curActKey] = nil
+                    end
+                    if ns.Chat.SetQuickReplyDraft then
+                        ns.Chat:SetQuickReplyDraft(prevSlotKey, "")
+                    end
+                end
+                panel._lastDraftSlotKey = nil
+                panel._lastDraftThreadKey = nil
                 ns.Chat.focusInputPending = true
                 if ns.Chat.SetActiveThread then
                     ns.Chat:SetActiveThread(targetKey)
                 end
                 if replyInput and replyInput.SetText then
+                    panel._suppressHubDraftSave = true
                     replyInput:SetText("")
+                    panel._suppressHubDraftSave = false
                 end
                 ns:Emit("CHAT_UPDATED")
                 return true
@@ -12553,6 +12588,51 @@ function SocialPanels:CreateChatPanel(parent)
         local len = #rawBoxTxt
         local activeKey = ns.Chat and ns.Chat.activeThreadKey
         local activeThr = activeKey and ns.Chat and ns.Chat.threads and ns.Chat.threads[activeKey]
+        local skipSlashAccept = Theme and Theme._slashAutocomplete and Theme._slashAutocomplete._acceptingPlayerTarget == true
+        if (not panel._replyHistNav) and (not panel._suppressHubDraftSave) and (not skipSlashAccept)
+            and selfBox.HasFocus and selfBox:HasFocus()
+            and ns.QuickReply and ns.QuickReply.IsSlashAutoOpenEnabled and ns.QuickReply:IsSlashAutoOpenEnabled()
+            and ns.QuickReply.ResolveLiveSlashThread
+        then
+            local slashTok, restTxt = rawBoxTxt:match("^%s*(/%S+)%s+(.*)$")
+            if slashTok then
+                local prevSlotKey = (activeKey == "ch:general" and ns.Chat and ns.Chat.GetGeneralSubDraftKey)
+                    and ns.Chat:GetGeneralSubDraftKey()
+                    or activeKey
+                local targetKey, overrideRest = ns.QuickReply:ResolveLiveSlashThread(rawBoxTxt, nil, nil, true, nil, true)
+                if targetKey then
+                    if Theme and Theme.HideSlashAutocompleteIfBox then
+                        Theme:HideSlashAutocompleteIfBox(selfBox, false)
+                    end
+                    local finalRest = (overrideRest ~= nil) and overrideRest or (restTxt or "")
+                    if prevSlotKey then
+                        panel._drafts = panel._drafts or {}
+                        panel._drafts[prevSlotKey] = nil
+                        if activeKey then
+                            panel._drafts[activeKey] = nil
+                        end
+                        if ns.Chat and ns.Chat.SetQuickReplyDraft then
+                            ns.Chat:SetQuickReplyDraft(prevSlotKey, "")
+                        end
+                    end
+                    panel._suppressHubDraftSave = true
+                    selfBox:SetText("")
+                    panel._suppressHubDraftSave = false
+                    panel._lastDraftSlotKey = nil
+                    panel._lastDraftThreadKey = nil
+                    if finalRest ~= "" and ns.Chat then
+                        ns.Chat.pendingDraftText = finalRest
+                        ns.Chat.pendingDraftThreadKey = targetKey
+                    end
+                    ns.Chat.focusInputPending = true
+                    if ns.Chat and ns.Chat.SetActiveThread then
+                        ns.Chat:SetActiveThread(targetKey)
+                    end
+                    ns:Emit("CHAT_UPDATED")
+                    return
+                end
+            end
+        end
         if (not panel._replyHistNav) and (not panel._suppressHubDraftSave) and activeKey and activeKey ~= "mentions:radar" then
             if not (panel._composeState and panel._composeState.mode == "edit" and panel._composeState.threadKey == activeKey) then
                 local cleanTrim = Compat.Trim and Compat.Trim(rawBoxTxt) or rawBoxTxt:match("^%s*(.-)%s*$") or ""
@@ -12605,6 +12685,9 @@ function SocialPanels:CreateChatPanel(parent)
     end)
 
     replyInput:HookScript("OnEditFocusGained", function(selfBox)
+        if Theme and Theme.SetLastActiveWindow then
+            Theme:SetLastActiveWindow("main_hub")
+        end
         local acc = panel._activeToneRgb
         if acc and selfBox.SetBackdropBorderColor then
             selfBox:SetBackdropBorderColor(acc[1], acc[2], acc[3], 0.95)
@@ -12700,6 +12783,8 @@ function SocialPanels:CreateChatPanel(parent)
             Theme:HideSlashAutocompleteIfBox(replyInput, false)
         end
         if ns.Chat.IsSlashCommandText and ns.Chat:IsSlashCommandText(txt) then
+            local prevReplyKey = ns.Chat.activeThreadKey
+            local prevSlotKey = (prevReplyKey == "ch:general" and ns.Chat.GetGeneralSubDraftKey) and ns.Chat:GetGeneralSubDraftKey() or prevReplyKey
             local okSlash, slashReason = ns.Chat:ExecuteSlashCommand(txt, true)
             if okSlash then
                 if ns.Chat.RecordSentInputHistory then
@@ -12710,13 +12795,21 @@ function SocialPanels:CreateChatPanel(parent)
                 panel._suppressHubDraftSave = true
                 replyInput:SetText("")
                 panel._suppressHubDraftSave = false
-                if ns.Chat.activeThreadKey and ns.Chat.SetQuickReplyDraft then
-                    ns.Chat:SetQuickReplyDraft(ns.Chat.activeThreadKey, "")
+                if prevSlotKey and ns.Chat.SetQuickReplyDraft then
+                    ns.Chat:SetQuickReplyDraft(prevSlotKey, "")
                 end
-                if panel._drafts and ns.Chat.activeThreadKey then
-                    panel._drafts[ns.Chat.activeThreadKey] = nil
+                if panel._drafts and prevSlotKey then
+                    panel._drafts[prevSlotKey] = nil
+                    if prevReplyKey then
+                        panel._drafts[prevReplyKey] = nil
+                    end
                 end
-                if slashReason ~= "slash_switched" then
+                if slashReason == "slash_switched" then
+                    panel._lastDraftSlotKey = nil
+                    panel._lastDraftThreadKey = nil
+                    ns.Chat.focusInputPending = true
+                    panel:Refresh(false)
+                else
                     replyInput:ClearFocus()
                 end
             elseif slashReason == "not_in_group" then
@@ -14188,14 +14281,18 @@ function SocialPanels:CreateChatPanel(parent)
                     { 0.08, 0.92, 0.08, 0.92 }
                 )
             elseif activeKey == "ch:general" then
+                local gTInfo = (ns.Chat and ns.Chat.GetGeneralTargetInfo) and ns.Chat:GetGeneralTargetInfo() or nil
+                local chanLbl = (gTInfo and gTInfo.isYell and ("/y · " .. L["Yell"]))
+                    or (gTInfo and gTInfo.channelId and ("/" .. tostring(gTInfo.channelId) .. " · " .. tostring(gTInfo.title or gTInfo.name or "")))
+                    or ("/s · " .. L["Say"])
                 local preset = (ns.Chat and ns.Chat.GetGeneralFilterPreset) and ns.Chat:GetGeneralFilterPreset() or "all"
                 local modeTxt = (preset == "players" and L["Players Only"])
                     or (preset == "players_npc" and L["Players + NPCs"])
                     or L["All Messages"]
                 SetPeerStatus(
                     "Interface\\Icons\\INV_Misc_Spyglass_03", 0.98, 0.80, 0.28,
-                    "|cff9da7b5" .. modeTxt .. "|r",
-                    L["General"] .. " · " .. modeTxt,
+                    "|cff9da7b5" .. chanLbl .. "|r",
+                    L["General"] .. " · " .. chanLbl .. " · " .. modeTxt,
                     L["Click the filter icon on the right (or right-click General) to switch Players Only, NPCs, System, or Addons."],
                     { 0.08, 0.92, 0.08, 0.92 }
                 )
@@ -14443,9 +14540,11 @@ function SocialPanels:CreateChatPanel(parent)
             -- officialBar removed
             cw.composer:Show()
             cw.btnQuickReply:SetEnabled(true)
+            local inCombatHubFocus = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
+            panel._hadPendingHubFocus = (ns.Chat and ns.Chat.focusInputPending == true) or nil
             if ns.Chat and ns.Chat.focusInputPending then
                 ns.Chat.focusInputPending = nil
-                if cw.replyInput and cw.replyInput.IsVisible and cw.replyInput:IsVisible() and cw.replyInput.SetFocus then
+                if (not inCombatHubFocus) and cw.replyInput and cw.replyInput.IsVisible and cw.replyInput:IsVisible() and cw.replyInput.SetFocus then
                     cw.replyInput:SetFocus()
                 end
             end
@@ -14498,6 +14597,16 @@ function SocialPanels:CreateChatPanel(parent)
                     cw.btnSend._tipDesc = L["Press Enter or click to send."]
                 end
                 local phTarget = (active and (shownHdrTitle or active.title))
+                if activeKey == "ch:general" then
+                    local gTPh = (ns.Chat and ns.Chat.GetGeneralTargetInfo) and ns.Chat:GetGeneralTargetInfo() or nil
+                    if gTPh and gTPh.isYell then
+                        phTarget = L["Yell"] .. " (/y)"
+                    elseif gTPh and gTPh.channelId then
+                        phTarget = "/" .. tostring(gTPh.channelId) .. " " .. tostring(gTPh.title or gTPh.name or L["Channel"])
+                    else
+                        phTarget = L["Say"] .. " (/s)"
+                    end
+                end
                 if destInfo and phTarget and phTarget ~= "" then
                     desiredPh = string.format(L["Message %s..."], phTarget)
                 else
@@ -14527,9 +14636,12 @@ function SocialPanels:CreateChatPanel(parent)
                 if cw.replyInput.SetCursorPosition then
                     cw.replyInput:SetCursorPosition(#draft)
                 end
-                if cw.replyInput.SetFocus then
+                if panel._hadPendingHubFocus and (not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")))) and cw.replyInput.SetFocus then
                     cw.replyInput:SetFocus()
                 end
+                panel._hadPendingHubFocus = nil
+            else
+                panel._hadPendingHubFocus = nil
             end
 
             if needMsgRebuild then

@@ -1751,21 +1751,28 @@ function QuickBar:EnsureBarFrame()
     return win
 end
 
+local function IsQuickBarActive()
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("quickbar"))
+    then
+        return false
+    end
+    local s = GetSettingsTable()
+    return (not s) or (s.quickBarEnabled ~= false)
+end
+
 function QuickBar:Refresh()
-    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("quickbar") then
+    if not IsQuickBarActive() then
+        if self._dndBadgeTicker then
+            self._dndBadgeTicker:Cancel()
+            self._dndBadgeTicker = nil
+        end
         if self.frame and self.frame:IsShown() then
             self.frame:Hide()
         end
         return
     end
     local s = GetSettingsTable()
-    local enabled = (not s) or (s.quickBarEnabled ~= false)
-    if not enabled then
-        if self.frame and self.frame:IsShown() then
-            self.frame:Hide()
-        end
-        return
-    end
 
     local win = self:EnsureBarFrame()
     local Theme = ns.Theme
@@ -1949,7 +1956,11 @@ function QuickBar:Refresh()
         if not self._dndBadgeTicker and C_Timer and C_Timer.NewTicker then
             self._dndBadgeTicker = C_Timer.NewTicker(15.0, function()
                 local curS = GetSettingsTable()
-                if curS and curS.doNotDisturb == true and type(curS.dndUntil) == "number" and curS.dndUntil > time() then
+                local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
+                local barOn = addonOn
+                    and ((not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("quickbar"))
+                    and ((not curS) or curS.quickBarEnabled ~= false)
+                if barOn and curS and curS.doNotDisturb == true and type(curS.dndUntil) == "number" and curS.dndUntil > time() then
                     QuickBar:Refresh()
                 elseif QuickBar._dndBadgeTicker then
                     QuickBar._dndBadgeTicker:Cancel()
@@ -2400,6 +2411,9 @@ function QuickBar:ShowIntroTutorial(force)
 end
 
 function QuickBar:MaybeShowIntroTutorial()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     local s = GetSettingsTable()
     if s and s.quickBarEnabled == false then
         return
@@ -2451,12 +2465,14 @@ function QuickBar:Init()
         rf:SetScript("OnEvent", function()
             if QuickBar._pendingIntroTutorial then
                 QuickBar._pendingIntroTutorial = nil
-                if C_Timer and C_Timer.After then
-                    C_Timer.After(1.0, function()
+                if IsQuickBarActive() then
+                    if C_Timer and C_Timer.After then
+                        C_Timer.After(1.0, function()
+                            QuickBar:MaybeShowIntroTutorial()
+                        end)
+                    else
                         QuickBar:MaybeShowIntroTutorial()
-                    end)
-                else
-                    QuickBar:MaybeShowIntroTutorial()
+                    end
                 end
             end
         end)
@@ -2475,6 +2491,12 @@ function QuickBar:Init()
     end
 
     local function QueueRefresh()
+        if (not IsQuickBarActive())
+            and (not QuickBar.frame or not QuickBar.frame:IsShown())
+            and (not QuickBar.customModal or not QuickBar.customModal:IsShown())
+        then
+            return
+        end
         if C_Timer and C_Timer.After then
             if QuickBar._refreshQueued then
                 return

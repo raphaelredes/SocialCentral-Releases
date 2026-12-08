@@ -8,7 +8,7 @@
 ## Notes-esES: Activa el Hub de Hermandad (J), Calendario y Eventos, Registro de Diplomacia y recetas compartidas.
 ## Notes-esMX: Activa el Hub de Hermandad (J), Calendario y Eventos, Registro de Diplomacia y recetas compartidas.
 ## Author: raphaelredes
-## Version: 0.2.49
+## Version: 0.2.50
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

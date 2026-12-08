@@ -912,7 +912,7 @@ local function IsRowWoWOnline(row)
     if row.bnetAccountID then
         return row.online == true and row.bnetState == "wow_forever"
     end
-    return row.online == true and (row.bnetState == "wow_forever" or (row.sources and (row.sources.friend or row.sources.guild)))
+    return false
 end
 
 local function CheckFriendOnlineTransitions(dirMap)
@@ -942,14 +942,15 @@ local function CheckFriendOnlineTransitions(dirMap)
 
     local monoNow = (GetTime and GetTime()) or 0
     local settings = ns.db and ns.db.settings
-    local alertMode = settings and settings.friendOnlineAlertMode or "all"
-    local inGrace = (not hasInitialScan) or ((monoNow - loginMonoAt) < FRIEND_LOGIN_GRACE_SEC) or (monoNow < reconnectGraceUntil)
+    local addonOff = (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) == true
+    local inGrace = addonOff or (not hasInitialScan) or ((monoNow - loginMonoAt) < FRIEND_LOGIN_GRACE_SEC) or (monoNow < reconnectGraceUntil)
     local notifiedByLookup = {}
 
     if inGrace then
         prevWowOnline = nextWow
         return notifiedByLookup, inGrace
     end
+    local alertMode = settings and settings.friendOnlineAlertMode or "all"
 
     local now = time()
     local wl = Store.GetWatchlistTable and Store:GetWatchlistTable()
@@ -957,6 +958,10 @@ local function CheckFriendOnlineTransitions(dirMap)
     -- 1. Online logins
     for aKey, nextInfo in pairs(nextWow) do
         if not prevWowOnline[aKey] then
+            if nextInfo.lookupKey and Store and Store.RecordSessionOnline then
+                local srcTag = nextInfo.isFriend and "friend_online" or (nextInfo.isOptedGuild and "guild_online" or "bnet_online")
+                Store:RecordSessionOnline(nextInfo.lookupKey, srcTag)
+            end
             local wlEntry = nextInfo.lookupKey and wl and wl[nextInfo.lookupKey]
             local isMuted = Store.IsPlayerNotifyMuted and Store:IsPlayerNotifyMuted(nextInfo.lookupKey, wlEntry, nextInfo.bnetAccountID)
             if ns.Chat and ns.Chat.QueuePoliteDiscoveryPing and nextInfo.bnetAccountID then
@@ -1054,6 +1059,12 @@ local function CheckFriendOnlineTransitions(dirMap)
             local sources = type(oldInfo) == "table" and oldInfo.sources or nil
 
             local wlEntry = lookupKey and wl and wl[lookupKey]
+            if lookupKey and Store and Store.RecordSessionOffline then
+                local curDir = dirMap and dirMap[lookupKey]
+                if not (curDir and IsRowWoWOnline(curDir)) then
+                    Store:RecordSessionOffline(lookupKey, "transition")
+                end
+            end
             local isMuted = Store.IsPlayerNotifyMuted and Store:IsPlayerNotifyMuted(lookupKey, wlEntry, bnetAccId)
             local shouldNotify = (not isMuted) and (isOptedGuild or alertMode == "all" or (alertMode == "favorites" and isFav))
             if shouldNotify then
@@ -1270,17 +1281,19 @@ function Social:Scan()
         end
         local nowTs = time()
         for wlKey, wlEntry in pairs(wlTable) do
-            if type(wlEntry) == "table" and not wlEntry.isSessionBNet and wlEntry.status == "online" then
+            if type(wlEntry) == "table" and not wlEntry.isSessionBNet and wlEntry.status == "online" and wlEntry.source ~= "probe" then
                 local lk = wlEntry.id or wlKey
                 local pendingObs = lk and wlObsMap[lk]
                 local stayingOnline = not pendingObs or (pendingObs.online ~= false and pendingObs.status ~= "unknown")
                 if stayingOnline then
                     local activeLk = (wlEntry.watchAllAlts == true and wlEntry.activeAltLookup) or lk
                     local activeDisp = (wlEntry.watchAllAlts == true and wlEntry.activeAltName) or wlEntry.displayName
-                    if activeLk and activeDisp and not onlineCtx.byLookup[activeLk] then
+                    local wlGuid = (activeLk == lk) and wlEntry.guid or nil
+                    local authOff = (Store.IsAuthoritativeOffline and Store:IsAuthoritativeOffline(activeLk, activeDisp, wlGuid))
+                        or (Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(activeLk, wlEntry.lastSeen or 0))
+                    if activeLk and activeDisp and not onlineCtx.byLookup[activeLk] and not authOff then
                         local effClass = (wlEntry.watchAllAlts == true and wlEntry.activeAltClass) or wlEntry.classFile
                         local effLevel = (wlEntry.watchAllAlts == true and wlEntry.activeAltLevel) or wlEntry.level
-                        local wlGuid = (activeLk == lk) and wlEntry.guid or nil
                         local wlPatch = {
                             displayName = activeDisp,
                             lookupKey = activeLk,
@@ -1293,7 +1306,6 @@ function Social:Scan()
                             online = true,
                             samePool = true,
                             sameFaction = true,
-                            bnetState = "wow_forever",
                             lastSeen = wlEntry.lastSeen or nowTs,
                             sources = { watchlist = true },
                         }
@@ -1384,6 +1396,7 @@ function Social:Scan()
 end
 
 function Social:RequestRosters(force)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     local now = GetTime()
     if not force and (now - LAST_ROSTER_ASK) < ROSTER_MIN_GAP then return end
     LAST_ROSTER_ASK = now
@@ -1842,7 +1855,7 @@ function Social:GetDirectoryList(opts)
         elseif srcFilter == "online" then
             srcMatch = item.online == true
         elseif srcFilter == "wow" then
-            srcMatch = item.online == true and (item.bnetState == "wow_forever" or (item.sources and (item.sources.friend == true or item.sources.guild == true)))
+            srcMatch = item.online == true and (item.bnetState == "wow_forever" or (item.sources and (item.sources.friend == true or item.sources.guild == true or item.sources.watchlist == true)))
         elseif srcFilter == "offline" then
             srcMatch = item.online ~= true
         elseif srcFilter == "guild" then
@@ -1892,16 +1905,39 @@ function Social:GetDirectoryList(opts)
                         local isSC = hasChat and ns.Chat:IsLookupKeyVerified(normKey) == true
                         local comp = Store.GetRecentCompanion and Store:GetRecentCompanion(normKey) or nil
                         local nb = (Store.nearby and Store.nearby[normKey]) or nil
+                        local whoSess = Store.GetSessionWhoPresence and Store:GetSessionWhoPresence(normKey) or nil
+                        local nowWall = time()
                         local grpConn = Compat and Compat.GetMyGroupMemberConnection and Compat.GetMyGroupMemberConnection(disp, wl and wl.guid)
-                        local isLiveOnline = (wl and wl.status == "online") == true
-                            or (verifiedFriendConnected[normKey] == true)
+                        local isAuthOff = (grpConn == false)
+                            or (verifiedFriendConnected[normKey] == false)
+                            or (guildOfflineByLookup[normKey] == true)
+                            or (Store.IsAuthoritativeOffline and Store:IsAuthoritativeOffline(normKey, disp, wl and wl.guid) == true)
+                        local wlOnOk = (wl ~= nil and wl.status == "online" and wl.source ~= "probe")
+                            and (not isAuthOff)
+                            and not (Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(normKey, wl.lastSeen or 0))
+                        local nbOnOk = (nb ~= nil)
+                            and (nb.online ~= false)
+                            and (not nb.offlineAt)
+                            and ((nowWall - (nb.lastSeen or 0)) <= 60)
+                            and (not isAuthOff)
+                            and not (Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(normKey, nb.lastSeen or 0))
+                        local whoFresh = (whoSess ~= nil and (nowWall - (whoSess.checkedAt or 0)) <= 300)
+                        local whoOnOk = whoFresh and (whoSess.online == true)
+                            and not (Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(normKey, whoSess.checkedAt or 0))
+                        local whoOff = whoFresh and (whoSess.online == false)
+                        local isLiveOnline = (verifiedFriendConnected[normKey] == true)
                             or (grpConn == true)
-                            or (nb ~= nil and (time() - (nb.lastSeen or 0)) <= 180)
+                            or wlOnOk
+                            or whoOnOk
+                            or (nbOnOk and not whoOff)
+                        if whoOff and (verifiedFriendConnected[normKey] ~= true) and (grpConn ~= true) then
+                            isLiveOnline = false
+                        end
                         local isCharFriend = (verifiedFriendConnected[normKey] ~= nil)
                             or (Compat and Compat.IsCharacterFriend and Compat.IsCharacterFriend(disp, wl and wl.guid) == true)
-                        local effClass = (wl and wl.classFile) or (pres and pres.lastClass) or (comp and comp.classFile) or (nb and nb.classFile) or nil
-                        local effLvl = (wl and wl.level) or (pres and pres.lastLevel) or (comp and comp.level) or (nb and nb.level) or 0
-                        local effArea = (wl and wl.area) or (pres and pres.lastArea) or (comp and (comp.zone or comp.area)) or (nb and nb.area) or ""
+                        local effClass = (whoSess and whoSess.classFile) or (wl and wl.classFile) or (pres and pres.lastClass) or (comp and comp.classFile) or (nb and nb.classFile) or nil
+                        local effLvl = (whoSess and whoSess.level) or (wl and wl.level) or (pres and pres.lastLevel) or (comp and comp.level) or (nb and nb.level) or 0
+                        local effArea = (whoSess and whoSess.area) or (wl and wl.area) or (pres and pres.lastArea) or (comp and (comp.zone or comp.area)) or (nb and nb.area) or ""
                         local effLvlOut, effAreaOut = ApplyLiveUnitObs(normKey, effLvl, effArea, isLiveOnline)
                         local synth = {
                             lookupKey = normKey,
@@ -1909,10 +1945,10 @@ function Social:GetDirectoryList(opts)
                             classFile = effClass,
                             level = effLvlOut or effLvl or 0,
                             area = effAreaOut or effArea or "",
-                            guild = (wl and wl.guild) or (comp and comp.guild) or (nb and nb.guild) or nil,
+                            guild = (whoSess and whoSess.guild) or (wl and wl.guild) or (comp and comp.guild) or (nb and nb.guild) or nil,
                             online = isLiveOnline == true,
                             friendOnline = (isCharFriend and isLiveOnline) or nil,
-                            lastSeen = (isLiveOnline and time()) or (wl and wl.lastSeen) or (pres and pres.lastSeen) or (comp and comp.lastSeen) or (meta and meta.updatedAt) or 0,
+                            lastSeen = (isLiveOnline and nowWall) or (wl and wl.lastSeen) or (pres and pres.lastSeen) or (comp and comp.lastSeen) or (meta and meta.updatedAt) or 0,
                             guid = (wl and wl.guid) or (comp and comp.guid) or (nb and nb.guid) or nil,
                             hasCharacterName = true,
                             samePool = true,
@@ -1977,6 +2013,7 @@ function Social:GetDirectoryList(opts)
 end
 
 function Social:QueueScan(delay, fast)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     local now = (GetTime and GetTime()) or 0
     local minWait
     if fast then
@@ -2005,6 +2042,7 @@ function Social:QueueScan(delay, fast)
         if tok ~= scanSeq then return end
         scanQueued = false
         scanDeadline = 0
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Social:Scan()
     end)
 end
@@ -2017,7 +2055,7 @@ local function StopSocialUiTicker()
 end
 
 function Social:EnsureUiPollTicker()
-    if not IsGuildOrSocialUiOpen() then
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or not IsGuildOrSocialUiOpen() then
         StopSocialUiTicker()
         return
     end
@@ -2025,7 +2063,7 @@ function Social:EnsureUiPollTicker()
         return
     end
     self._uiPollTicker = C_Timer.NewTicker(20, function()
-        if not IsGuildOrSocialUiOpen() then
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or not IsGuildOrSocialUiOpen() then
             StopSocialUiTicker()
             return
         end
@@ -2152,7 +2190,8 @@ end
 function Social:SyncBlizzardToastSuppression()
     local s = ns.db and ns.db.settings
     if not s then return end
-    if s.hideBlizzardBNetToasts == true then
+    local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
+    if addonOn and s.hideBlizzardBNetToasts == true then
         ApplyBlizzardToastSuppressionToFrame(true)
         if IsSocialInCombatNow() then
             self._pendingToastCVarSync = true
@@ -2221,14 +2260,20 @@ function Social:SetHideBlizzardBNetToasts(enabled, markPromptAnswered)
 end
 
 function Social:MaybePromptBlizzardToastSuppression()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     local s = ns.db and ns.db.settings
     if not s or s.hideBlizzardBNetToasts == true then
+        return false
+    end
+    local Theme = ns.Theme
+    if Theme and Theme.IsChromieAddonEnabled and not Theme:IsChromieAddonEnabled() then
         return false
     end
     if ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("blizzardBNetToastPromptAnswered") then
         return false
     end
-    local Theme = ns.Theme
     if not (Theme and Theme.QueueNpcIntervention) then
         return false
     end
@@ -2252,6 +2297,12 @@ function Social:MaybePromptBlizzardToastSuppression()
         showSkipOnLast = true,
         defaultTarget = TargetBlizzardToast,
         isStillValid = function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                return false
+            end
+            if ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll() then
+                return false
+            end
             local curS = ns.db and ns.db.settings
             return curS and curS.hideBlizzardBNetToasts ~= true
                 and not (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("blizzardBNetToastPromptAnswered"))
@@ -2381,6 +2432,7 @@ function Social:Init()
         "BN_FRIEND_INVITE_LIST_INITIALIZED",
     }) do
         ns.RegisterEvent(self, eventName, function(_, _, unitToken)
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             if eventName == "PLAYER_GUILD_UPDATE" then
                 local u = Safe.String(unitToken)
                 if u and u ~= "player" then return end
@@ -2431,6 +2483,12 @@ function Social:Init()
     end)
 
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            Social._pendingRosterRequest = nil
+            Social._pendingToastCVarSync = nil
+            Social._pendingToastFrameHide = nil
+            return
+        end
         if Social._pendingToastCVarSync or Social._pendingToastFrameHide then
             Social:SyncBlizzardToastSuppression()
         end
@@ -2443,13 +2501,18 @@ function Social:Init()
 
     ns:On("SETTINGS_UPDATED", function()
         Social:SyncBlizzardToastSuppression()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            StopSocialUiTicker()
+        end
     end)
 
     ns.RegisterEvent(self, "BN_CONNECTED", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         reconnectGraceUntil = ((GetTime and GetTime()) or 0) + 10.0
         Social:QueueScan(1.5)
     end)
     ns.RegisterEvent(self, "BN_DISCONNECTED", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         reconnectGraceUntil = ((GetTime and GetTime()) or 0) + 10.0
         Social:QueueScan(0.5)
     end)
@@ -2469,6 +2532,7 @@ function Social:Init()
     local patFriendDel = BuildFriendSysPattern(_G.ERR_FRIEND_REMOVED_S)
     if patFriendOn or patFriendOff or patFriendAdd or patFriendDel then
         ns.RegisterEvent(self, "CHAT_MSG_SYSTEM", function(_, _, msgRaw)
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             if Safe.IsSecret and Safe.IsSecret(msgRaw) then return end
             local msg = Safe.String(msgRaw)
             if not msg or msg == "" then return end
@@ -2484,6 +2548,9 @@ function Social:Init()
     end
 
     C_Timer.After(0.9, function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
         if not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
             self:RequestRosters(true)
         else
@@ -2492,6 +2559,9 @@ function Social:Init()
         self:Scan()
     end)
     C_Timer.After(2.4, function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
         self:Scan()
     end)
 end

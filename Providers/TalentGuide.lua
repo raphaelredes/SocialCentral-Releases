@@ -612,6 +612,9 @@ local CLASS_ORDER = {
 }
 
 function TalentGuide:IsEnabled()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     local s = GetSettings()
     return (not s) or (s.talentGuideEnabled ~= false)
 end
@@ -1787,12 +1790,18 @@ function TalentGuide:Init()
     self._lastKnownLevel = self:GetPlayerLevel()
 
     local function OnTraitOrTalentStateChanged(checkWelcome)
+        if not TalentGuide:IsEnabled() then
+            TalentGuide._pendingWelcome = false
+            return
+        end
         TalentGuide:InvalidateCache()
         ns:Emit("TALENT_GUIDE_UPDATED")
         if checkWelcome and TalentGuide:ShouldAutoTriggerLevel10() then
             if C_Timer and C_Timer.After then
                 C_Timer.After(0.6, function()
-                    TalentGuide:TryTriggerLevel10Welcome(false)
+                    if TalentGuide:IsEnabled() then
+                        TalentGuide:TryTriggerLevel10Welcome(false)
+                    end
                 end)
             end
         end
@@ -1802,8 +1811,12 @@ function TalentGuide:Init()
     ns.RegisterEvent(ev, "PLAYER_ENTERING_WORLD", function()
         TalentGuide._lastKnownLevel = TalentGuide:GetPlayerLevel()
         TalentGuide:InvalidateCache()
+        if not TalentGuide:IsEnabled() then
+            return
+        end
         if C_Timer and C_Timer.After then
             C_Timer.After(2.8, function()
+                if not TalentGuide:IsEnabled() then return end
                 TalentGuide:InvalidateCache()
                 ns:Emit("TALENT_GUIDE_UPDATED")
                 TalentGuide:TryTriggerLevel10Welcome(false)
@@ -1816,9 +1829,13 @@ function TalentGuide:Init()
         local prev = TalentGuide._lastKnownLevel or (lvl - 1)
         TalentGuide._lastKnownLevel = lvl
         TalentGuide:InvalidateCache()
+        if not TalentGuide:IsEnabled() then
+            return
+        end
         if lvl >= 10 then
             if C_Timer and C_Timer.After then
                 C_Timer.After(0.9, function()
+                    if not TalentGuide:IsEnabled() then return end
                     TalentGuide:InvalidateCache()
                     ns:Emit("TALENT_GUIDE_UPDATED")
                     if prev < 10 or TalentGuide:ShouldAutoTriggerLevel10() then
@@ -1862,9 +1879,13 @@ function TalentGuide:Init()
 
     ns.RegisterEvent(ev, "PLAYER_REGEN_ENABLED", function()
         if TalentGuide._pendingWelcome then
+            if not TalentGuide:IsEnabled() then
+                TalentGuide._pendingWelcome = false
+                return
+            end
             if C_Timer and C_Timer.After then
                 C_Timer.After(2.4, function()
-                    if TalentGuide._pendingWelcome and not IsCombatLocked() then
+                    if TalentGuide._pendingWelcome and TalentGuide:IsEnabled() and not IsCombatLocked() then
                         TalentGuide:TryTriggerLevel10Welcome(false)
                     end
                 end)

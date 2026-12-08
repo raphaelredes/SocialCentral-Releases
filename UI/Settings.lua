@@ -1863,8 +1863,11 @@ local function GetActivePresetMode()
         and s.spotterEnabled == false
         and s.moduleWatchlistEnabled == false
         and s.moduleNearbyEnabled == false
-        and s.moduleChatEnabled ~= false
         and s.moduleGroupEnabled == false
+        and s.skillComboEnabled == false
+        and s.talentGuideEnabled == false
+        and s.quickBarEnabled == false
+        and s.keepTrackingEnabled == false
         and s.doNotDisturb == true
     then
         return "ultralight"
@@ -2040,12 +2043,115 @@ local function BuildShortcutAutoOpenSection(ov, anchor, deps, refs, NotifySettin
     return scResetRow
 end
 
+local function BuildMasterAddonCard(ov, anchor, yOffset, NotifySettingChanged)
+    local mCard = CreateFrame("Frame", nil, ov, "BackdropTemplate")
+    mCard:SetPoint("TOPLEFT", ov, "TOPLEFT", 12, yOffset or -6)
+    mCard:SetSize(580, 68)
+    if ns.Theme and ns.Theme.ApplyBackdrop then
+        ns.Theme:ApplyBackdrop(mCard, "surface")
+    end
+
+    local masterCb = CreateCheckbox(
+        mCard,
+        L["Enable SocialCentral inside the game"],
+        nil,
+        -8,
+        function()
+            return (not ns.Compat or not ns.Compat.IsAddonEnabled) or ns.Compat.IsAddonEnabled()
+        end,
+        function(checked)
+            if ns.Compat and ns.Compat.SetAddonEnabled then
+                ns.Compat.SetAddonEnabled(checked)
+            elseif ns.db and ns.db.settings then
+                ns.db.settings.addonEnabled = checked
+                NotifySettingChanged()
+            end
+        end,
+        L["Help: Master Addon Switch"],
+        L["Master in-game switch for SocialCentral. When disabled, SocialCentral hides every window, button, bar, tooltip line, menu entry, and popup, and restores Blizzard's official UI untouched without deleting your saved data."],
+        L["Uncheck anytime to pause the entire addon cleanly inside the game, or click Enable SocialCentral here (or type /sc on) whenever you want to turn it back on."]
+    )
+    Search.Register({
+        kind = "checkbox",
+        title = L["Enable SocialCentral inside the game"],
+        widget = masterCb,
+        helpTitle = L["Help: Master Addon Switch"],
+        description = L["Master in-game switch for SocialCentral. When disabled, SocialCentral hides every window, button, bar, tooltip line, menu entry, and popup, and restores Blizzard's official UI untouched without deleting your saved data."],
+        howText = L["Uncheck anytime to pause the entire addon cleanly inside the game, or click Enable SocialCentral here (or type /sc on) whenever you want to turn it back on."],
+        getter = function()
+            return (not ns.Compat or not ns.Compat.IsAddonEnabled) or ns.Compat.IsAddonEnabled()
+        end,
+        setter = function(checked)
+            if ns.Compat and ns.Compat.SetAddonEnabled then
+                ns.Compat.SetAddonEnabled(checked)
+            elseif ns.db and ns.db.settings then
+                ns.db.settings.addonEnabled = checked
+                NotifySettingChanged()
+            end
+        end,
+    })
+
+    local reenableBtn = ns.Theme:CreateButton(mCard, 170, 22, L["Enable SocialCentral"], "primary")
+    reenableBtn:SetPoint("TOPRIGHT", mCard, "TOPRIGHT", -10, -8)
+    reenableBtn:SetScript("OnClick", function()
+        if ns.Compat and ns.Compat.SetAddonEnabled then
+            ns.Compat.SetAddonEnabled(true)
+        elseif ns.db and ns.db.settings then
+            ns.db.settings.addonEnabled = true
+            NotifySettingChanged()
+        end
+    end)
+
+    local statusNote = mCard:CreateFontString(nil, "ARTWORK", ns.Theme:GetFontObject("caption"))
+    statusNote:SetPoint("TOPLEFT", masterCb, "BOTTOMLEFT", 24, -2)
+    statusNote:SetPoint("RIGHT", mCard, "RIGHT", -12, 0)
+    statusNote:SetJustifyH("LEFT")
+    statusNote:SetWordWrap(true)
+
+    local function SyncMasterCard()
+        local isOn = (not ns.Compat or not ns.Compat.IsAddonEnabled) or ns.Compat.IsAddonEnabled()
+        local maxW = math.max(300, math.floor(((ov:GetWidth() or 590) - 24) + 0.5))
+        local fontSz = GetActiveBodyFontSize()
+        mCard:SetWidth(maxW)
+        if isOn then
+            if ns.Theme and ns.Theme.ApplyBackdrop then
+                ns.Theme:ApplyBackdrop(mCard, "surface")
+            end
+            reenableBtn:Hide()
+            statusNote:SetTextColor(0.62, 0.78, 0.66)
+            statusNote:SetText(L["Active: uncheck above anytime to hide all SocialCentral windows, bars, tooltips, and menus without changing Blizzard UI."])
+        else
+            if ns.Theme and ns.Theme.ApplyBackdrop then
+                ns.Theme:ApplyBackdrop(mCard, "window")
+            end
+            reenableBtn:SetHeight(math.max(22, math.ceil(fontSz + 8)))
+            ns.Theme:StyleButton(reenableBtn, "primary")
+            ns.Theme:AutoFitButton(reenableBtn, 148, 16, math.min(240, maxW - 40))
+            reenableBtn:Show()
+            statusNote:SetTextColor(1.0, 0.72, 0.28)
+            statusNote:SetText(L["Disabled: nothing from SocialCentral is displayed or altering Blizzard windows, chat, tooltips, or keybinds. All saved history and notes remain intact."])
+        end
+        statusNote:SetWidth(math.max(180, maxW - 40))
+        local noteH = math.max(16, math.ceil(statusNote:GetStringHeight() or fontSz))
+        local topH = (isOn and 26 or math.max(28, reenableBtn:GetHeight() or 24))
+        mCard:SetHeight(topH + noteH + 20)
+    end
+    SyncMasterCard()
+    syncFns[#syncFns + 1] = SyncMasterCard
+    if ns and ns.On then
+        ns:On("ADDON_MASTER_TOGGLED", SyncMasterCard)
+    end
+    return mCard
+end
+
 local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSettingsBeforeJump)
+    local masterCard = BuildMasterAddonCard(ov, nil, -6, NotifySettingChanged)
+
     local profHeader = AddSectionHeader(
         ov,
         L["Profile & 1-Click Presets"],
-        nil,
-        -6,
+        masterCard,
+        -10,
         L["Help: 1-Click Presets"],
         L["Instantly switch between Full Suite, Friends & Chat Only, or Ultra-Light (Alts & Notes) presets, then fine-tune any checkbox below."],
         L["Use 'Ultra-Light' on bank or crafting alts to pause all background scanners, popups, and extra Blizzard window tabs."]
@@ -2154,6 +2260,7 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
         local s = ns.db and ns.db.settings
         if not s then return end
         if mode == "full" then
+            s.addonEnabled = true
             s.embedSocialWindow = true
             s.embedLfgWindow = true
             s.embedGuildWindow = true
@@ -2170,11 +2277,20 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
             s.moduleNearbyEnabled = true
             s.moduleChatEnabled = true
             s.moduleGroupEnabled = true
+            s.skillComboEnabled = true
+            s.skillComboBarEnabled = true
+            s.skillComboShowActionBarBadges = true
+            s.talentGuideEnabled = true
+            s.quickBarEnabled = true
+            s.keepTrackingEnabled = true
+            s.flightMapTimesEnabled = true
+            s.flightTimerBarEnabled = true
             s.doNotDisturb = false
             s.dndUntil = 0
             s.dndUntilLeaveInstance = false
             s.dndInstanceEntered = nil
         elseif mode == "social" then
+            s.addonEnabled = true
             s.embedSocialWindow = true
             s.embedLfgWindow = false
             s.embedGuildWindow = false
@@ -2190,11 +2306,16 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
             s.moduleNearbyEnabled = true
             s.moduleChatEnabled = true
             s.moduleGroupEnabled = false
+            s.skillComboEnabled = false
+            s.skillComboBarEnabled = false
+            s.skillComboShowActionBarBadges = false
+            s.talentGuideEnabled = false
             s.doNotDisturb = false
             s.dndUntil = 0
             s.dndUntilLeaveInstance = false
             s.dndInstanceEntered = nil
         elseif mode == "ultralight" then
+            s.addonEnabled = true
             s.embedSocialWindow = false
             s.embedLfgWindow = false
             s.embedGuildWindow = false
@@ -2209,12 +2330,31 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
             s.spotterEnabled = false
             s.moduleWatchlistEnabled = false
             s.moduleNearbyEnabled = false
-            s.moduleChatEnabled = true
+            s.moduleChatEnabled = false
             s.moduleGroupEnabled = false
+            s.skillComboEnabled = false
+            s.skillComboBarEnabled = false
+            s.skillComboShowActionBarBadges = false
+            s.talentGuideEnabled = false
+            s.quickBarEnabled = false
+            s.keepTrackingEnabled = false
+            s.flightMapTimesEnabled = false
+            s.flightTimerBarEnabled = false
+            s.gatherHighlightEnabled = false
+            s.lootRollHelperEnabled = false
+            s.lootTrackerEnabled = false
+            s.msgPreviewEnabled = false
+            s.worldChatBubblesStyled = false
+            s.monsterFleeBubble = false
+            s.monsterFleeFloatingText = false
+            s.playerAfkBanner = false
             s.doNotDisturb = true
             s.dndUntil = 0
             s.dndUntilLeaveInstance = false
             s.dndInstanceEntered = nil
+        end
+        if ns.Compat and ns.Compat.SetAddonEnabled then
+            ns.Compat.SetAddonEnabled(true)
         end
         NotifySettingChanged("CLAN_UPDATED")
         ns:Emit("CHAT_UPDATED")
@@ -6124,10 +6264,10 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
 
     Search.SetPendingMeta(
         nil, nil, nil, nil,
-        "inimigo fugindo medo fear flee emote monstro mundo spam placa alvo bubble balao"
+        "inimigo fugindo medo fear flee emote monstro mundo spam placa alvo barra v dano flutuante"
     )
     local monsterFleeCb = CreateCheckbox(
-        gn, L["Show fleeing enemy alerts above target instead of chat"], worldBubblesClassCb, -6,
+        gn, L["Show fleeing enemy alert on enemy nameplates (V) instead of chat"], worldBubblesClassCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.monsterFleeBubble ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.monsterFleeBubble = checked end
@@ -6137,8 +6277,27 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
             if NotifySettingChanged then NotifySettingChanged("CHAT_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("CHAT_UPDATED") end
         end,
         L["Help: Enemy Flee Bubble"],
-        L["Hides repetitive enemy 'attempts to run away in fear!' lines from chat and displays a compact SocialCentral warning bubble directly above the fleeing enemy target."],
-        L["Keep checked to keep General and Official chat clean in dungeons and the open world. Requires Enemy Nameplates enabled (default V key) for 3D overhead tracking, or falls back cleanly near your Target frame."]
+        L["Hides repetitive enemy 'attempts to run away in fear!' lines from chat and displays a crisp 'FLEEING!' warning badge directly above the fleeing enemy's nameplate bar (V hotkey)."],
+        L["Keep checked to keep General and Official chat clean in dungeons and the open world. With Enemy Nameplates active (default V key), the warning attaches straight to the fleeing enemy's 3D bar (or falls back to your Target frame when nameplates are off)."]
+    )
+
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
+        "fugindo flutuante dano combate numeros combat text enemy flee"
+    )
+    local monsterFleeFloatingTextCb = CreateCheckbox(
+        gn, L["Show rising 'Fleeing!' text like combat damage numbers"], monsterFleeCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.monsterFleeFloatingText ~= false end,
+        function(checked)
+            if ns.db and ns.db.settings then ns.db.settings.monsterFleeFloatingText = checked end
+            if ns.WorldChatBubbles and ns.WorldChatBubbles.RefreshAll then
+                ns.WorldChatBubbles:RefreshAll(true)
+            end
+            if NotifySettingChanged then NotifySettingChanged("CHAT_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("CHAT_UPDATED") end
+        end,
+        L["Help: Rising Flee Text"],
+        L["Floats a bold, rising 'Fleeing!' alert (styled like floating combat damage numbers) upward from the enemy's nameplate bar the moment it starts running away."],
+        L["Works alongside the overhead 'FLEEING!' nameplate badge so you catch runners immediately in AoE pulls, even out of the corner of your eye."]
     )
 
     Search.SetPendingMeta(
@@ -6146,7 +6305,7 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         "ausente afk ldt away dnd aviso banner personagem tela chat"
     )
     local playerAfkBannerCb = CreateCheckbox(
-        gn, L["Show obvious AFK / LDT indicator above character instead of chat"], monsterFleeCb, -6,
+        gn, L["Show obvious AFK / LDT indicator above character instead of chat"], monsterFleeFloatingTextCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.playerAfkBanner ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.playerAfkBanner = checked end
@@ -6273,6 +6432,7 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
     AddDeps(deps.chat, separateWorldTabCb, monsterFleeCb, playerAfkBannerCb)
     AddDeps(deps.officialChatShortcutOn, chatButtonLockCb)
     AddDeps(deps.worldBubblesOn, worldBubblesClassCb)
+    AddDeps(deps.monsterFleeOn, monsterFleeFloatingTextCb)
     AddDeps(deps.defaultBtns, copyChatBtn, openCmdsBtn)
     return copyChatRow
 end
@@ -8588,6 +8748,7 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 s.worldChatBubblesStyled = true
                 s.worldChatBubblesClassColors = true
                 s.monsterFleeBubble = true
+                s.monsterFleeFloatingText = true
                 s.playerAfkBanner = true
                 if type(s.generalFeedFilters) == "table" then
                     s.generalFeedFilters.public = true
@@ -8969,6 +9130,7 @@ local function BuildPanelUnsafe()
         genGroupHistOn = {},
         officialChatShortcutOn = {},
         worldBubblesOn = {},
+        monsterFleeOn = {},
         defaultBtns = {},
         primaryBtns = {},
     }
@@ -9413,6 +9575,7 @@ local function BuildPanelUnsafe()
             { "genGroupHistOn", chatModOn and ((not s or s.generalChatHistorySave ~= false) or (not s or s.groupChatHistorySave ~= false)) },
             { "officialChatShortcutOn", not s or s.officialChatShortcutButton ~= false },
             { "worldBubblesOn", not s or s.worldChatBubblesStyled ~= false },
+            { "monsterFleeOn", chatModOn and (not s or s.monsterFleeBubble ~= false) },
         }
         for _, pair in ipairs(subStates) do
             local list = deps[pair[1]]

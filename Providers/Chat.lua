@@ -527,8 +527,14 @@ function Chat:InstallSlashHelpHooks()
         if Chat._runningExplicitClassicHelp then
             return
         end
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
+        if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat") then
+            return
+        end
         local s = ns.db and ns.db.settings
-        if s and s.slashHelpWindowEnabled == false then
+        if s and (s.moduleChatEnabled == false or s.slashHelpWindowEnabled == false) then
             return
         end
         local nowMono = (GetTime and GetTime()) or 0
@@ -2123,6 +2129,12 @@ function Chat:MarkAllRead()
 end
 
 local function ShouldPlaySoundForThread(kind, threadKey)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat") then
+        return false
+    end
     local s = ns.db and ns.db.settings
     if not s or s.chatSound == false then
         return false
@@ -2189,7 +2201,9 @@ end
 
 local function PlayIncomingChime(kind, threadKey, viaAddon, senderKey, bypassSettingCheck, bnetAccountID)
     local isManualTest = (bypassSettingCheck == "test")
-    if (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false) then
+    if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat"))
+        or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+    then
         return false
     end
     if not isManualTest and kind ~= "MENTION" and kind ~= "ROOM" and kind ~= "ALLIANCE" and not viaAddon
@@ -5132,7 +5146,17 @@ function Chat:SetAddonTabSeparated(enabled)
 end
 
 function Chat:IsAddonChatErrorSuppressionEnabled()
-    return (ns.db and ns.db.settings and ns.db.settings.hideAddonChatErrors == true) == true
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    if s and s.moduleChatEnabled == false then
+        return false
+    end
+    if s and s.embedOfficialChat == false and not (Compat and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) then
+        return false
+    end
+    return (s and s.hideAddonChatErrors == true) == true
 end
 
 function Chat:SetAddonChatErrorSuppression(enabled, opts)
@@ -7699,10 +7723,13 @@ function Chat:IsMonsterFleeEmote(msgRaw, authorRaw)
             "tenta fugir com medo",
             "tenta fugir apavorad",
             "tenta fugir aterrorizad",
+            "tenta fugir amedrontad",
             "tenta fugir em panico",
             "tenta fugir em pânico",
             "tenta escapar com medo",
+            "tenta correr com medo",
             "foge com medo",
+            "foge apavorad",
             "attempts to run away in fear",
             "attempts to flee in fear",
             "attempts to escape in fear",
@@ -8176,7 +8203,11 @@ function Chat:RecordGeneralOfficialFrameLine(rawMsg, r, g, b, skipEmit, allowCha
             }
         )
         didGeneralAdded = (addedEntry ~= nil)
-        if didGeneralAdded and isOtherAddon and self:IsGeneralCategoryEnabled("otherAddons") and not self:IsOtherAddonChatPromptAnswered() then
+        local chatModOnOther = (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+            and (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("chat"))
+            and not (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+        local tipsOffOther = (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll()) == true
+        if didGeneralAdded and isOtherAddon and chatModOnOther and (not tipsOffOther) and self:IsGeneralCategoryEnabled("otherAddons") and not self:IsOtherAddonChatPromptAnswered() then
             self._pendingOtherAddonPrompt = {
                 addon = callerAddon,
                 at = (GetTime and GetTime()) or 0,
@@ -8185,6 +8216,14 @@ function Chat:RecordGeneralOfficialFrameLine(rawMsg, r, g, b, skipEmit, allowCha
                 self._otherAddonPromptTimerPending = true
                 local function EmitOtherAddonPrompt()
                     Chat._otherAddonPromptTimerPending = false
+                    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                        or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat"))
+                        or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+                        or (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
+                    then
+                        Chat._pendingOtherAddonPrompt = nil
+                        return
+                    end
                     if Chat._pendingOtherAddonPrompt and not Chat:IsOtherAddonChatPromptAnswered() and Chat:IsGeneralCategoryEnabled("otherAddons") then
                         ns:Emit("OTHER_ADDON_CHAT_DETECTED", Chat._pendingOtherAddonPrompt.addon)
                     end
@@ -9780,11 +9819,15 @@ local function AppendMessage(thread, senderName, text, incoming, classFile, skip
     local allowChannelUnread = sCfg and sCfg.chatChannelUnread == true
     local allowQuickChan = sCfg and sCfg.quickReplyEnabled ~= false and Chat.IsQuickReplyKindEnabled and Chat:IsQuickReplyKindEnabled(thread.kind)
 
-    if extraFields and extraFields.viaAddon and extraFields.echoToOfficial ~= false and not isMuted then
+    local chatModuleActive = (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+        and (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("chat"))
+        and (not sCfg or sCfg.moduleChatEnabled ~= false)
+
+    if chatModuleActive and extraFields and extraFields.viaAddon and extraFields.echoToOfficial ~= false and not isMuted then
         Chat:EchoAddonMessageToOfficialFrames(thread, senderDisp, text, incoming, resolvedClass, extraFields)
     end
 
-    if incoming and (not isStatus) and not isViewing and not isMuted and not (Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode()) then
+    if incoming and chatModuleActive and (not isStatus) and not isViewing and not isMuted and not (Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode()) then
         if (not isPublic) or (not isSayYell and allowChannelUnread) or allowQuickChan then
             if (thread.unread or 0) == 0 then
                 thread.firstUnreadTs = ts
@@ -9810,7 +9853,9 @@ local function AppendMessage(thread, senderName, text, incoming, classFile, skip
                     notifyKind = "DIRECT"
                 end
             end
-            if notifyKind == "DIRECT" and sCfg and sCfg.addonMsgTaskbarFlash ~= false and FlashClientIcon then
+            local flashAllowed = (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+                and (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("chat"))
+            if flashAllowed and notifyKind == "DIRECT" and sCfg and sCfg.addonMsgTaskbarFlash ~= false and FlashClientIcon then
                 if not (Compat and Compat.IsFocusSilenced and Compat.IsFocusSilenced(senderLk or thread.key, thread.bnetAccountID)) then
                     pcall(FlashClientIcon)
                 end
@@ -11590,17 +11635,27 @@ function Chat:CloseQuickReplyTab(threadKey)
     if t and (t.unread or 0) > 0 and self.MarkThreadRead then
         self:MarkThreadRead(threadKey)
     end
-    if self.SetQuickReplyDraft then
+    if self.ClearAllDraftsForThread then
+        self:ClearAllDraftsForThread(threadKey, true)
+    elseif self.SetQuickReplyDraft then
         self:SetQuickReplyDraft(threadKey, "")
+    end
+    if self.pendingDraftThreadKey == threadKey then
+        self.pendingDraftText = nil
+        self.pendingDraftThreadKey = nil
+        self.focusInputPending = nil
+    end
+    if self.pendingOfficialOpen then
+        self.pendingOfficialOpen[threadKey] = nil
+    end
+    if self.pendingProbes then
+        self.pendingProbes[threadKey] = nil
     end
     if self.sessionQuickReplyOpened then
         self.sessionQuickReplyOpened[threadKey] = nil
     end
     if self.IsQuickReplyPinned and self:IsQuickReplyPinned(threadKey) and self.SetQuickReplyPinned then
         self:SetQuickReplyPinned(threadKey, false)
-    end
-    if self.sessionQuickReplyOpened then
-        self.sessionQuickReplyOpened[threadKey] = nil
     end
     if self._dungeonAutoChannelKey == threadKey then
         self._dungeonAutoChannelKey = nil
@@ -14514,8 +14569,15 @@ function Chat:DeleteThread(threadKey)
     if self.SetQuickReplyPinned then
         self:SetQuickReplyPinned(threadKey, false)
     end
-    if self.SetQuickReplyDraft then
+    if self.ClearAllDraftsForThread then
+        self:ClearAllDraftsForThread(threadKey, true)
+    elseif self.SetQuickReplyDraft then
         self:SetQuickReplyDraft(threadKey, "")
+    end
+    if self.pendingDraftThreadKey == threadKey then
+        self.pendingDraftText = nil
+        self.pendingDraftThreadKey = nil
+        self.focusInputPending = nil
     end
     if self.sessionQuickReplyOpened then
         self.sessionQuickReplyOpened[threadKey] = nil
@@ -16698,6 +16760,12 @@ function Chat:SyncScheduleTimer()
         self._scheduleTimer:Cancel()
         self._scheduleTimer = nil
     end
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat"))
+        or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+    then
+        return
+    end
     if not (C_Timer and C_Timer.NewTimer) then return end
     local earliestDue = nil
     local nowTs = time()
@@ -16724,6 +16792,13 @@ function Chat:SyncScheduleTimer()
 end
 
 function Chat:CheckScheduledMessages(triggerEvent)
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat"))
+        or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+    then
+        self:SyncScheduleTimer()
+        return
+    end
     local nowTs = time()
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
     local triggeredAny = false
@@ -17357,7 +17432,8 @@ function Chat:ReceiveAllianceMessage(senderGuild, authorName, classFile, msgText
 
     -- GreenWall Official Chat Mirror (opt-in on by default, respects Account Ignore & Focus silence)
     local hideIgn = isSenderIgnored and ((not s) or s.accountIgnoreHideChat ~= false)
-    if (not hideIgn) and (not s or (s.embedOfficialChat ~= false and s.clanOfficialGreenWall ~= false))
+    if (not hideIgn) and ((not Compat) or (not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("clan"))
+        and (not s or (s.embedOfficialChat ~= false and s.clanOfficialGreenWall ~= false))
         and _G.ChatFrame1 and _G.ChatFrame1.AddMessage then
         local hex = (Compat.ClassHex and Compat.ClassHex(classFile)) or "|cffffffff"
         local dispChatName = senderFull or authorName or "?"
@@ -17415,6 +17491,9 @@ function Chat:SendAllianceMessage(rawText)
 end
 
 function Chat:IsDirectChatEnabled()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     local s = ns.db and ns.db.settings
     return not (s and (s.moduleChatEnabled == false or s.addonDirectChat == false))
 end
@@ -17443,6 +17522,9 @@ function Chat:ClearTemporaryOffline(threadKey)
 end
 
 function Chat:RecordCharacterPresence(lookupKey, isOnline, sourceTag, displayName)
+    if isOnline == true and sourceTag == "probe" then
+        return false
+    end
     local lk = (type(lookupKey) == "string" and lookupKey ~= "") and lookupKey:lower() or nil
     if not lk and type(displayName) == "string" and displayName ~= "" and Compat.ParseCharacterFields then
         lk = Compat.ParseCharacterFields(displayName)
@@ -17467,12 +17549,21 @@ function Chat:RecordCharacterPresence(lookupKey, isOnline, sourceTag, displayNam
         if self.sessionOfflineChars then
             self.sessionOfflineChars[lk] = nil
         end
+        if Store and Store.RecordSessionOnline then
+            Store:RecordSessionOnline(displayName or lk, { source = sourceTag or "chat" })
+        end
     else
         if self.seenOnlineChars then
             self.seenOnlineChars[lk] = nil
         end
+        if self.sessionPeers then
+            self.sessionPeers[lk] = nil
+        end
         self.sessionOfflineChars = self.sessionOfflineChars or {}
-        self.sessionOfflineChars[lk] = monoNow + 45
+        self.sessionOfflineChars[lk] = monoNow + 60
+        if Store and Store.RecordSessionOffline then
+            Store:RecordSessionOffline(displayName or lk, sourceTag or "probe", (sourceTag == "whisper") and 60 or 120)
+        end
     end
     if prevOnline ~= (isOnline == true) then
         self:BumpPeerStateGen()
@@ -17707,40 +17798,48 @@ function Chat:GetThreadPresenceStatus(threadKey)
 
     local socRow = Store and Store.socialByLookup and Store.socialByLookup[lk]
     local dirRow = Store and Store.socialDirectoryByLookup and Store.socialDirectoryByLookup[lk]
-    if type(socRow) == "table" and socRow.online == true then
+    if type(socRow) == "table" and socRow.online == true
+        and (socRow.guildOnline == true or socRow.friendOnline == true or (socRow.bnetOnline == true and socRow.bnetState == "wow_forever" and socRow.sameFaction ~= false))
+    then
         local srcLbl = (socRow.guildOnline and L["Guild"])
             or (socRow.friendOnline and L["Friends"])
-            or (socRow.bnetOnline and L["Battle.net"])
-            or L["Social"]
+            or L["Battle.net"]
         return Chat:_MakePresenceResult(ResolveOnlineStatusKey(), srcLbl, nowEpoch, false, true, false)
     end
 
     local isGuildOff = Store and Store.guildOfflineByLookup and Store.guildOfflineByLookup[lk] == true
     local isFriendOff = dirRow and dirRow.sources and dirRow.sources.friend == true and dirRow.friendOnline ~= true
+    local liveChatAt = (type(chatRec) == "table" and chatRec.online == true and chatRec.source ~= "probe") and chatAt or 0
     if (isGuildOff or isFriendOff)
         and (not seenAt or (nowEpoch - seenAt) > 25)
-        and (not chatRec or chatRec.online ~= true or (nowEpoch - chatAt) > 25)
+        and (liveChatAt <= 0 or (nowEpoch - liveChatAt) > 25)
     then
         return Chat:_MakePresenceResult("offline", isGuildOff and L["Guild"] or L["Friends"], nowEpoch, false, false, false)
     end
+
+    local offlineUntil = self.sessionOfflineChars and self.sessionOfflineChars[lk]
+    local isSessionOffNow = (offlineUntil ~= nil and monoNow < offlineUntil)
+        or (Store and Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(lk, math.max(seenAt or 0, liveChatAt))) == true
 
     if Store and Store.GetWatchlistTable then
         local wl = Store:GetWatchlistTable()
         local wlEntry = wl and wl[lk]
         if wlEntry then
             local wlChecked = tonumber(wlEntry.lastChecked or wlEntry.lastSeen or 0) or 0
-            if wlEntry.status == "online" and wlChecked >= chatAt then
+            if wlEntry.status == "online" and wlEntry.source ~= "probe" and wlChecked >= liveChatAt
+                and not isSessionOffNow
+                and not (Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(lk, wlChecked))
+            then
                 return Chat:_MakePresenceResult(ResolveOnlineStatusKey(), L["Watchlist"], wlChecked > 0 and wlChecked or nil, isProbingNow, true, false)
             elseif wlEntry.status == "offline"
                 and (not seenAt or wlChecked >= seenAt)
-                and (not chatRec or chatRec.online ~= true or wlChecked >= chatAt)
+                and (liveChatAt <= 0 or wlChecked >= liveChatAt)
             then
                 return Chat:_MakePresenceResult("offline", L["Watchlist"], wlChecked > 0 and wlChecked or nil, isProbingNow, false, false)
             end
         end
     end
 
-    local offlineUntil = self.sessionOfflineChars and self.sessionOfflineChars[lk]
     if (offlineUntil and monoNow < offlineUntil)
         or (type(chatRec) == "table" and chatRec.online == false and (not seenAt or chatAt >= seenAt))
     then
@@ -17750,19 +17849,22 @@ function Chat:GetThreadPresenceStatus(threadKey)
 
     local peerRec = self.sessionPeers and self.sessionPeers[lk]
     local peerVerifiedAt = (type(peerRec) == "table" and tonumber(peerRec.verifiedAt)) or 0
-    local bestOnAt = math.max(chatAt, seenAt or 0, peerVerifiedAt)
-    if bestOnAt > 0 and (nowEpoch - bestOnAt) <= 180 then
-        local onSrc = (type(chatRec) == "table" and chatRec.source == "probe" and L["Periodic check"])
-            or (peerVerifiedAt >= math.max(chatAt, seenAt or 0) and L["Live check"])
-            or L["Whisper"]
+    local bestOnAt = math.max(liveChatAt, seenAt or 0, peerVerifiedAt)
+    if bestOnAt > 0 and (nowEpoch - bestOnAt) <= 180
+        and not (Store and Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(lk, bestOnAt))
+    then
+        local onSrc = (peerVerifiedAt >= math.max(liveChatAt, seenAt or 0) and L["Live check"]) or L["Whisper"]
         return Chat:_MakePresenceResult(ResolveOnlineStatusKey(), onSrc, bestOnAt, isProbingNow, true, false)
     end
 
     if type(Store and Store.nearby) == "table" then
         local nearRow = Store.nearby[lk]
-        if type(nearRow) == "table" and nearRow.online == true then
+        if type(nearRow) == "table" and nearRow.online == true and not nearRow.offlineAt then
             local nearTs = tonumber(nearRow.lastSeen) or nowEpoch
-            if (nowEpoch - nearTs) <= 180 then
+            if (nowEpoch - nearTs) <= 60
+                and (not isGuildOff) and (not isFriendOff)
+                and not (Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(lk, nearTs))
+            then
                 return Chat:_MakePresenceResult(ResolveOnlineStatusKey(), L["Nearby"], nearTs, isProbingNow, true, false)
             end
         end
@@ -17814,40 +17916,48 @@ function Chat:GetCharacterPresenceStatus(rawNameOrKey)
 
     local socRow = Store and Store.socialByLookup and Store.socialByLookup[lk]
     local dirRow = Store and Store.socialDirectoryByLookup and Store.socialDirectoryByLookup[lk]
-    if type(socRow) == "table" and socRow.online == true then
+    if type(socRow) == "table" and socRow.online == true
+        and (socRow.guildOnline == true or socRow.friendOnline == true or (socRow.bnetOnline == true and socRow.bnetState == "wow_forever" and socRow.sameFaction ~= false))
+    then
         local srcLbl = (socRow.guildOnline and L["Guild"])
             or (socRow.friendOnline and L["Friends"])
-            or (socRow.bnetOnline and L["Battle.net"])
-            or L["Social"]
+            or L["Battle.net"]
         return Chat:_MakePresenceResult("online", srcLbl, nowEpoch, false, true, false)
     end
 
     local isGuildOff = Store and Store.guildOfflineByLookup and Store.guildOfflineByLookup[lk] == true
     local isFriendOff = dirRow and dirRow.sources and dirRow.sources.friend == true and dirRow.friendOnline ~= true
+    local liveChatAt = (type(chatRec) == "table" and chatRec.online == true and chatRec.source ~= "probe") and chatAt or 0
     if (isGuildOff or isFriendOff)
         and (not seenAt or (nowEpoch - seenAt) > 25)
-        and (not chatRec or chatRec.online ~= true or (nowEpoch - chatAt) > 25)
+        and (liveChatAt <= 0 or (nowEpoch - liveChatAt) > 25)
     then
         return Chat:_MakePresenceResult("offline", isGuildOff and L["Guild"] or L["Friends"], nowEpoch, false, false, false)
     end
+
+    local offlineUntil = self.sessionOfflineChars and self.sessionOfflineChars[lk]
+    local isSessionOffNow = (offlineUntil ~= nil and monoNow < offlineUntil)
+        or (Store and Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(lk, math.max(seenAt or 0, liveChatAt))) == true
 
     if Store and Store.GetWatchlistTable then
         local wl = Store:GetWatchlistTable()
         local wlEntry = wl and wl[lk]
         if wlEntry then
             local wlChecked = tonumber(wlEntry.lastChecked or wlEntry.lastSeen or 0) or 0
-            if wlEntry.status == "online" and wlChecked >= chatAt then
+            if wlEntry.status == "online" and wlEntry.source ~= "probe" and wlChecked >= liveChatAt
+                and not isSessionOffNow
+                and not (Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(lk, wlChecked))
+            then
                 return Chat:_MakePresenceResult("online", L["Watchlist"], wlChecked > 0 and wlChecked or nil, isProbingNow, true, false)
             elseif wlEntry.status == "offline"
                 and (not seenAt or wlChecked >= seenAt)
-                and (not chatRec or chatRec.online ~= true or wlChecked >= chatAt)
+                and (liveChatAt <= 0 or wlChecked >= liveChatAt)
             then
                 return Chat:_MakePresenceResult("offline", L["Watchlist"], wlChecked > 0 and wlChecked or nil, isProbingNow, false, false)
             end
         end
     end
 
-    local offlineUntil = self.sessionOfflineChars and self.sessionOfflineChars[lk]
     if (offlineUntil and monoNow < offlineUntil)
         or (type(chatRec) == "table" and chatRec.online == false and (not seenAt or chatAt >= seenAt))
     then
@@ -17857,11 +17967,11 @@ function Chat:GetCharacterPresenceStatus(rawNameOrKey)
 
     local peerRec = self.sessionPeers and self.sessionPeers[lk]
     local peerVerifiedAt = (type(peerRec) == "table" and tonumber(peerRec.verifiedAt)) or 0
-    local bestOnAt = math.max(chatAt, seenAt or 0, peerVerifiedAt)
-    if bestOnAt > 0 and (nowEpoch - bestOnAt) <= 180 then
-        local onSrc = (type(chatRec) == "table" and chatRec.source == "probe" and L["Periodic check"])
-            or (peerVerifiedAt >= math.max(chatAt, seenAt or 0) and L["Live check"])
-            or L["Whisper"]
+    local bestOnAt = math.max(liveChatAt, seenAt or 0, peerVerifiedAt)
+    if bestOnAt > 0 and (nowEpoch - bestOnAt) <= 180
+        and not (Store and Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(lk, bestOnAt))
+    then
+        local onSrc = (peerVerifiedAt >= math.max(liveChatAt, seenAt or 0) and L["Live check"]) or L["Whisper"]
         return Chat:_MakePresenceResult("online", onSrc, bestOnAt, isProbingNow, true, false)
     end
 
@@ -18077,7 +18187,7 @@ function Chat:MarkPeerVerified(targetChar, bnetGameAccId, versionStr, sourceTag,
     end
 
     if verifiedWithPendingOpen then
-        self.focusInputPending = true
+        -- Never steal keyboard focus from an asynchronous addon probe handshake reply.
         local who = (parsed and parsed.displayName) or targetChar or "?"
         ns:Print(string.format(L["%s has SocialCentral active! In-addon chat activated."], who))
     end
@@ -18945,6 +19055,76 @@ function Chat._ext.TagOfficialCombatDraftContext(threadKey, optionalDraft)
     return activeEb
 end
 
+function Chat:_EnforceOfficialEditBoxTarget(activeEb, wantKind, wantChanId, cleanBody)
+    if not activeEb or (not wantKind and not wantChanId) then
+        return false
+    end
+    local isProt = activeEb.IsProtected and activeEb:IsProtected()
+    local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    if isProt or inCombatNow then
+        return false
+    end
+
+    local postEbType = Safe.String((activeEb.GetChatType and activeEb:GetChatType()) or (activeEb.GetAttribute and activeEb:GetAttribute("chatType")) or nil) or ""
+    local postChanTgt = (activeEb.GetChannelTarget and Safe.Number(activeEb:GetChannelTarget()))
+        or (activeEb.GetAttribute and Safe.Number(activeEb:GetAttribute("channelTarget")))
+        or nil
+    local postTell = (wantKind ~= "WHISPER")
+        and Safe.String((activeEb.GetTellTarget and activeEb:GetTellTarget()) or (activeEb.GetAttribute and activeEb:GetAttribute("tellTarget")) or nil)
+        or nil
+
+    local changed = false
+    if wantKind and (postEbType ~= wantKind or (postTell ~= nil and postTell ~= "")) then
+        if wantKind ~= "WHISPER" then
+            if activeEb.SetAttribute then
+                pcall(activeEb.SetAttribute, activeEb, "tellTarget", nil)
+            end
+            if type(activeEb.SetTellTarget) == "function" then
+                pcall(activeEb.SetTellTarget, activeEb, nil)
+            end
+            activeEb.tellTarget = nil
+        end
+        if type(activeEb.SetChatType) == "function" then
+            pcall(activeEb.SetChatType, activeEb, wantKind)
+        end
+        if activeEb.SetAttribute then
+            pcall(activeEb.SetAttribute, activeEb, "chatType", wantKind)
+            pcall(activeEb.SetAttribute, activeEb, "stickyType", wantKind)
+        end
+        changed = true
+    end
+    if wantChanId and postChanTgt ~= wantChanId then
+        if activeEb.SetAttribute then
+            pcall(activeEb.SetAttribute, activeEb, "channelTarget", wantChanId)
+        end
+        if type(activeEb.SetChannelTarget) == "function" then
+            pcall(activeEb.SetChannelTarget, activeEb, wantChanId)
+        end
+        changed = true
+    end
+    if activeEb.GetText and activeEb.SetText then
+        local afterTxt = Safe.String(activeEb:GetText()) or ""
+        local cleanStr = type(cleanBody) == "string" and cleanBody or ""
+        if cleanStr == "" and afterTxt:match("^%s*/%S+%s*$") then
+            pcall(activeEb.SetText, activeEb, "")
+            changed = true
+        elseif cleanStr ~= "" and afterTxt:match("^%s*/%S+%s+") and cleanStr:sub(1, 1) ~= "/" then
+            pcall(activeEb.SetText, activeEb, cleanStr)
+            changed = true
+        end
+    end
+    if changed then
+        if type(activeEb.UpdateHeader) == "function" then
+            pcall(activeEb.UpdateHeader, activeEb)
+        elseif _G.ChatFrameUtil and type(_G.ChatFrameUtil.UpdateHeader) == "function" then
+            pcall(_G.ChatFrameUtil.UpdateHeader, activeEb)
+        elseif _G.ChatEdit_UpdateHeader then
+            pcall(_G.ChatEdit_UpdateHeader, activeEb)
+        end
+    end
+    return changed
+end
+
 function Chat:OpenOfficialChatForThread(threadKey, optionalDraft, isHardwareEvent)
     local t = threadKey and self.threads[threadKey]
     if not t then return false end
@@ -19011,7 +19191,10 @@ function Chat:OpenOfficialChatForThread(threadKey, optionalDraft, isHardwareEven
 
     local isCombatRedirect = (ns.QuickReply and ns.QuickReply._redirectingBlizzCombatChat == true)
     if ns.QuickReply then
-        ns.QuickReply._suppressBlizzSlashRedirectUntil = (GetTime and GetTime() or 0) + 0.6
+        ns.QuickReply._suppressBlizzSlashRedirectUntil = (GetTime and GetTime() or 0) + 0.15
+        if not isCombatRedirect then
+            ns.QuickReply._activatingOfficialInput = true
+        end
         if (not isCombatRedirect) and ns.QuickReply.PrepareTemporaryOfficialEditBox then
             ns.QuickReply:PrepareTemporaryOfficialEditBox(25)
         end
@@ -19033,12 +19216,18 @@ function Chat:OpenOfficialChatForThread(threadKey, optionalDraft, isHardwareEven
             local expectedMeta = (threadKey ~= "ch:general") and STATIC_CHANNEL_ORDER[threadKey] or nil
             local needPubSwitch = false
             local wantChanId = nil
+            local wantKind = expectedMeta and expectedMeta.kind or nil
+            local isGenSayOrYell = false
+            local genIsYell = false
             if t.kind == "PUB_CHANNEL" and t.channelId then
                 wantChanId = tonumber(t.channelId)
             elseif threadKey == "ch:general" then
                 local gTarget = self.GetGeneralTargetInfo and self:GetGeneralTargetInfo() or nil
                 if gTarget and gTarget.channelId then
                     wantChanId = tonumber(gTarget.channelId)
+                else
+                    isGenSayOrYell = true
+                    genIsYell = (gTarget and gTarget.isYell) == true
                 end
             end
             if wantChanId then
@@ -19049,7 +19238,7 @@ function Chat:OpenOfficialChatForThread(threadKey, optionalDraft, isHardwareEven
             end
             local needPrefix = (type(prefix) == "string" and prefix ~= "" and prefix:sub(1, 1) == "/")
                 and (curEbTxt == ""
-                    or (not curEbTxt:match("^%s*/") and ((expectedMeta and curEbType ~= expectedMeta.kind) or needPubSwitch)))
+                    or (not curEbTxt:match("^%s*/") and ((wantKind and curEbType ~= wantKind) or needPubSwitch)))
             local isProt = activeEb.IsProtected and activeEb:IsProtected()
             local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
             if (not isProt) and (not inCombatNow) then
@@ -19067,54 +19256,19 @@ function Chat:OpenOfficialChatForThread(threadKey, optionalDraft, isHardwareEven
 
             -- Failsafe for WoW Forever 16001: verify the editBox actually switched off its prior chatType
             -- (re-entering OpenChat while ActivateChat is running can skip slash parsing on some frames).
-            local postEbType = Safe.String((activeEb.GetChatType and activeEb:GetChatType()) or (activeEb.GetAttribute and activeEb:GetAttribute("chatType")) or nil) or ""
-            local wantKind = expectedMeta and expectedMeta.kind or nil
-            if wantKind and postEbType ~= wantKind and (not isProt) and (not inCombatNow) then
-                if type(activeEb.SetChatType) == "function" then
-                    pcall(activeEb.SetChatType, activeEb, wantKind)
-                end
-                if activeEb.SetAttribute then
-                    pcall(activeEb.SetAttribute, activeEb, "chatType", wantKind)
-                    pcall(activeEb.SetAttribute, activeEb, "stickyType", wantKind)
-                end
-                if clean == "" and activeEb.GetText and activeEb.SetText then
-                    local afterTxt = Safe.String(activeEb:GetText()) or ""
-                    if afterTxt:match("^%s*/%S+%s*$") then
-                        pcall(activeEb.SetText, activeEb, "")
-                    end
-                end
-                if type(activeEb.UpdateHeader) == "function" then
-                    pcall(activeEb.UpdateHeader, activeEb)
-                elseif _G.ChatFrameUtil and type(_G.ChatFrameUtil.UpdateHeader) == "function" then
-                    pcall(_G.ChatFrameUtil.UpdateHeader, activeEb)
-                elseif _G.ChatEdit_UpdateHeader then
-                    pcall(_G.ChatEdit_UpdateHeader, activeEb)
-                end
-            elseif wantChanId and (not isProt) and (not inCombatNow) then
-                local postChanTgt = (activeEb.GetChannelTarget and Safe.Number(activeEb:GetChannelTarget()))
-                    or (activeEb.GetAttribute and Safe.Number(activeEb:GetAttribute("channelTarget")))
-                    or nil
-                if postChanTgt ~= wantChanId then
-                    if activeEb.SetAttribute then
-                        pcall(activeEb.SetAttribute, activeEb, "channelTarget", wantChanId)
-                    end
-                    if activeEb.SetChannelTarget then
-                        pcall(activeEb.SetChannelTarget, activeEb, wantChanId)
-                    end
-                    if type(activeEb.UpdateHeader) == "function" then
-                        pcall(activeEb.UpdateHeader, activeEb)
-                    elseif _G.ChatFrameUtil and type(_G.ChatFrameUtil.UpdateHeader) == "function" then
-                        pcall(_G.ChatFrameUtil.UpdateHeader, activeEb)
-                    elseif _G.ChatEdit_UpdateHeader then
-                        pcall(_G.ChatEdit_UpdateHeader, activeEb)
-                    end
-                end
+            if (wantChanId or isGenSayOrYell) and ns.QuickReply and ns.QuickReply.EnforceGeneralEditBoxTarget then
+                ns.QuickReply:EnforceGeneralEditBoxTarget(activeEb, wantChanId, genIsYell, clean)
+            elseif wantKind then
+                self:_EnforceOfficialEditBoxTarget(activeEb, wantKind, wantChanId, clean)
             end
 
             if clean ~= "" and activeEb.SetCursorPosition then
                 local afterTxt = Safe.String(activeEb.GetText and activeEb:GetText() or nil) or ""
                 pcall(activeEb.SetCursorPosition, activeEb, #afterTxt)
             end
+        end
+        if ns.QuickReply and not isCombatRedirect then
+            ns.QuickReply._activatingOfficialInput = false
         end
         if ns.QuickReply and ns.QuickReply.ShowActiveOfficialEditBox then
             ns.QuickReply:ShowActiveOfficialEditBox(activeEb)
@@ -19123,6 +19277,8 @@ function Chat:OpenOfficialChatForThread(threadKey, optionalDraft, isHardwareEven
         if ns.QuickReply and ns.QuickReply.SyncEnterBinding then
             ns.QuickReply:SyncEnterBinding()
         end
+    elseif ns.QuickReply and not isCombatRedirect then
+        ns.QuickReply._activatingOfficialInput = false
     end
     return ok, ok and "prefilled" or nil
 end
@@ -19899,6 +20055,9 @@ function Chat:SendSessionGoodbyePackets()
     if self._byeSentThisLogout then
         return
     end
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     if not GuardAddonMessaging(false) then
         return
     end
@@ -19938,6 +20097,9 @@ function Chat:SendSessionGoodbyePackets()
 end
 
 function Chat:PollOnlineBNetAddonPeers()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     if self:GetWatchlistPresenceMode() == "off" then
         return
     end
@@ -20003,7 +20165,8 @@ function Chat:HasLoginPriorityWork()
     if type(q) ~= "table" or #q == 0 then
         return false
     end
-    local wAllowed = not (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false)
+    local wAllowed = ((not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled())
+        and not (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false)
     local cAllowed = self:IsDirectChatEnabled()
     if (not wAllowed) and (not cAllowed) then
         return false
@@ -20044,7 +20207,8 @@ function Chat:PopulateLoginPriorityQueue(forceRebuild)
     then
         return 0
     end
-    local wAllowed = not (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false)
+    local wAllowed = ((not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled())
+        and not (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false)
     local cAllowed = self:IsDirectChatEnabled()
     if (not wAllowed) and (not cAllowed) then
         self.loginPriorityQueue = {}
@@ -20115,6 +20279,10 @@ function Chat:OnSocialPresenceUpdated()
 end
 
 function Chat:SyncPresenceProbeTicker()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        self:StopPresenceProbeTicker()
+        return
+    end
     local watchAllowed = not (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false)
     local chatAllowed = self:IsDirectChatEnabled()
     local pMode = self:GetWatchlistPresenceMode()
@@ -20142,6 +20310,10 @@ function Chat:SyncPresenceProbeTicker()
         return
     end
     self._presenceTicker = C_Timer.NewTicker(2.0, function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            Chat:StopPresenceProbeTicker()
+            return
+        end
         local wAllowed = not (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false)
         local cAllowed = Chat:IsDirectChatEnabled()
         local modeNow = Chat:GetWatchlistPresenceMode()
@@ -20161,7 +20333,10 @@ function Chat:SyncPresenceProbeTicker()
 end
 
 function Chat:QueuePresenceProbe(lookupKey, displayName, urgent)
-    if (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false) or self:GetWatchlistPresenceMode() == "off" then
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false)
+        or self:GetWatchlistPresenceMode() == "off"
+    then
         return false
     end
     local raw = (type(displayName) == "string" and displayName ~= "") and displayName or lookupKey
@@ -20302,28 +20477,23 @@ function Chat:StepPresenceProbes()
                     end
                 elseif (pRec.pass or 1) >= 2 and (monoNow - (pRec.passSentAt or pRec.sentAt or 0)) >= 7.3 then
                     self.pendingPresenceProbes[lk] = nil
-                    local knownAddon = pRec.isKnownAddonPeer or self:IsPeerKnownAddonUser(lk)
+                    -- Never mark online from a silent probe timeout (missing "No player named" may be server rate-limit or lost error).
+                    -- Only DPONG/addon replies or positive roster//who confirmations establish online status.
                     local presChanged = false
-                    if knownAddon then
-                        local wlTbl = Store and Store.GetWatchlistTable and Store:GetWatchlistTable()
-                        local curEntry = wlTbl and wlTbl[lk]
-                        if watchAllowed and curEntry and curEntry.status == "online" and curEntry.source == "probe" and Store.SyncWatchlistObservation then
-                            Store:SyncWatchlistObservation(pRec.displayName, {
-                                status = "unknown",
-                                source = "probe",
-                            }, { suppressAlert = true })
-                        end
-                    elseif pMode == "smart" or pRec.isChat then
-                        local wlTbl = (pMode == "smart" and Store and Store.GetWatchlistTable) and Store:GetWatchlistTable() or nil
-                        local wlBefore = wlTbl and wlTbl[lk]
-                        local allowProbeAlert = (not pRec.suppressAlert) and wlBefore and wlBefore.status == "offline"
-                        presChanged = self:RecordCharacterPresence(lk, true, "probe", pRec.displayName)
-                        if watchAllowed and pMode == "smart" and Store and Store.SyncWatchlistObservation then
-                            Store:SyncWatchlistObservation(pRec.displayName, {
-                                online = true,
-                                source = "probe",
-                            }, (not allowProbeAlert) and { suppressAlert = true } or nil)
-                        end
+                    if self.chatPresenceState and self.chatPresenceState[lk]
+                        and self.chatPresenceState[lk].online == true
+                        and self.chatPresenceState[lk].source == "probe"
+                    then
+                        self.chatPresenceState[lk] = nil
+                        presChanged = true
+                    end
+                    local wlTbl = (watchAllowed and Store and Store.GetWatchlistTable) and Store:GetWatchlistTable() or nil
+                    local curEntry = wlTbl and wlTbl[lk]
+                    if curEntry and curEntry.status == "online" and curEntry.source == "probe" and Store.SyncWatchlistObservation then
+                        Store:SyncWatchlistObservation(pRec.displayName, {
+                            status = "unknown",
+                            source = nil,
+                        }, { suppressAlert = true })
                     end
                     if presChanged or pRec.isChat or self:HasChatThreadForLookup(lk) then
                         ns:Emit("CHAT_UPDATED")
@@ -20741,6 +20911,12 @@ function Chat:ResolveTargetOnlineStatus(opts)
                 end
             end
         end
+        if Compat.GetMyGroupMemberConnection then
+            local grpConn = Compat.GetMyGroupMemberConnection(targetName)
+            if grpConn ~= nil then
+                return grpConn == true, dispName
+            end
+        end
         return true, dispName
     end
 
@@ -20853,6 +21029,7 @@ function Chat:ResolveTargetOnlineStatus(opts)
 end
 
 function Chat:NotifyTargetOffline(targetDisplay)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     local who = (type(targetDisplay) == "string" and targetDisplay ~= "") and targetDisplay or L["Player"]
     local msg = string.format(L["%s is offline right now."], who)
     local opts = nil
@@ -21087,11 +21264,13 @@ function Chat:SendDirectMessage(threadKey, rawText, allowSilentTooLong, sendOpts
                     Chat.sessionPeers[peerLk] = nil
                 end
                 Chat:BumpPeerStateGen()
-                if not Chat.pendingDraftText or Chat.pendingDraftText == "" then
+                local stillOpenInUi = (ns.QuickReply and ns.QuickReply.activeKey == t.key)
+                    or (Chat.IsQuickReplyThreadOpened and Chat:IsQuickReplyThreadOpened(t.key))
+                    or (Chat.activeThreadKey == t.key)
+                if stillOpenInUi and (not Chat.pendingDraftText or Chat.pendingDraftText == "") then
                     Chat.pendingDraftText = rawText
                     Chat.pendingDraftThreadKey = t.key
                 end
-                Chat.focusInputPending = true
                 AppendMessage(t, L["System"], string.format(L["No addon reply from %s — switched to standard WoW whisper for your next send."], peerDisp), false, nil, true, true, {
                     isStatusNotice = true,
                     statusKind = "ADDON_FALLBACK",
@@ -21256,7 +21435,8 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
             return false
         end
         if ns.QuickReply then
-            ns.QuickReply._suppressBlizzSlashRedirectUntil = (GetTime and GetTime() or 0) + 0.6
+            ns.QuickReply._suppressBlizzSlashRedirectUntil = (GetTime and GetTime() or 0) + 0.15
+            ns.QuickReply._activatingOfficialInput = true
             if ns.QuickReply.PrepareTemporaryOfficialEditBox then
                 ns.QuickReply:PrepareTemporaryOfficialEditBox(25)
             end
@@ -21281,7 +21461,13 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
                 elseif _G.ChatEdit_ParseText then
                     pcall(_G.ChatEdit_ParseText, activeEb, 0)
                 end
+                if ns.QuickReply.EnforceOfficialEditBoxFromSlashLine then
+                    ns.QuickReply:EnforceOfficialEditBoxFromSlashLine(activeEb, line)
+                end
             end
+        end
+        if ns.QuickReply then
+            ns.QuickReply._activatingOfficialInput = false
         end
         return ok
     end
@@ -21329,8 +21515,13 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         end
     end
 
-    local qrShown = (ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.OpenThread) and true or false
-    local hubShown = (not qrShown) and (ns.UI and ns.UI.IsChatTabVisible and ns.UI:IsChatTabVisible()) and true or false
+    local hubFocused = (ns.Theme and ns.Theme._activeChatReplyBox and ns.Theme._activeChatReplyBox.HasFocus and ns.Theme._activeChatReplyBox:HasFocus()) == true
+    local hubVisible = (ns.UI and ns.UI.IsChatTabVisible and ns.UI:IsChatTabVisible()) == true
+    local qrVisible = (ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.OpenThread) and true or false
+    local lastActiveWin = (ns.Theme and ns.Theme.GetLastActiveWindow) and ns.Theme:GetLastActiveWindow() or nil
+    local hubShown = hubVisible and (hubFocused or (not qrVisible) or lastActiveWin == "main_hub")
+    local qrShown = (not hubShown) and qrVisible
+    local slashLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(leadSlash)) or leadSlash:lower()
     local safeChanKey = ({
         ["/G"] = "ch:guild",
         ["/GUILD"] = "ch:guild",
@@ -21351,8 +21542,7 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         ["/INSTANCE"] = "ch:instance",
         ["/INSTANCIA"] = "ch:instance",
         ["/BG"] = "ch:instance",
-    })[slashKey]
-    local slashLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(leadSlash)) or leadSlash:lower()
+    })[slashKey] or ((slashLow == "/instância") and "ch:instance" or nil)
     if slashLow == "/al" or slashLow == "/ali" or slashLow == "/ally"
         or slashLow == "/alianca" or slashLow == "/aliança" or slashLow == "/alianza"
     then
@@ -21510,7 +21700,7 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
 
     if (slashKey == "/W" or slashKey == "/WHISPER" or slashKey == "/T" or slashKey == "/TELL"
         or slashKey == "/SUSSURRO" or slashKey == "/SUSURRAR"
-        or slashKey == "/R" or slashKey == "/REPLY")
+        or slashKey == "/R" or slashKey == "/REPLY" or slashKey == "/RESPONDER")
         and ns.QuickReply and ns.QuickReply.ResolveLiveSlashThread
     then
         local wKey, wRest = ns.QuickReply:ResolveLiveSlashThread(trimmed, nil, nil, true)
@@ -21535,7 +21725,7 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
                 ns:Emit("CHAT_UPDATED")
             end
             return true, "slash_switched"
-        elseif (not wKey) and (slashKey == "/R" or slashKey == "/REPLY") then
+        elseif (not wKey) and (slashKey == "/R" or slashKey == "/REPLY" or slashKey == "/RESPONDER") then
             self:NotifyChatInlineFeedback(L["No recent whispers yet."])
             return false, "slash_blocked"
         end
@@ -22128,6 +22318,9 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
 
     local op = payload:match("^([^|]+)|")
     if not op then return end
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     local isPresenceOp = (op == "DPING" or op == "DPONG" or op == "DBYE")
     if not isPresenceOp and ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false then
         return
@@ -23873,6 +24066,11 @@ function Chat:_ResolveOfficialFrameCallerAddon()
 end
 
 local function CaptureOfficialChatLine(chatId, rawMsg, r, g, b)
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+    then
+        return
+    end
     if chatId == 2 then
         if Chat.RecordCombatLogLine then
             Chat:RecordCombatLogLine(rawMsg, r, g, b)
@@ -24009,6 +24207,9 @@ local function InstallOfficialChatCaptureHooks()
             end
             if cf.HookScript then
                 cf:HookScript("OnMouseWheel", function(frame, delta)
+                    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                        return
+                    end
                     local st = ns.db and ns.db.settings
                     if st and (st.embedOfficialChat == false or st.officialChatFastScroll == false) then
                         return
@@ -24037,6 +24238,7 @@ end
 
 function Chat:RecordSentInputHistory(rawLine, requireOfficialEmbed)
     if restoringEditHistory then return end
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     if Safe.IsSecret(rawLine) then return end
     local st = ns.db and ns.db.settings
     if st and st.officialChatEditHistory == false then
@@ -24087,8 +24289,11 @@ local function SaveOfficialEditHistoryLine(rawLine)
 end
 
 local function RestoreSavedEditHistory()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     local st = ns.db and ns.db.settings
-    if st and (st.embedOfficialChat == false or st.officialChatEditHistory == false) then
+    if st and (st.moduleChatEnabled == false or st.embedOfficialChat == false or st.officialChatEditHistory == false) then
         return
     end
     if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
@@ -24121,6 +24326,11 @@ local function InstallOfficialEditBoxHistoryHooks()
         end
         seenBoxes[eb] = true
         hooksecurefunc(eb, "AddHistoryLine", function(selfEb, text)
+            if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+            then
+                return
+            end
             SaveOfficialEditHistoryLine(text)
             if (not restoringEditHistory) and Chat._HandleOfficialAddHistory then
                 Chat._HandleOfficialAddHistory(selfEb, text)
@@ -24178,6 +24388,9 @@ end
 Chat._SHIELD_CLEAN = Chat._SHIELD_CLEAN or { blocked = false }
 
 local function EvaluateShieldDecision(eventName, text, author, guid, lineID, channelLabel)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return Chat._SHIELD_CLEAN
+    end
     local cacheKey = (lineID and lineID ~= 0) and (tostring(eventName) .. ":" .. tostring(lineID)) or nil
     if cacheKey and filterDecisionCache[cacheKey] ~= nil then
         return filterDecisionCache[cacheKey]
@@ -24198,7 +24411,10 @@ local function EvaluateShieldDecision(eventName, text, author, guid, lineID, cha
     local modifiedChannel = nil
     local s = ns.db and ns.db.settings
     if eventName == "CHAT_MSG_MONSTER_EMOTE" then
-        if ((not s) or (s.monsterFleeBubble ~= false)) and Chat:IsMonsterFleeEmote(text, author) then
+        if ((not s) or (s.moduleChatEnabled ~= false and s.monsterFleeBubble ~= false))
+            and (not ns.WorldChatBubbles or not ns.WorldChatBubbles.IsMonsterFleeEnabled or ns.WorldChatBubbles:IsMonsterFleeEnabled())
+            and Chat:IsMonsterFleeEmote(text, author)
+        then
             return { blocked = true }
         end
         return Chat._SHIELD_CLEAN
@@ -24227,7 +24443,9 @@ local function EvaluateShieldDecision(eventName, text, author, guid, lineID, cha
 
         -- 2) Opt-in Public Anti-Spam Shield (never blocks Friends, Guild, BNet, or Group)
         local shieldEnabled = (s and s.chatAntiSpamEnabled == true)
-        local checkFirstSpamPrompt = (not shieldEnabled) and (not Chat:IsAntiSpamPromptAnswered()) and (not Chat._antiSpamPromptQueued)
+        local chatModOnNow = (not s) or (s.moduleChatEnabled ~= false)
+        local tipsDismissedNow = (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll()) == true
+        local checkFirstSpamPrompt = chatModOnNow and (not tipsDismissedNow) and (not shieldEnabled) and (not Chat:IsAntiSpamPromptAnswered()) and (not Chat._antiSpamPromptQueued)
         if (not blocked) and s and (shieldEnabled or checkFirstSpamPrompt) then
             local isPublicSpamEvent = shieldEnabled
                 and (eventName == "CHAT_MSG_CHANNEL" or eventName == "CHAT_MSG_SAY" or eventName == "CHAT_MSG_YELL" or eventName == "CHAT_MSG_WHISPER")
@@ -24285,6 +24503,13 @@ local function EvaluateShieldDecision(eventName, text, author, guid, lineID, cha
                         }
                         if C_Timer and C_Timer.After then
                             C_Timer.After(0.45, function()
+                                if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                                    or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+                                    or (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
+                                then
+                                    Chat._pendingAntiSpamPrompt = nil
+                                    return
+                                end
                                 if Chat._pendingAntiSpamPrompt and not Chat:IsAntiSpamPromptAnswered() then
                                     ns:Emit("ANTISPAM_SPAM_DETECTED", Chat._pendingAntiSpamPrompt)
                                 end
@@ -24299,14 +24524,16 @@ local function EvaluateShieldDecision(eventName, text, author, guid, lineID, cha
     end
 
     -- 3) Clickable URLs, {rt1..rt8} Raid Icons & Official Chat Enhancements (only if not blocked)
-    if (not blocked) and ((not s) or (s.chatClickableUrls ~= false)) then
+    local chatModEnabled = (not s) or (s.moduleChatEnabled ~= false)
+    local allowOfficialMods = chatModEnabled and ((Compat and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) or ((not s) or (s.embedOfficialChat ~= false)))
+    if (not blocked) and allowOfficialMods and ((not s) or (s.chatClickableUrls ~= false)) then
         local linked = Chat:LinkifyUrls(text)
         if linked and linked ~= text then
             modifiedText = linked
         end
     end
 
-    if (not blocked) and ((not s) or (s.embedOfficialChat ~= false)) then
+    if (not blocked) and chatModEnabled and ((not s) or (s.embedOfficialChat ~= false)) then
         local curTxt = modifiedText or text
         if curTxt:find("{", 1, true) then
             local rtFormatted = Chat:FormatRaidTargetTokens(curTxt)
@@ -24530,6 +24757,9 @@ function Chat._ReturnOfficialFilterSafe(ok, ...)
 end
 
 function Chat._OfficialChatShieldFilterImpl(_, eventName, msgRaw, authorRaw, ...)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if eventName == "CHAT_MSG_BN_WHISPER" or eventName == "CHAT_MSG_BN_WHISPER_INFORM" then
         if Chat:ShouldHideInOfficialChat(eventName) == true then
             return true
@@ -24543,13 +24773,14 @@ function Chat._OfficialChatShieldFilterImpl(_, eventName, msgRaw, authorRaw, ...
         end
         local sBn = ns.db and ns.db.settings
         local bnOut = bnMsg
-        if ((not sBn) or (sBn.chatClickableUrls ~= false)) and Chat.LinkifyUrls then
+        local allowBnOfficial = (not sBn) or (sBn.moduleChatEnabled ~= false and sBn.embedOfficialChat ~= false)
+        if allowBnOfficial and ((not sBn) or (sBn.chatClickableUrls ~= false)) and Chat.LinkifyUrls then
             local linked = Chat:LinkifyUrls(bnOut)
             if linked and linked ~= bnOut then
                 bnOut = linked
             end
         end
-        if ((not sBn) or (sBn.embedOfficialChat ~= false)) and bnOut:find("{", 1, true) and Chat.FormatRaidTargetTokens then
+        if allowBnOfficial and bnOut:find("{", 1, true) and Chat.FormatRaidTargetTokens then
             local rt = Chat:FormatRaidTargetTokens(bnOut)
             if rt and rt ~= bnOut then
                 bnOut = rt
@@ -24603,20 +24834,22 @@ function Chat._OfficialChatShieldFilterImpl(_, eventName, msgRaw, authorRaw, ...
     else
         if eventName == "CHAT_MSG_WHISPER_INFORM" then
             local sUrl = ns.db and ns.db.settings
-            if (not sUrl or sUrl.chatClickableUrls ~= false) and Chat.LinkifyUrls then
+            local allowOffUrl = (not sUrl) or (sUrl.moduleChatEnabled ~= false and sUrl.embedOfficialChat ~= false)
+            if allowOffUrl and (not sUrl or sUrl.chatClickableUrls ~= false) and Chat.LinkifyUrls then
                 local linked = Chat:LinkifyUrls(outText)
                 if linked and linked ~= outText then
                     outText = linked
                 end
             end
-            if (not sUrl or sUrl.embedOfficialChat ~= false) and Chat.FormatRaidTargetTokens then
+            if allowOffUrl and Chat.FormatRaidTargetTokens then
                 local rtOut = Chat:FormatRaidTargetTokens(outText)
                 if rtOut and rtOut ~= outText then
                     outText = rtOut
                 end
             end
         end
-        if (not isMeSender) and Chat.HighlightMentionsInline then
+        local sHl = ns.db and ns.db.settings
+        if (not isMeSender) and ((not sHl) or (sHl.moduleChatEnabled ~= false and sHl.embedOfficialChat ~= false)) and Chat.HighlightMentionsInline then
             local hl = Chat:HighlightMentionsInline(outText, eventName)
             if hl and hl ~= outText then
                 outText = hl
@@ -24928,11 +25161,22 @@ function Chat:EvaluateIncomingMention(eventName, text, senderDisp, senderLookupK
             priority = 2,
         })
     end
-    if (not self:IsMentionsPromptAnswered()) and (not self._mentionsPromptFired) then
+    if (not self:IsMentionsPromptAnswered())
+        and (not self._mentionsPromptFired)
+        and not (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
+    then
         self._mentionsPromptFired = true
         self._pendingMentionsPrompt = { term = matchedTerm, channel = chLbl }
         if C_Timer and C_Timer.After then
             C_Timer.After(0.45, function()
+                if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                    or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat"))
+                    or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+                    or (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
+                then
+                    Chat._pendingMentionsPrompt = nil
+                    return
+                end
                 if Chat._pendingMentionsPrompt and not Chat:IsMentionsPromptAnswered() then
                     ns:Emit("MENTION_FIRST_DETECTED", Chat._pendingMentionsPrompt)
                 end
@@ -25868,7 +26112,17 @@ end
 Chat._dispatchOfficialFallback = OnChatEvent
 
 function Chat:IsErrorOriginTaggingEnabled()
-    return not ns.db or not ns.db.settings or ns.db.settings.chatErrorOriginTags ~= false
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    if s and s.moduleChatEnabled == false then
+        return false
+    end
+    if s and s.embedOfficialChat == false and not (Compat and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) then
+        return false
+    end
+    return not s or s.chatErrorOriginTags ~= false
 end
 
 function Chat:RecordOutboundOrigin(kind, chatType, target, origin, prefix)
@@ -26103,6 +26357,9 @@ function Chat:InstallErrorOriginTracker()
 
     local function HandleOfficialSendText(eb, explicitText)
         if not eb then return end
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
         local nowT = (GetTime and GetTime()) or 0
         local liveTxt = Safe.String(eb.GetText and eb:GetText() or nil) or ""
         local expTxt = (type(explicitText) == "string" and not Safe.IsSecret(explicitText)) and explicitText or (Safe.String(explicitText) or "")
@@ -26568,11 +26825,19 @@ function Chat:DecorateSystemErrorOrigin(msgRaw, lineID)
             self._recentAddonErrorByPlain[normErrPlain] = { at = monoNow, origin = originsStr }
         end
     end
-    if wantTag and hasThirdParty and (not self:IsErrorOriginPromptAnswered()) and (not self._errorOriginPromptFired) then
+    if wantTag and hasThirdParty and (not self:IsErrorOriginPromptAnswered()) and (not self._errorOriginPromptFired)
+        and not (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
+    then
         self._errorOriginPromptFired = true
         self._pendingErrorOriginPrompt = { origins = originsStr }
         if C_Timer and C_Timer.After then
             C_Timer.After(0.45, function()
+                if (not Chat:IsErrorOriginTaggingEnabled())
+                    or (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
+                then
+                    Chat._pendingErrorOriginPrompt = nil
+                    return
+                end
                 if Chat._pendingErrorOriginPrompt and not Chat:IsErrorOriginPromptAnswered() then
                     ns:Emit("CHAT_ERROR_ORIGIN_FIRST_TAGGED", Chat._pendingErrorOriginPrompt)
                 end
@@ -26716,9 +26981,12 @@ function Chat:HandleSystemNotFoundLine(msgRaw, lineID)
     if matchedLk and matchedIsProbe and not matchedRec.notifiedOffline then
         matchedRec.notifiedOffline = true
         local presChanged = self:RecordCharacterPresence(matchedLk, false, "probe", matchedDisp)
+        if Store and Store.RecordSessionOffline then
+            Store:RecordSessionOffline(matchedDisp or matchedLk, "probe", 120)
+        end
         if Store and Store.SyncWatchlistObservation then
             local socRow = Store.socialByLookup and Store.socialByLookup[matchedLk]
-            local isRosterOn = socRow and (socRow.friendOnline == true or socRow.guildOnline == true or (socRow.bnetOnline == true and socRow.bnetState == "wow_forever"))
+            local isRosterOn = socRow and (socRow.friendOnline == true or socRow.guildOnline == true or (socRow.bnetOnline == true and socRow.bnetState == "wow_forever" and socRow.sameFaction ~= false))
             if not isRosterOn then
                 Store:SyncWatchlistObservation(matchedDisp or matchedLk, {
                     online = false,
@@ -26740,6 +27008,11 @@ function Chat:InstallErrorOriginChatFilter()
     if self._errorOriginFilterRegistered then return end
     self._errorOriginFilterRegistered = true
     local function ErrorOriginSystemFilterImpl(_, _, msgRaw, ...)
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+        then
+            return false
+        end
         local lineID = Safe.Number(select(10, ...))
         if Chat:HandleSystemNotFoundLine(msgRaw, lineID) then
             return true
@@ -27720,7 +27993,7 @@ function Chat:GetSlashSuggestions(rawText, threadKey, maxResults)
 
     local staticList = {
         { cmd = "/w", insert = "/w ", desc = L["Whisper"], tag = L["Chat"], aliases = { "/w", "/whisper", "/t", "/tell", "/sussurro", "/susurrar" }, available = true, takesArgs = true, baseWeight = 98, color = { 0.98, 0.55, 0.98 } },
-        { cmd = "/r", insert = "/r ", desc = recentReplyDesc, tag = L["Chat"], aliases = { "/r", "/reply" }, available = true, isChannelSwitch = true, baseWeight = latestW and 99 or 90, color = { 0.98, 0.55, 0.98 } },
+        { cmd = "/r", insert = "/r ", desc = recentReplyDesc, tag = L["Chat"], aliases = { "/r", "/reply", "/responder" }, available = true, isChannelSwitch = true, baseWeight = latestW and 99 or 90, color = { 0.98, 0.55, 0.98 } },
         { cmd = "/sil", insert = "/sil ", desc = L["Silent send (no sound or alert popup)"], tag = L["Direct"], aliases = { "/sil", "/silent", "/silencioso" }, available = canSilent, takesArgs = true, baseWeight = canSilent and 92 or 68, color = { 0.45, 0.85, 0.96 } },
         { cmd = "/p", insert = "/p ", desc = L["Party"], tag = L["Chat"], aliases = { "/p", "/party", "/grupo" }, available = inGroup, isChannelSwitch = true, baseWeight = 96, color = { 0.48, 0.68, 1.0 } },
         { cmd = "/g", insert = "/g ", desc = L["Guild Chat"], tag = L["Chat"], aliases = { "/g", "/guild", "/guilda", "/h", "/hermandad" }, available = inGuild, isChannelSwitch = true, baseWeight = 95, color = { 0.30, 0.92, 0.45 } },
@@ -28122,6 +28395,7 @@ function Chat:Init()
 
     ns:On("SETTINGS_UPDATED", function()
         self:InvalidateOfficialChatCache()
+        self:SyncScheduleTimer()
     end)
     ns:On("SOCIAL_UPDATED", function()
         self:InvalidateOfficialChatCache()
@@ -28193,19 +28467,23 @@ function Chat:Init()
         end)
     end
     ns.RegisterEvent(self, "PLAYER_LEVEL_UP", function(_, _, ...)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Chat:OnPlayerLevelUpEvent(...)
     end)
     ns.RegisterEvent(self, "LEARNED_SPELL_IN_TAB", function(_, _, ...)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Chat:OnLearnedSpellEvent(...)
     end)
     if C_Timer and C_Timer.After then
         C_Timer.After(0.4, function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             self:BackfillGeneralFromChatFrame1()
             self:RefreshOfficialChannelThreads()
         end)
     end
     for _, chEv in ipairs({ "CHANNEL_UI_UPDATE", "CHAT_MSG_CHANNEL_NOTICE" }) do
         ns.RegisterEvent(self, chEv, function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             if Chat._chanRefreshQueued then
                 return
             end
@@ -28213,6 +28491,7 @@ function Chat:Init()
                 Chat._chanRefreshQueued = true
                 C_Timer.After(0.50, function()
                     Chat._chanRefreshQueued = false
+                    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
                     Chat:RefreshOfficialChannelThreads()
                 end)
                 return
@@ -28222,6 +28501,7 @@ function Chat:Init()
     end
 
     ns.RegisterEvent(self, "CHAT_MSG_ADDON", function(_, _, prefix, text, channel, sender)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         local chan = Safe.String(channel)
         if Safe.String(prefix) == PREFIX then
             if not chan or chan == "WHISPER" then
@@ -28241,15 +28521,18 @@ function Chat:Init()
     end)
 
     ns.RegisterEvent(self, "UNIT_CONNECTION", function(_, _, unitToken, isConn)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         self:SyncGroupConnectionSnapshot(true, unitToken, isConn)
     end)
 
     ns.RegisterEvent(self, "GROUP_ROSTER_UPDATE", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         self:SyncGroupRosterSessionState()
         self:SyncGroupConnectionSnapshot(false)
     end)
 
     ns.RegisterEvent(self, "PLAYER_GUILD_UPDATE", function(_, _, unitToken)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         local u = Safe.String(unitToken)
         if u and u ~= "player" then return end
         self:SyncGuildContextChange(true)
@@ -28321,6 +28604,7 @@ function Chat:Init()
     end)
 
     ns.RegisterEvent(self, "BN_CHAT_MSG_ADDON", function(_, _, prefix, text, _, bnSenderID)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         if Safe.String(prefix) == PREFIX then
             HandleIncomingAddonPacket(text, nil, Safe.Number(bnSenderID))
         end
@@ -28334,6 +28618,7 @@ function Chat:Init()
         "BN_DISCONNECTED",
     }) do
         ns.RegisterEvent(self, ev, function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             self:InvalidateBNetCache()
             local changed = false
             for _, t in pairs(self.threads) do
@@ -28409,6 +28694,7 @@ function Chat:Init()
         "GUILD_ROSTER_UPDATE",
     }) do
         ns.RegisterEvent(self, ev, function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             if ev == "GUILD_ROSTER_UPDATE" then
                 if self.SyncGuildContextChange then
                     self:SyncGuildContextChange(false)
@@ -28427,6 +28713,7 @@ function Chat:Init()
     end
 
     ns.RegisterEvent(self, "WHO_LIST_UPDATE", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         local n = 0
         if C_FriendList and C_FriendList.GetNumWhoResults then
             n = Safe.Number(Safe.Call(C_FriendList.GetNumWhoResults)) or 0
@@ -28511,7 +28798,6 @@ function Chat:Init()
         RemoveOptimisticEntry(t, rec.optimisticEntry)
         Chat.pendingDraftText = rec.text
         Chat.pendingDraftThreadKey = rec.threadKey
-        Chat.focusInputPending = true
         local notice
         if reasonTag == "ignored" then
             notice = string.format(L["Not delivered — %s appears to be ignoring your whispers. Draft restored."], t.title or rec.targetStr or "?")
@@ -28545,7 +28831,6 @@ function Chat:Init()
 
         Chat.pendingDraftText = rec.text
         Chat.pendingDraftThreadKey = rec.threadKey
-        Chat.focusInputPending = true
         local label = t.title or rec.targetDisplay or "?"
         local notice = (reasonTag == "ignored")
             and string.format(L["Not delivered — %s appears to be ignoring your whispers. Draft restored."], label)
@@ -28556,6 +28841,11 @@ function Chat:Init()
     end
 
     ns.RegisterEvent(self, "CHAT_MSG_IGNORED", function()
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+        then
+            return
+        end
         RecoverManualWhisperSend("ignored")
     end)
 
@@ -28599,6 +28889,9 @@ function Chat:Init()
     if not self._presenceFilterRegistered then
         self._presenceFilterRegistered = true
         local function PresenceSystemFilterImpl(_, _, msgRaw, ...)
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                return false
+            end
             local lineID = Safe.Number(select(10, ...))
             if Chat:HandleSystemAfkLine(msgRaw, lineID) then
                 return true
@@ -28621,6 +28914,9 @@ function Chat:Init()
     -- Disqualify Forever WHISPER candidate strings that the server explicitly reports as not playing and recover lost manual whisper drafts.
     -- Genuine Blizzard system & friend online/offline notices flow through ChatFrame1:AddMessage strictly AFTER all ChatFrame event filters suppress background probes.
     ns.RegisterEvent(self, "CHAT_MSG_SYSTEM", function(_, _, msgRaw, _, _, _, _, _, _, _, _, _, lineID)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
         local nLineId = Safe.Number(lineID)
         if Chat:HandleSystemAfkLine(msgRaw, nLineId) then
             return
@@ -28788,16 +29084,62 @@ function Chat:Init()
         Chat._byeSentThisLogout = nil
         Chat._presenceReadyMono = ((GetTime and GetTime()) or 0) + 3.5
         Chat:AbortPendingPresenceProbes()
+        if not Chat._presenceWatchListeners then
+            Chat._presenceWatchListeners = true
+            ns:On("WATCHLIST_UPDATED", function()
+                Chat:SyncPresenceProbeTicker()
+                Chat:CheckScheduledMessages("online")
+            end)
+            ns:On("SOCIAL_UPDATED", function()
+                Chat:CheckScheduledMessages("online")
+            end)
+            ns:On("SETTINGS_UPDATED", function()
+                if (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+                    and (not ns.db or not ns.db.settings or ns.db.settings.moduleChatEnabled ~= false)
+                then
+                    Chat:InstallErrorOriginChatFilter()
+                    if Chat.InstallSlashHelpHooks then
+                        Chat:InstallSlashHelpHooks()
+                    end
+                    if not Chat._editHistRestored then
+                        Chat._editHistRestored = true
+                        RestoreSavedEditHistory()
+                    end
+                end
+                if Chat:GetWatchlistPresenceMode() == "off" then
+                    Chat:AbortPendingPresenceProbes()
+                elseif Chat:IsLoginPriorityEnabled() and not Chat._loginPriorityBuilt then
+                    Chat:PopulateLoginPriorityQueue()
+                end
+                Chat:SyncPresenceProbeTicker()
+            end)
+        end
+        local chatActive = ((not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled())
+            and (not ns.db or not ns.db.settings or ns.db.settings.moduleChatEnabled ~= false)
+        if not chatActive then
+            Chat:SyncPresenceProbeTicker()
+            return
+        end
         Chat:CheckExpiredThreadMutes(true)
         Chat:OnGroupCatchupEnteringWorld()
         if C_Timer and C_Timer.After then
             C_Timer.After(0.1, function()
+                if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                    or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+                then
+                    return
+                end
                 Chat:InstallErrorOriginChatFilter()
                 if Chat.InstallSlashHelpHooks then
                     Chat:InstallSlashHelpHooks()
                 end
             end)
             C_Timer.After(4.0, function()
+                if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                    or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+                then
+                    return
+                end
                 Chat:PollOnlineBNetAddonPeers()
                 if Chat:PopulateLoginPriorityQueue() > 0 then
                     Chat:SyncPresenceProbeTicker()
@@ -28817,10 +29159,18 @@ function Chat:Init()
         end
         if not Chat._editHistRestored then
             Chat._editHistRestored = true
-            if C_Timer and C_Timer.After then
-                C_Timer.After(0.8, RestoreSavedEditHistory)
-            else
+            local function SafeRestoreEditHistory()
+                if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                    or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+                then
+                    return
+                end
                 RestoreSavedEditHistory()
+            end
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.8, SafeRestoreEditHistory)
+            else
+                SafeRestoreEditHistory()
             end
         end
         Chat:SyncPresenceProbeTicker()
@@ -28828,32 +29178,24 @@ function Chat:Init()
         Chat:CheckScheduledMessages("login")
         if C_Timer and C_Timer.After then
             C_Timer.After(2.2, function()
+                if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                    or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+                then
+                    return
+                end
                 Chat:CheckScheduledMessages("login_catchup")
                 Chat:CheckScheduledMessages("online")
-            end)
-        end
-        if not Chat._presenceWatchListeners then
-            Chat._presenceWatchListeners = true
-            ns:On("WATCHLIST_UPDATED", function()
-                Chat:SyncPresenceProbeTicker()
-                Chat:CheckScheduledMessages("online")
-            end)
-            ns:On("SOCIAL_UPDATED", function()
-                Chat:CheckScheduledMessages("online")
-            end)
-            ns:On("SETTINGS_UPDATED", function()
-                if Chat:GetWatchlistPresenceMode() == "off" then
-                    Chat:AbortPendingPresenceProbes()
-                elseif Chat:IsLoginPriorityEnabled() and not Chat._loginPriorityBuilt then
-                    Chat:PopulateLoginPriorityQueue()
-                end
-                Chat:SyncPresenceProbeTicker()
             end)
         end
         if Chat._loginBNetScanScheduled then return end
         Chat._loginBNetScanScheduled = true
         if C_Timer and C_Timer.After then
             C_Timer.After(10.0, function()
+                if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                    or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+                then
+                    return
+                end
                 Chat:QueueLoginBNetDiscovery()
             end)
         end

@@ -1351,6 +1351,9 @@ function Compat.LookupForeverFullName(guid, firstName, allowRosterSync)
 end
 
 function Compat.SyncRosterForeverNames(force, friendsOnly)
+    if Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     local nowClock = (GetTime and GetTime()) or 0
     local rawTotal, rawOnline = Safe.Call(GetNumGuildMembers)
     local numGuild = Safe.Number(rawTotal) or 0
@@ -2785,9 +2788,29 @@ function Compat.ShouldShowGuildFeatures()
     return true
 end
 
-function Compat.GetChatUiMode()
+function Compat.IsAddonEnabled()
     local s = ns.db and ns.db.settings
+    if s and s.addonEnabled == false then
+        return false
+    end
+    return true
+end
+
+function Compat.GetChatUiMode()
+    if not Compat.IsAddonEnabled() then
+        return "official"
+    end
+    if Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat") then
+        return "official"
+    end
+    local s = ns.db and ns.db.settings
+    if s and s.moduleChatEnabled == false then
+        return "official"
+    end
     if s and s.chatUiMode == "official" then
+        return "official"
+    end
+    if not s or (s.chatUiMode ~= "addon" and s.chatUiMode ~= "official") then
         return "official"
     end
     return "addon"
@@ -2971,7 +2994,65 @@ function Compat.SetAddonModuleEnabledInList(modKey, enabled)
     return false
 end
 
+function Compat.SetAddonEnabled(enabled)
+    local s = ns.db and ns.db.settings
+    if not s then return end
+    local wantOn = (enabled ~= false)
+    local prev = (s.addonEnabled ~= false)
+    s.addonEnabled = wantOn
+    if ns.Social and ns.Social.SyncBlizzardToastSuppression then
+        pcall(ns.Social.SyncBlizzardToastSuppression, ns.Social)
+    end
+    if ns.GatherHighlight and ns.GatherHighlight.SyncOfficialCVars then
+        pcall(ns.GatherHighlight.SyncOfficialCVars, ns.GatherHighlight)
+    end
+    if ns.LootRoll and ns.LootRoll.SyncEventRegistration then
+        pcall(ns.LootRoll.SyncEventRegistration, ns.LootRoll)
+    end
+    if ns.Minimap and ns.Minimap.ApplyExclusiveChatMode then
+        pcall(ns.Minimap.ApplyExclusiveChatMode, ns.Minimap)
+    end
+    if ns.Minimap and ns.Minimap.Update then
+        pcall(ns.Minimap.Update, ns.Minimap)
+    end
+    if ns.QuickReply and ns.QuickReply.SyncEnterBinding then
+        pcall(ns.QuickReply.SyncEnterBinding, ns.QuickReply)
+    end
+    if ns.QuickReply and ns.QuickReply.SyncQuickReplyHotkeys then
+        pcall(ns.QuickReply.SyncQuickReplyHotkeys, ns.QuickReply)
+    end
+    if ns.QuickReply and ns.QuickReply.SyncInstanceAutoMode then
+        pcall(ns.QuickReply.SyncInstanceAutoMode, ns.QuickReply, false)
+    end
+    if ns.SkillComboUI and ns.SkillComboUI.SyncAll then
+        pcall(ns.SkillComboUI.SyncAll, ns.SkillComboUI)
+    end
+    if ns.WorldChatBubbles and ns.WorldChatBubbles.RefreshAll then
+        pcall(ns.WorldChatBubbles.RefreshAll, ns.WorldChatBubbles)
+    end
+    if ns.RefreshOfficialChatConfigToggle then
+        pcall(ns.RefreshOfficialChatConfigToggle, ns)
+    end
+    if not wantOn and ns.Theme and ns.Theme.HideAllOverlaysForDisable then
+        pcall(ns.Theme.HideAllOverlaysForDisable, ns.Theme)
+    end
+    if prev ~= wantOn and ns.Emit then
+        ns:Emit("ADDON_MASTER_TOGGLED", wantOn)
+        ns:Emit("SETTINGS_UPDATED")
+        ns:Emit("CHAT_UPDATED")
+        ns:Emit("CLAN_UPDATED")
+        ns:Emit("ALTS_UPDATED")
+        ns:Emit("WATCHLIST_UPDATED")
+        ns:Emit("SOCIAL_UPDATED")
+        ns:Emit("GROUP_UPDATED")
+        ns:Emit("NEARBY_UPDATED")
+    end
+end
+
 function Compat.IsWindowIntegrationEnabled(winKey)
+    if not Compat.IsAddonEnabled() then
+        return false
+    end
     local s = ns.db and ns.db.settings
     if winKey == "O" or winKey == "social" or winKey == "watchlist" or winKey == "nearby" then
         if not Compat.IsAddonModuleLoaded("social") then return false end
@@ -3004,6 +3085,9 @@ function Compat.IsWindowIntegrationEnabled(winKey)
 end
 
 function Compat.IsModuleEnabled(modKey)
+    if not Compat.IsAddonEnabled() then
+        return false
+    end
     local s = ns.db and ns.db.settings
     local m = type(modKey) == "string" and modKey:lower() or ""
     if ADDON_MODULE_MAP[m] and not Compat.IsAddonModuleLoaded(m) then
@@ -3037,6 +3121,8 @@ function Compat.IsModuleEnabled(modKey)
         return not s or (s.flightMapTimesEnabled ~= false or s.flightTimerBarEnabled ~= false)
     elseif m == "skillcombo" or m == "combo" then
         return not s or s.skillComboEnabled ~= false
+    elseif m == "talentguide" or m == "talents" then
+        return not s or s.talentGuideEnabled ~= false
     elseif m == "quickbar" then
         return not s or s.quickBarEnabled ~= false
     elseif m == "chromie" or m == "guides" then
@@ -3080,6 +3166,9 @@ local function IsGamePlayerDnd()
 end
 
 local function EmitFocusEndedSummary()
+    if Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     local L = ns.L or {}
     local unread = (ns.Chat and ns.Chat.GetTotalUnread) and ns.Chat:GetTotalUnread(false) or 0
     if unread <= 0 then
@@ -3113,6 +3202,7 @@ local function ScheduleTimedDndCheck(delaySec)
     local waitSec = math.max(0.5, math.min(86400, tonumber(delaySec) or 1))
     C_Timer.After(waitSec, function()
         if Compat._dndTimerGen ~= gen then return end
+        if Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         if Compat.CheckExpiredDnd then
             Compat.CheckExpiredDnd(true, false)
         end
@@ -3164,6 +3254,7 @@ function Compat.OnFocusModeEnded()
 end
 
 function Compat.CheckExpiredDnd(scheduleTimerIfPending, deferEmit)
+    if Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return false end
     if Compat._checkingDnd then return false end
     local s = ns.db and ns.db.settings
     if not s or s.doNotDisturb ~= true then
@@ -3320,6 +3411,9 @@ function Compat.InitFocusWatcher()
     if not focusWatcherHost then
         focusWatcherHost = {}
         local function HandleFocusEnvChange(_, ev, unit)
+            if Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                return
+            end
             if ev == "PLAYER_FLAGS_CHANGED" then
                 if Safe and Safe.IsSecret and Safe.IsSecret(unit) then return end
                 local u = (Safe and Safe.String) and Safe.String(unit) or nil

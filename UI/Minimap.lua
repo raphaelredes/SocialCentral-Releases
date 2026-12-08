@@ -125,6 +125,12 @@ local function UpdatePosition()
 end
 
 local function IsOfficialChatShortcutEnabled()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat") then
+        return false
+    end
     local s = ns.db and ns.db.settings
     return not (s and s.officialChatShortcutButton == false)
 end
@@ -291,6 +297,13 @@ end
 local function PopulateTooltip(tt)
     tt:ClearLines()
     tt:AddDoubleLine("SocialCentral", "v" .. (ns.version or "0.0.0"), 0.25, 0.72, 0.98, 0.65, 0.70, 0.78)
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        tt:AddDoubleLine(L["Status"], "|cff8b949e" .. L["Disabled"] .. "|r", 0.78, 0.84, 0.92, 0.75, 0.75, 0.78)
+        tt:AddLine(" ")
+        tt:AddLine(L["Open Settings"], 0.35, 0.80, 1.0)
+        tt:Show()
+        return
+    end
 
     local remoteVer = ns.Clan and ns.Clan.latestRemoteVersion
     if remoteVer and remoteVer ~= "" and remoteVer ~= ns.version then
@@ -1244,6 +1257,33 @@ local function OpenContextMenu(anchor)
                     ns.Theme:ResetAllWindowPositions()
                 end
             end)
+            root:CreateDivider()
+            root:CreateButton("|cffff9b3d" .. L["Disable SocialCentral (Hide All)"] .. "|r", function()
+                local function DoDisable()
+                    if ns.Compat and ns.Compat.SetAddonEnabled then
+                        ns.Compat.SetAddonEnabled(false)
+                    elseif ns.db and ns.db.settings then
+                        ns.db.settings.addonEnabled = false
+                        ns:Emit("SETTINGS_UPDATED")
+                    end
+                    if ns.Print then
+                        ns._allowPrintWhileDisabled = true
+                        ns:Print("|cffff9b3d%s|r", L["SocialCentral disabled inside the game. Official windows and chat are untouched. Type /sc on or use Esc -> Options -> AddOns -> SocialCentral anytime to re-enable."])
+                        ns._allowPrintWhileDisabled = nil
+                    end
+                end
+                if ns.UI and ns.UI.OpenConfirmModal then
+                    ns.UI:OpenConfirmModal({
+                        title = L["Disable SocialCentral"],
+                        message = L["Disable SocialCentral completely inside the game? Every window, bar, button, tooltip, and chat enhancement will disappear without deleting your data.\n\nYou can re-enable anytime in Esc -> Options -> AddOns -> SocialCentral or by typing /sc on."],
+                        confirmText = L["Disable Addon"],
+                        confirmVariant = "danger",
+                        onConfirm = DoDisable,
+                    })
+                else
+                    DoDisable()
+                end
+            end)
         end)
     elseif ns.Settings then
         ns.Settings:Open()
@@ -1750,6 +1790,17 @@ function BadgeCluster:ClearSessionPreviewCounts()
 end
 
 local function UpdateBadge(forceFusionAnim)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        BadgeCluster:StopDriver()
+        BadgeCluster:HideAllSatellites()
+        BadgeCluster.phase = "IDLE"
+        BadgeCluster._lastCombinedSig = nil
+        BadgeCluster.totalCount = 0
+        if ldbObject then
+            ldbObject.text = "SocialCentral (" .. (L["Disabled"] or "Disabled") .. ")"
+        end
+        return
+    end
     local items, totalCount, tones, fullSig, toneSig = BadgeCluster:CollectActiveCategories()
     local showNumBadge = not (ns.db and ns.db.settings and ns.db.settings.addonMsgMinimapBadge == false)
     local style = BadgeCluster:GetStyle()
@@ -2201,6 +2252,9 @@ local function HandleMinimapClick(anchor, mouseButton)
         if leftChooserFrame and leftChooserFrame:IsShown() then leftChooserFrame:Hide() end
         if GameTooltip then GameTooltip:Hide() end
         OpenContextMenu(anchor)
+    elseif ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        if GameTooltip then GameTooltip:Hide() end
+        OpenSettingsFromMinimap()
     elseif IsAltKeyDown and IsAltKeyDown() then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("radar") then
             if ns.PrintDisabledModuleNotice then
@@ -2699,6 +2753,13 @@ end
 
 --- Create or refresh visibility, shape position, and badge count of the minimap & official chat shortcut buttons.
 function MinimapBtn:Update()
+    local addonOff = Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()
+    if addonOff then
+        if button then button:Hide() end
+        if chatButton then chatButton:Hide() end
+        self:ApplyExclusiveChatMode()
+        return
+    end
     EnsureButton()
     EnsureChatButton()
     local hide = ns.db and ns.db.settings and ns.db.settings.minimap and ns.db.settings.minimap.hide
@@ -2726,6 +2787,10 @@ function MinimapBtn:Update()
             chatHooksInstalled = true
             local function SyncChatAnchor()
                 if not chatButton then return end
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                    chatButton:Hide()
+                    return
+                end
                 local isAddonNow = (Compat and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) == true
                 local showNow = IsOfficialChatShortcutEnabled() and ((_G.ChatFrame1 and _G.ChatFrame1:IsShown()) or isAddonNow)
                 if showNow then
@@ -2812,11 +2877,20 @@ local OFFICIAL_CHAT_NAMED_FRAME_KEYS = {
 }
 
 function MinimapBtn:ApplyExclusiveChatMode()
-    local chosen = Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode()
-    if not chosen then
-        return
+    local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
+    local chosen = addonOn and (Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode())
+    local hideOfficial = chosen and Compat and Compat.IsAddonChatMode and Compat.IsAddonChatMode()
+    if addonOn and not chosen then
+        -- Never hide official chat before user makes an explicit choice.
+        hideOfficial = false
     end
-    local hideOfficial = Compat and Compat.IsAddonChatMode and Compat.IsAddonChatMode()
+    if not addonOn then
+        hideOfficial = false
+        if QuickReply and QuickReply.frame and QuickReply.frame:IsShown() then
+            QuickReply:SaveCurrentDraft()
+            QuickReply.frame:Hide()
+        end
+    end
     local inCombat = (InCombatLockdown and InCombatLockdown()) or false
     local allowMouse = not inCombat
     if inCombat and hideOfficial then
@@ -2913,6 +2987,11 @@ function MinimapBtn:ApplyExclusiveChatMode()
                     end
                 end)
                 eb:HookScript("OnTextChanged", function(selfEb, isUserInput)
+                    if (ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled())
+                        or (not (Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode()))
+                    then
+                        return
+                    end
                     local inCombatNow = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
                     if inCombatNow and selfEb.HasFocus and selfEb:HasFocus() then
                         selfEb._scCombatLockedOfficialSession = true
@@ -3298,7 +3377,10 @@ function MinimapBtn:ApplyExclusiveChatMode()
         self._exclusiveOfficialHooks = true
         local function RunEnforceLater()
             MinimapBtn._exclusiveEnforceQueued = false
-            if Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode() then
+            if (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+                and Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode()
+                and Compat.IsAddonChatMode and Compat.IsAddonChatMode()
+            then
                 MinimapBtn:ApplyExclusiveChatMode()
             end
         end
@@ -3312,7 +3394,10 @@ function MinimapBtn:ApplyExclusiveChatMode()
         if hooksecurefunc then
             if type(_G.FCF_FadeInChatFrame) == "function" then
                 hooksecurefunc("FCF_FadeInChatFrame", function(cf)
-                    if Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode() then
+                    if (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+                        and Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode()
+                        and Compat.IsAddonChatMode and Compat.IsAddonChatMode()
+                    then
                         SetOfficialSurfaceFrameHidden(cf, true, not (InCombatLockdown and InCombatLockdown()))
                     end
                 end)
@@ -3526,6 +3611,12 @@ function MinimapBtn:ShowChatModePrompt(forceShow)
 end
 
 function MinimapBtn:MaybeShowChatModePrompt()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat") then
+        return
+    end
     if Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() then
         self:ApplyExclusiveChatMode()
         return
@@ -5780,6 +5871,14 @@ local function MpBuildSampleItem(variant, sampleIdx)
 end
 
 function MsgPreview:ShowFirstTimePrompt(sampleItem, fromManualTrigger)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        self.pendingPromptItem = nil
+        return
+    end
+    if (not fromManualTrigger) and ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll() then
+        self.pendingPromptItem = nil
+        return
+    end
     if MpIsInCombat() then
         self.pendingPromptItem = sampleItem or true
         return
@@ -6832,9 +6931,24 @@ function MsgPreview:DismissByThread(threadKey, channelKey, bnetAccountID)
     end
 end
 
+function MsgPreview:ClearAll()
+    wipe(self.queue)
+    wipe(self.combatHeldQueue)
+    for _, slot in ipairs(self.activeSlots) do
+        slot._readDismissed = true
+    end
+    MpBeginCollapseAll(true)
+    if self.setupModal and self.setupModal:IsShown() then
+        self.setupModal:Hide()
+    end
+end
+
 function MsgPreview:Init()
     if self.initialized then return end
     self.initialized = true
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat") then
+        return
+    end
     self.loginAt = (GetTime and GetTime()) or 0
 
     ns:On("INCOMING_MESSAGE_PREVIEW", function(payload)
@@ -6896,7 +7010,7 @@ function MsgPreview:Init()
                 return
             end
         end
-        if s.msgPreviewEnabled == false then
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or s.msgPreviewEnabled == false then
             wipe(MsgPreview.combatHeldQueue)
             if #MsgPreview.activeSlots > 0 then
                 for _, slot in ipairs(MsgPreview.activeSlots) do
@@ -6953,12 +7067,17 @@ function MsgPreview:Init()
         end
     end)
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            MsgPreview.pendingPromptItem = nil
+            wipe(MsgPreview.combatHeldQueue)
+            return
+        end
         if MsgPreview.pendingPromptItem then
             local pItem = MsgPreview.pendingPromptItem
             MsgPreview.pendingPromptItem = nil
             if C_Timer and C_Timer.After then
                 C_Timer.After(1.8, function()
-                    if not MpIsInCombat() then
+                    if (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled()) and not MpIsInCombat() then
                         MsgPreview:ShowFirstTimePrompt(type(pItem) == "table" and pItem or nil, true)
                     end
                 end)
@@ -7125,6 +7244,7 @@ function QuickReply:IsDockedOfficialFocused()
     local eb = self._activeDockedSkinEb
         or (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
         or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
+        or _G.ChatFrame1EditBox
         or nil
     return (eb ~= nil and eb.HasFocus and eb:HasFocus() == true) == true
 end
@@ -8316,13 +8436,25 @@ function QuickReply:RefreshBlizzardEditBoxSlashPopup(selfEb, txt)
                     if QuickReply:RedirectExternalWhisperToAddon("WHISPER", acceptedItem.targetName, "", ebAccepted) then
                         return true
                     end
-                elseif acceptedItem.isChannelSwitch and QuickReply:IsSlashAutoOpenEnabled()
-                    and (not Compat or not Compat.IsOfficialChatMode or not Compat.IsOfficialChatMode())
-                    and QuickReply.HandleBlizzardEditBoxSlashTrigger
-                then
-                    QuickReply:HandleBlizzardEditBoxSlashTrigger(ebAccepted)
-                    return true
-                elseif (acceptedItem.isChannelSwitch or acceptedItem.isPlayerTarget) and type(ebAccepted.ParseText) == "function" then
+                elseif acceptedItem.isChannelSwitch then
+                    if ebAccepted and type(acceptedItem.insert) == "string" then
+                        ebAccepted._scPendingSlash = acceptedItem.insert
+                        ebAccepted._scPendingSlashAt = (GetTime and GetTime()) or 0
+                    end
+                    if type(ebAccepted.ParseText) == "function" then
+                        pcall(ebAccepted.ParseText, ebAccepted, 0)
+                    end
+                    if QuickReply:IsSlashAutoOpenEnabled()
+                        and (not Compat or not Compat.IsOfficialChatMode or not Compat.IsOfficialChatMode())
+                        and QuickReply.HandleBlizzardEditBoxSlashTrigger
+                    then
+                        QuickReply:HandleBlizzardEditBoxSlashTrigger(ebAccepted)
+                        if ebAccepted._scRedirecting or (ebAccepted.IsShown and not ebAccepted:IsShown()) then
+                            return true
+                        end
+                    end
+                    return false
+                elseif acceptedItem.isPlayerTarget and type(ebAccepted.ParseText) == "function" then
                     pcall(ebAccepted.ParseText, ebAccepted, 0)
                 end
                 return false
@@ -8333,6 +8465,127 @@ function QuickReply:RefreshBlizzardEditBoxSlashPopup(selfEb, txt)
     end
 end
 
+function QuickReply:EnforceOfficialEditBoxTarget(eb, wantType, wantChanId, cleanDraft)
+    if not eb or not wantType or wantType == "" then
+        return false
+    end
+    local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    local isProt = eb.IsProtected and eb:IsProtected()
+    if inCombat or isProt then
+        return false
+    end
+
+    local postType = (eb.GetChatType and ns.Safe and ns.Safe.String(eb:GetChatType()))
+        or (eb.GetAttribute and ns.Safe and ns.Safe.String(eb:GetAttribute("chatType")))
+        or ""
+    local postChan = (eb.GetChannelTarget and ns.Safe and ns.Safe.Number(eb:GetChannelTarget()))
+        or (eb.GetAttribute and ns.Safe and ns.Safe.Number(eb:GetAttribute("channelTarget")))
+        or nil
+    local postTell = (wantType ~= "WHISPER")
+        and ((eb.GetTellTarget and ns.Safe and ns.Safe.String(eb:GetTellTarget()))
+            or (eb.GetAttribute and ns.Safe and ns.Safe.String(eb:GetAttribute("tellTarget")))
+            or nil)
+        or nil
+
+    local needHeader = false
+    if postType ~= wantType or (postTell ~= nil and postTell ~= "") then
+        if wantType ~= "WHISPER" then
+            if eb.SetAttribute then
+                pcall(eb.SetAttribute, eb, "tellTarget", nil)
+            end
+            if type(eb.SetTellTarget) == "function" then
+                pcall(eb.SetTellTarget, eb, nil)
+            end
+            eb.tellTarget = nil
+        end
+        if type(eb.SetChatType) == "function" then
+            pcall(eb.SetChatType, eb, wantType)
+        end
+        if eb.SetAttribute then
+            pcall(eb.SetAttribute, eb, "chatType", wantType)
+            pcall(eb.SetAttribute, eb, "stickyType", wantType)
+        end
+        needHeader = true
+    end
+    if wantType == "CHANNEL" and wantChanId and postChan ~= wantChanId then
+        if eb.SetAttribute then
+            pcall(eb.SetAttribute, eb, "channelTarget", wantChanId)
+        end
+        if type(eb.SetChannelTarget) == "function" then
+            pcall(eb.SetChannelTarget, eb, wantChanId)
+        end
+        needHeader = true
+    end
+    if eb.GetText and eb.SetText then
+        local curTxt = (ns.Safe and ns.Safe.String(eb:GetText())) or ""
+        if (not cleanDraft or cleanDraft == "") and curTxt:match("^%s*/%S+%s*$") then
+            pcall(eb.SetText, eb, "")
+            needHeader = true
+        elseif type(cleanDraft) == "string" and cleanDraft ~= "" and curTxt:match("^%s*/%S+%s+") and cleanDraft:sub(1, 1) ~= "/" then
+            pcall(eb.SetText, eb, cleanDraft)
+            if eb.SetCursorPosition then
+                pcall(eb.SetCursorPosition, eb, #cleanDraft)
+            end
+            needHeader = true
+        end
+    end
+    if needHeader then
+        if type(eb.UpdateHeader) == "function" then
+            pcall(eb.UpdateHeader, eb)
+        elseif _G.ChatFrameUtil and type(_G.ChatFrameUtil.UpdateHeader) == "function" then
+            pcall(_G.ChatFrameUtil.UpdateHeader, eb)
+        elseif _G.ChatEdit_UpdateHeader then
+            pcall(_G.ChatEdit_UpdateHeader, eb)
+        end
+    end
+    if (not (eb.HasFocus and eb:HasFocus())) and eb.SetFocus then
+        pcall(eb.SetFocus, eb)
+    end
+    return true
+end
+
+function QuickReply:EnforceGeneralEditBoxTarget(eb, wantChanId, isYell, cleanBody)
+    local wantType = (wantChanId and "CHANNEL") or (isYell and "YELL") or "SAY"
+    return self:EnforceOfficialEditBoxTarget(eb, wantType, wantChanId, cleanBody)
+end
+
+function QuickReply:EnforceOfficialEditBoxFromSlashLine(eb, line)
+    if not eb or type(line) ~= "string" or line == "" then
+        return false
+    end
+    local lineSlash, lineBody = line:match("^%s*(/%S+)%s*(.-)$")
+    local lineUp = lineSlash and lineSlash:upper() or ""
+    local lineLow = lineSlash and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(lineSlash)) or lineSlash:lower()) or ""
+    local wantKind, wantChanId = nil, nil
+    if lineUp == "/S" or lineUp == "/SAY" or lineUp == "/DIZER" or lineUp == "/DECIR" then
+        wantKind = "SAY"
+    elseif lineUp == "/Y" or lineUp == "/YELL" or lineUp == "/GRITAR" then
+        wantKind = "YELL"
+    elseif lineUp == "/P" or lineUp == "/PARTY" or lineUp == "/GRUPO" then
+        wantKind = "PARTY"
+    elseif lineUp == "/G" or lineUp == "/GUILD" or lineUp == "/GUILDA" or lineUp == "/H" or lineUp == "/HERMANDAD" then
+        wantKind = "GUILD"
+    elseif lineUp == "/O" or lineUp == "/OFFICER" or lineUp == "/OFICIAL" then
+        wantKind = "OFFICER"
+    elseif lineUp == "/RA" or lineUp == "/RAID" or lineUp == "/RAIDE" or lineUp == "/BANDA" then
+        wantKind = "RAID"
+    elseif lineUp == "/I" or lineUp == "/INSTANCE" or lineUp == "/INSTANCIA" or lineLow == "/instância" or lineUp == "/BG" then
+        wantKind = "INSTANCE_CHAT"
+    elseif lineUp == "/RW" then
+        wantKind = "RAID_WARNING"
+    elseif lineUp:match("^/%d+$") then
+        local cidNum = tonumber(lineUp:sub(2))
+        if cidNum and cidNum >= 1 and cidNum <= 200 then
+            wantKind = "CHANNEL"
+            wantChanId = cidNum
+        end
+    end
+    if not wantKind then
+        return false
+    end
+    return self:EnforceOfficialEditBoxTarget(eb, wantKind, wantChanId, lineBody)
+end
+
 function QuickReply:ActivateDockedOfficialInput(draftText, exactRawOpenLine)
     if not self:IsOfficialOnlyThread() and type(exactRawOpenLine) ~= "string" then
         return false
@@ -8340,31 +8593,48 @@ function QuickReply:ActivateDockedOfficialInput(draftText, exactRawOpenLine)
     if not (Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) then
         return false
     end
+    local isExactSlashOpen = (type(exactRawOpenLine) == "string" and exactRawOpenLine ~= "")
+    local gTarget = (not isExactSlashOpen and ns.Chat and ns.Chat.GetGeneralTargetInfo) and ns.Chat:GetGeneralTargetInfo() or nil
+    local wantType = (gTarget and gTarget.channelId and "CHANNEL")
+        or (gTarget and gTarget.isYell and "YELL")
+        or "SAY"
+    local wantChanId = (gTarget and gTarget.channelId) and tonumber(gTarget.channelId) or nil
+    local cleanDraft = ""
     local openStr
-    if type(exactRawOpenLine) == "string" and exactRawOpenLine ~= "" then
+    if isExactSlashOpen then
         openStr = exactRawOpenLine
     else
-        local gTarget = (ns.Chat and ns.Chat.GetGeneralTargetInfo) and ns.Chat:GetGeneralTargetInfo() or nil
         local prefix = (gTarget and gTarget.slash) or "/s "
-        local cleanDraft = (type(draftText) == "string" and draftText ~= "") and draftText
+        cleanDraft = (type(draftText) == "string" and draftText ~= "") and draftText
             or ((ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft("ch:general")) or "")
         local curEb = _G.ChatFrame1EditBox
         local curEbTxt = (curEb and curEb.GetText and ns.Safe and ns.Safe.String and ns.Safe.String(curEb:GetText())) or ""
         local curEbTrim = (Compat and Compat.Trim and Compat.Trim(curEbTxt)) or curEbTxt:match("^%s*(.-)%s*$") or ""
-        local wantType = (gTarget and gTarget.channelId and "CHANNEL")
-            or (gTarget and gTarget.isYell and "YELL")
-            or "SAY"
         local curType = curEb and ((curEb.GetChatType and curEb:GetChatType()) or (curEb.GetAttribute and curEb:GetAttribute("chatType"))) or nil
         local curChan = curEb and ((curEb.GetChannelTarget and curEb:GetChannelTarget()) or (curEb.GetAttribute and curEb:GetAttribute("channelTarget"))) or nil
+        local curTell = curEb and ((curEb.GetTellTarget and ns.Safe and ns.Safe.String(curEb:GetTellTarget())) or (curEb.GetAttribute and ns.Safe and ns.Safe.String(curEb:GetAttribute("tellTarget")))) or nil
         local curHdr = curEb and GetOfficialEditBoxHeaderText(curEb) or ""
+        local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+        if curEb and (not inCombatNow) and (not (curEb.IsProtected and curEb:IsProtected())) and curType == "WHISPER" and wantType ~= "WHISPER" then
+            if curEb.SetAttribute then
+                pcall(curEb.SetAttribute, curEb, "tellTarget", nil)
+            end
+            if type(curEb.SetTellTarget) == "function" then
+                pcall(curEb.SetTellTarget, curEb, nil)
+            end
+            curEb.tellTarget = nil
+            curTell = nil
+        end
         local alreadyMatched = (cleanDraft == "")
             and (curEbTrim == "")
             and (curType == wantType)
-            and (wantType ~= "CHANNEL" or tonumber(curChan) == tonumber(gTarget and gTarget.channelId))
+            and (curTell == nil or curTell == "")
+            and (wantType ~= "CHANNEL" or tonumber(curChan) == wantChanId)
             and (curHdr ~= "")
         openStr = alreadyMatched and "" or (prefix .. cleanDraft)
     end
-    self._suppressBlizzSlashRedirectUntil = (GetTime and GetTime() or 0) + 0.6
+    self._activatingOfficialInput = true
+    self._suppressBlizzSlashRedirectUntil = (GetTime and GetTime() or 0) + 0.15
     self._dockedOfficialInputActive = true
     self._dockedOfficialFallbackHint = false
     self._refocusInputAfterBlizzSend = false
@@ -8385,6 +8655,7 @@ function QuickReply:ActivateDockedOfficialInput(draftText, exactRawOpenLine)
         ok = pcall(_G.ChatFrame_OpenChat, openStr)
     end
     if not ok then
+        self._activatingOfficialInput = false
         self._dockedOfficialInputActive = false
         self._allowTempOfficialEditUntil = nil
         return false
@@ -8399,6 +8670,10 @@ function QuickReply:ActivateDockedOfficialInput(draftText, exactRawOpenLine)
             pcall(_G.ChatEdit_ParseText, activeEb, 0)
         end
     end
+    if activeEb and (not isExactSlashOpen) then
+        self:EnforceOfficialEditBoxTarget(activeEb, wantType, wantChanId, cleanDraft)
+    end
+    self._activatingOfficialInput = false
     if activeEb and openStr == "/" and activeEb.SetCursorPosition then
         pcall(activeEb.SetCursorPosition, activeEb, 1)
     end
@@ -9411,6 +9686,15 @@ function QuickReply:ApplyCombatFadeStep(elapsed, instant)
 end
 
 function QuickReply:SyncInstanceAutoMode(allowOpen)
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        self._dungeonAutoActive = false
+        self._openedByDungeonAuto = false
+        if self.frame and self.frame:IsShown() then
+            self:SaveCurrentDraft()
+            self.frame:Hide()
+        end
+        return
+    end
     local s = ns.db and ns.db.settings
     local qrOn = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
         and ((not s) or s.quickReplyEnabled ~= false)
@@ -10685,6 +10969,9 @@ function QuickReply:ReleaseKeyboardFocus(preserveOfficial)
     self._focusEnsureSeq = (self._focusEnsureSeq or 0) + 1
     self._focusReleasedAt = (GetTime and GetTime()) or 0
     self._explicitFocusAllowedUntil = nil
+    if ns.Chat and ns.Chat.focusInputPending then
+        ns.Chat.focusInputPending = nil
+    end
     local f = self.frame
     if not f or not f.inputBox then
         return
@@ -12291,7 +12578,9 @@ function QuickReply:SyncEnterBinding()
     local bindOwner = self:EnsureEnterStateDriver() or btn
 
     local wantNone = false
-    if ns.Compat and ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode() then
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        wantNone = true
+    elseif ns.Compat and ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode() then
         wantNone = true
     elseif ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
         wantNone = true
@@ -12478,46 +12767,117 @@ function QuickReply:CloseTabNow(threadKey)
     end
     local wasActive = (self.activeKey == threadKey)
     self._closingThreadKey = threadKey
+    self._closedThreadSuppressAt = self._closedThreadSuppressAt or {}
+    self._closedThreadSuppressAt[threadKey] = (GetTime and GetTime()) or 0
     if self._composeState and self._composeState.threadKey == threadKey and self.ClearComposeState then
         self:ClearComposeState(true)
     end
     if self._lastDestinationKey == threadKey then
         self._lastDestinationKey = nil
     end
+    if self._lastSentThreadKey == threadKey then
+        self._lastSentThreadKey = nil
+    end
     if self._manualTabSwitchKey == threadKey then
         self._manualTabSwitchKey = nil
+    end
+    if ns.charDb and ns.charDb.lastQuickReplyThreadKey == threadKey then
+        ns.charDb.lastQuickReplyThreadKey = "ch:general"
+    end
+    local eb1 = _G.ChatFrame1EditBox
+    if eb1 then
+        local ebMatchThread = (eb1._scDraftThreadKey == threadKey or eb1._scLastLiveDraftKey == threadKey or eb1._scPreSendKey == threadKey)
+        local ebType = (eb1.GetChatType and ns.Safe and ns.Safe.String(eb1:GetChatType()))
+            or (eb1.GetAttribute and ns.Safe and ns.Safe.String(eb1:GetAttribute("chatType")))
+            or nil
+        local ebTell = (eb1.GetTellTarget and ns.Safe and ns.Safe.String(eb1:GetTellTarget()))
+            or (eb1.GetAttribute and ns.Safe and ns.Safe.String(eb1:GetAttribute("tellTarget")))
+            or nil
+        if (not ebMatchThread) and (ebType == "WHISPER" or ebType == "BN_WHISPER") and type(ebTell) == "string" and ebTell ~= "" then
+            local resolvedEbKey = nil
+            if ebType == "BN_WHISPER" and ns.Chat and ns.Chat.EnsureBNetWhisperThreadByTarget then
+                resolvedEbKey = ns.Chat:EnsureBNetWhisperThreadByTarget(ebTell)
+            elseif self.ResolveLiveSlashThread then
+                resolvedEbKey = self:ResolveLiveSlashThread("/w", "WHISPER", ebTell, false)
+            end
+            if resolvedEbKey == threadKey then
+                ebMatchThread = true
+            end
+        end
+        if ebMatchThread then
+            eb1._scDraftThreadKey = nil
+            eb1._scLastLiveDraftKey = nil
+            eb1._scPreSendKey = nil
+            eb1._scLastLiveDraftBody = nil
+            eb1._scHadLiveDraftInSession = nil
+            eb1._scPreSendText = nil
+            eb1._scPreSendAt = nil
+            if not (eb1.HasFocus and eb1:HasFocus() == true) then
+                eb1._scCombatLockedOfficialSession = nil
+                if not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")))
+                    and not (eb1.IsProtected and eb1:IsProtected())
+                    and (ebType == "WHISPER" or ebType == "BN_WHISPER")
+                then
+                    if type(eb1.SetTellTarget) == "function" then
+                        pcall(eb1.SetTellTarget, eb1, nil)
+                    end
+                    if type(eb1.SetChatType) == "function" then
+                        pcall(eb1.SetChatType, eb1, "SAY")
+                    end
+                    if eb1.SetAttribute then
+                        pcall(eb1.SetAttribute, eb1, "tellTarget", nil)
+                        pcall(eb1.SetAttribute, eb1, "chatType", "SAY")
+                        pcall(eb1.SetAttribute, eb1, "stickyType", "SAY")
+                    end
+                    self._syncingBlizzStickyHeader = true
+                    if type(eb1.UpdateHeader) == "function" then
+                        pcall(eb1.UpdateHeader, eb1)
+                    elseif _G.ChatEdit_UpdateHeader then
+                        pcall(_G.ChatEdit_UpdateHeader, eb1)
+                    end
+                    self._syncingBlizzStickyHeader = false
+                end
+            end
+        end
     end
     if wasActive and self.frame and self.frame.inputBox then
         self.suppressDraftSave = true
         self.frame.inputBox:SetText("")
         self.suppressDraftSave = false
     end
+    local fallbackKey = nil
+    if wasActive then
+        fallbackKey = "ch:general"
+        local remainingPre = ns.Chat.GetQuickReplyThreads and ns.Chat:GetQuickReplyThreads() or {}
+        for _, it in ipairs(remainingPre) do
+            if it and it.key and it.key ~= threadKey and ns.Chat.threads and ns.Chat.threads[it.key] then
+                fallbackKey = it.key
+                break
+            end
+        end
+        if ns.Chat.threads and ns.Chat.threads[fallbackKey] and fallbackKey ~= threadKey then
+            self.activeKey = fallbackKey
+        else
+            self.activeKey = nil
+        end
+    end
     local ok = ns.Chat:CloseQuickReplyTab(threadKey)
     if not ok then
+        if wasActive then
+            self.activeKey = threadKey
+        end
         self._closingThreadKey = nil
         return false
     end
     if wasActive then
-        local fallbackKey = "ch:general"
         local remaining = ns.Chat.GetQuickReplyThreads and ns.Chat:GetQuickReplyThreads() or {}
-        if remaining[1] and remaining[1].key and remaining[1].key ~= threadKey then
+        if remaining[1] and remaining[1].key and remaining[1].key ~= threadKey and ns.Chat.threads and ns.Chat.threads[remaining[1].key] then
             fallbackKey = remaining[1].key
-        end
-        if ns.Chat.threads and ((not ns.Chat.threads[fallbackKey]) or fallbackKey == threadKey) and next(ns.Chat.threads) then
-            for _, it in ipairs(remaining) do
-                if it.key and it.key ~= threadKey and ns.Chat.threads[it.key] then
-                    fallbackKey = it.key
-                    break
-                end
-            end
         end
         if ns.Chat.threads and ns.Chat.threads[fallbackKey] and fallbackKey ~= threadKey then
             self:SelectThread(fallbackKey, false)
         else
             self.activeKey = nil
-            if ns.charDb and ns.charDb.lastQuickReplyThreadKey == threadKey then
-                ns.charDb.lastQuickReplyThreadKey = "ch:general"
-            end
             if self.frame and self.frame.inputBox then
                 self.suppressDraftSave = true
                 self.frame.inputBox:SetText("")
@@ -12526,9 +12886,6 @@ function QuickReply:CloseTabNow(threadKey)
             self:Refresh()
         end
     else
-        if ns.charDb and ns.charDb.lastQuickReplyThreadKey == threadKey then
-            ns.charDb.lastQuickReplyThreadKey = self.activeKey or "ch:general"
-        end
         if self.frame and self.frame:IsShown() then
             self:Refresh()
         end
@@ -13364,7 +13721,7 @@ function QuickReply:ResolveLiveSlashThread(rawSlash, blizzChatType, blizzTellTar
             return t and t.key or "ch:raid"
         end
         return nil
-    elseif up == "/I" or up == "/INSTANCE" or up == "/INSTANCIA" or up == "/BG" then
+    elseif up == "/I" or up == "/INSTANCE" or up == "/INSTANCIA" or lowTok == "/instância" or up == "/BG" then
         local inInst = (_G.IsInGroup and _G.LE_PARTY_CATEGORY_INSTANCE and _G.IsInGroup(_G.LE_PARTY_CATEGORY_INSTANCE)) == true
         if (inInst or blizzChatType == "INSTANCE_CHAT" or blizzChatType == "BATTLEGROUND") and ns.Chat.EnsureStaticChannelThread then
             local t = ns.Chat:EnsureStaticChannelThread("ch:instance")
@@ -13406,7 +13763,7 @@ function QuickReply:ResolveLiveSlashThread(rawSlash, blizzChatType, blizzTellTar
             return "ch:general"
         end
         return nil
-    elseif up == "/R" or up == "/REPLY" or up == "/W" or up == "/WHISPER" or up == "/T" or up == "/TELL" or up == "/SUSSURRO" or up == "/SUSURRAR" then
+    elseif up == "/R" or up == "/REPLY" or up == "/RESPONDER" or up == "/W" or up == "/WHISPER" or up == "/T" or up == "/TELL" or up == "/SUSSURRO" or up == "/SUSURRAR" then
         if blizzChatType == "WHISPER" and type(safeTellTgt) == "string" and safeTellTgt ~= "" and ns.Chat.EnsureWhisperThread then
             local wt = ns.Chat:EnsureWhisperThread(safeTellTgt)
             return wt and wt.key or nil
@@ -13415,7 +13772,7 @@ function QuickReply:ResolveLiveSlashThread(rawSlash, blizzChatType, blizzTellTar
                 return ns.Chat:EnsureBNetWhisperThreadByTarget(safeTellTgt)
             end
             return nil
-        elseif up == "/R" or up == "/REPLY" then
+        elseif up == "/R" or up == "/REPLY" or up == "/RESPONDER" then
             local recent = self:CollectRecentWhispers(1)
             local rKey = recent[1] and recent[1].key or nil
             if rKey then
@@ -13448,7 +13805,7 @@ function QuickReply:RedirectExternalWhisperToAddon(cType, rawTarget, rawInitialT
     if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat") then
         return false
     end
-    if (self._scIntentionalOfficialTellDepth or 0) > 0 or self._redirectingBlizzCombatChat then
+    if (self._scIntentionalOfficialTellDepth or 0) > 0 or self._redirectingBlizzCombatChat or self._activatingOfficialInput then
         return false
     end
     if not ns.Chat then
@@ -13599,6 +13956,9 @@ function QuickReply:RedirectBlizzardEditBoxToThread(editBox, targetKey, restText
 end
 
 function QuickReply:HandleBlizzardEditBoxSlashTrigger(editBox)
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        return
+    end
     if not editBox or editBox._scRedirecting or editBox._scCombatLockedOfficialSession then
         return
     end
@@ -13625,6 +13985,9 @@ function QuickReply:HandleBlizzardEditBoxSlashTrigger(editBox)
         C_Timer.After(0, function()
             editBox._scParseTellCheckQueued = nil
             if (editBox._scWhisperRedirectDoneAt or 0) >= scheduledAt then
+                return
+            end
+            if QuickReply._activatingOfficialInput or ((GetTime and GetTime() or 0) < (QuickReply._suppressBlizzSlashRedirectUntil or 0)) then
                 return
             end
             if editBox._scCombatLockedOfficialSession then
@@ -13683,6 +14046,9 @@ function QuickReply:HandleBlizzardEditBoxSlashTrigger(editBox)
         return
     end
     local curTxt = (editBox.GetText and ns.Safe and ns.Safe.String(editBox:GetText())) or ""
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        return
+    end
     local now = (GetTime and GetTime()) or 0
 
     -- Never intercept while the user is still typing ANY slash command without Space yet
@@ -13730,14 +14096,17 @@ function QuickReply:HandleBlizzardEditBoxSlashTrigger(editBox)
             rem = ""
         end
         if tKey == "ch:general" and self.frame and self.frame:IsShown() and self.activeKey == "ch:general" and self._dockedOfficialInputActive then
-            editBox._scRedirecting = true
-            if editBox.SetText then
-                pcall(editBox.SetText, editBox, "")
+            local genThr = ns.Chat and ns.Chat.threads and ns.Chat.threads["ch:general"]
+            if self.ShouldUseDockedOfficialInput and self:ShouldUseDockedOfficialInput(genThr) then
+                editBox._scRedirecting = true
+                if editBox.SetText then
+                    pcall(editBox.SetText, editBox, "")
+                end
+                editBox._scRedirecting = nil
+                self:ActivateDockedOfficialInput(rem)
+                self:Refresh()
+                return
             end
-            editBox._scRedirecting = nil
-            self:ActivateDockedOfficialInput(rem)
-            self:Refresh()
-            return
         end
         self:RedirectBlizzardEditBoxToThread(editBox, tKey, rem)
     end
@@ -13755,6 +14124,9 @@ function QuickReply:HookBlizzardEditBoxForSlash(eb)
     end
     eb._scSlashRedirectHooked = true
     eb:HookScript("OnKeyDown", function(selfEb, key)
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            return
+        end
         local nowT = (GetTime and GetTime()) or 0
         if key == "ENTER" or key == "NUMPADENTER" then
             local preTxt = (ns.Safe and ns.Safe.String and ns.Safe.String(selfEb:GetText())) or ""
@@ -13807,6 +14179,12 @@ function QuickReply:HookBlizzardEditBoxForSlash(eb)
         end
     end)
     eb:HookScript("OnTextChanged", function(selfEb, isUserInput)
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            if ns.Theme and ns.Theme.HideSlashAutocompleteIfBox then
+                ns.Theme:HideSlashAutocompleteIfBox(selfEb, false)
+            end
+            return
+        end
         local txt = (ns.Safe and ns.Safe.String(selfEb:GetText())) or ""
         if (InCombatLockdown and InCombatLockdown())
             or (UnitAffectingCombat and UnitAffectingCombat("player"))
@@ -13830,7 +14208,7 @@ function QuickReply:HookBlizzardEditBoxForSlash(eb)
         if slashTok then
             if isUserInput ~= false then
                 local upTok = slashTok:upper()
-                if upTok == "/R" or upTok == "/REPLY" or upTok == "/W" or upTok == "/WHISPER" or upTok == "/T" or upTok == "/TELL" or upTok == "/SUSSURRO" or upTok == "/SUSURRAR" then
+                if upTok == "/R" or upTok == "/REPLY" or upTok == "/RESPONDER" or upTok == "/W" or upTok == "/WHISPER" or upTok == "/T" or upTok == "/TELL" or upTok == "/SUSSURRO" or upTok == "/SUSURRAR" then
                     selfEb._scPendingSlash = txt
                     selfEb._scPendingSlashAt = (GetTime and GetTime()) or 0
                     QuickReply:RefreshBlizzardEditBoxSlashPopup(selfEb, txt)
@@ -13839,17 +14217,20 @@ function QuickReply:HookBlizzardEditBoxForSlash(eb)
                 local tKey = QuickReply:ResolveLiveSlashThread(slashTok, nil, nil)
                 if tKey then
                     if tKey == "ch:general" and QuickReply.frame and QuickReply.frame:IsShown() and QuickReply.activeKey == "ch:general" and QuickReply._dockedOfficialInputActive then
-                        if ns.Theme and ns.Theme.HideSlashAutocompleteIfBox then
-                            ns.Theme:HideSlashAutocompleteIfBox(selfEb, false)
+                        local genThr = ns.Chat and ns.Chat.threads and ns.Chat.threads["ch:general"]
+                        if QuickReply.ShouldUseDockedOfficialInput and QuickReply:ShouldUseDockedOfficialInput(genThr) then
+                            if ns.Theme and ns.Theme.HideSlashAutocompleteIfBox then
+                                ns.Theme:HideSlashAutocompleteIfBox(selfEb, false)
+                            end
+                            selfEb._scRedirecting = true
+                            if selfEb.SetText then
+                                pcall(selfEb.SetText, selfEb, "")
+                            end
+                            selfEb._scRedirecting = nil
+                            QuickReply:ActivateDockedOfficialInput(restTxt)
+                            QuickReply:Refresh()
+                            return
                         end
-                        selfEb._scRedirecting = true
-                        if selfEb.SetText then
-                            pcall(selfEb.SetText, selfEb, "")
-                        end
-                        selfEb._scRedirecting = nil
-                        QuickReply:ActivateDockedOfficialInput(restTxt)
-                        QuickReply:Refresh()
-                        return
                     end
                     if ns.Theme and ns.Theme.HideSlashAutocompleteIfBox then
                         ns.Theme:HideSlashAutocompleteIfBox(selfEb, false)
@@ -13875,6 +14256,9 @@ function QuickReply:HookBlizzardEditBoxForSlash(eb)
         QuickReply:RefreshBlizzardEditBoxSlashPopup(selfEb, txt)
     end)
     eb:HookScript("OnTabPressed", function(selfEb)
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            return
+        end
         if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
             return
         end
@@ -13883,9 +14267,15 @@ function QuickReply:HookBlizzardEditBoxForSlash(eb)
         end
     end)
     eb:HookScript("OnSpacePressed", function(selfEb)
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            return
+        end
         QuickReply:HandleBlizzardEditBoxSlashTrigger(selfEb)
     end)
     eb:HookScript("OnEditFocusGained", function(selfEb)
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            return
+        end
         QuickReply:RefreshBlizzardEditBoxSlashPopup(selfEb)
     end)
     eb:HookScript("OnEditFocusLost", function(selfEb)
@@ -14957,6 +15347,12 @@ function QuickReply:ShowTutorialIfNeeded()
 end
 
 function QuickReply:MaybeShowOtherAddonChatIntervention()
+    if (ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled())
+        or (ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat"))
+    then
+        if ns.Chat then ns.Chat._pendingOtherAddonPrompt = nil end
+        return false
+    end
     local pending = ns.Chat and ns.Chat._pendingOtherAddonPrompt
     if type(pending) ~= "table" then
         return false
@@ -15135,11 +15531,15 @@ function QuickReply:MaybeShowAntiSpamPrompt()
     local pending = ns.Chat and ns.Chat._pendingAntiSpamPrompt
     if type(pending) ~= "table" then return false end
     local s = ns.db and ns.db.settings
-    if not s or s.chatAntiSpamEnabled == true or (ns.Chat and ns.Chat.IsAntiSpamPromptAnswered and ns.Chat:IsAntiSpamPromptAnswered()) then
+    local Theme = ns.Theme
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (not s or s.moduleChatEnabled == false or s.chatAntiSpamEnabled == true)
+        or (Theme and Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+        or (ns.Chat and ns.Chat.IsAntiSpamPromptAnswered and ns.Chat:IsAntiSpamPromptAnswered())
+    then
         if ns.Chat then ns.Chat._pendingAntiSpamPrompt = nil end
         return false
     end
-    local Theme = ns.Theme
     if not (Theme and Theme.QueueNpcIntervention) then return false end
     local decided = false
     local function ResolveChatTarget()
@@ -15161,7 +15561,9 @@ function QuickReply:MaybeShowAntiSpamPrompt()
         defaultTarget = ResolveChatTarget,
         isStillValid = function()
             local curS = ns.db and ns.db.settings
-            return curS and curS.chatAntiSpamEnabled ~= true
+            return (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+                and curS and curS.moduleChatEnabled ~= false and curS.chatAntiSpamEnabled ~= true
+                and not (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
                 and not (ns.Chat and ns.Chat.IsAntiSpamPromptAnswered and ns.Chat:IsAntiSpamPromptAnswered())
         end,
         isAnchorVisible = function()
@@ -15224,11 +15626,15 @@ function QuickReply:MaybeShowMentionsPrompt()
     local pending = ns.Chat and ns.Chat._pendingMentionsPrompt
     if type(pending) ~= "table" then return false end
     local s = ns.db and ns.db.settings
-    if not s or s.mentionAlertsEnabled == false or (ns.Chat and ns.Chat.IsMentionsPromptAnswered and ns.Chat:IsMentionsPromptAnswered()) then
+    local Theme = ns.Theme
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (not s or s.moduleChatEnabled == false or s.mentionAlertsEnabled == false)
+        or (Theme and Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+        or (ns.Chat and ns.Chat.IsMentionsPromptAnswered and ns.Chat:IsMentionsPromptAnswered())
+    then
         if ns.Chat then ns.Chat._pendingMentionsPrompt = nil end
         return false
     end
-    local Theme = ns.Theme
     if not (Theme and Theme.QueueNpcIntervention) then return false end
     local decided = false
     local function ResolveMentionTarget()
@@ -15254,7 +15660,9 @@ function QuickReply:MaybeShowMentionsPrompt()
         defaultTarget = ResolveMentionTarget,
         isStillValid = function()
             local curS = ns.db and ns.db.settings
-            return curS and curS.mentionAlertsEnabled ~= false
+            return (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+                and curS and curS.moduleChatEnabled ~= false and curS.mentionAlertsEnabled ~= false
+                and not (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
                 and not (ns.Chat and ns.Chat.IsMentionsPromptAnswered and ns.Chat:IsMentionsPromptAnswered())
         end,
         isAnchorVisible = function()
@@ -15320,11 +15728,15 @@ function QuickReply:MaybeShowErrorOriginPrompt()
     local pending = ns.Chat and ns.Chat._pendingErrorOriginPrompt
     if type(pending) ~= "table" then return false end
     local s = ns.db and ns.db.settings
-    if not s or s.chatErrorOriginTags == false or (ns.Chat and ns.Chat.IsErrorOriginPromptAnswered and ns.Chat:IsErrorOriginPromptAnswered()) then
+    local Theme = ns.Theme
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (not s or s.moduleChatEnabled == false or s.chatErrorOriginTags == false)
+        or (Theme and Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+        or (ns.Chat and ns.Chat.IsErrorOriginPromptAnswered and ns.Chat:IsErrorOriginPromptAnswered())
+    then
         if ns.Chat then ns.Chat._pendingErrorOriginPrompt = nil end
         return false
     end
-    local Theme = ns.Theme
     if not (Theme and Theme.QueueNpcIntervention) then return false end
     local decided = false
     local function ResolveTarget()
@@ -15348,9 +15760,12 @@ function QuickReply:MaybeShowErrorOriginPrompt()
         defaultTarget = ResolveTarget,
         isStillValid = function()
             local curS = ns.db and ns.db.settings
-            return curS and curS.chatErrorOriginTags ~= false
+            return (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+                and curS and curS.moduleChatEnabled ~= false
+                and curS.chatErrorOriginTags ~= false
                 and curS.hideAddonChatErrors ~= true
                 and curS.separateAddonChatTab ~= true
+                and not (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
                 and not (ns.Chat and ns.Chat.IsErrorOriginPromptAnswered and ns.Chat:IsErrorOriginPromptAnswered())
         end,
         isAnchorVisible = function()
@@ -17395,8 +17810,8 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
                         and ((not f.inputBox.IsEnabled) or f.inputBox:IsEnabled())
                     then
                         f.inputBox:SetText(prefillTxt)
+                        QuickReply:FocusInputBox(nil, { fromDirectClick = true })
                         if f.inputBox.SetCursorPosition then f.inputBox:SetCursorPosition(#prefillTxt) end
-                        if f.inputBox.SetFocus then f.inputBox:SetFocus() end
                     elseif ns.Chat and ns.Chat.OpenOfficialChatForThread then
                         ns.Chat:OpenOfficialChatForThread(tKey, prefillTxt, false)
                     end
@@ -20086,10 +20501,11 @@ local function BuildQuickReplyFrameUnsafe(self, f)
         local isAutoOpening = (QuickReply._openingByPersistentAuto or QuickReply._openingByDungeonAuto) == true
         local hasExplicitGrant = (QuickReply._explicitFocusAllowedUntil ~= nil and nowFoc <= QuickReply._explicitFocusAllowedUntil)
         local inLoginGuard = (QuickReply._loginFocusGuardUntil ~= nil and nowFoc < QuickReply._loginFocusGuardUntil and not QuickReply._userMouseInteractedSinceLogin)
-        local mouseOverInput = ((selfBox.IsMouseOver and selfBox:IsMouseOver() == true)
-            or (f.inputWrap and f.inputWrap.IsMouseOver and f.inputWrap:IsMouseOver() == true)) == true
-        -- Defense-in-depth: never allow unintended focus (login settle, silent auto-open, or non-interactive engine focus).
-        if isAutoOpening or ((not hasExplicitGrant) and (inLoginGuard or not mouseOverInput)) then
+        local clickedInput = (selfBox.IsMouseOver and selfBox:IsMouseOver() == true)
+            or (f.inputWrap and f.inputWrap.IsMouseOver and f.inputWrap:IsMouseOver() == true)
+        -- Defense-in-depth: never allow unintended focus (login settle, silent auto-open, combat exit, or passive hover).
+        -- Only explicit click / Enter / explicit user action grants keyboard focus.
+        if isAutoOpening or inLoginGuard or (not hasExplicitGrant) then
             if selfBox.ClearFocus then
                 pcall(selfBox.ClearFocus, selfBox)
             end
@@ -20099,7 +20515,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
             QuickReply:UpdateFocusVisuals()
             return
         end
-        if mouseOverInput then
+        if clickedInput then
             QuickReply._loginFocusGuardUntil = nil
             QuickReply._userMouseInteractedSinceLogin = true
         end
@@ -20225,14 +20641,20 @@ local function BuildQuickReplyFrameUnsafe(self, f)
             ns.Theme:HideSlashAutocompleteIfBox(inputBox, false)
         end
         if ns.Chat.IsSlashCommandText and ns.Chat:IsSlashCommandText(clean) then
+            local prevQrKey = QuickReply.activeKey
+            local prevSlotKey = (prevQrKey == "ch:general" and ns.Chat.GetGeneralSubDraftKey) and ns.Chat:GetGeneralSubDraftKey() or prevQrKey
             local okSlash, slashReason = ns.Chat:ExecuteSlashCommand(clean, true)
             if okSlash then
                 PushQuickReplyHistory(clean)
-                QuickReply.suppressDraftSave = true
-                inputBox:SetText("")
-                QuickReply.suppressDraftSave = false
-                if QuickReply.activeKey then
-                    ns.Chat:SetQuickReplyDraft(QuickReply.activeKey, "")
+                local afterSlotKey = (QuickReply.activeKey == "ch:general" and ns.Chat.GetGeneralSubDraftKey) and ns.Chat:GetGeneralSubDraftKey() or QuickReply.activeKey
+                local curAfterText = (inputBox.GetText and inputBox:GetText()) or ""
+                if afterSlotKey == prevSlotKey or curAfterText == raw or curAfterText:sub(1, 1) == "/" then
+                    QuickReply.suppressDraftSave = true
+                    inputBox:SetText("")
+                    QuickReply.suppressDraftSave = false
+                end
+                if prevSlotKey then
+                    ns.Chat:SetQuickReplyDraft(prevSlotKey, "")
                 end
                 QuickReply.lastInputAt = GetTime()
                 QuickReply.idleCountdown = nil
@@ -20431,6 +20853,28 @@ local function BuildQuickReplyFrameUnsafe(self, f)
                 selfQr:SelectThread(openKey, true, "")
                 return true
             end
+        elseif item and item.isChannelSwitch and item.available ~= false and type(item.insert) == "string"
+            and selfQr.ResolveLiveSlashThread
+        then
+            local prevSlotKey = (selfQr.activeKey == "ch:general" and ns.Chat and ns.Chat.GetGeneralSubDraftKey)
+                and ns.Chat:GetGeneralSubDraftKey()
+                or selfQr.activeKey
+            local targetKey, overrideRest = selfQr:ResolveLiveSlashThread(item.insert, nil, nil, true, nil, true)
+            if targetKey then
+                local newSlotKey = (targetKey == "ch:general" and ns.Chat and ns.Chat.GetGeneralSubDraftKey)
+                    and ns.Chat:GetGeneralSubDraftKey()
+                    or targetKey
+                if prevSlotKey and prevSlotKey ~= newSlotKey and ns.Chat and ns.Chat.SetQuickReplyDraft then
+                    ns.Chat:SetQuickReplyDraft(prevSlotKey, "")
+                end
+                local alreadyDockedFocused = (prevSlotKey == newSlotKey)
+                    and selfQr.IsOfficialOnlyThread and selfQr:IsOfficialOnlyThread()
+                    and selfQr.IsDockedOfficialFocused and selfQr:IsDockedOfficialFocused()
+                if not alreadyDockedFocused then
+                    selfQr:SelectThread(targetKey, true, (type(overrideRest) == "string") and overrideRest or "")
+                end
+                return true
+            end
         end
         return false
     end
@@ -20551,14 +20995,17 @@ local function BuildQuickReplyFrameUnsafe(self, f)
             if (not QuickReply._historyNav) and (not skipSlashAccept) and selfBox.HasFocus and selfBox:HasFocus() and QuickReply:IsSlashAutoOpenEnabled() then
                 local slashTok, restTxt = txt:match("^%s*(/%S+)%s+(.*)$")
                 if slashTok then
+                    local prevSlotKey = (QuickReply.activeKey == "ch:general" and ns.Chat and ns.Chat.GetGeneralSubDraftKey)
+                        and ns.Chat:GetGeneralSubDraftKey()
+                        or QuickReply.activeKey
                     local targetKey, overrideRest = QuickReply:ResolveLiveSlashThread(txt, nil, nil, true, nil, true)
                     if targetKey then
                         if ns.Theme and ns.Theme.HideSlashAutocompleteIfBox then
                             ns.Theme:HideSlashAutocompleteIfBox(selfBox, false)
                         end
                         local finalRest = (overrideRest ~= nil) and overrideRest or (restTxt or "")
-                        if QuickReply.activeKey and ns.Chat and ns.Chat.SetQuickReplyDraft then
-                            ns.Chat:SetQuickReplyDraft(QuickReply.activeKey, "")
+                        if prevSlotKey and ns.Chat and ns.Chat.SetQuickReplyDraft then
+                            ns.Chat:SetQuickReplyDraft(prevSlotKey, "")
                         end
                         QuickReply:SelectThread(targetKey, true, finalRest)
                         return
@@ -22461,7 +22908,9 @@ function QuickReply:Refresh()
     local nowRef = (GetTime and GetTime()) or 0
     local isAutoOpenRef = (self._openingByPersistentAuto or self._openingByDungeonAuto) == true
     local inLoginGuardRef = (self._loginFocusGuardUntil and nowRef < self._loginFocusGuardUntil and not self._userMouseInteractedSinceLogin) == true
-    if (isAutoOpenRef or inLoginGuardRef) and ns.Chat and ns.Chat.focusInputPending then
+    local inCombatFocusGate = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
+    local hadPendingFocus = (ns.Chat and ns.Chat.focusInputPending == true)
+    if hadPendingFocus and ns.Chat then
         ns.Chat.focusInputPending = nil
     end
     if ns.Chat and ns.Chat.pendingDraftText and ns.Chat.pendingDraftText ~= "" and ((not ns.Chat.pendingDraftThreadKey) or ns.Chat.pendingDraftThreadKey == self.activeKey) then
@@ -22478,16 +22927,13 @@ function QuickReply:Refresh()
             if f.inputBox.SetCursorPosition then
                 f.inputBox:SetCursorPosition(#pendingDraft)
             end
-            if (not officialBlockedNow) and (not isAutoOpenRef) and (not inLoginGuardRef) and ns.Chat.focusInputPending and not (InCombatLockdown and InCombatLockdown()) then
-                ns.Chat.focusInputPending = nil
+            if hadPendingFocus and (not officialBlockedNow) and (not isAutoOpenRef) and (not inLoginGuardRef) and (not inCombatFocusGate) then
                 self:FocusInputBox()
             end
-        elseif self:IsOfficialOnlyThread(t) and (not isAutoOpenRef) and (not inLoginGuardRef) and ns.Chat.focusInputPending then
-            ns.Chat.focusInputPending = nil
+        elseif hadPendingFocus and self:IsOfficialOnlyThread(t) and (not isAutoOpenRef) and (not inLoginGuardRef) then
             self:ActivateDockedOfficialInput(pendingDraft)
         end
-    elseif (not officialBlockedNow) and (not isAutoOpenRef) and (not inLoginGuardRef) and ns.Chat and ns.Chat.focusInputPending and not (InCombatLockdown and InCombatLockdown()) then
-        ns.Chat.focusInputPending = nil
+    elseif hadPendingFocus and (not officialBlockedNow) and (not isAutoOpenRef) and (not inLoginGuardRef) and (not inCombatFocusGate) then
         if self:IsOfficialOnlyThread(t) then
             self:ActivateDockedOfficialInput()
         elseif not isReadOnlyTab then
@@ -23146,6 +23592,9 @@ function QuickReply:OnOutgoingChatMessage(threadKey)
 end
 
 function QuickReply:OpenThread(threadKey, focusInput, initialText)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode() then
         return false
     end
@@ -23173,6 +23622,9 @@ function QuickReply:OpenThread(threadKey, focusInput, initialText)
 end
 
 function QuickReply:OpenLatest(preferPending, preferRecentSent, focusInput)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode() then
         return false
     end
@@ -23219,6 +23671,9 @@ function QuickReply:OpenLatest(preferPending, preferRecentSent, focusInput)
 end
 
 function QuickReply:OpenPreviewOrLatest(preferredPreviewKey, focusInput)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode() then
         return false
     end
@@ -23774,6 +24229,9 @@ function QuickReply:SyncQuickReplyHotkeys()
 end
 
 function QuickReply:OpenConfigModal(initialTab)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     local Theme = ns.Theme
     if not (Theme and ns.Chat) then return end
     if not self._configModal then
@@ -24547,6 +25005,9 @@ function QuickReply:OpenConfigModal(initialTab)
 end
 
 function QuickReply:Init()
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat") then
+        return
+    end
     QuickReply:InstallSmartZOrderHooks()
     local function RunCoalescedRefreshIfShown()
         QuickReply._qrCoalescePending = false
@@ -24869,6 +25330,9 @@ function QuickReply:Init()
         end
     end)
     local function TryEnrichOpenThreadFromUnit(unit)
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            return
+        end
         local fNow = QuickReply.frame
         if not (fNow and fNow:IsShown() and QuickReply.activeKey) then
             return
@@ -24942,22 +25406,50 @@ function QuickReply:Init()
     QuickReply:SyncEnterBinding()
     end)
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
+        local addonEnabledNow = (not (ns.Compat and ns.Compat.IsAddonEnabled)) or ns.Compat.IsAddonEnabled()
+        local isAddonModeNow = addonEnabledNow
+            and (Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) == true
+        if ns.Chat and ns.Chat.focusInputPending then
+            ns.Chat.focusInputPending = nil
+        end
+        local wasCustomFocused = (QuickReply.frame and QuickReply.frame.inputBox
+            and QuickReply.frame.inputBox.HasFocus and QuickReply.frame.inputBox:HasFocus() == true) == true
+        local wasOfficialFocused = false
         if _G.ChatFrame1EditBox then
             local eb1 = _G.ChatFrame1EditBox
             eb1._scExplicitSayAt = nil
-            local dockedOfficialNow = QuickReply.frame and QuickReply.frame:IsShown() and QuickReply:IsOfficialOnlyThread()
             local ebFocusedNow = (eb1.HasFocus and eb1:HasFocus() == true) == true
+            wasOfficialFocused = ebFocusedNow
             if not ebFocusedNow then
                 eb1._scCombatLockedOfficialSession = nil
                 if not QuickReply._redirectingBlizzCombatChat then
                     QuickReply._allowTempOfficialEditUntil = nil
                 end
             end
-            if (not dockedOfficialNow) and (not ebFocusedNow)
-                and (eb1._scDockedToQr or eb1._scOrigPoints or eb1._scNeedOrigRestore or (eb1._scDockedSkin and eb1._scDockedSkin:IsShown()) or (eb1.IsShown and eb1:IsShown()))
-            then
-                QuickReply:HideTemporaryOfficialEditBox(eb1)
+            local hasDockArtifacts = (eb1._scDockedToQr or eb1._scOrigPoints or eb1._scNeedOrigRestore or (eb1._scDockedSkin and eb1._scDockedSkin:IsShown())) == true
+            if isAddonModeNow then
+                local dockedOfficialNow = QuickReply.frame and QuickReply.frame:IsShown() and QuickReply:IsOfficialOnlyThread()
+                if (not dockedOfficialNow) and (not ebFocusedNow)
+                    and (hasDockArtifacts or (eb1.IsShown and eb1:IsShown()))
+                then
+                    QuickReply:HideTemporaryOfficialEditBox(eb1)
+                end
+            elseif hasDockArtifacts then
+                QuickReply:RestoreOfficialEditBoxFull(eb1)
+                MinimapBtn:ApplyExclusiveChatMode()
             end
+        end
+        if (not wasCustomFocused) and (not wasOfficialFocused) then
+            QuickReply._focusEnsureSeq = (QuickReply._focusEnsureSeq or 0) + 1
+            QuickReply._explicitFocusAllowedUntil = nil
+        end
+        if not addonEnabledNow then
+            MinimapBtn._pendingExclusiveChatApply = nil
+            MinimapBtn._pendingChatModePrompt = nil
+            QuickReply:InvalidateBindingCaches()
+            QuickReply:SyncEnterBinding()
+            QuickReply:SyncQuickReplyHotkeys()
+            return
         end
         if QuickReply.frame and QuickReply.frame:IsShown() then
             QuickReply:UpdateInputSurfaceForActiveThread()
@@ -24965,9 +25457,12 @@ function QuickReply:Init()
         if QuickReply.SyncBlizzardStickyChannelForThread then
             QuickReply:SyncBlizzardStickyChannelForThread(QuickReply.activeKey)
         end
+        if (not wasCustomFocused) and (not wasOfficialFocused) and QuickReply.frame then
+            QuickReply:ReleaseKeyboardFocus(false)
+        end
         QuickReply:ApplyCombatFadeStep(0.05, false)
         QuickReply:InvalidateBindingCaches()
-    QuickReply:SyncEnterBinding()
+        QuickReply:SyncEnterBinding()
         QuickReply:SyncQuickReplyHotkeys()
         if MinimapBtn._pendingExclusiveChatApply then
             MinimapBtn:ApplyExclusiveChatMode()
@@ -24997,25 +25492,34 @@ function QuickReply:Init()
         QuickReply:SyncQuickReplyHotkeys()
     end)
     ns.RegisterEvent(self, "GLOBAL_MOUSE_DOWN", function(_, _, btnName)
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then return end
         HandleGlobalMouseEvent(btnName, false)
     end)
     ns.RegisterEvent(self, "GLOBAL_MOUSE_UP", function(_, _, btnName)
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then return end
         HandleGlobalMouseEvent(btnName, true)
     end)
     if _G.WorldFrame and _G.WorldFrame.HookScript and not QuickReply._worldMouseHooked then
         QuickReply._worldMouseHooked = true
         pcall(_G.WorldFrame.HookScript, _G.WorldFrame, "OnMouseDown", function(_, btnName)
+            if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then return end
             HandleGlobalMouseEvent(btnName, false)
         end)
         pcall(_G.WorldFrame.HookScript, _G.WorldFrame, "OnMouseUp", function(_, btnName)
+            if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then return end
             HandleGlobalMouseEvent(btnName, true)
         end)
     end
     ns.RegisterEvent(self, "PLAYER_REGEN_DISABLED", function()
+        if ns.Chat and ns.Chat.focusInputPending then
+            ns.Chat.focusInputPending = nil
+        end
         if QuickReply.IsInputFocused and QuickReply:IsInputFocused() then
             QuickReply:ApplyCombatFadeStep(0, true)
             return
         end
+        QuickReply._focusEnsureSeq = (QuickReply._focusEnsureSeq or 0) + 1
+        QuickReply._explicitFocusAllowedUntil = nil
         QuickReply:HideWhispersDropdown()
         MarkOutsideInteraction()
         QuickReply:ApplyCombatFadeStep(0, false)
@@ -25056,6 +25560,7 @@ function QuickReply:Init()
     ns.RegisterEvent(self, "GROUP_ROSTER_UPDATE", ScheduleInstanceSync)
     ns.RegisterEvent(self, "PLAYER_DIFFICULTY_CHANGED", ScheduleInstanceSync)
     ns.RegisterEvent(self, "PLAYER_STARTED_MOVING", function()
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then return end
         if QuickReply.IsInputFocused and QuickReply:IsInputFocused() then
             return
         end
@@ -25069,6 +25574,9 @@ function QuickReply:Init()
             castF:RegisterEvent("UNIT_SPELLCAST_SENT")
         end
         castF:SetScript("OnEvent", function(_, _, unit)
+            if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+                return
+            end
             if QuickReply.IsInputFocused and QuickReply:IsInputFocused() then
                 return
             end
@@ -25107,8 +25615,12 @@ function QuickReply:Init()
     end
     local function HandleActivatedBlizzardEditBox(eb, fromOpenChatHook, rawOpenText)
         if not eb then return end
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            return
+        end
         local nowAct = (GetTime and GetTime()) or 0
-        if QuickReply._loginFocusGuardUntil and nowAct < QuickReply._loginFocusGuardUntil and not QuickReply._userMouseInteractedSinceLogin then
+        local isAddonMode = (Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) == true
+        if isAddonMode and QuickReply._loginFocusGuardUntil and nowAct < QuickReply._loginFocusGuardUntil and not QuickReply._userMouseInteractedSinceLogin then
             local rawTxtAct = (eb.GetText and ns.Safe and ns.Safe.String(eb:GetText())) or ""
             if rawTxtAct == "" then
                 if _G.ChatFrameUtil and _G.ChatFrameUtil.DeactivateChat then
@@ -25124,15 +25636,17 @@ function QuickReply:Init()
                 return
             end
         end
+        if not isAddonMode and not (QuickReply.frame and QuickReply.frame:IsShown()) then
+            return
+        end
         QuickReply:HookBlizzardEditBoxForSlash(eb)
         if fromOpenChatHook then
             QuickReply._lastProgrammaticFocusAt = (GetTime and GetTime()) or 0
         end
         local inCombatNow = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
-        if inCombatNow and eb.SetAlpha and eb.GetAlpha and (eb:GetAlpha() or 1) < 0.99 then
+        if inCombatNow and isAddonMode and eb.SetAlpha and eb.GetAlpha and (eb:GetAlpha() or 1) < 0.99 then
             pcall(eb.SetAlpha, eb, 1.0)
         end
-        local isAddonMode = (Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) == true
         local qrShown = (QuickReply.frame and QuickReply.frame:IsShown()) == true
         if QuickReply._redirectingBlizzCombatChat then
             if isAddonMode and qrShown and eb == _G.ChatFrame1EditBox then
@@ -25150,6 +25664,8 @@ function QuickReply:Init()
         local curTxt = (eb.GetText and ns.Safe and ns.Safe.String(eb:GetText())) or ""
         local safeRawOpen = (rawOpenText ~= nil and ns.Safe and ns.Safe.String) and ns.Safe.String(rawOpenText) or nil
         local isExternalTellCtx = (QuickReply._scIntentionalOfficialTellDepth or 0) <= 0
+            and (not QuickReply._activatingOfficialInput)
+            and not (fromOpenChatHook and safeRawOpen and safeRawOpen:sub(1, 1) == "/" and not QuickReply:ExtractExplicitSlashWhisperTarget(safeRawOpen, true, false))
         if inCombatNow then
             eb._scCombatLockedOfficialSession = true
         end
@@ -25240,9 +25756,13 @@ function QuickReply:Init()
                     QuickReply.frame.inputBox:SetText(finalTxt)
                     if QuickReply.frame.inputBox.UpdatePlaceholder then QuickReply.frame.inputBox:UpdatePlaceholder() end
                     QuickReply.suppressDraftSave = false
-                    QuickReply:FocusInputBox()
-                    if QuickReply.frame.inputBox.SetCursorPosition then
-                        QuickReply.frame.inputBox:SetCursorPosition(#finalTxt)
+                    if fromOpenChatHook == true then
+                        QuickReply:FocusInputBox()
+                        if QuickReply.frame.inputBox.SetCursorPosition then
+                            QuickReply.frame.inputBox:SetCursorPosition(#finalTxt)
+                        end
+                    else
+                        QuickReply:ReleaseKeyboardFocus(false)
                     end
                     if QuickReply.SyncEnterBinding then
     QuickReply:SyncEnterBinding()
@@ -25317,19 +25837,29 @@ function QuickReply:Init()
     end
     local function HandleUpdatedBlizzardEditHeader(eb)
         if not eb then return end
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            return
+        end
         local nowHdr = (GetTime and GetTime()) or 0
         local skipLoginHdr = (QuickReply._syncingBlizzStickyHeader == true)
             or (QuickReply._loginFocusGuardUntil ~= nil and nowHdr < QuickReply._loginFocusGuardUntil and not QuickReply._userMouseInteractedSinceLogin)
         local isAddonMode = (Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode()) == true
         local inCombatNow = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
-        if (not skipLoginHdr) and isAddonMode and (not inCombatNow) and (not eb._scCombatLockedOfficialSession) and (QuickReply._scIntentionalOfficialTellDepth or 0) <= 0 and (not QuickReply._redirectingBlizzCombatChat) then
+        if (not skipLoginHdr) and isAddonMode and (not inCombatNow) and (not eb._scCombatLockedOfficialSession)
+            and (QuickReply._scIntentionalOfficialTellDepth or 0) <= 0
+            and (not QuickReply._redirectingBlizzCombatChat)
+            and (not QuickReply._activatingOfficialInput)
+            and (nowHdr >= (QuickReply._suppressBlizzSlashRedirectUntil or 0))
+            and (nowHdr - (eb._scWhisperRedirectDoneAt or 0)) > 0.25
+        then
+            local ebShownOrFocused = ((eb.HasFocus and eb:HasFocus() == true) or (eb.IsShown and eb:IsShown() == true)) == true
             local cType = (eb.GetChatType and ns.Safe and ns.Safe.String(eb:GetChatType()))
                 or (eb.GetAttribute and ns.Safe and ns.Safe.String(eb:GetAttribute("chatType")))
                 or nil
             local tellTgt = (eb.GetTellTarget and ns.Safe and ns.Safe.String(eb:GetTellTarget()))
                 or (eb.GetAttribute and ns.Safe and ns.Safe.String(eb:GetAttribute("tellTarget")))
                 or nil
-            if (cType == "WHISPER" or cType == "BN_WHISPER") and type(tellTgt) == "string" and tellTgt ~= "" then
+            if ebShownOrFocused and (cType == "WHISPER" or cType == "BN_WHISPER") and type(tellTgt) == "string" and tellTgt ~= "" then
                 local curTxt = (eb.GetText and ns.Safe and ns.Safe.String(eb:GetText())) or ""
                 local ebActivelyTyping = (eb.HasFocus and eb:HasFocus() == true) and (curTxt ~= "")
                 if not ebActivelyTyping then
@@ -25337,8 +25867,14 @@ function QuickReply:Init()
                     if cType == "WHISPER" then
                         useTgt, useTxt = QuickReply:RecombineSplitForeverWhisper(useTgt, useTxt)
                     end
-                    if QuickReply:RedirectExternalWhisperToAddon(cType, useTgt, useTxt, eb) then
-                        return
+                    local chkKey = (cType == "BN_WHISPER" and ns.Chat and ns.Chat.EnsureBNetWhisperThreadByTarget)
+                        and ns.Chat:EnsureBNetWhisperThreadByTarget(useTgt)
+                        or (QuickReply.ResolveLiveSlashThread and QuickReply:ResolveLiveSlashThread("/w", "WHISPER", useTgt, false))
+                    local closedAt = (chkKey and QuickReply._closedThreadSuppressAt) and QuickReply._closedThreadSuppressAt[chkKey] or nil
+                    if (not closedAt) or (nowHdr - closedAt) >= 1.5 then
+                        if QuickReply:RedirectExternalWhisperToAddon(cType, useTgt, useTxt, eb) then
+                            return
+                        end
                     end
                 end
             end
@@ -25365,6 +25901,9 @@ function QuickReply:Init()
         end
     end
     local function HandlePostSendTell(rawTarget)
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            return
+        end
         if (QuickReply._scIntentionalOfficialTellDepth or 0) > 0 or QuickReply._redirectingBlizzCombatChat then
             return
         end
@@ -25375,6 +25914,9 @@ function QuickReply:Init()
         QuickReply:RedirectExternalWhisperToAddon("WHISPER", rawTarget, "", activeEb)
     end
     local function HandlePostSendBNetTell(rawTarget)
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            return
+        end
         if (QuickReply._scIntentionalOfficialTellDepth or 0) > 0 or QuickReply._redirectingBlizzCombatChat then
             return
         end
@@ -25574,12 +26116,21 @@ function QuickReply:Init()
 
     if C_Timer and C_Timer.After then
         C_Timer.After(0.3, function()
+            if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+                MinimapBtn:ApplyExclusiveChatMode()
+                QuickReply:SyncEnterBinding()
+                QuickReply:SyncQuickReplyHotkeys()
+                return
+            end
             if Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() then
                 MinimapBtn:ApplyExclusiveChatMode()
             end
     QuickReply:SyncEnterBinding()
         end)
         C_Timer.After(1.1, function()
+            if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+                return
+            end
             MinimapBtn:ApplyExclusiveChatMode()
             MinimapBtn:MaybeShowChatModePrompt()
             QuickReply:SyncInstanceAutoMode(true)

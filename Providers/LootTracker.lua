@@ -836,6 +836,9 @@ function LootTracker:HasAnsweredPrompt()
 end
 
 function LootTracker:IsEnabled()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if not self:IsFeatureAddonLoaded() then
         return false
     end
@@ -1024,6 +1027,8 @@ local function CheckAutoSessionReset(self, reason)
 end
 
 local function MaybePromptOnDungeonEntry(self)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+    if ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll() then return end
     if not self:IsFeatureAddonLoaded() then return end
     if self:IsEnabled() or self:HasAnsweredPrompt() or self._pendingPromptQueued then
         return
@@ -1045,6 +1050,8 @@ local function MaybePromptOnDungeonEntry(self)
     local zoneName = ResolveZoneLabel()
     if C_Timer and C_Timer.After then
         C_Timer.After(2.5, function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+            if ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll() then return end
             if not LootTracker:IsFeatureAddonLoaded() then return end
             if LootTracker:IsEnabled() or LootTracker:HasAnsweredPrompt() or LootTracker._pendingPromptQueued then return end
             if not (Compat and Compat.IsInGroup and Compat.IsInGroup()) then return end
@@ -1844,7 +1851,8 @@ end
 
 function LootTracker:SyncEvents()
     local modLoaded = self:IsFeatureAddonLoaded()
-    local wantActive = modLoaded and (self:IsEnabled() or not self:HasAnsweredPrompt())
+    local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
+    local wantActive = addonOn and modLoaded and (self:IsEnabled() or not self:HasAnsweredPrompt())
     if wantActive and not self._eventsActive then
         self._eventsActive = true
         ns.RegisterEvent(self, "CHAT_MSG_LOOT", function(_, _, msg, _, _, _, _, _, _, _, _, _, _, guid)

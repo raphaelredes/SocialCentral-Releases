@@ -15639,6 +15639,9 @@ local function InstallEmbeddedTooltipGuard()
     end
 
     local function HandleSuppressedTooltip(tip, owner, allowRecentBlocked)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return false
+        end
         if not tip or not HasAnyActiveEmbeddedHost() then
             return false
         end
@@ -15701,6 +15704,9 @@ local function InstallEmbeddedTooltipGuard()
     if _G.FriendsTooltip and _G.FriendsTooltip.HookScript and not _G.FriendsTooltip._scGuardHooked then
         _G.FriendsTooltip._scGuardHooked = true
         _G.FriendsTooltip:HookScript("OnShow", function(selfTip)
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                return
+            end
             if embeddedState.active and IsSocialHostFrame(embeddedState.host) then
                 pcall(selfTip.Hide, selfTip)
             end
@@ -16848,6 +16854,11 @@ function UI:SyncWorldMapHostCoexistence()
     MapCoex.pendingAfterCombat = false
     local wm = _G.WorldMapFrame
     local wmShown = wm and IsSafeHostObj(wm, true) and wm.IsShown and wm:IsShown() == true
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (ns.db and ns.db.settings and ns.db.settings.embedWorldMap == false)
+    then
+        wmShown = false
+    end
     local lfgStandalone = ns and ns.LFGFrameTab and ns.LFGFrameTab.standaloneHost
     local candidates = {}
     local seen = {}
@@ -16880,6 +16891,9 @@ function UI:SyncWorldMapHostCoexistence()
     end
 
     if not wmShown then
+        if next(MapCoex.suppressed) == nil and next(MapCoex.elevated) == nil then
+            return
+        end
         for i = 1, #candidates do
             local h = candidates[i]
             MapCoex.Unsuppress(h)
@@ -16938,6 +16952,14 @@ function UI:SyncWorldMapHostCoexistence()
 end
 
 function MapCoex.QueueSync()
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (ns.db and ns.db.settings and ns.db.settings.embedWorldMap == false)
+    then
+        if next(MapCoex.suppressed) ~= nil or next(MapCoex.elevated) ~= nil then
+            UI:SyncWorldMapHostCoexistence()
+        end
+        return
+    end
     if MapCoex.syncQueued then
         return
     end
@@ -17007,6 +17029,11 @@ function MapCoex.AttachHooks()
                 UI:SyncWorldMapHostCoexistence()
             end)
             wm:HookScript("OnSizeChanged", function()
+                if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                    or (ns.db and ns.db.settings and ns.db.settings.embedWorldMap == false)
+                then
+                    return
+                end
                 if wm:IsShown() then
                     MapCoex.QueueSync()
                 end
@@ -17015,6 +17042,11 @@ function MapCoex.AttachHooks()
                 for _, mName in ipairs({ "Maximize", "Minimize", "SetDisplayState", "UpdateSpacerFrameAnchoring" }) do
                     if type(wm[mName]) == "function" then
                         hooksecurefunc(wm, mName, function()
+                            if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                                or (ns.db and ns.db.settings and ns.db.settings.embedWorldMap == false)
+                            then
+                                return
+                            end
                             if wm:IsShown() then
                                 MapCoex.QueueSync()
                             end
@@ -17045,6 +17077,14 @@ function UI:InstallWorldMapCoexistenceHooks()
     if hooksecurefunc then
         if type(_G.UpdateUIPanelPositions) == "function" then
             hooksecurefunc("UpdateUIPanelPositions", function()
+                if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                    or (ns.db and ns.db.settings and ns.db.settings.embedWorldMap == false)
+                then
+                    if next(MapCoex.suppressed) ~= nil or next(MapCoex.elevated) ~= nil then
+                        UI:SyncWorldMapHostCoexistence()
+                    end
+                    return
+                end
                 local wm = _G.WorldMapFrame
                 if wm and wm.IsShown and wm:IsShown() then
                     UI:SyncWorldMapHostCoexistence()
@@ -17054,6 +17094,14 @@ function UI:InstallWorldMapCoexistenceHooks()
         end
         if type(_G.ShowUIPanel) == "function" then
             hooksecurefunc("ShowUIPanel", function(panelArg)
+                if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                    or (ns.db and ns.db.settings and ns.db.settings.embedWorldMap == false)
+                then
+                    if next(MapCoex.suppressed) ~= nil or next(MapCoex.elevated) ~= nil then
+                        UI:SyncWorldMapHostCoexistence()
+                    end
+                    return
+                end
                 MapCoex.AttachHooks()
                 if panelArg and panelArg == _G.WorldMapFrame then
                     MapCoex.worldMapOpenedAt = (GetTime and GetTime()) or 0
@@ -17145,6 +17193,9 @@ function UI:CloseEmbeddedIfHost(hostFrame)
 end
 
 function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
     local useCombatOverlay = false
     if inCombat then
@@ -17502,6 +17553,12 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
 end
 
 function UI:ShowHub(defaultTab)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        if frame and frame:IsShown() then
+            frame:Hide()
+        end
+        return false
+    end
     if not (frame and frame._scBuiltOk) then
         BuildMainFrame()
     end
@@ -17656,6 +17713,12 @@ function UI:Hide()
 end
 
 function UI:OpenTab(tabId)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        if frame and frame:IsShown() then
+            frame:Hide()
+        end
+        return
+    end
     if tabId and Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled(tabId) then
         if ns.PrintDisabledModuleNotice then
             ns:PrintDisabledModuleNotice("overview", "windows")

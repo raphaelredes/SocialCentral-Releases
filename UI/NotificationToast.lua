@@ -1736,6 +1736,10 @@ function Toast:ShowTutorial(forceShow)
 end
 
 function Toast:ShowTutorialIfNeeded()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        Toast.pendingTutorial = nil
+        return
+    end
     if Theme and Theme.IsFirstLoadOnboardingActive and Theme:IsFirstLoadOnboardingActive() then
         return
     end
@@ -2616,6 +2620,7 @@ end
 
 --- Display or coalesce an incoming addon notification item inside the single paginated floating toast below chat.
 function Toast:PushNotification(item)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     if type(item) ~= "table" then return end
     local s = ns.db and ns.db.settings
     local itemId = type(item.id) == "string" and item.id or ""
@@ -3097,6 +3102,14 @@ function Toast:Init()
     end
 
     ns:On("SETTINGS_UPDATED", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            Toast.pendingTutorial = nil
+            if Toast.confirmPopup and Toast.confirmPopup:IsShown() then
+                Toast.confirmPopup:Hide()
+            end
+            Toast:DismissAll()
+            return
+        end
         Toast:RefreshAnchorMode()
         PruneForSettingsOrInstance()
         if #Toast.activeItems > 0 then
@@ -3104,6 +3117,10 @@ function Toast:Init()
         end
     end)
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            Toast:DismissAll()
+            return
+        end
         if Toast.anchorFrame and not HasSavedCustomToastPosition() then
             PositionToastAnchorBelowChat(Toast.anchorFrame)
         end
@@ -3111,6 +3128,10 @@ function Toast:Init()
         if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
     end)
     ns.RegisterEvent(self, "ZONE_CHANGED_NEW_AREA", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            Toast:DismissAll()
+            return
+        end
         PruneForSettingsOrInstance()
         if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
     end)
@@ -3124,6 +3145,11 @@ function Toast:Init()
         end
     end)
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            Toast.pendingTutorial = nil
+            Toast:DismissAll()
+            return
+        end
         if Toast.pendingTutorial then
             Toast:ShowTutorialIfNeeded()
         end

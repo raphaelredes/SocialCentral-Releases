@@ -8,7 +8,7 @@
 ## Notes-esES: Activa el Buscador de Grupos (I), lectura del chat LFG global, filtros, alertas y barra espejo.
 ## Notes-esMX: Activa el Buscador de Grupos (I), lectura del chat LFG global, filtros, alertas y barra espejo.
 ## Author: raphaelredes
-## Version: 0.2.49
+## Version: 0.2.50
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

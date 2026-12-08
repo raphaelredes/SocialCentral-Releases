@@ -8,7 +8,7 @@
 ## Notes-esES: Activa SC Chat flotante, Conversaciones, Salas Privadas, Vistas Previas, Menciones, Burbujas y Escudo Anti-Spam.
 ## Notes-esMX: Activa SC Chat flotante, Conversaciones, Salas Privadas, Vistas Previas, Menciones, Burbujas y Escudo Anti-Spam.
 ## Author: raphaelredes
-## Version: 0.2.49
+## Version: 0.2.50
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

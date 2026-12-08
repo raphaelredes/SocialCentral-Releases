@@ -245,7 +245,9 @@ function Group:Scan()
                     end
                 end
 
-                if not isMe and Store and Store.SyncWatchlistObservation and ns.Watchlist and ns.Watchlist.GetEntry then
+                if not isMe and Store and Store.SyncWatchlistObservation and ns.Watchlist and ns.Watchlist.GetEntry
+                    and (not Compat.IsModuleEnabled or Compat.IsModuleEnabled("watchlist"))
+                then
                     local wlEntry = ns.Watchlist:GetEntry(parsed.lookupKey)
                     if wlEntry then
                         if online == false then
@@ -1240,6 +1242,12 @@ function Group:MarkEarlyLeaverPromptAnswered()
 end
 
 function Group:MaybeShowEarlyLeaverPrompt(dispName)
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group"))
+        or (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
+    then
+        return
+    end
     local s = ns.db and ns.db.settings
     if not s or s.groupLeaverAlert == false or s.groupAutoAvoidLeaver == true then
         return
@@ -1265,7 +1273,11 @@ function Group:MaybeShowEarlyLeaverPrompt(dispName)
             local curS = ns.db and ns.db.settings
             local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("earlyLeaverPromptAnswered"))
                 or (curS and curS.earlyLeaverPromptAnswered == true)
-            return (not done) and (not curS or (curS.groupLeaverAlert ~= false and curS.groupAutoAvoidLeaver ~= true))
+            return (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+                and (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("group"))
+                and not (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
+                and (not done)
+                and (not curS or (curS.groupLeaverAlert ~= false and curS.groupAutoAvoidLeaver ~= true))
         end,
         isAnchorVisible = function()
             return true
@@ -2713,8 +2725,18 @@ function Group:FinalizeActiveDungeonRun(reason, silent)
         ns:Print(((rec.sz == 1) and L["%s logged: %s — %s (%d member). View in /sc runs"] or L["%s logged: %s — %s (%d members). View in /sc runs"]):format(kindLbl, rec.z, durTxt, rec.sz))
 
         local promptShown = ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("dungeonLogPromptShown")
-        if not promptShown and ns.SocialPanels and ns.SocialPanels.ShowDungeonLogFirstRunPrompt then
+        local tipsDismissed = ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll()
+        if (not promptShown) and (not tipsDismissed) and ns.SocialPanels and ns.SocialPanels.ShowDungeonLogFirstRunPrompt then
             local showFn = function()
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                    return
+                end
+                if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group") then
+                    return
+                end
+                if ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll() then
+                    return
+                end
                 if ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("dungeonLogPromptShown") then
                     return
                 end
@@ -3714,20 +3736,24 @@ function Group:OpenMissingBuffsDraft()
 end
 
 local function QueueScan()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     if scanQueued then return end
     scanQueued = true
     C_Timer.After(0.25, function()
         scanQueued = false
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Group:Scan()
     end)
 end
 
 local instanceCheckQueued = false
 local function QueueInstanceEntryCheck()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     if instanceCheckQueued then return end
     instanceCheckQueued = true
     C_Timer.After(1.5, function()
         instanceCheckQueued = false
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Group:RecordCurrentInstanceEntry()
         Group:CheckActiveDungeonRunZone()
     end)
@@ -3957,11 +3983,15 @@ function Group:Init()
     end)
 
     ns:On("SETTINGS_UPDATED", function()
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or not Group:ShouldTrackActiveInstanceRun() then
+            Group._activeRun = nil
+        end
         Group:SyncDungeonRunEvents()
     end)
     self:SyncDungeonRunEvents()
 
     ns.RegisterEvent(self, "READY_CHECK", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Group.readyCheckActive = true
         Group.readyStates = {}
         Group.readyStatesByGuid = {}
@@ -3980,6 +4010,7 @@ function Group:Init()
     end)
 
     ns.RegisterEvent(self, "READY_CHECK_CONFIRM", function(_, _, unit, confirm)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         local cleanUnit = Safe.String(unit)
         if not cleanUnit then return end
         local guid = Safe.String(Safe.Call(UnitGUID, cleanUnit))
@@ -4012,6 +4043,7 @@ function Group:Init()
     end)
 
     ns.RegisterEvent(self, "READY_CHECK_FINISHED", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Group.readyCheckActive = false
         QueueScan()
     end)

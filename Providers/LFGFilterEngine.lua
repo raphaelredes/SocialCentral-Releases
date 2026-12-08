@@ -4078,4 +4078,13 @@ function LFG:Init()
             end
         end)
     end
+    if ns.On then
+        ns:On("SETTINGS_UPDATED", function()
+            if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                or (Compat and Compat.IsWindowIntegrationEnabled and not Compat.IsWindowIntegrationEnabled("I"))
+            then
+                LFG:HideSideDrawer(true)
+            end
+        end)
+    end
 end

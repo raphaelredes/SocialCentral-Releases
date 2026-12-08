@@ -868,6 +868,9 @@ local function MapModernRollState(stateVal)
 end
 
 function LootRoll:IsEnabled()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("lootroll") then
         return false
     end
@@ -1452,6 +1455,7 @@ function LootRoll:FlushPendingHistoryCommits()
 end
 
 function LootRoll:PlayWinnerChime(wonByMe, quality)
+    if not self:IsEnabled() then return end
     local s = ns.db and ns.db.settings
     if s and s.lootRollWinnerSound == false then return end
     if Compat and Compat.IsFocusSilenced and Compat.IsFocusSilenced() then return end
@@ -3415,9 +3419,15 @@ function LootRoll:OnStartLootRoll(rollID, rollTime, retryAttempt)
 end
 
 function LootRoll:EnsureRollTracked(rollID, rollTime)
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("lootroll"))
+    then
+        return false
+    end
     local rId = Safe.Number(rollID)
     if not rId or rId <= 0 then return false end
-    if not (self:IsEnabled() or not self:HasAnsweredPrompt()) then return false end
+    local tipsOff = (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll()) == true
+    if not (self:IsEnabled() or ((not self:HasAnsweredPrompt()) and not tipsOff)) then return false end
     local existing = self.activeRolls and self.activeRolls[rId]
     if existing and not existing.resolved and not existing.expired and not existing._cancelledWithoutChoice then
         return false
@@ -3438,6 +3448,13 @@ function LootRoll:EnsureRollTracked(rollID, rollTime)
 end
 
 function LootRoll:RecoverActiveRolls()
+    local tipsOff = (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll()) == true
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("lootroll"))
+        or not (self:IsEnabled() or ((not self:HasAnsweredPrompt()) and not tipsOff))
+    then
+        return 0
+    end
     local seen = {}
     local recovered = 0
     local function TryRecoverRollId(rId, allowShownFallback)
@@ -3672,6 +3689,7 @@ function LootRoll:HasUnresolvedRecentRolls()
 end
 
 function LootRoll:SyncLootHistory()
+    if not self:IsEnabled() then return false end
     if not self:HasUnresolvedRecentRolls() then return false end
     local hist = _G.C_LootHistory
     if not hist then return false end
@@ -4865,21 +4883,13 @@ local LOOT_GROUP_CHAT_EVENTS = {
 }
 
 function LootRoll:SyncEventRegistration()
-    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("lootroll") then
-        if self._lootCoreEventsOn then
-            self._lootCoreEventsOn = false
-            ns.UnregisterEvent(self, "START_LOOT_ROLL")
-            ns.UnregisterEvent(self, "CANCEL_LOOT_ROLL")
-            ns.UnregisterEvent(self, "CONFIRM_LOOT_ROLL")
-            ns.UnregisterEvent(self, "CONFIRM_DISENCHANT_ROLL")
-            ns.UnregisterEvent(self, "GROUP_ROSTER_UPDATE")
-        end
-        return
-    end
+    local addonOff = Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()
+    local modMissing = Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("lootroll")
     local s = ns.db and ns.db.settings
-    local rollOn = (s ~= nil and s.lootRollHelperEnabled == true)
-    local needsPrompt = (not s) or (s.lootRollPromptAnswered ~= true)
-    local chatRollOn = (not s) or (s.lootRollTrackChatRolls ~= false)
+    local rollOn = (not addonOff) and (not modMissing) and (s ~= nil and s.lootRollHelperEnabled == true)
+    local tipsOff = (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll()) == true
+    local needsPrompt = (not addonOff) and (not modMissing) and (not tipsOff) and ((not s) or (s.lootRollPromptAnswered ~= true))
+    local chatRollOn = (not addonOff) and (not modMissing) and ((not s) or (s.lootRollTrackChatRolls ~= false))
     local activeLoot = rollOn or needsPrompt
 
     if activeLoot then
@@ -5067,6 +5077,7 @@ function LootRoll:InstallStaticPopupCancelHook()
     self._staticPopupHooked = true
     hooksecurefunc("StaticPopup_OnHide", function(dialog)
         if not dialog then return end
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         local which = dialog.which
         if which ~= "CONFIRM_LOOT_ROLL" and which ~= "CONFIRM_DISENCHANT_ROLL" then return end
         local rId = Safe.Number(dialog.data)
@@ -5089,6 +5100,7 @@ function LootRoll:InstallStaticPopupCancelHook()
 end
 
 function LootRoll:MarkPreexistingCompletedHistoryKeys()
+    if not self:IsEnabled() then return end
     local hist = _G.C_LootHistory
     if not hist then return end
     if self.HasUnresolvedRecentRolls and self:HasUnresolvedRecentRolls() then
@@ -5169,7 +5181,10 @@ function LootRoll:Init()
     self:SyncEventRegistration()
     self:InstallStaticPopupCancelHook()
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
-        if not (LootRoll:IsEnabled() or not LootRoll:HasAnsweredPrompt()) then
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("lootroll"))
+            or not (LootRoll:IsEnabled() or not LootRoll:HasAnsweredPrompt())
+        then
             return
         end
         LootRoll:UpdateInstancePresence(false)
@@ -5194,6 +5209,9 @@ function LootRoll:Init()
         SaveChatRollSessionsToCharDB(LootRoll)
     end)
     ns:On("DUNGEON_HISTORY_UPDATED", function()
+        if not LootRoll:IsEnabled() then
+            return
+        end
         local latest = SocialCentralDB and type(SocialCentralDB.dungeonHistory) == "table" and SocialCentralDB.dungeonHistory[1] or nil
         if latest and latest.er ~= "logout" and latest.en and (time() - tonumber(latest.en)) <= 25 then
             LootRoll:UpdateInstancePresence(true)
@@ -5212,9 +5230,13 @@ function LootRoll:Init()
         end
     end)
     self._lastRollHelperEnabled = self:IsEnabled()
-    self:UpdateInstancePresence(false)
-    self:RecoverActiveRolls()
-    self:MarkPreexistingCompletedHistoryKeys()
+    if (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+        and (self:IsEnabled() or not self:HasAnsweredPrompt())
+    then
+        self:UpdateInstancePresence(false)
+        self:RecoverActiveRolls()
+        self:MarkPreexistingCompletedHistoryKeys()
+    end
 end
 
 function LootRoll:ClearSimulatedRolls()

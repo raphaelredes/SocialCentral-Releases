@@ -565,6 +565,9 @@ local ICON_FLIGHT_GRYPHON = "Interface\\Icons\\Ability_Mount_Gryphon_01"
 local WHITE8X8_TEX = "Interface\\Buttons\\WHITE8X8"
 
 local function IsFeatureEnabled()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("flighttimes") then
         return false
     end
@@ -576,6 +579,9 @@ local function IsFeatureEnabled()
 end
 
 local function IsTimerBarEnabled()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("flighttimes") then
         return false
     end
@@ -1102,6 +1108,9 @@ local function HookActiveTaxiControls()
 end
 
 local function OnFlightMapRefresh()
+    if not IsFeatureEnabled() and not IsTimerBarEnabled() then
+        return
+    end
     RefreshTaxiSlotCache()
     HookActiveTaxiControls()
 end
@@ -1576,6 +1585,12 @@ function FlightTimes:MaybeShowFirstFlightPrompt()
     if demoFlightActive or not activeFlightInfo or not (timerBar and timerBar:IsShown()) then
         return
     end
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (not IsTimerBarEnabled())
+        or (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
+    then
+        return
+    end
     local s = ns.db and ns.db.settings
     if not s or s.flightTimerBarEnabled == false then
         return
@@ -1605,7 +1620,10 @@ function FlightTimes:MaybeShowFirstFlightPrompt()
             local curS = ns.db and ns.db.settings
             local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("flightTimesPromptAnswered"))
                 or (curS and curS.flightTimesPromptAnswered == true)
-            return (not done) and (not demoFlightActive) and (not curS or curS.flightTimerBarEnabled ~= false)
+            return (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled())
+                and IsTimerBarEnabled()
+                and not (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll())
+                and (not done) and (not demoFlightActive) and (not curS or curS.flightTimerBarEnabled ~= false)
         end,
         isAnchorVisible = function()
             return (not demoFlightActive) and (timerBar and timerBar:IsShown()) == true
@@ -1873,6 +1891,10 @@ local function BeginFlightRecording(slot)
 end
 
 local function TryResumeMidFlightFromSaved()
+    if not IsFeatureEnabled() and not IsTimerBarEnabled() then
+        HideTimerBar()
+        return
+    end
     if activeFlightInfo or pendingSince then
         return
     end
@@ -1923,6 +1945,10 @@ local function TryResumeMidFlightFromSaved()
 end
 
 function FlightTimes:RefreshTimerVisibility()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        HideTimerBar()
+        return
+    end
     if demoFlightActive then
         ShowTimerBarIfAllowed()
         return
@@ -1954,6 +1980,9 @@ function FlightTimes:Init()
         return
     end
     self._initialized = true
+    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("flighttimes") then
+        return
+    end
 
     if not globalHooksInstalled then
         globalHooksInstalled = true
@@ -1967,6 +1996,9 @@ function FlightTimes:Init()
         end
         if type(_G.TakeTaxiNode) == "function" then
             hooksecurefunc("TakeTaxiNode", function(slot)
+                if not IsFeatureEnabled() and not IsTimerBarEnabled() then
+                    return
+                end
                 BeginFlightRecording(slot)
             end)
         end
@@ -1991,6 +2023,9 @@ function FlightTimes:Init()
     EnsureFlightMapHooks()
 
     ns.RegisterEvent(self, "TAXIMAP_OPENED", function()
+        if not IsFeatureEnabled() and not IsTimerBarEnabled() then
+            return
+        end
         bindSeq = bindSeq + 1
         local seq = bindSeq
         local function TryBind(attempt)
@@ -2012,12 +2047,18 @@ function FlightTimes:Init()
     end)
 
     ns.RegisterEvent(self, "PLAYER_CONTROL_LOST", function()
+        if not IsFeatureEnabled() and not IsTimerBarEnabled() then
+            return
+        end
         if pendingSince and not flightStartAt and IsPlayerOnTaxi() == true then
             ActivateCountdownNow((GetTime and GetTime()) or 0)
         end
     end)
 
     ns.RegisterEvent(self, "PLAYER_CONTROL_GAINED", function()
+        if not IsFeatureEnabled() and not IsTimerBarEnabled() then
+            return
+        end
         if flightStartAt then
             local onTaxi = IsPlayerOnTaxi()
             if onTaxi ~= true then
@@ -2027,6 +2068,10 @@ function FlightTimes:Init()
     end)
 
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
+        if not IsFeatureEnabled() and not IsTimerBarEnabled() then
+            HideTimerBar()
+            return
+        end
         if _G.C_Timer and _G.C_Timer.After then
             _G.C_Timer.After(0.6, TryResumeMidFlightFromSaved)
         else
@@ -2039,6 +2084,10 @@ function FlightTimes:Init()
     end
 
     ns:On("SETTINGS_UPDATED", function()
+        if flightTicker and (not IsFeatureEnabled() and not IsTimerBarEnabled()) then
+            flightTicker:Cancel()
+            flightTicker = nil
+        end
         FlightTimes:RefreshTimerVisibility()
     end)
 end

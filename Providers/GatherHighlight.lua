@@ -652,7 +652,8 @@ function Gather:SyncOfficialCVars()
     -- Always restore any legacy Outline overrides so quest targets and enemies keep normal outlines.
     RestoreLegacyOutlineCVars(s)
 
-    local masterOn = (s.gatherHighlightEnabled == true)
+    local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
+    local masterOn = addonOn and (s.gatherHighlightEnabled == true)
     local detectOn = masterOn and (s.gatherHighlightEnhanceRange ~= false)
     if not detectOn then
         RestoreSavedCVars(s)
@@ -964,6 +965,12 @@ function Gather:HandleTrackingSpellCast(spellID)
 end
 
 function Gather:MaybePromptFromTracking(trackInfo)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
+    if ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll() then
+        return
+    end
     local s = ns.db and ns.db.settings
     if not s or not trackInfo then
         return
@@ -1302,8 +1309,10 @@ end
 
 function Gather:SyncUnitAndNodeEvents()
     local s = ns.db and ns.db.settings
-    local enabled = (s ~= nil and s.gatherHighlightEnabled == true)
-    local needPromptEvents = (not enabled) and (not self.sessionPromptSnoozed) and (not (s and s.gatherHighlightPromptAnswered == true))
+    local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
+    local tipsOff = (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll()) == true
+    local enabled = addonOn and (s ~= nil and s.gatherHighlightEnabled == true)
+    local needPromptEvents = addonOn and (not tipsOff) and (not enabled) and (not self.sessionPromptSnoozed) and (not (s and s.gatherHighlightPromptAnswered == true))
 
     if self._evtFrame then
         if enabled then
@@ -1365,6 +1374,9 @@ function Gather:Init()
     local unitEvtFrame = CreateFrame("Frame")
     self._unitEvtFrame = unitEvtFrame
     unitEvtFrame:SetScript("OnEvent", function(_, event, arg1, _, arg3)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
         local unitArg = Safe and Safe.String and Safe.String(arg1) or nil
         if unitArg ~= "player" then
             return
@@ -1384,14 +1396,22 @@ function Gather:Init()
 
     evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if event == "PLAYER_ENTERING_WORLD" then
-            Gather:UpdateCharacterProfessions()
+            local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
             Gather:SyncUnitAndNodeEvents()
             Gather:SyncOfficialCVars()
             Gather.lastAnnouncedGuid = nil
             Gather.lastEventGuid = nil
             Gather:RefreshSoftInteractNode()
+            if not addonOn then
+                return
+            end
+            Gather:UpdateCharacterProfessions()
             if C_Timer and C_Timer.After then
                 C_Timer.After(1.2, function()
+                    local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
+                    if not addonOn then
+                        return
+                    end
                     Gather:UpdateCharacterProfessions()
                     local sNow = ns.db and ns.db.settings
                     local shouldScan = (sNow ~= nil and sNow.gatherHighlightEnabled == true)
@@ -1402,11 +1422,16 @@ function Gather:Init()
                     end
                 end)
             else
-                Gather:UpdateCharacterProfessions()
-                Gather:ScanProfessionTracking("any_active")
-                Gather:RefreshSoftInteractNode()
+                if (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled() then
+                    Gather:UpdateCharacterProfessions()
+                    Gather:ScanProfessionTracking("any_active")
+                    Gather:RefreshSoftInteractNode()
+                end
             end
         elseif event == "SKILL_LINES_CHANGED" or event == "CHAT_MSG_SKILL" or event == "SPELLS_CHANGED" then
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                return
+            end
             local sNow = ns.db and ns.db.settings
             local active = (sNow ~= nil and sNow.gatherHighlightEnabled == true)
             if active or ((not Gather.sessionPromptSnoozed) and not (sNow and sNow.gatherHighlightPromptAnswered == true)) then
@@ -1418,11 +1443,15 @@ function Gather:Init()
         elseif event == "ZONE_CHANGED_NEW_AREA" then
             Gather.lastAnnouncedGuid = nil
             Gather.lastEventGuid = nil
+            local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
             local sNow = ns.db and ns.db.settings
-            if sNow ~= nil and sNow.gatherHighlightEnabled == true then
+            if addonOn and sNow ~= nil and sNow.gatherHighlightEnabled == true then
                 Gather:RefreshSoftInteractNode()
             end
         elseif event == "MINIMAP_UPDATE_TRACKING" then
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                return
+            end
             local sNow = ns.db and ns.db.settings
             local active = (sNow ~= nil and sNow.gatherHighlightEnabled == true)
             if active or ((not Gather.sessionPromptSnoozed) and not (sNow and sNow.gatherHighlightPromptAnswered == true)) then
@@ -1460,12 +1489,15 @@ function Gather:Init()
                 end
             end
         elseif event == "PLAYER_CONTROL_GAINED" then
-            if not (UnitOnTaxi and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true)
+            if ((not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled())
+                and not (UnitOnTaxi and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true)
                 and ns.db and ns.db.settings and ns.db.settings.gatherHighlightEnabled == true
                 and C_Timer and C_Timer.After
             then
                 C_Timer.After(0.25, function()
-                    if ns.db and ns.db.settings and ns.db.settings.gatherHighlightEnabled == true then
+                    if ((not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled())
+                        and ns.db and ns.db.settings and ns.db.settings.gatherHighlightEnabled == true
+                    then
                         Gather:RefreshSoftInteractNode()
                     end
                 end)
@@ -1477,7 +1509,9 @@ function Gather:Init()
             if Gather.pendingPrompt then
                 local pend = Gather.pendingPrompt
                 Gather.pendingPrompt = nil
-                Gather:MaybePromptFromTracking(pend)
+                if (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled() then
+                    Gather:MaybePromptFromTracking(pend)
+                end
             end
         end
     end)

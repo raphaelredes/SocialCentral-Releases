@@ -2196,6 +2196,7 @@ local function ShouldNotifyStance(stance, key)
 end
 
 local function PlaySpotterSound(stance, senderKeyOrName)
+    if not Spotter:IsEnabled() then return end
     local s = ns.db and ns.db.settings
     if not s or s.spotterSound == false then return end
     if Compat and Compat.IsFocusSilenced and Compat.IsFocusSilenced(senderKeyOrName) then
@@ -2220,6 +2221,7 @@ local function PlaySpotterSound(stance, senderKeyOrName)
 end
 
 function Spotter:MaybeTriggerAlert(entry)
+    if not self:IsEnabled() then return end
     if not entry or not ShouldNotifyStance(entry.stance, entry.key) then return end
     local now = time()
     if entry._autoToastExpired or self:IsEntrySnoozed(entry.key, entry.guid, now) then
@@ -2471,6 +2473,9 @@ local function EnqueueInspection(unit, isNameplate, fromTicker)
 end
 
 function Spotter:IsEnabled()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("radar") then
         return false
     end

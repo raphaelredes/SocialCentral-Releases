@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.49"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.49" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.50"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.50" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -15,6 +15,9 @@ local lastPrintText = nil
 local lastPrintAt = 0
 
 function ns:Print(fmt, ...)
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() and not ns._allowPrintWhileDisabled then
+        return
+    end
     local text = select("#", ...) > 0 and fmt:format(...) or tostring(fmt)
     if text:sub(1, 2) ~= "  " then
         local now = (GetTime and GetTime()) or 0
@@ -95,6 +98,7 @@ end
 
 local DEFAULTS = {
     settings = {
+        addonEnabled = true,        -- master in-game enable/disable switch (false disables all SocialCentral UI & official-window hooks silently)
         theme = "blizzard",         -- "blizzard" (default) | "dark" (modern optional) | "native"
         themeChosen = false,        -- first-run visual design picker completed
         welcomeMenuShown = false,   -- first-load summarized feature activation menu completed
@@ -107,8 +111,9 @@ local DEFAULTS = {
         socialShowOffline = true,   -- show offline Character/BNet friends in Social directory
         watchlistShowOffline = true, -- show offline players in Watchlist directory
         watchlistIncludeGameFriends = true, -- passively include in-game WoW Character Friends & Favorites in Watchlist (zero /who)
-        watchlistPresenceMode = "smart", -- "smart" (addon + gentle 2-pass verify) | "addon_only" | "off" (passive + manual /who)
+        watchlistPresenceMode = "smart", -- "smart" (addon + gentle 2-pass offline-error verify) | "addon_only" | "off" (passive + manual /who)
         watchlistFalseProbeFixedV1 = false, -- one-time cleanup of stale single-pass probe/enrich flags
+        watchlistFalseProbeFixedV2 = false, -- one-time cleanup of stale silent-timeout probe false-positives
         chatShowOffline = true,      -- show offline direct threads in Conversations directory
         compactListRows = false,     -- compact 1-line rows in Watchlist/Social/Nearby/Guild lists
         friendOnlineAlertMode = "all", -- "all" | "favorites" | "off"
@@ -212,7 +217,8 @@ local DEFAULTS = {
         separateScChatTab = true,   -- separate SocialCentral notices, alerts, and command output into an icon-only [SC] tab
         worldChatBubblesStyled = true, -- apply SocialCentral Chat rounded bubble design & palette to overhead world speech bubbles
         worldChatBubblesClassColors = true, -- softly tint overhead world speech bubbles by speaker class & channel accent
-        monsterFleeBubble = true,   -- hide repetitive NPC flee-in-fear chat spam and show a rounded warning bubble above the fleeing enemy target
+        monsterFleeBubble = true,   -- hide repetitive NPC flee-in-fear chat spam and show an urgent badge on enemy nameplates (V)
+        monsterFleeFloatingText = true, -- also float rising 'Fleeing!' combat-text above fleeing enemies like damage numbers
         playerAfkBanner = true,     -- hide self 'You are now AFK / LDT' system chat notices and show a clear movable banner above your character
         embedLfgMirrorBar = true,   -- show bottom SocialCentral mirror bar on Group Finder (I) Official Tab 1
         embedMailPicker = true,     -- show Alts quick-picker & [SC] toggle inside Blizzard SendMailFrame
@@ -747,6 +753,8 @@ ns.SLASH_COMMAND_CATALOG = {
     { cmd = "/sc import", sub = "import", aliases = {}, descKey = "Export / Import Social Data" },
     { cmd = "/sc text", sub = "text", aliases = { "texto", "font", "fontsize", "fonte" }, descKey = "Window Text Size", takesArgs = true, helpCmd = "/sc text [auto|+| -|12..22]" },
     { cmd = "/sc config", sub = "config", aliases = { "settings" }, descKey = "Settings", helpCmd = "/sc config" },
+    { cmd = "/sc on", sub = "on", aliases = { "enable", "ativar" }, descKey = "Enable SocialCentral in-game", helpCmd = "/sc on" },
+    { cmd = "/sc off", sub = "off", aliases = { "disable", "desativar" }, descKey = "Disable SocialCentral in-game", helpCmd = "/sc off" },
     { cmd = "/sc update", sub = "update", aliases = { "version" }, descKey = "Update", helpCmd = "/sc update" },
     { cmd = "/sc resetpos", sub = "resetpos", aliases = { "reset" }, descKey = "Reset Window Positions", helpCmd = "/sc resetpos" },
     { cmd = "/sc al", sub = "al", aliases = { "alliance" }, descKey = "Alliance / Clan Chat", takesArgs = true, mod = "clan", helpCmd = "/al <msg>" },
@@ -762,6 +770,41 @@ local function HandleSlash(raw)
     local msg = (raw or ""):match("^%s*(.-)%s*$")
     local cmd, rest = msg:match("^(%S+)%s*(.-)%s*$")
     cmd = (cmd or ""):lower()
+
+    if cmd == "on" or cmd == "enable" or cmd == "ativar" then
+        if ns.Compat and ns.Compat.SetAddonEnabled then
+            ns.Compat.SetAddonEnabled(true)
+        elseif ns.db and ns.db.settings then
+            ns.db.settings.addonEnabled = true
+            ns:Emit("SETTINGS_UPDATED")
+        end
+        ns:Print("|cff3fb950%s|r", L["SocialCentral enabled! All selected modules and windows are active again."])
+        return
+    elseif cmd == "off" or cmd == "disable" or cmd == "desativar" then
+        if ns.Compat and ns.Compat.SetAddonEnabled then
+            ns.Compat.SetAddonEnabled(false)
+        elseif ns.db and ns.db.settings then
+            ns.db.settings.addonEnabled = false
+            ns:Emit("SETTINGS_UPDATED")
+        end
+        ns._allowPrintWhileDisabled = true
+        ns:Print("|cffff9b3d%s|r", L["SocialCentral disabled inside the game. Official windows and chat are untouched. Type /sc on or use Esc -> Options -> AddOns -> SocialCentral anytime to re-enable."])
+        ns._allowPrintWhileDisabled = nil
+        return
+    end
+
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        if cmd == "config" or cmd == "settings" or cmd == "" then
+            if ns.Settings and ns.Settings.Open then
+                ns.Settings:Open("overview")
+            end
+        else
+            ns._allowPrintWhileDisabled = true
+            ns:Print("|cffff9b3d%s|r", L["SocialCentral is currently disabled in-game. Type /sc on or open Esc -> Options -> AddOns -> SocialCentral to re-enable."])
+            ns._allowPrintWhileDisabled = nil
+        end
+        return
+    end
 
     if cmd == "add" and rest ~= "" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("watchlist") then
@@ -1740,11 +1783,33 @@ end)
 
 local officialChatToggleHooked = false
 local officialChatConfigBtn = nil
+local officialChatToggleWatcher = false
+
+local function IsOfficialChatConfigToggleAllowed()
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        return false
+    end
+    if ns.Compat and ns.Compat.IsAddonModuleLoaded and not ns.Compat.IsAddonModuleLoaded("chat") then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    if s and (s.embedOfficialChat == false or s.moduleChatEnabled == false) then
+        return false
+    end
+    return true
+end
 
 local function RefreshOfficialChatToggleState()
     local btn = officialChatConfigBtn
     local cfg = _G.ChatConfigFrame
-    if not (btn and cfg and cfg:IsShown()) then return end
+    if not IsOfficialChatConfigToggleAllowed() then
+        if btn then btn:Hide() end
+        return
+    end
+    if not (btn and cfg and cfg:IsShown()) then
+        if btn then btn:Hide() end
+        return
+    end
     local chatFrame = cfg.chatFrame or _G.SELECTED_CHAT_FRAME or _G.DEFAULT_CHAT_FRAME
     local chatID = (chatFrame and chatFrame.GetID and tonumber(chatFrame:GetID())) or 1
     if chatID < 1 or chatID > 10 then
@@ -1774,7 +1839,26 @@ function ns:RefreshOfficialChatConfigToggle()
 end
 
 function ns:SetupOfficialChatConfigToggle()
-    if officialChatToggleHooked then return true end
+    if not officialChatToggleWatcher then
+        officialChatToggleWatcher = true
+        ns:On("SETTINGS_UPDATED", function()
+            if IsOfficialChatConfigToggleAllowed() and not officialChatToggleHooked then
+                ns:SetupOfficialChatConfigToggle()
+            else
+                RefreshOfficialChatToggleState()
+            end
+        end)
+    end
+    if not IsOfficialChatConfigToggleAllowed() then
+        if officialChatConfigBtn then
+            officialChatConfigBtn:Hide()
+        end
+        return false
+    end
+    if officialChatToggleHooked then
+        RefreshOfficialChatToggleState()
+        return true
+    end
     local cfg = _G.ChatConfigFrame
     if not cfg then
         if not self._scWaitingBlizzChatConfig then
@@ -1888,6 +1972,9 @@ ns._runIdleGcFn = ns._runIdleGcFn or function()
 end
 
 function ns:RequestIdleGcStep(steps, delay)
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        return
+    end
     if type(collectgarbage) ~= "function" or not (C_Timer and C_Timer.After) then
         return
     end
@@ -1958,6 +2045,23 @@ ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
                 end
             end
         end
+        if ns.db and ns.db.settings and not ns.db.settings.watchlistFalseProbeFixedV2 then
+            ns.db.settings.watchlistFalseProbeFixedV2 = true
+            local wlTbl = ns.Store and ns.Store.GetWatchlistTable and ns.Store:GetWatchlistTable()
+            if type(wlTbl) == "table" then
+                for _, entry in pairs(wlTbl) do
+                    if type(entry) == "table" and not entry.isSessionBNet then
+                        entry._needsWhoEnrich = nil
+                        if entry.source == "probe" and entry.status == "online" then
+                            entry.status = "unknown"
+                            entry._expiredOnline = nil
+                            entry._staleSettled = nil
+                            entry.source = nil
+                        end
+                    end
+                end
+            end
+        end
         for _, ev in ipairs({ "WATCHLIST_UPDATED", "CHAT_UPDATED", "SOCIAL_UPDATED", "CLAN_UPDATED" }) do
             ns:Emit(ev)
         end
@@ -1967,24 +2071,35 @@ ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
     end
     if C_Timer and C_Timer.After and type(collectgarbage) == "function" then
         C_Timer.After(9.0, function()
+            if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+                return
+            end
             if not (InCombatLockdown and InCombatLockdown()) then
                 lastIdleGcAt = (GetTime and GetTime()) or 0
                 pcall(collectgarbage, "step", 140)
             end
         end)
     end
-    if ns.Theme and ns.Theme.RunFirstLoadOnboarding then
-        ns.Theme:RunFirstLoadOnboarding()
-    elseif ns.db and ns.db.settings and not ns.db.settings.themeChosen then
-        local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
-        if not inCombat and ns.Theme and ns.Theme.ShowThemeWelcomePicker then
-            ns.Theme:ShowThemeWelcomePicker()
+    if not (ns.Compat and ns.Compat.IsAddonEnabled) or ns.Compat.IsAddonEnabled() then
+        if ns.Theme and ns.Theme.RunFirstLoadOnboarding then
+            ns.Theme:RunFirstLoadOnboarding()
+        elseif ns.db and ns.db.settings and not ns.db.settings.themeChosen then
+            local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+            if not inCombat and ns.Theme and ns.Theme.ShowThemeWelcomePicker then
+                ns.Theme:ShowThemeWelcomePicker()
+            end
         end
     end
 end)
 
 -- Addon Compartment integration (WoW: Forever / modern minimap menu).
 function SocialCentral_OnAddonCompartmentClick(_, mouseInput)
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        if ns.Settings and ns.Settings.Open then
+            ns.Settings:Open("overview")
+        end
+        return
+    end
     local btnName = type(mouseInput) == "table" and mouseInput.buttonName or mouseInput
     if btnName == "RightButton" then
         if ns.Settings and ns.Settings.Toggle then
@@ -2004,6 +2119,13 @@ function SocialCentral_OnAddonCompartmentClick(_, mouseInput)
 end
 
 function SocialCentral_OnAddonCompartmentEnter(_, owner)
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+        GameTooltip:SetText("|cff58a6ffSocial|rCentral |cffff9b3d(" .. (L["Disabled"] or "Disabled") .. ")|r")
+        GameTooltip:AddLine(L["SocialCentral is currently disabled inside the game. Click to open Settings and re-enable."], 0.85, 0.88, 0.92, true)
+        GameTooltip:Show()
+        return
+    end
     if ns.Minimap and ns.Minimap.PopulateSummaryTooltip then
         GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
         ns.Minimap:PopulateSummaryTooltip(GameTooltip)
@@ -2170,6 +2292,21 @@ if EventRegistry and EventRegistry.RegisterCallback then
     EventRegistry:RegisterCallback("SetItemRef", function(_, link, text, button)
         if ns.Safe and ns.Safe.IsSecret and ns.Safe.IsSecret(link) then return end
         if type(link) ~= "string" then return end
+        local addonOn = (not ns.Compat or not ns.Compat.IsAddonEnabled) or ns.Compat.IsAddonEnabled()
+        if not addonOn then
+            if link:find("addon:SCentral:cfg:", 1, true) then
+                local payload = link:match("addon:SCentral:cfg:([^|]+)") or ""
+                local tabId, secKey = payload:match("^([^:]+):?(.*)$")
+                tabId = (tabId and tabId ~= "") and tabId or "overview"
+                secKey = (secKey and secKey ~= "") and secKey or nil
+                ns:RunAfterCombat("open_cfg_" .. tabId, function()
+                    if ns.Settings and ns.Settings.Open then
+                        ns.Settings:Open(tabId, secKey)
+                    end
+                end, L["Will finish right after combat ends."])
+            end
+            return
+        end
         if link:sub(1, 16) == "censoredmessage:" then
             if ns.Chat and ns.Chat.HandleCensoredMessageHyperlink then
                 ns.Chat:HandleCensoredMessageHyperlink(link, text, button, true)

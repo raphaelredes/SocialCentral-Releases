@@ -1188,6 +1188,7 @@ end
 --- Lightweight O(1) update for currency, XP, level, and zone without scanning containers or skills.
 function Alts:UpdateScalars()
     if ns.DemoShowcase and ns.DemoShowcase.IsActive and ns.DemoShowcase:IsActive() then return end
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     if ns.db and ns.db.settings and ns.db.settings.embedCharacterWindow == false then return end
     if not (ns.db and ns.db.alts) then return end
     local key = CurrentAltKey()
@@ -1252,6 +1253,9 @@ end
 
 --- Debounced full alt snapshot so rapid bag/equipment/skill events coalesce cleanly.
 function Alts:QueueSnapshot(includeBank, delay)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
     if ns.db and ns.db.settings and ns.db.settings.embedCharacterWindow == false then
         return
     end
@@ -1266,6 +1270,9 @@ function Alts:QueueSnapshot(includeBank, delay)
             Alts._snapshotQueued = false
             local doBank = Alts._pendingIncludeBank == true
             Alts._pendingIncludeBank = false
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                return
+            end
             Alts:Snapshot(doBank)
         end)
     else
@@ -2027,6 +2034,9 @@ function Alts:ScanLearnedRecipes(isCraftFrame)
     if ns.DemoShowcase and ns.DemoShowcase.IsActive and ns.DemoShowcase:IsActive() then
         return false
     end
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if ns.db and ns.db.settings and ns.db.settings.embedProfessionWindow == false then
         return false
     end
@@ -2311,6 +2321,7 @@ function Alts:PruneUnlearnedRecipes(recipes, prevProfs, curProfs)
 end
 
 function Alts:ScanTradeSkillCooldowns()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     if ns.db and ns.db.settings and ns.db.settings.embedCharacterWindow == false then return end
     local key = CurrentAltKey()
     local rec = key and ns.db and ns.db.alts and ns.db.alts[key]
@@ -2904,6 +2915,7 @@ end
 local itemTooltipRegistered = false
 
 local function AppendAltItemTooltip(tooltip, data, isLegacyHook)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     if not tooltip or (tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip) then return end
     if tooltip.IsForbidden then
         local okForb, isForb = pcall(tooltip.IsForbidden, tooltip)
@@ -3145,7 +3157,8 @@ local function SyncMailPickerBar(mailComposeFrame)
     local mailRoot = _G["MailFrame"]
     local mailAnchor = mailRoot or mailComposeFrame
     local s = ns.db and ns.db.settings
-    if not (mailComposeFrame and mailAnchor) or (s and (s.embedCharacterWindow == false or s.embedMailPicker == false)) then
+    local addonOff = Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()
+    if addonOff or not (mailComposeFrame and mailAnchor) or (s and (s.embedCharacterWindow == false or s.embedMailPicker == false)) then
         if mailPickerBar then mailPickerBar:Hide() end
         if mailPickerBtn then mailPickerBtn:Hide() end
         if mailQuickBtn then mailQuickBtn:Hide() end
@@ -3451,6 +3464,13 @@ function Alts:MarkMailPickerPromptAnswered()
 end
 
 function Alts:MaybeShowMailPickerPrompt()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return
+    end
+    local Theme = ns.Theme
+    if Theme and Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then
+        return
+    end
     local s = ns.db and ns.db.settings
     if not s or s.embedCharacterWindow == false or s.embedMailPicker == false then
         return
@@ -3464,7 +3484,6 @@ function Alts:MaybeShowMailPickerPrompt()
     if not (sendFrame and sendFrame.IsVisible and sendFrame:IsVisible() and mailPickerBtn and mailPickerBtn.IsVisible and mailPickerBtn:IsVisible()) then
         return
     end
-    local Theme = ns.Theme
     if not (Theme and Theme.QueueNpcIntervention) then
         return
     end
@@ -3482,6 +3501,12 @@ function Alts:MaybeShowMailPickerPrompt()
                 or nil
         end,
         isStillValid = function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                return false
+            end
+            if ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll() then
+                return false
+            end
             local curS = ns.db and ns.db.settings
             local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("mailPickerPromptAnswered"))
                 or (curS and curS.mailPickerPromptAnswered == true)
@@ -3578,6 +3603,9 @@ function Alts:Init()
     end
     RegisterItemTooltipIntegration()
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
         if ns.db and ns.db.settings and ns.db.settings.embedCharacterWindow == false then
             return
         end
@@ -3590,18 +3618,21 @@ function Alts:Init()
         if not self._compactedSavedOnce and C_Timer and C_Timer.After then
             self._compactedSavedOnce = true
             C_Timer.After(2.5, function()
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
                 Alts:CompactSavedAlts()
             end)
         end
         if RequestRaidInfo and not self._raidInfoRequested and C_Timer and C_Timer.After then
             self._raidInfoRequested = true
             C_Timer.After(3.0, function()
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
                 pcall(RequestRaidInfo)
             end)
         end
         if not self._mailExpiryWarned and C_Timer and C_Timer.After then
             self._mailExpiryWarned = true
             C_Timer.After(6.5, function()
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
                 local myAltKey = CurrentAltKey()
                 local nowTs = time()
                 local alts = ns.Store and ns.Store.GetAltsList and ns.Store:GetAltsList("all") or {}
@@ -3628,6 +3659,10 @@ function Alts:Init()
     end)
 
     ns.RegisterEvent(self, "MAIL_SHOW", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            SyncMailPickerBar()
+            return
+        end
         EnsureMailRecipientPicker()
         self:QueueSnapshot(false, 0.6)
     end)
@@ -3695,6 +3730,7 @@ function Alts:Init()
     for _, tsEvent in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_UPDATE", "CRAFT_SHOW", "CRAFT_UPDATE" }) do
         local isCraft = (tsEvent == "CRAFT_SHOW" or tsEvent == "CRAFT_UPDATE")
         ns.RegisterEvent(self, tsEvent, function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             self._dirtyProfs = true
             self:QueueSnapshot(false, 1.5)
             if C_Timer and C_Timer.After then
@@ -3738,6 +3774,9 @@ function Alts:Init()
     end
 
     ns.RegisterEvent(self, "BAG_UPDATE", function(_, _, bagId)
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
         if ns.db and ns.db.settings and ns.db.settings.embedCharacterWindow == false then
             return
         end
@@ -3752,6 +3791,9 @@ function Alts:Init()
     end)
 
     ns.RegisterEvent(self, "BAG_UPDATE_DELAYED", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            return
+        end
         if ns.db and ns.db.settings and ns.db.settings.embedCharacterWindow == false then
             return
         end
@@ -3763,6 +3805,7 @@ function Alts:Init()
     end)
 
     ns.RegisterEvent(self, "GUILD_ROSTER_UPDATE", function()
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         if mySurnameConfirmed or not (ns.db and ns.db.alts) then return end
         local key = CurrentAltKey()
         local rec = key and ns.db.alts[key]
@@ -3833,6 +3876,7 @@ function Alts:Init()
         surnameChatRegistered = true
         for _, chatEvent in ipairs(SURNAME_CHAT_EVENTS) do
             ns.RegisterEvent(self, chatEvent, function(_, _, text, author, ...)
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
                 local guid = select(10, ...)
                 ApplyAuthorSurname(author, guid)
             end)
@@ -3840,13 +3884,18 @@ function Alts:Init()
     end
 
     ns:On("SETTINGS_UPDATED", function()
-        if _G["MailFrame"] and _G["MailFrame"].IsShown and _G["MailFrame"]:IsShown() then
-            EnsureMailRecipientPicker()
-        elseif ns.db and ns.db.settings and (ns.db.settings.embedCharacterWindow == false or ns.db.settings.embedMailPicker == false) then
+        local disabled = (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (ns.db and ns.db.settings and (ns.db.settings.embedCharacterWindow == false or ns.db.settings.embedMailPicker == false))
+        if disabled then
             if mailPickerBar then mailPickerBar:Hide() end
             if mailPickerBtn then mailPickerBtn:Hide() end
             if mailQuickBtn then mailQuickBtn:Hide() end
             if mailHelpBtn then mailHelpBtn:Hide() end
+            if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+                ns.Theme:DismissNpcGuideSilently("mail_picker_prompt")
+            end
+        elseif _G["MailFrame"] and _G["MailFrame"].IsShown and _G["MailFrame"]:IsShown() then
+            EnsureMailRecipientPicker()
         end
     end)
 end

@@ -1575,13 +1575,15 @@ end
 
 local function OnOfficialTalentsShown()
     local TG = ns.TalentGuide
-    if TG then
-        TG:InvalidateCache()
-        local pt = TG.GetPointSummary and TG:GetPointSummary() or { totalSpent = 0, committedSpent = 0, hasPendingChanges = false }
-        TalentGuideUI._lastSpentSnapshot = pt.totalSpent or 0
-        TalentGuideUI._lastCommittedSnapshot = pt.committedSpent or pt.totalSpent or 0
-        TalentGuideUI._lastHasPending = pt.hasPendingChanges == true
+    if not (TG and TG:IsEnabled()) then
+        TalentGuideUI:RefreshOfficialWindow()
+        return
     end
+    TG:InvalidateCache()
+    local pt = TG.GetPointSummary and TG:GetPointSummary() or { totalSpent = 0, committedSpent = 0, hasPendingChanges = false }
+    TalentGuideUI._lastSpentSnapshot = pt.totalSpent or 0
+    TalentGuideUI._lastCommittedSnapshot = pt.committedSpent or pt.totalSpent or 0
+    TalentGuideUI._lastHasPending = pt.hasPendingChanges == true
     TalentGuideUI:RefreshOfficialWindow()
     if TalentGuideUI._awaitingOfficialOpen then
         TalentGuideUI._awaitingOfficialOpen = false
@@ -1642,6 +1644,10 @@ local function AttachOfficialTalentHooks()
                 local tabBtn = _G["PlayerTalentFrameTab" .. tostring(t)] or _G["TalentFrameTab" .. tostring(t)]
                 if IsSafeObj(tabBtn) and tabBtn.HookScript then
                     tabBtn:HookScript("OnClick", function()
+                        local TG = ns.TalentGuide
+                        if not (TG and TG:IsEnabled()) then
+                            return
+                        end
                         if C_Timer and C_Timer.After then
                             C_Timer.After(0.05, function()
                                 TalentGuideUI:RefreshOfficialWindow()
@@ -1670,6 +1676,10 @@ local function AttachOfficialTalentHooks()
         if IsSafeObj(searchBox) and TalentGuideUI._hookedSearch ~= searchBox and searchBox.HookScript then
             TalentGuideUI._hookedSearch = searchBox
             searchBox:HookScript("OnTextChanged", function()
+                local TG = ns.TalentGuide
+                if not (TG and TG:IsEnabled()) then
+                    return
+                end
                 if C_Timer and C_Timer.After then
                     C_Timer.After(0.05, function()
                         TalentGuideUI:RefreshOfficialWindow()
@@ -1681,6 +1691,10 @@ local function AttachOfficialTalentHooks()
         if IsSafeObj(applyBtn) and TalentGuideUI._hookedApply ~= applyBtn and applyBtn.HookScript then
             TalentGuideUI._hookedApply = applyBtn
             applyBtn:HookScript("OnClick", function()
+                local TG = ns.TalentGuide
+                if not (TG and TG:IsEnabled()) then
+                    return
+                end
                 if C_Timer and C_Timer.After then
                     C_Timer.After(0.15, function()
                         if ns.TalentGuide then
@@ -1765,9 +1779,13 @@ function TalentGuideUI:Init()
     self._eventFrame = ev
 
     ns:On("TALENT_GUIDE_UPDATED", function()
+        local TG = ns.TalentGuide
+        if not (TG and TG:IsEnabled()) then
+            TalentGuideUI:RefreshOfficialWindow()
+            return
+        end
         AttachOfficialTalentHooks()
         TalentGuideUI:RefreshOfficialWindow()
-        local TG = ns.TalentGuide
         if IsOfficialTalentsShown() and TG then
             local pt = TG.GetPointSummary and TG:GetPointSummary() or {
                 unspent = TG:GetUnspentPoints(),
