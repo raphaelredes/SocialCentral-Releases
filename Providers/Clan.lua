@@ -3135,7 +3135,96 @@ end
 
 function Clan:GetMySpecAndRole()
     local specName, roleToken
-    if GetSpecialization and GetSpecializationInfo then
+    if ns.TalentGuide and type(ns.TalentGuide.GetAllLiveTrees) == "function" then
+        local trees = ns.TalentGuide:GetAllLiveTrees()
+        if type(trees) == "table" and #trees > 0 then
+            local bestPts, bestTabIdx, bestTabName = 0, nil, nil
+            for t, tInfo in ipairs(trees) do
+                if type(tInfo) == "table" then
+                    local pts = Safe.Number(tInfo.committedSpent)
+                    if pts == nil then
+                        pts = Safe.Number(tInfo.pointsSpent) or 0
+                    end
+                    if pts > bestPts then
+                        bestPts = pts
+                        bestTabIdx = t
+                        bestTabName = Safe.String(tInfo.name)
+                    end
+                end
+            end
+            if bestTabIdx and bestPts > 0 then
+                specName = bestTabName
+                local _, classFile = Safe.Call(UnitClass, "player")
+                local cf = Safe.String(classFile)
+                if cf == "WARRIOR" then
+                    roleToken = (bestTabIdx == 3) and "TANK" or "DPS"
+                elseif cf == "PALADIN" then
+                    if bestTabIdx == 1 then
+                        roleToken = "HEALER"
+                    elseif bestTabIdx == 2 then
+                        roleToken = "TANK"
+                    else
+                        roleToken = "DPS"
+                    end
+                elseif cf == "PRIEST" then
+                    roleToken = (bestTabIdx == 3) and "DPS" or "HEALER"
+                elseif cf == "SHAMAN" then
+                    roleToken = (bestTabIdx == 3) and "HEALER" or "DPS"
+                elseif cf == "DRUID" then
+                    if bestTabIdx == 3 then
+                        roleToken = "HEALER"
+                    elseif bestTabIdx == 2 then
+                        local isBear = false
+                        local formId = GetShapeshiftFormID and Safe.Number(Safe.Call(GetShapeshiftFormID)) or nil
+                        if formId == 5 or formId == 8 then
+                            isBear = true
+                        elseif GetShapeshiftForm and GetShapeshiftFormInfo then
+                            local curForm = Safe.Number(Safe.Call(GetShapeshiftForm)) or 0
+                            if curForm > 0 then
+                                local okF, iconPath = pcall(GetShapeshiftFormInfo, curForm)
+                                local ico = okF and Safe.String(iconPath)
+                                if ico and ico:lower():find("bear", 1, true) then
+                                    isBear = true
+                                end
+                            end
+                        end
+                        if not isBear and type(ns.TalentGuide.GetLiveTalents) == "function" then
+                            local feralTalents = ns.TalentGuide:GetLiveTalents(2)
+                            if type(feralTalents) == "table" then
+                                for _, tal in ipairs(feralTalents) do
+                                    local r = Safe.Number(tal.committedRank)
+                                    if r == nil then
+                                        r = Safe.Number(tal.rank) or 0
+                                    end
+                                    if r >= 2 then
+                                        local tn = (Safe.String(tal.normName) or ""):lower()
+                                        if tn:find("thick hide", 1, true)
+                                            or tn:find("pele grossa", 1, true)
+                                            or tn:find("pellejo grueso", 1, true)
+                                            or tn:find("survival of the fittest", 1, true)
+                                            or tn:find("sobreviv", 1, true)
+                                            or tn:find("natural reaction", 1, true)
+                                            or tn:find("reac", 1, true)
+                                            or tn:find("protector of the pack", 1, true)
+                                        then
+                                            isBear = true
+                                            break
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                        roleToken = isBear and "TANK" or "DPS"
+                    else
+                        roleToken = "DPS"
+                    end
+                else
+                    roleToken = "DPS"
+                end
+            end
+        end
+    end
+    if not roleToken and GetSpecialization and GetSpecializationInfo then
         local specIdx = Safe.Number(Safe.Call(GetSpecialization))
         if specIdx and specIdx > 0 then
             local ok, _, sName, _, _, sRole = pcall(GetSpecializationInfo, specIdx)
@@ -3289,7 +3378,11 @@ function Clan:GetRecommendedRolesForCharacter()
 
     local rec = { TANK = false, HEALER = false, DPS = false }
     local totalTalentPts = 0
-    if GetNumTalentTabs and GetTalentTabInfo then
+    if ns.TalentGuide and type(ns.TalentGuide.GetAllLiveTrees) == "function" then
+        local _, liveTotal = ns.TalentGuide:GetAllLiveTrees()
+        totalTalentPts = Safe.Number(liveTotal) or 0
+    end
+    if totalTalentPts == 0 and GetNumTalentTabs and GetTalentTabInfo then
         local numTabs = Safe.Number(Safe.Call(GetNumTalentTabs)) or 0
         for t = 1, numTabs do
             local okT, _, _, ptsSpent = pcall(GetTalentTabInfo, t)

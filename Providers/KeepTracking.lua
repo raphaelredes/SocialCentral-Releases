@@ -223,7 +223,7 @@ local function ShowRecoveryTooltip(btn)
     end
     local kt = KeepTracking:GetCharData()
     local fallbackName = (kt and kt.kept and kt.kept[spellID]) or "?"
-    GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+    GameTooltip:SetOwner(btn, (ns.Theme and ns.Theme.GetResponsiveTooltipAnchor) and ns.Theme:GetResponsiveTooltipAnchor(btn, "horizontal") or "ANCHOR_RIGHT")
     if not (GameTooltip.SetSpellByID and pcall(GameTooltip.SetSpellByID, GameTooltip, spellID)) then
         GameTooltip:SetText(fallbackName, 1, 1, 1)
     end
@@ -775,7 +775,25 @@ local function EnsurePickerWindow()
         L["Keeps your chosen tracking spell (Find Herbs, Find Minerals, Find Fish, Hunter tracks...) turned on automatically whenever it drops on death, ghost form, or loading screens."],
         L["Check which tracking spell to maintain for this character. You can switch between instant automatic re-apply or a 1-click floating button anytime."],
         20,
-        { target = win }
+        {
+            key = "keep_tracking_help",
+            guideTopic = "keeptracking",
+            target = win,
+            steps = {
+                {
+                    title = L["Help: Keep Tracking"],
+                    tag = "1/2 · " .. L["Tracking Spells"],
+                    text = L["Pick which tracking spell this character wants kept alive (Find Herbs, Minerals, Fish, Hunter tracks...) — death, portals, and loading screens won't make you forget it again!"],
+                    target = function() return win._listHolder or win end,
+                },
+                {
+                    title = L["Help: Keep Tracking"],
+                    tag = "2/2 · " .. L["Re-apply Mode"],
+                    text = L["Choose automatic restoration after death/zoning or use a handy 1-click reminder button whenever your chosen track drops."],
+                    target = function() return win._optionsBar or win end,
+                },
+            },
+        }
     )
     helpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
     win._helpBtn = helpBtn

@@ -485,6 +485,17 @@ local ACTION_CATALOG = {
         end,
     },
     {
+        id = "ask_chromie",
+        nameKey = "Ask Chromie Chat",
+        descKey = "Opens Chromie's dedicated Q&A chat & encyclopedia (/sc ask).",
+        icon = ICON_CHROMIE,
+        onClick = function()
+            if ns and ns.OpenChromieGuide then
+                ns:OpenChromieGuide("overview")
+            end
+        end,
+    },
+    {
         id = "settings",
         nameKey = "Settings",
         descKey = "Opens SocialCentral Settings directly.",
@@ -1233,7 +1244,9 @@ local function RenderQuickBarButtonTooltip(selfBtn)
     local act = selfBtn and selfBtn._action
     if not (act and GameTooltip) then return end
     local orient = QuickBar:GetOrientation()
-    GameTooltip:SetOwner(selfBtn, orient == "vertical" and "ANCHOR_RIGHT" or "ANCHOR_BOTTOM")
+    local fallbackAnchor = (orient == "vertical") and "ANCHOR_RIGHT" or "ANCHOR_BOTTOM"
+    local axis = (orient == "vertical") and "horizontal" or "vertical"
+    GameTooltip:SetOwner(selfBtn, (ns.Theme and ns.Theme.GetResponsiveTooltipAnchor) and ns.Theme:GetResponsiveTooltipAnchor(selfBtn, axis) or fallbackAnchor)
     GameTooltip:ClearLines()
     local isActive, badgeVal = false, 0
     if type(act.getState) == "function" then
@@ -1272,19 +1285,21 @@ end
 local function RenderChromieButtonTooltip(selfBtn)
     if not GameTooltip then return end
     local orient = QuickBar:GetOrientation()
-    GameTooltip:SetOwner(selfBtn, orient == "vertical" and "ANCHOR_RIGHT" or "ANCHOR_BOTTOM")
+    local fallbackAnchor = (orient == "vertical") and "ANCHOR_RIGHT" or "ANCHOR_BOTTOM"
+    local axis = (orient == "vertical") and "horizontal" or "vertical"
+    GameTooltip:SetOwner(selfBtn, (ns.Theme and ns.Theme.GetResponsiveTooltipAnchor) and ns.Theme:GetResponsiveTooltipAnchor(selfBtn, axis) or fallbackAnchor)
     GameTooltip:ClearLines()
     local isOn = IsChromieAutoGuidesEnabled()
     if isOn then
-        GameTooltip:AddDoubleLine(L["Chromie Auto-Tips"], "|cff2ecc71" .. L["ON"] .. "|r", 1, 0.90, 0.35, 1, 1, 1)
-        GameTooltip:AddLine(L["Chromie automatically offers first-time guides for features you haven't completed yet (never repeating finished tours)."], 0.88, 0.92, 0.96, true)
+        GameTooltip:AddDoubleLine(L["Chromie — Q&A Chat & Tips"], "|cff2ecc71" .. L["ON"] .. "|r", 1, 0.90, 0.35, 1, 1, 1)
+        GameTooltip:AddLine(L["Talk directly with Chromie about any SocialCentral feature or toggle her automatic first-time tips."], 0.88, 0.92, 0.96, true)
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(L["Left-click: Pause all Chromie auto-tips\nRight-click: Chromie & bar options"], 0.62, 0.74, 0.88, true)
+        GameTooltip:AddLine(L["Left-click: Open Chromie Q&A Chat (/sc ask)\nShift+Click: Pause Chromie auto-tips\nRight-click: Auto-Tips & Bar Options"], 0.62, 0.74, 0.88, true)
     else
-        GameTooltip:AddDoubleLine(L["Chromie Auto-Tips"], "|cffff9b3d" .. L["OFF"] .. "|r", 1, 0.90, 0.35, 1, 1, 1)
-        GameTooltip:AddLine(L["Automatic Chromie tips are paused everywhere. Click to reactivate Chromie anytime — guides you already completed or proceeded through stay saved."], 0.88, 0.92, 0.96, true)
+        GameTooltip:AddDoubleLine(L["Chromie — Q&A Chat & Tips"], "|cffff9b3d" .. L["OFF"] .. "|r", 1, 0.90, 0.35, 1, 1, 1)
+        GameTooltip:AddLine(L["Automatic Chromie tips are paused, while her dedicated Q&A chat remains ready anytime on demand."], 0.88, 0.92, 0.96, true)
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(L["Left-click: Reactivate Chromie auto-tips\nRight-click: Chromie & bar options"], 0.62, 0.74, 0.88, true)
+        GameTooltip:AddLine(L["Left-click: Open Chromie Q&A Chat (/sc ask)\nShift+Click: Reactivate Chromie auto-tips\nRight-click: Auto-Tips & Bar Options"], 0.62, 0.74, 0.88, true)
     end
     GameTooltip:Show()
 end
@@ -1296,6 +1311,11 @@ local function OpenChromieButtonMenu(anchor)
     end
     MenuUtil.CreateContextMenu(anchor, function(_, root)
         root:CreateTitle(L["Chromie Auto-Tips"])
+        root:CreateButton(L["Ask Chromie (Encyclopedia)..."], function()
+            if ns and ns.OpenChromieGuide then
+                ns:OpenChromieGuide("overview")
+            end
+        end)
         root:CreateCheckbox(L["Show Chromie first-time tutorial prompts automatically"], IsChromieAutoGuidesEnabled, function()
             SetChromieAutoGuidesEnabled(not IsChromieAutoGuidesEnabled())
         end)
@@ -1651,7 +1671,9 @@ function QuickBar:EnsureBarFrame()
         end
         if not GameTooltip then return end
         local orient = QuickBar:GetOrientation()
-        GameTooltip:SetOwner(selfBtn, orient == "vertical" and "ANCHOR_RIGHT" or "ANCHOR_BOTTOM")
+        local fallbackAnchor = (orient == "vertical") and "ANCHOR_RIGHT" or "ANCHOR_BOTTOM"
+        local axis = (orient == "vertical") and "horizontal" or "vertical"
+        GameTooltip:SetOwner(selfBtn, (ns.Theme and ns.Theme.GetResponsiveTooltipAnchor) and ns.Theme:GetResponsiveTooltipAnchor(selfBtn, axis) or fallbackAnchor)
         GameTooltip:ClearLines()
         GameTooltip:AddLine("|cffffd24dSocialCentral|r — " .. L["Quick Access Bar"], 1, 1, 1)
         GameTooltip:AddLine(L["Drag: move anywhere\nClick: customize buttons / rotate Horizontal <-> Vertical\nShift+Click: rotate immediately"], 0.85, 0.90, 0.96, true)
@@ -1686,9 +1708,15 @@ function QuickBar:EnsureBarFrame()
             OpenChromieButtonMenu(selfBtn)
             return
         end
-        SetChromieAutoGuidesEnabled(not IsChromieAutoGuidesEnabled())
-        if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(selfBtn) then
-            RenderChromieButtonTooltip(selfBtn)
+        if IsShiftKeyDown and IsShiftKeyDown() then
+            SetChromieAutoGuidesEnabled(not IsChromieAutoGuidesEnabled())
+            if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(selfBtn) then
+                RenderChromieButtonTooltip(selfBtn)
+            end
+            return
+        end
+        if ns and ns.OpenChromieGuide then
+            ns:OpenChromieGuide("overview")
         end
     end)
     chromieBtn:SetScript("OnEnter", function(selfBtn)
@@ -1826,6 +1854,9 @@ function QuickBar:Refresh()
                 win.chromieBtn:ClearAllPoints()
                 win.chromieBtn:SetPoint("LEFT", win, "LEFT", cOffset, 0)
             end
+        end
+        if win:IsShown() and (not win._scDragging) and ns.Theme and ns.Theme.ClampFrameToScreen then
+            ns.Theme:ClampFrameToScreen(win, 6)
         end
     end
 
@@ -1976,8 +2007,8 @@ function QuickBar:EnsureCustomizeModal()
     local helpBtn = Theme:CreateHelpButton(
         hdr,
         L["Help: Quick Access Bar"],
-        L["Lets you pick 5 to 10 1-click buttons and arrange the Quick Access Bar horizontally or vertically anywhere on screen, alongside a fixed Chromie Auto-Tips button that stays pinned on the bar."],
-        L["Check or uncheck buttons below (5 minimum, 10 maximum), use the Up/Down arrows to reorder, and switch Horizontal/Vertical anytime. Click the fixed Chromie hourglass at the end of the bar anytime to re-enable or pause Chromie auto-tips while keeping your finished guides saved."],
+        L["Lets you pick 5 to 10 1-click buttons and arrange the Quick Access Bar horizontally or vertically anywhere on screen, alongside a fixed Chromie button that stays pinned on the bar."],
+        L["Check or uncheck buttons below (5 minimum, 10 maximum), use the Up/Down arrows to reorder, and switch Horizontal/Vertical anytime. Left-click Chromie at the end of the bar to open her Q&A chat, or Shift+Click / right-click her to toggle auto-tips."],
         16,
         { target = m }
     )
@@ -2328,7 +2359,7 @@ function QuickBar:ShowIntroTutorial(force)
             {
                 title = L["Quick Access Bar"],
                 tag = "|cff58a6ff" .. L["5-10 Custom Shortcuts"] .. "|r",
-                text = L["1-click shortcuts. Drag to move · Right-click ANY icon for its own options (like DND timer), or rotate & pick 5-10 buttons.\nThe fixed Chromie hourglass at the end stays pinned so you can always re-enable or pause Chromie auto-tips in 1 click."],
+                text = L["1-click shortcuts. Drag to move · Right-click ANY icon for its own options (like DND timer), or rotate & pick 5-10 buttons.\nLeft-click the pinned Chromie hourglass at the end anytime to open her Q&A chat, or Shift+Click / right-click it to pause/resume auto-tips."],
                 actionLabel = L["Customize Buttons (5-10)..."],
                 onAction = function()
                     MarkAcked()
@@ -2352,7 +2383,7 @@ function QuickBar:ShowIntroTutorial(force)
             {
                 title = L["Rotate, Lock & Fixed Chromie Button"],
                 tag = "|cff15803d" .. L["Custom Bar Layout"] .. "|r",
-                text = L["Click 'Customize Buttons (5-10)...' or right-click the bar frame to rotate Horizontal/Vertical, reorder 5-10 buttons, or lock movement. The fixed Chromie button at the end of the bar lets you reactivate or pause Chromie auto-tips anytime without losing already completed guides."],
+                text = L["Click 'Customize Buttons (5-10)...' or right-click the bar frame to rotate Horizontal/Vertical, reorder 5-10 buttons, or lock movement. Click Chromie at the end of the bar anytime to open her Q&A chat (or Shift+Click / right-click her button to pause or reactivate auto-tips)."],
                 target = function()
                     return (QuickBar.frame and QuickBar.frame:IsShown()) and (QuickBar.frame.chromieBtn or QuickBar.frame) or nil
                 end,

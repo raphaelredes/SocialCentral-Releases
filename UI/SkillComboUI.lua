@@ -1026,7 +1026,7 @@ function SkillComboUI:EnsureSecureComboButton(idx)
     btn:SetScript("OnEnter", function(selfBtn)
         local rec = selfBtn._comboData
         if not (rec and GameTooltip) then return end
-        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetOwner(selfBtn, (Theme and Theme.GetResponsiveTooltipAnchor) and Theme:GetResponsiveTooltipAnchor(selfBtn, "vertical") or "ANCHOR_TOP")
         GameTooltip:ClearLines()
         local steps = (ns.SkillCombo and ns.SkillCombo.GetComboSteps and ns.SkillCombo:GetComboSteps(rec)) or {}
         GameTooltip:AddLine(FormatComboTitle(rec, 4), 1.0, 0.85, 0.25, true)
@@ -1306,7 +1306,7 @@ local function BuildComboBarUnsafe(bar)
     end)
     addBtn:SetScript("OnEnter", function(selfBtn)
         if not GameTooltip then return end
-        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetOwner(selfBtn, (Theme and Theme.GetResponsiveTooltipAnchor) and Theme:GetResponsiveTooltipAnchor(selfBtn, "vertical") or "ANCHOR_TOP")
         GameTooltip:ClearLines()
         GameTooltip:AddLine(L["Combine Abilities / Class Suggestions"], 1.0, 0.85, 0.25)
         GameTooltip:AddLine(L["Click to build multi-ability smart combos or view WoW Forever suggestions for your class."], 0.90, 0.93, 0.96, true)
@@ -1341,7 +1341,7 @@ local function BuildComboBarUnsafe(bar)
         if not GameTooltip then return end
         local s = GetSettings()
         local isLk = s and s.skillComboBarLocked == true
-        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetOwner(selfBtn, (Theme and Theme.GetResponsiveTooltipAnchor) and Theme:GetResponsiveTooltipAnchor(selfBtn, "vertical") or "ANCHOR_TOP")
         GameTooltip:SetText(isLk and L["Unlock Bar Position"] or L["Lock Bar Position"])
         GameTooltip:Show()
     end)
@@ -1753,6 +1753,9 @@ function SkillComboUI:RefreshComboBar()
         Theme:RestoreWindowPosition(bar, "skill_combo_bar", false, { allowLockedRestore = true })
     end
     bar:Show()
+    if Theme and Theme.ClampFrameToScreen and not bar._scDragging then
+        Theme:ClampFrameToScreen(bar, 6)
+    end
     self:UpdateComboCooldowns()
 end
 

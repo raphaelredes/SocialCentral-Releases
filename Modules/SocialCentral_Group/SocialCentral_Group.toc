@@ -8,7 +8,7 @@
 ## Notes-esES: Activa la pestaña Grupo, Compañeros Recientes, Historial de Mazmorras y avisos de abandono.
 ## Notes-esMX: Activa la pestaña Grupo, Compañeros Recientes, Historial de Mazmorras y avisos de abandono.
 ## Author: raphaelredes
-## Version: 0.2.48
+## Version: 0.2.49
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

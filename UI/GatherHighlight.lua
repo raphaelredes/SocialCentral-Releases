@@ -682,7 +682,7 @@ local function RenderToggleButtonTooltip(btn)
     end
     local s = ns.db and ns.db.settings
     local sparklesOn = (not s) or (s.gatherHighlightEnhanceRange ~= false)
-    GameTooltip:SetOwner(btn, "ANCHOR_LEFT")
+    GameTooltip:SetOwner(btn, (Theme and Theme.GetResponsiveTooltipAnchor) and Theme:GetResponsiveTooltipAnchor(btn, "horizontal") or "ANCHOR_LEFT")
     GameTooltip:ClearLines()
     if sparklesOn then
         GameTooltip:AddLine(L["Collectible Sparkles"] .. ": |cff2ecc71" .. L["ON"] .. "|r", 1, 1, 1)

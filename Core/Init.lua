@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.48"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.48" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.49"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.49" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -24,7 +24,21 @@ function ns:Print(fmt, ...)
         lastPrintText = text
         lastPrintAt = now
     end
-    if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
+    local scTabSep = (not ns.db or not ns.db.settings or ns.db.settings.separateScChatTab ~= false)
+    if scTabSep then
+        if ns.Chat and ns.Chat.RecordScChannelMessage then
+            ns.Chat:RecordScChannelMessage(text)
+        else
+            ns._pendingScPrintLines = ns._pendingScPrintLines or {}
+            if #ns._pendingScPrintLines < 40 then
+                ns._pendingScPrintLines[#ns._pendingScPrintLines + 1] = { text = text, ts = time() }
+            end
+        end
+    end
+    local hideOfficialEcho = scTabSep
+        and ns.Compat and ns.Compat.HasChosenChatUiMode and ns.Compat:HasChosenChatUiMode()
+        and ns.Compat.IsAddonChatMode and ns.Compat:IsAddonChatMode()
+    if (not hideOfficialEcho) and DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
         DEFAULT_CHAT_FRAME:AddMessage("|cff58a6ffSocialCentral|r: " .. text)
     end
 end
@@ -191,8 +205,11 @@ local DEFAULTS = {
         chatErrorOriginTags = true, -- append correlated [Origin: Addon] tags to leaked yellow system errors in Official Chat
         hideAddonChatErrors = false, -- suppress third-party addon yellow system errors in Official & General chat (still logged under Addons)
         separateAddonChatTab = false, -- separate other-addon notices & addon-triggered errors into a dedicated 'Addons' tab
-        separateWorldChatTab = true, -- separate world logs (loot, crafting, XP/skills, system) into a dedicated 'World' tab
+        separateWorldChatTab = true, -- separate world logs (crafting, XP/skills, progress, system) into a dedicated 'World' tab
         worldTabFilter = "all",     -- active category filter inside the 'World' tab: "all" | "loot" | "craft" | "progress" | "system"
+        separateLootChatTab = true, -- separate all loot pickups, rolls, guild loot, money & currency into an exclusive 'Loot' tab
+        lootTabFilter = "all",      -- active category filter inside the 'Loot' tab: "all" | "pickups" | "rolls" | "money"
+        separateScChatTab = true,   -- separate SocialCentral notices, alerts, and command output into an icon-only [SC] tab
         worldChatBubblesStyled = true, -- apply SocialCentral Chat rounded bubble design & palette to overhead world speech bubbles
         worldChatBubblesClassColors = true, -- softly tint overhead world speech bubbles by speaker class & channel accent
         monsterFleeBubble = true,   -- hide repetitive NPC flee-in-fear chat spam and show a rounded warning bubble above the fleeing enemy target
@@ -206,6 +223,7 @@ local DEFAULTS = {
         toastDuration = 6,          -- seconds each notification toast stays visible before disappearing (default 6s)
         toastTutorialShown = false, -- one-time account-wide tutorial shown when first notification toast appears
         tutorialDismissAll = false, -- disable automatic first-time Chromie prompts across all areas (manual [?] still works)
+        guideAskTipDismissed = false, -- allow user to opt out of Encyclopedia open spotlight on future visits
         lootRollPromptAnswered = false, -- whether player answered first-roll activation prompt
         lootRollHelperEnabled = false, -- show SocialCentral Group Loot Roll mini-window with live picks & gear comparison
         lootRollHideOfficial = true, -- hide Blizzard's default GroupLootFrame bars when SocialCentral's roll window is active
@@ -222,6 +240,9 @@ local DEFAULTS = {
         lootRollTrackChatRolls = true, -- track group/raid /roll (1-100) rounds inside the Roll Results window
         lootTrackerPromptAnswered = false, -- one-time Chromie prompt introducing Group Loot & Key Item Tracker
         lootTrackerEnabled = false, -- opt-in: track who picked up each drop, quest piece, chest item & dungeon key in group
+        lootTrackerFixedHud = true, -- keep compact Group Loot Tracker window fixed on screen in groups & dungeons (never closes on ESC)
+        lootTrackerCompactMode = true, -- start Group Loot Tracker in compact mini-HUD mode (expandable to full list anytime)
+        lootTrackerCollapsed = false, -- shade Group Loot Tracker into a minimal header bar showing title and drop count
         lootTrackerAlertSplitToast = true, -- alert via compact toast when split combinable pieces drop for different players
         lootTrackerAutoOpenOnSplit = false, -- automatically open Group Loot Tracker window when a split conflict occurs
         lootTrackerImportantOnlyDefault = true, -- default filter to Quest Pieces, Keys, Split Sets & Uncommon+ drops
@@ -257,8 +278,10 @@ local DEFAULTS = {
         quickReplyEnterOpen = true,     -- press ENTER when pending notifications/drafts exist to open Quick Reply over Blizzard chat
         quickReplyAutoClose = false,    -- stay always visible by default; opt-in auto-close on inactivity while preserving typed draft
         quickReplyAutoCloseDelay = 10,  -- seconds before Quick Reply auto-closes when auto-close is enabled (default 10s)
-        quickReplyIdleFade = true,      -- fade Quick Reply to transparent after inactivity while staying visible
-        quickReplyFadeDelay = 15,       -- seconds of inactivity before Quick Reply becomes transparent (default 15s)
+        quickReplyIdleFade = true,      -- fade Quick Reply background to transparent after inactivity while staying visible
+        quickReplyFadeDelay = 15,       -- seconds of inactivity before Quick Reply becomes transparent (0 = always transparent, default 15s)
+        quickReplyActiveAlpha = 100,    -- 0..100 background & frame opacity (%) when SC Chat is active (default 100%)
+        quickReplyInactiveAlpha = -1,   -- -1 = match Blizzard Official Chat opacity (~16%-25%), or 0..100 custom opacity (%) when idle
         quickReplyFade15Migrated = false, -- one-time upgrade tightening default idle fade from 30s to 15s
         quickReplyFadeInCombat = false, -- opt-in: hide Quick Reply and pass clicks through during combat (off by default)
         quickReplyAlwaysShowV1Migrated = false, -- one-time upgrade enabling always-open Quick Reply + 15s idle transparency
@@ -281,13 +304,14 @@ local DEFAULTS = {
         quickReplyNotifyGuild = false,  -- include Guild / Officer chat in Quick Reply notifications
         quickReplyNotifySay = false,    -- opt-in: include Say & Yell in Quick Reply unread notifications / Enter shortcut
         quickReplyRecordSay = true,     -- record nearby Say & Yell session logs in Quick Reply tabs & Quick History
+        generalCleanDefaultV1 = false, -- one-time upgrade setting General to clean player chat (Say/Yell + Public channels)
         generalFeedFilters = {          -- per-category display/capture toggles for General (ch:general) right-click menu
-            loot = true,
-            achievement = true,
-            monster = true,
-            system = true,
-            otherAddons = true,
-            addonErrors = true,
+            loot = false,
+            achievement = false,
+            monster = false,
+            system = false,
+            otherAddons = false,
+            addonErrors = false,
             public = true,
             sayYell = true,
         },
@@ -559,6 +583,7 @@ local function SyncRuntimeProfileVisuals()
         if ns.QuickReply.ApplyLockState then SafeCallModule(ns.QuickReply.ApplyLockState, ns.QuickReply) end
         if ns.QuickReply.ApplyChatFontSize then SafeCallModule(ns.QuickReply.ApplyChatFontSize, ns.QuickReply) end
         if ns.QuickReply.SyncDockGeometry then SafeCallModule(ns.QuickReply.SyncDockGeometry, ns.QuickReply) end
+        if ns.QuickReply.ApplyCombatFadeStep then SafeCallModule(ns.QuickReply.ApplyCombatFadeStep, ns.QuickReply, 0, true) end
         if ns.QuickReply.Refresh and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() then
             SafeCallModule(ns.QuickReply.Refresh, ns.QuickReply)
         end
@@ -585,6 +610,101 @@ function ns:PrintDisabledModuleNotice(tabId, sectionKey)
 end
 
 local boot = {}
+
+SocialCentralGuideBridge = SocialCentralGuideBridge or { ns = ns }
+
+function ns:OpenChromieGuide(topicOrQuery)
+    local bridge = SocialCentralGuideBridge
+    if type(bridge) ~= "table" then
+        bridge = { ns = self }
+        SocialCentralGuideBridge = bridge
+    end
+    bridge.ns = self
+    local argStr = (type(topicOrQuery) == "string") and topicOrQuery:match("^%s*(.-)%s*$") or nil
+    if argStr == "" then
+        argStr = nil
+    end
+
+    if type(bridge.ui) == "table" and type(bridge.ui.Open) == "function" then
+        bridge.pendingTopic = nil
+        return bridge.ui:Open(argStr)
+    end
+
+    if self.Compat and self.Compat.DoesAddonModuleExist and not self.Compat.DoesAddonModuleExist("guide") then
+        self:Print("|cffffb833%s|r", L["Chromie's Encyclopedia module is not installed in AddOns."])
+        return nil
+    end
+
+    local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    if inCombat then
+        bridge.pendingTopic = argStr
+        if not self._guideCombatWaitFrame then
+            local wf = CreateFrame("Frame")
+            wf:RegisterEvent("PLAYER_REGEN_ENABLED")
+            wf:SetScript("OnEvent", function(selfFrm)
+                selfFrm:UnregisterEvent("PLAYER_REGEN_ENABLED")
+                local pending = bridge and bridge.pendingTopic
+                if bridge then
+                    bridge.pendingTopic = nil
+                end
+                if ns and ns.OpenChromieGuide then
+                    ns:OpenChromieGuide(pending)
+                end
+            end)
+            self._guideCombatWaitFrame = wf
+        else
+            self._guideCombatWaitFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+        end
+        self:Print("|cffffd200%s|r", L["Chromie's Encyclopedia will open as soon as combat ends!"])
+        return nil
+    end
+
+    if self.Compat and self.Compat.IsAddonModuleEnabledInList and not self.Compat.IsAddonModuleEnabledInList("guide") then
+        local function EnableAndTryLoad()
+            if self.Compat.SetAddonModuleEnabledInList then
+                self.Compat.SetAddonModuleEnabledInList("guide", true)
+            end
+            local loader = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+            local okCall, loaded = false, false
+            if loader then
+                okCall, loaded = pcall(loader, "SocialCentral_Guide")
+            end
+            if okCall and loaded and type(bridge.ui) == "table" and type(bridge.ui.Open) == "function" then
+                bridge.pendingTopic = nil
+                bridge.ui:Open(argStr)
+            else
+                self:Print("|cff3fb950%s|r", L["Chromie's Encyclopedia enabled! Type /reload if it needs a quick UI reload to activate."])
+            end
+        end
+        if self.UI and self.UI.OpenConfirmModal then
+            self.UI:OpenConfirmModal({
+                title = L["Enable Chromie's Encyclopedia"],
+                message = L["The optional Chromie's Encyclopedia module (SocialCentral_Guide) is currently disabled in your AddOns list. Enable it now?"],
+                confirmText = L["Enable"],
+                onConfirm = EnableAndTryLoad,
+            })
+        else
+            EnableAndTryLoad()
+        end
+        return nil
+    end
+
+    bridge.pendingTopic = argStr
+    local loader = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+    local loaded = false
+    if loader then
+        local okCall, resLoaded = pcall(loader, "SocialCentral_Guide")
+        if okCall then
+            loaded = (resLoaded == true)
+        end
+    end
+    if loaded and type(bridge.ui) == "table" and type(bridge.ui.Open) == "function" then
+        bridge.pendingTopic = nil
+        return bridge.ui:Open(argStr)
+    end
+    self:Print("|cffffb833%s|r", L["Could not load Chromie's Encyclopedia. Check 'SocialCentral: Chromie Encyclopedia' in Esc -> AddOns."])
+    return nil
+end
 
 -- Single source of truth for every /sc chat shortcut (powers /sc help and chat '/' autocomplete).
 -- Keep this list updated whenever a new /sc command is added in HandleSlash (enforced by verify-compliance.py).
@@ -634,6 +754,7 @@ ns.SLASH_COMMAND_CATALOG = {
     { cmd = "/sc preview", sub = "preview", aliases = { "msgpreview" }, descKey = "Test Minimap Preview", takesArgs = true, mod = "chat", lowPriority = true, helpCmd = "/sc preview [whisper|bnet|group|guild|room|queue|setup|clear]" },
     { cmd = "/sc demo", sub = "demo", aliases = { "showcase", "cleardemo" }, descKey = "Populate or clear hypothetical demo data across all windows", takesArgs = true, lowPriority = true, helpCmd = "/sc demo [clear]" },
     { cmd = "/sc commands", sub = "commands", aliases = { "comandos", "ajuda" }, descKey = "Commands & Addons Guide", helpCmd = "/sc commands" },
+    { cmd = "/sc ask", sub = "ask", aliases = { "guide", "guia", "chromie", "crona", "cromi", "encyclopedia", "enciclopedia" }, descKey = "Ask Chromie (Encyclopedia)", takesArgs = true, helpCmd = "/sc ask [question]" },
     { cmd = "/sc help", sub = "help", aliases = { "?" }, descKey = "Help", helpCmd = "/sc help" },
 }
 
@@ -959,6 +1080,9 @@ local function HandleSlash(raw)
             local tKey = (ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.activeKey)
                 or (ns.Chat and ns.Chat.activeThreadKey)
                 or "notes:self"
+            if tKey == "mentions:radar" or tKey == "ch:world" or tKey == "ch:loot" or tKey == "ch:sc" or tKey == "ch:addons" then
+                tKey = "notes:self"
+            end
             ns.SocialPanels:OpenScheduleMessageModal(tKey, (rest and rest ~= "") and rest or nil)
         elseif ns.UI and ns.UI.ShowHub then
             ns.UI:ShowHub("chat")
@@ -1066,6 +1190,14 @@ local function HandleSlash(raw)
         if ns.UI and ns.UI.OpenCommandsModal then
             ns.UI:OpenCommandsModal("official")
         end
+    elseif cmd == "ask" or cmd == "guide" or cmd == "guia" or cmd == "chromie" or cmd == "crona" or cmd == "cromi" or cmd == "encyclopedia" or cmd == "enciclopedia" then
+        local q = (type(rest) == "string") and rest:match("^%s*(.-)%s*$") or nil
+        if q == "" then
+            q = nil
+        end
+        if ns.OpenChromieGuide then
+            ns:OpenChromieGuide(q)
+        end
     elseif cmd == "help" or cmd == "?" then
         local cleanRest = (type(rest) == "string") and rest:lower():match("^%s*(.-)%s*$") or ""
         if cleanRest == "" and (not ns.db or not ns.db.settings or ns.db.settings.slashHelpWindowEnabled ~= false) and ns.UI and ns.UI.OpenCommandsModal then
@@ -1138,6 +1270,7 @@ local ACCOUNT_TUTORIAL_KEYS = {
     "dungeonLogPromptShown",
     "skillComboIntroAck",
     "talentGuideIntroAck",
+    "guideAskTipDismissed",
 }
 
 local function SyncAccountWideTutorialFlags()
@@ -1578,6 +1711,15 @@ ns.RegisterEvent(boot, "PLAYER_LOGIN", function()
         HandleSlash("al " .. text)
     end
 
+    SLASH_SOCIALCENTRAL_SCHED1 = "/schedule"
+    SLASH_SOCIALCENTRAL_SCHED2 = "/agendar"
+    SLASH_SOCIALCENTRAL_SCHED3 = "/reminder"
+    SLASH_SOCIALCENTRAL_SCHED4 = "/lembrete"
+    SlashCmdList.SOCIALCENTRAL_SCHED = function(msg)
+        local text = msg and msg:match("^%s*(.-)%s*$") or ""
+        HandleSlash("schedule " .. text)
+    end
+
     if ns.Settings and ns.Settings.Register then
         pcall(ns.Settings.Register, ns.Settings)
     end
@@ -1727,16 +1869,22 @@ function ns:RunMemoryMaintenance(stepBudget)
     if ns.Alts and ns.Alts.TrimRuntimeCaches then
         pcall(ns.Alts.TrimRuntimeCaches, ns.Alts)
     end
+    if ns.Nearby and ns.Nearby.TrimRuntimeCaches then
+        pcall(ns.Nearby.TrimRuntimeCaches, ns.Nearby)
+    end
+    if ns.WorldChatBubbles and ns.WorldChatBubbles.TrimRuntimeCaches then
+        pcall(ns.WorldChatBubbles.TrimRuntimeCaches, ns.WorldChatBubbles)
+    end
     if type(collectgarbage) == "function" then
         lastIdleGcAt = (GetTime and GetTime()) or 0
-        pcall(collectgarbage, "step", math.max(80, math.min(400, tonumber(stepBudget) or 200)))
+        pcall(collectgarbage, "step", math.max(80, math.min(420, tonumber(stepBudget) or 220)))
     end
     return true
 end
 
 ns._runIdleGcFn = ns._runIdleGcFn or function()
     idleGcQueued = false
-    ns:RunMemoryMaintenance(ns._queuedGcSteps or 180)
+    ns:RunMemoryMaintenance(ns._queuedGcSteps or 220)
 end
 
 function ns:RequestIdleGcStep(steps, delay)
@@ -1744,31 +1892,34 @@ function ns:RequestIdleGcStep(steps, delay)
         return
     end
     local now = (GetTime and GetTime()) or 0
-    if lastIdleGcAt > 0 and (now - lastIdleGcAt) < 12.0 then
+    if lastIdleGcAt > 0 and (now - lastIdleGcAt) < 8.0 then
         return
     end
     if idleGcQueued then
         return
     end
     idleGcQueued = true
-    ns._queuedGcSteps = math.max(60, math.min(360, tonumber(steps) or 160))
+    ns._queuedGcSteps = math.max(60, math.min(420, tonumber(steps) or 220))
     C_Timer.After(tonumber(delay) or 1.2, ns._runIdleGcFn)
 end
 
 ns._memMaintHost = ns._memMaintHost or {}
 ns.RegisterEvent(ns._memMaintHost, "PLAYER_REGEN_ENABLED", function()
-    ns:RequestIdleGcStep(240, 2.5)
+    ns:RequestIdleGcStep(260, 2.0)
 end)
 ns.RegisterEvent(ns._memMaintHost, "ZONE_CHANGED_NEW_AREA", function()
-    ns:RequestIdleGcStep(220, 2.0)
+    ns:RequestIdleGcStep(260, 1.5)
+end)
+ns.RegisterEvent(ns._memMaintHost, "PLAYER_CONTROL_GAINED", function()
+    ns:RequestIdleGcStep(280, 1.5)
 end)
 
 ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
     ns.UnregisterEvent(boot, "PLAYER_ENTERING_WORLD")
     if not idleMaintTimerStarted and C_Timer and C_Timer.NewTicker then
         idleMaintTimerStarted = true
-        ns._idleMaintTicker = C_Timer.NewTicker(45.0, function()
-            ns:RequestIdleGcStep(180, 0.5)
+        ns._idleMaintTicker = C_Timer.NewTicker(20.0, function()
+            ns:RequestIdleGcStep(240, 0.5)
         end)
     end
     if ns.Compat and ns.Compat.InvalidateRealmCache then

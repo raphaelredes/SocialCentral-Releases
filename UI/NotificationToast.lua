@@ -314,7 +314,7 @@ local function NavigateForItem(item)
         end
     elseif k == "LOOT_TRACKER" then
         if ns.LootTrackerUI and ns.LootTrackerUI.OpenWindow then
-            ns.LootTrackerUI:OpenWindow()
+            ns.LootTrackerUI:OpenWindow(false, true)
         end
     elseif k == "WATCHLIST_ONLINE" then
         if ns.NavigateToModule then
@@ -511,7 +511,7 @@ local function EnsureAnchorFrame()
     if Theme and Theme.MakeMovable then
         Theme:MakeMovable(anchor, {
             key = "notification_toast",
-            anchor = "TOP",
+            anchor = "AUTO_VERTICAL",
             combatLock = false,
             onStop = function()
                 if Toast.LayoutStack then
@@ -534,7 +534,7 @@ local function EnsureAnchorFrame()
     if Theme and Theme.RegisterViewportListener then
         Theme:RegisterViewportListener("notification_toast", function()
             if Toast.anchorFrame then
-                if not Theme:RestoreWindowPosition(Toast.anchorFrame, "notification_toast", false, { anchor = "TOP" }) then
+                if not Theme:RestoreWindowPosition(Toast.anchorFrame, "notification_toast", false, { anchor = "AUTO_VERTICAL" }) then
                     PositionToastAnchorBelowChat(Toast.anchorFrame)
                 end
                 if Toast.LayoutStack then
@@ -674,7 +674,7 @@ local function BuildToastNavBar(f)
     end)
     navBar:SetScript("OnEnter", function(selfBar)
         if GameTooltip and selfBar._totalCount and selfBar._totalCount > 1 then
-            GameTooltip:SetOwner(selfBar, "ANCHOR_TOP")
+            GameTooltip:SetOwner(selfBar, (Theme and Theme.GetResponsiveTooltipAnchor) and Theme:GetResponsiveTooltipAnchor(selfBar, "vertical") or "ANCHOR_TOP")
             GameTooltip:ClearLines()
             GameTooltip:AddLine(string.format(L["Notification %d of %d"], selfBar._activeIdx or 1, selfBar._totalCount), 1, 0.85, 0.35)
             GameTooltip:AddLine(L["Left-click: Open  |  Right-click: Options  |  Wheel: Cycle"], 0.80, 0.85, 0.92, true)
@@ -691,7 +691,7 @@ local function BuildToastNavBar(f)
         b:SetScript("OnClick", onClickFn)
         b:SetScript("OnEnter", function(selfBtn)
             if GameTooltip then
-                GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+                GameTooltip:SetOwner(selfBtn, (Theme and Theme.GetResponsiveTooltipAnchor) and Theme:GetResponsiveTooltipAnchor(selfBtn, "vertical") or "ANCHOR_TOP")
                 GameTooltip:SetText(tipText, 1, 0.9, 0.55)
                 GameTooltip:Show()
             end
@@ -729,7 +729,7 @@ local function BuildToastNavBar(f)
             if not (idx and GameTooltip) then return end
             local cand = selfBtn._entryItem
             local streamerOn = Compat and Compat.IsStreamerMode and Compat.IsStreamerMode()
-            GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+            GameTooltip:SetOwner(selfBtn, (Theme and Theme.GetResponsiveTooltipAnchor) and Theme:GetResponsiveTooltipAnchor(selfBtn, "vertical") or "ANCHOR_TOP")
             GameTooltip:ClearLines()
             local src = (cand and cand.sourceTag) or selfBtn._entrySource or "SocialCentral"
             if streamerOn and cand and cand.kind == "ROOM" then
@@ -1060,7 +1060,7 @@ function Toast:EnsureFrame(index)
     end)
     muteNotifBtn:SetScript("OnEnter", function(selfBtn)
         if GameTooltip then
-            GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+            GameTooltip:SetOwner(selfBtn, (Theme and Theme.GetResponsiveTooltipAnchor) and Theme:GetResponsiveTooltipAnchor(selfBtn, "vertical") or "ANCHOR_TOP")
             GameTooltip:ClearLines()
             GameTooltip:AddLine(L["Silence this notification"], 1, 0.85, 0.35)
             GameTooltip:AddLine(L["Click to disable this notification (asks confirmation nearby to prevent misclicks)."], 0.85, 0.88, 0.92, true)
@@ -1087,7 +1087,7 @@ function Toast:EnsureFrame(index)
     end)
     markReadBtn:SetScript("OnEnter", function(selfBtn)
         if GameTooltip then
-            GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+            GameTooltip:SetOwner(selfBtn, (Theme and Theme.GetResponsiveTooltipAnchor) and Theme:GetResponsiveTooltipAnchor(selfBtn, "vertical") or "ANCHOR_TOP")
             GameTooltip:SetText(L["Mark Read"])
             GameTooltip:Show()
         end
@@ -1142,10 +1142,20 @@ function Toast:EnsureFrame(index)
         local item = f.itemData
         if not item then return end
         if (item.kind == "REMINDER" or item.kind == "SCHEDULED_DUE") and item.schedId then
+            local okSent, sendMode = false, nil
             if ns.Chat and ns.Chat.DispatchDueScheduledMessage then
-                ns.Chat:DispatchDueScheduledMessage(item.schedId, true)
+                okSent, sendMode = ns.Chat:DispatchDueScheduledMessage(item.schedId, true)
             end
-            Toast:DismissItem(item)
+            if okSent ~= false then
+                if sendMode == "prefilled" and ns.Chat and ns.Chat.NotifyChatInlineFeedback then
+                    ns.Chat:NotifyChatInlineFeedback(L["Message prefilled in chat — press Enter to send!"])
+                end
+                Toast:DismissItem(item)
+            else
+                if ns.Chat and ns.Chat.NotifyScheduledDispatchFailure then
+                    ns.Chat:NotifyScheduledDispatchFailure(sendMode)
+                end
+            end
             return
         end
         local rId = item.roomId
@@ -1360,7 +1370,7 @@ function Toast:EnsureFrame(index)
     f:SetScript("OnEnter", function(self)
         if not GameTooltip then return end
         local cur = self.itemData
-        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetOwner(self, (Theme and Theme.GetResponsiveTooltipAnchor) and Theme:GetResponsiveTooltipAnchor(self, "vertical") or "ANCHOR_BOTTOM")
         GameTooltip:ClearLines()
         if cur then
             local gradKey = (cur.avoidWarning and "SCOUT") or cur.kind or "DIRECT"
@@ -1864,20 +1874,50 @@ function Toast:LayoutStack()
 
     f:ClearAllPoints()
     if shouldAnchorToHud and hudRef then
+        local uiH = (UIParent and UIParent.GetHeight and UIParent:GetHeight()) or 768
+        local uiW = (UIParent and UIParent.GetWidth and UIParent:GetWidth()) or 1280
         local hudBottom = (hudRef.GetBottom and hudRef:GetBottom()) or 120
-        if hudBottom < 92 then
-            f:SetPoint("TOPLEFT", hudRef, "TOPRIGHT", 8, 0)
+        local hudTop = (hudRef.GetTop and hudRef:GetTop()) or (uiH - 120)
+        local hudRight = (hudRef.GetRight and hudRef:GetRight()) or (uiW * 0.6)
+        local hudLeft = (hudRef.GetLeft and hudRef:GetLeft()) or (uiW * 0.4)
+        local fW = (f.GetWidth and f:GetWidth()) or 300
+        local isBottomHud = Theme and Theme.IsWindowBottomAnchored and Theme:IsWindowBottomAnchored(hudRef, "spotter")
+        if isBottomHud then
+            if (uiH - hudTop) >= 130 then
+                f:SetPoint("BOTTOM", hudRef, "TOP", 0, 6)
+            elseif (uiW - hudRight) >= (fW + 12) then
+                f:SetPoint("BOTTOMLEFT", hudRef, "BOTTOMRIGHT", 8, 0)
+            elseif hudLeft >= (fW + 12) then
+                f:SetPoint("BOTTOMRIGHT", hudRef, "BOTTOMLEFT", -8, 0)
+            else
+                f:SetPoint("BOTTOM", hudRef, "TOP", 0, 6)
+            end
+        elseif hudBottom < 150 then
+            if (uiW - hudRight) >= (fW + 12) then
+                f:SetPoint("TOPLEFT", hudRef, "TOPRIGHT", 8, 0)
+            elseif hudLeft >= (fW + 12) then
+                f:SetPoint("TOPRIGHT", hudRef, "TOPLEFT", -8, 0)
+            else
+                f:SetPoint("BOTTOM", hudRef, "TOP", 0, 6)
+            end
         else
             f:SetPoint("TOP", hudRef, "BOTTOM", 0, -6)
         end
     else
-        f:SetPoint("TOP", self.anchorFrame, "TOP", 0, 0)
+        if Theme and Theme.IsWindowBottomAnchored and Theme:IsWindowBottomAnchored(self.anchorFrame, "notification_toast") then
+            f:SetPoint("BOTTOM", self.anchorFrame, "BOTTOM", 0, 0)
+        else
+            f:SetPoint("TOP", self.anchorFrame, "TOP", 0, 0)
+        end
     end
 
     local p = Theme and Theme.GetPalette and Theme:GetPalette() or nil
     UpdateToastNavBar(f, self.activeItems, activeIdx, totalCount, p)
     RenderItemOnFrame(f, item, showNav)
     f:Show()
+    if (not shouldAnchorToHud) and (not (self.anchorFrame and self.anchorFrame._scDragging)) and Theme and Theme.ClampFrameToScreen then
+        Theme:ClampFrameToScreen(f, 8)
+    end
 
     self:ShowTutorialIfNeeded()
 
@@ -2485,15 +2525,26 @@ function Toast:ShowConfirmDisablePopup(anchorToast, item)
     local ref = (anchorToast and anchorToast.IsShown and anchorToast:IsShown() and anchorToast) or self.anchorFrame
     if ref and ref.GetCenter and UIParent and UIParent.GetWidth then
         local uiW = UIParent:GetWidth() or 1280
+        local uiH = UIParent:GetHeight() or 768
         local popW = pop:GetWidth() or 288
+        local popH = pop:GetHeight() or 140
         local right = (ref.GetRight and ref:GetRight()) or (uiW * 0.6)
         local left = (ref.GetLeft and ref:GetLeft()) or (uiW * 0.4)
+        local refTop = (ref.GetTop and ref:GetTop()) or (uiH * 0.6)
+        local refBot = (ref.GetBottom and ref:GetBottom()) or (uiH * 0.4)
+        local alignBottom = (refBot < (popH + 16)) or (((refTop + refBot) * 0.5) < (uiH * 0.45))
+        local sideV = alignBottom and "BOTTOM" or "TOP"
         if (uiW - right) >= (popW + 12) then
-            pop:SetPoint("TOPLEFT", ref, "TOPRIGHT", 8, 0)
+            pop:SetPoint(sideV .. "LEFT", ref, sideV .. "RIGHT", 8, 0)
         elseif left >= (popW + 12) then
-            pop:SetPoint("TOPRIGHT", ref, "TOPLEFT", -8, 0)
-        else
+            pop:SetPoint(sideV .. "RIGHT", ref, sideV .. "LEFT", -8, 0)
+        elseif refBot >= (popH + 16) and not alignBottom then
             pop:SetPoint("TOP", ref, "BOTTOM", 0, -6)
+        else
+            pop:SetPoint("BOTTOM", ref, "TOP", 0, 6)
+        end
+        if Theme and Theme.ClampFrameToScreen then
+            Theme:ClampFrameToScreen(pop, 8)
         end
     else
         pop:SetPoint("TOP", UIParent, "TOP", 0, -170)
@@ -2568,7 +2619,7 @@ function Toast:PushNotification(item)
     if type(item) ~= "table" then return end
     local s = ns.db and ns.db.settings
     local itemId = type(item.id) == "string" and item.id or ""
-    if item.kind ~= "AVOID_ALERT" and item.kind ~= "EARLY_LEAVER" and item.kind ~= "FOCUS_SUMMARY" and not item.isTest
+    if item.kind ~= "AVOID_ALERT" and item.kind ~= "EARLY_LEAVER" and item.kind ~= "FOCUS_SUMMARY" and item.kind ~= "REMINDER" and not item.isTest
         and Compat and Compat.IsFocusSilenced and Compat.IsFocusSilenced(item.lookupKey or item.sender, item.bnetAccountID)
     then
         return
@@ -2957,6 +3008,9 @@ function Toast:Init()
 
     local function IsToastThreadReadVisible(cur)
         if not (cur and cur.threadKey) then return false end
+        if cur.kind == "REMINDER" or cur.kind == "SCHEDULED_DUE" then
+            return false
+        end
         if ns.UI and ns.UI.IsChatThreadVisible and ns.UI:IsChatThreadVisible(cur.threadKey) then
             return true
         end
@@ -2986,7 +3040,7 @@ function Toast:Init()
         if not s then return end
         local function ShouldPrune(it)
             if not it then return false end
-            if it.kind ~= "AVOID_ALERT" and it.kind ~= "EARLY_LEAVER" and it.kind ~= "FOCUS_SUMMARY" and not it.isTest
+            if it.kind ~= "AVOID_ALERT" and it.kind ~= "EARLY_LEAVER" and it.kind ~= "FOCUS_SUMMARY" and it.kind ~= "REMINDER" and not it.isTest
                 and Compat and Compat.IsFocusSilenced and Compat.IsFocusSilenced(it.lookupKey or it.sender, it.bnetAccountID)
             then
                 return true
@@ -3003,6 +3057,7 @@ function Toast:Init()
             if it.kind == "FRIEND_OFFLINE" and (s.friendOfflineAlertToast == false or (s.friendOnlineAlertMode == "off" and it.sourceTag ~= L["Guild"])) then return true end
             if it.kind == "WATCHLIST_ONLINE" and (s.moduleWatchlistEnabled == false or (s.alerts and s.alerts.toast == false)) then return true end
             if it.kind == "MENTION" and (s.moduleChatEnabled == false or s.mentionAlertsEnabled == false) then return true end
+            if (it.kind == "REMINDER" or it.kind == "SCHEDULED_DUE") and (s.moduleChatEnabled == false or s.chatScheduledToast == false) then return true end
             if it.kind == "AVOID_ALERT" and s.groupAvoidAlert == false then return true end
             if it.kind == "EARLY_LEAVER" and (s.groupLeaverAlert == false or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group"))) then return true end
             if it.kind == "LOOT_TRACKER" and (s.lootTrackerAlertSplitToast == false or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("loottracker"))) then return true end

@@ -799,12 +799,34 @@ function Nearby:Prune(silent)
             end
         end
         if cdCount > 600 then
-            wipe(nearbyInspectCooldown)
+            nearbyInspectCooldown = {}
             cdCount = 0
+        elseif cdCount == 0 then
+            nearbyInspectCooldown = {}
         end
         nearbyCooldownCount = cdCount
     end
     if removed and not silent then ns:Emit("NEARBY_UPDATED") end
+end
+
+function Nearby:TrimRuntimeCaches()
+    self:Prune(true)
+    if next(nearbyByGuid) ~= nil then
+        for gKey, row in pairs(nearbyByGuid) do
+            if type(row) ~= "table" or (not row.key) or Store.nearby[row.key] ~= row then
+                nearbyByGuid[gKey] = nil
+            end
+        end
+        if next(nearbyByGuid) == nil then
+            nearbyByGuid = {}
+        end
+    end
+    if nearbyCooldownCount == 0 and next(nearbyInspectCooldown) ~= nil then
+        nearbyInspectCooldown = {}
+    end
+    if not IsMainWindowOpen() then
+        cachedAreaZone, cachedAreaSubZone, cachedAreaFull = nil, nil, nil
+    end
 end
 
 function Nearby:Clear()
@@ -878,6 +900,10 @@ local NEARBY_UNIT_EVENTS = {
     "UNIT_LEVEL",
 }
 
+local function IsPlayerOnTaxiNow()
+    return UnitOnTaxi ~= nil and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true
+end
+
 local function StopNearbyTicker()
     if Nearby._scanTicker then
         Nearby._scanTicker:Cancel()
@@ -891,7 +917,9 @@ local function SyncNearbyTicker()
         StopNearbyTicker()
         return
     end
-    local needsTicker = IsMainWindowOpen() or (Compat.IsInGroup and Compat.IsInGroup() == true)
+    local onTaxiNow = IsPlayerOnTaxiNow()
+    local inGroupNow = (Compat.IsInGroup and Compat.IsInGroup() == true)
+    local needsTicker = inGroupNow or (IsMainWindowOpen() and not onTaxiNow)
     if not needsTicker then
         StopNearbyTicker()
         return
@@ -908,7 +936,7 @@ local function SyncNearbyTicker()
             return
         end
         local uiOpen = IsMainWindowOpen()
-        if not uiOpen then
+        if (not uiOpen) or IsPlayerOnTaxiNow() then
             if not (Compat.IsInGroup and Compat.IsInGroup()) then
                 StopNearbyTicker()
                 return
@@ -931,6 +959,7 @@ function Nearby:SyncEventRegistration()
             self._eventsActive = false
             for _, ev in ipairs(NEARBY_UNIT_EVENTS) do ns.UnregisterEvent(self, ev) end
             for _, ev in ipairs(NEARBY_ENV_EVENTS) do ns.UnregisterEvent(self, ev) end
+            ns.UnregisterEvent(self, "PLAYER_CONTROL_GAINED")
             for _, ev in ipairs(NEARBY_GRP_EVENTS) do ns.UnregisterEvent(self, ev) end
             for _, ev in ipairs(NEARBY_CHAT_EVENTS) do ns.UnregisterEvent(self, ev) end
         end
@@ -943,7 +972,7 @@ function Nearby:SyncEventRegistration()
     end
     self._eventsActive = true
     ns.RegisterEvent(self, "NAME_PLATE_UNIT_ADDED", function(_, _, unit)
-        if (InCombatLockdown and InCombatLockdown()) or (Compat.IsInRaid() and not IsMainWindowOpen()) then
+        if IsPlayerOnTaxiNow() or (InCombatLockdown and InCombatLockdown()) or (Compat.IsInRaid() and not IsMainWindowOpen()) then
             return
         end
         local cleanUnit = Safe.String(unit)
@@ -952,7 +981,7 @@ function Nearby:SyncEventRegistration()
         end
     end)
     ns.RegisterEvent(self, "FORBIDDEN_NAME_PLATE_UNIT_ADDED", function(_, _, unit)
-        if not IsMainWindowOpen() or (InCombatLockdown and InCombatLockdown()) or Compat.IsInRaid() then
+        if IsPlayerOnTaxiNow() or not IsMainWindowOpen() or (InCombatLockdown and InCombatLockdown()) or Compat.IsInRaid() then
             return
         end
         local cleanUnit = Safe.String(unit)
@@ -961,13 +990,16 @@ function Nearby:SyncEventRegistration()
         end
     end)
     ns.RegisterEvent(self, "PLAYER_SOFT_FRIEND_CHANGED", function()
+        if IsPlayerOnTaxiNow() then return end
         InspectUnit("softfriend", "nearby")
     end)
     ns.RegisterEvent(self, "PLAYER_SOFT_INTERACT_CHANGED", function()
+        if IsPlayerOnTaxiNow() then return end
         InspectUnit("softinteract", "nearby")
         InspectUnit("softfriend", "nearby")
     end)
     ns.RegisterEvent(self, "UPDATE_MOUSEOVER_UNIT", function()
+        if IsPlayerOnTaxiNow() then return end
         InspectUnit("mouseover", "nearby")
     end)
     ns.RegisterEvent(self, "PLAYER_TARGET_CHANGED", function()
@@ -977,6 +1009,7 @@ function Nearby:SyncEventRegistration()
         InspectUnit("focus", "nearby")
     end)
     ns.RegisterEvent(self, "UNIT_TARGET", function(_, _, unit)
+        if IsPlayerOnTaxiNow() then return end
         local cleanUnit = Safe.String(unit)
         if not cleanUnit then return end
         local isCore = (cleanUnit == "player" or cleanUnit == "target" or cleanUnit == "focus")
@@ -991,6 +1024,9 @@ function Nearby:SyncEventRegistration()
         local cleanUnit = Safe.String(unit)
         if not cleanUnit or cleanUnit == "player" then return end
         local isGroupUnit = cleanUnit:sub(1, 5) == "party" or cleanUnit:sub(1, 4) == "raid"
+        if IsPlayerOnTaxiNow() and not isGroupUnit then
+            return
+        end
         local isCore = isGroupUnit or cleanUnit == "target" or cleanUnit == "focus" or cleanUnit == "mouseover"
         if not isCore and ((InCombatLockdown and InCombatLockdown()) or not IsMainWindowOpen()) then
             return
@@ -1000,12 +1036,15 @@ function Nearby:SyncEventRegistration()
     for _, envEv in ipairs(NEARBY_ENV_EVENTS) do
         ns.RegisterEvent(self, envEv, function()
             SyncNearbyTicker()
+            if IsPlayerOnTaxiNow() then
+                return
+            end
             if C_Timer and C_Timer.After then
                 if not Nearby._envScanPending then
                     Nearby._envScanPending = true
                     C_Timer.After(0.15, function()
                         Nearby._envScanPending = false
-                        if Nearby._eventsActive then
+                        if Nearby._eventsActive and not IsPlayerOnTaxiNow() then
                             ScanActiveEnvironment()
                             SyncNearbyTicker()
                         end
@@ -1016,6 +1055,22 @@ function Nearby:SyncEventRegistration()
             end
         end)
     end
+    ns.RegisterEvent(self, "PLAYER_CONTROL_GAINED", function()
+        if not Nearby._eventsActive or IsPlayerOnTaxiNow() then
+            return
+        end
+        SyncNearbyTicker()
+        if C_Timer and C_Timer.After and not Nearby._envScanPending then
+            Nearby._envScanPending = true
+            C_Timer.After(0.25, function()
+                Nearby._envScanPending = false
+                if Nearby._eventsActive and not IsPlayerOnTaxiNow() then
+                    ScanActiveEnvironment()
+                    SyncNearbyTicker()
+                end
+            end)
+        end
+    end)
     for _, grpEv in ipairs(NEARBY_GRP_EVENTS) do
         ns.RegisterEvent(self, grpEv, function()
             ScheduleGroupScan()

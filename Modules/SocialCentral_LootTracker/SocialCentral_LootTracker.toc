@@ -8,7 +8,7 @@
 ## Notes-esES: Muestra quién recogió cada botín, objeto de cofre, pieza de misión y llave en el grupo — con alertas para piezas combinables divididas (ej. Uldaman).
 ## Notes-esMX: Muestra quién recogió cada botín, objeto de cofre, pieza de misión y llave en el grupo — con alertas para piezas combinables divididas (ej. Uldaman).
 ## Author: raphaelredes
-## Version: 0.2.48
+## Version: 0.2.49
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

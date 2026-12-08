@@ -11,11 +11,19 @@ local TalentGuideUI = {
     nextOverlay = nil,
     tabOverlay = nil,
     _hookedFrame = nil,
+    _hookedHost = nil,
+    _hookedSub = nil,
     _hookedScroll = nil,
+    _hookedSearch = nil,
+    _hookedApply = nil,
     _hookedUpdate = false,
     _hookedTooltip = false,
+    _tooltipClearHooked = false,
+    _hookedEventRegistry = false,
     _awaitingOfficialOpen = false,
     _lastSpentSnapshot = nil,
+    _lastCommittedSnapshot = nil,
+    _lastHasPending = false,
 }
 ns.TalentGuideUI = TalentGuideUI
 table.insert(ns.modules, TalentGuideUI)
@@ -52,18 +60,98 @@ local function IsObjShown(obj)
         return false
     end
     local ok, vis = pcall(obj.IsShown, obj)
-    return ok and vis == true
+    if not (ok and Safe.Value(vis) == true) then
+        return false
+    end
+    if obj.IsVisible then
+        local okV, visible = pcall(obj.IsVisible, obj)
+        if okV and Safe.Value(visible) == false then
+            return false
+        end
+    end
+    return true
+end
+
+local function SafeBoolCall(obj, methodName)
+    if not IsSafeObj(obj) or type(obj[methodName]) ~= "function" then
+        return false
+    end
+    local ok, res = pcall(obj[methodName], obj)
+    return (ok and Safe.Value(res) == true) or false
+end
+
+local function GetOfficialTalentComponents()
+    local psf = _G.PlayerSpellsFrame
+    if IsSafeObj(psf) then
+        local tf = psf.TalentsFrame
+        if IsSafeObj(tf) then
+            return psf, tf, "playerspells"
+        end
+    end
+    local ctf = _G.ClassTalentFrame
+    if IsSafeObj(ctf) then
+        local tt = ctf.TalentsTab
+        if IsSafeObj(tt) then
+            return ctf, tt, "classtalent"
+        end
+    end
+    local ptf = _G.PlayerTalentFrame or _G.TalentFrame
+    if IsSafeObj(ptf) then
+        return ptf, ptf, "legacy"
+    end
+    return nil, nil, nil
+end
+
+local function IsOfficialTalentsShown()
+    local host, sub, kind = GetOfficialTalentComponents()
+    if not host or not IsObjShown(host) then
+        return false
+    end
+    if kind ~= "legacy" and not IsObjShown(sub) then
+        return false
+    end
+    if SafeBoolCall(sub, "IsInspecting") or SafeBoolCall(host, "IsInspecting") then
+        return false
+    end
+    return true
+end
+
+local function IsMultiTreeUnifiedView(kind, sub)
+    if kind == "playerspells" or kind == "classtalent" then
+        return true
+    end
+    if IsSafeObj(sub) and type(sub.GetTalentButtonByNodeID) == "function" then
+        return true
+    end
+    return false
 end
 
 local function GetOfficialTalentFrame()
-    local f = _G.PlayerTalentFrame or _G.TalentFrame
-    if IsSafeObj(f) then
-        return f
+    local host, sub, kind = GetOfficialTalentComponents()
+    if not host then
+        return nil
     end
-    return nil
+    if kind ~= "legacy" and not IsObjShown(sub) then
+        return nil
+    end
+    return host
 end
 
 local function GetOfficialTalentScrollFrame()
+    local _, sub, kind = GetOfficialTalentComponents()
+    if kind == "playerspells" or kind == "classtalent" then
+        local candidates = {
+            sub and sub.ScrollBox or nil,
+            sub and sub.ScrollFrame or nil,
+            sub and sub.TreeScrollFrame or nil,
+        }
+        for _, sf in ipairs(candidates) do
+            if IsSafeObj(sf) then
+                return sf
+            end
+        end
+        return nil
+    end
     local sf = _G.PlayerTalentFrameScrollFrame or _G.TalentFrameScrollFrame
     if IsSafeObj(sf) then
         return sf
@@ -74,6 +162,7 @@ end
 local function FindTalentMicroButton()
     local candidates = {
         _G.TalentMicroButton,
+        _G.PlayerSpellsMicroButton,
         _G.PlayerTalentMicroButton,
     }
     for _, btn in ipairs(candidates) do
@@ -116,15 +205,154 @@ local function FindOfficialTreeTabButton(tabIdx)
     return nil
 end
 
-local function FindOfficialTalentButton(talentIdx)
-    local names = {
-        "PlayerTalentFrameTalent" .. tostring(talentIdx),
-        "TalentFrameTalent" .. tostring(talentIdx),
+local function FindOfficialApplyButton()
+    local host, sub, kind = GetOfficialTalentComponents()
+    if not host or not IsObjShown(host) or kind == "legacy" then
+        return nil
+    end
+    if not IsObjShown(sub) then
+        return nil
+    end
+    local candidates = {
+        sub and sub.ApplyButton or nil,
+        sub and sub.CommitButton or nil,
+        host and host.ApplyButton or nil,
     }
-    for _, nm in ipairs(names) do
-        local btn = _G[nm]
+    for _, btn in ipairs(candidates) do
         if IsObjShown(btn) then
             return btn
+        end
+    end
+    return nil
+end
+
+local function ExtractButtonNodeID(btn)
+    if not IsSafeObj(btn) then
+        return nil
+    end
+    if type(btn.GetNodeID) == "function" then
+        local ok, nid = pcall(btn.GetNodeID, btn)
+        local n = ok and Safe.Number(nid) or nil
+        if n and n > 0 then
+            return n
+        end
+    end
+    if type(btn.GetTalentNodeID) == "function" then
+        local ok, nid = pcall(btn.GetTalentNodeID, btn)
+        local n = ok and Safe.Number(nid) or nil
+        if n and n > 0 then
+            return n
+        end
+    end
+    local nDirect = Safe.Number(btn.nodeID)
+    if nDirect and nDirect > 0 then
+        return nDirect
+    end
+    if type(btn.nodeInfo) == "table" then
+        local nInfo = Safe.Number(btn.nodeInfo.ID)
+        if nInfo and nInfo > 0 then
+            return nInfo
+        end
+    end
+    if type(btn.GetNodeInfo) == "function" then
+        local okI, info = pcall(btn.GetNodeInfo, btn)
+        if okI and type(info) == "table" then
+            local nInfo = Safe.Number(info.ID)
+            if nInfo and nInfo > 0 then
+                return nInfo
+            end
+        end
+    end
+    return nil
+end
+
+local function FindNodeButtonRecursive(root, targetNodeID, depth)
+    if not IsSafeObj(root) or depth > 5 or type(root.GetChildren) ~= "function" then
+        return nil
+    end
+    local okC, children = pcall(function()
+        return { root:GetChildren() }
+    end)
+    if not okC or type(children) ~= "table" then
+        return nil
+    end
+    for _, child in ipairs(children) do
+        if IsSafeObj(child) then
+            local nid = ExtractButtonNodeID(child)
+            if nid and nid == targetNodeID and IsObjShown(child) then
+                return child
+            end
+            if IsObjShown(child) and depth < 5 then
+                local nested = FindNodeButtonRecursive(child, targetNodeID, depth + 1)
+                if nested then
+                    return nested
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function FindOfficialTalentButton(rec)
+    local targetIdx = type(rec) == "table" and rec.index or Safe.Number(rec)
+    local targetNodeID = type(rec) == "table" and Safe.Number(rec.nodeID) or nil
+    local _, sub, kind = GetOfficialTalentComponents()
+
+    if targetNodeID and targetNodeID > 0 and IsSafeObj(sub) then
+        if type(sub.GetTalentButtonByNodeID) == "function" then
+            local ok, btn = pcall(sub.GetTalentButtonByNodeID, sub, targetNodeID)
+            if ok and IsObjShown(btn) then
+                return btn
+            end
+        end
+        if type(sub.EnumerateAllTalentButtons) == "function" then
+            local okE, iterOrTbl, state, var = pcall(sub.EnumerateAllTalentButtons, sub)
+            if okE then
+                if type(iterOrTbl) == "function" then
+                    local okLoop, found = pcall(function()
+                        for btn in iterOrTbl, state, var do
+                            if IsObjShown(btn) and ExtractButtonNodeID(btn) == targetNodeID then
+                                return btn
+                            end
+                        end
+                        return nil
+                    end)
+                    if okLoop and found then
+                        return found
+                    end
+                elseif type(iterOrTbl) == "table" then
+                    for _, btn in ipairs(iterOrTbl) do
+                        if IsObjShown(btn) and ExtractButtonNodeID(btn) == targetNodeID then
+                            return btn
+                        end
+                    end
+                end
+            end
+        end
+        local searchRoots = {
+            sub.ButtonsParent,
+            sub,
+        }
+        for _, root in ipairs(searchRoots) do
+            if IsSafeObj(root) then
+                local found = FindNodeButtonRecursive(root, targetNodeID, 1)
+                if found then
+                    return found
+                end
+            end
+        end
+    end
+
+    if kind == "legacy" and targetIdx then
+        local names = {
+            "PlayerTalentFrameTalent" .. tostring(targetIdx),
+            "TalentFrameTalent" .. tostring(targetIdx),
+        }
+        for _, nm in ipairs(names) do
+            local btn = _G[nm]
+            if IsObjShown(btn) then
+                return btn
+            end
         end
     end
     return nil
@@ -305,6 +533,58 @@ local function HideOverlays()
     end
 end
 
+local function ShowOverlayOnTarget(targetBtn, pillText)
+    if not IsObjShown(targetBtn) then
+        return false
+    end
+    local ov = EnsureNextOverlay()
+    local strata = (targetBtn.GetFrameStrata and Safe.String(Safe.Call(targetBtn.GetFrameStrata, targetBtn))) or "DIALOG"
+    local baseLvl = (targetBtn.GetFrameLevel and Safe.Number(Safe.Call(targetBtn.GetFrameLevel, targetBtn))) or 30
+    local lvl = math.min(9800, baseLvl + 14)
+    ov._lastBtn = targetBtn
+    ov:SetFrameStrata(strata)
+    ov:SetFrameLevel(lvl)
+    ov:ClearAllPoints()
+    ov:SetPoint("TOPLEFT", targetBtn, "TOPLEFT", -1, 1)
+    ov:SetPoint("BOTTOMRIGHT", targetBtn, "BOTTOMRIGHT", 1, -1)
+    ov.pillFs:SetText(pillText)
+    local pw = math.max(46, math.ceil((ov.pillFs:GetStringWidth() or 36) + 12))
+    ov.pillBg:SetWidth(pw)
+    ov:Show()
+    if ov._pulseAg then
+        pcall(ov._pulseAg.Play, ov._pulseAg)
+    end
+    return true
+end
+
+local function AnchorTalentGuideBar(bar, host)
+    if not (bar and IsSafeObj(host)) then
+        return
+    end
+    local hostStrata = (host.GetFrameStrata and Safe.String(Safe.Call(host.GetFrameStrata, host))) or "HIGH"
+    local hostLvl = (host.GetFrameLevel and Safe.Number(Safe.Call(host.GetFrameLevel, host))) or 20
+    local okTop, hTop = pcall(host.GetTop, host)
+    local numTop = okTop and Safe.Number(hTop) or nil
+    local uiTop = (_G.UIParent and _G.UIParent.GetTop) and Safe.Number(Safe.Call(_G.UIParent.GetTop, _G.UIParent)) or nil
+    local barH = (bar.GetHeight and Safe.Number(Safe.Call(bar.GetHeight, bar))) or 32
+    local placeBelow = (numTop and uiTop and (numTop + barH + 8) > uiTop) and true or false
+    local anchorKey = tostring(host) .. ":" .. tostring(placeBelow)
+    if bar._lastAnchorKey ~= anchorKey then
+        bar._lastAnchorKey = anchorKey
+        bar:ClearAllPoints()
+        if placeBelow then
+            bar:SetPoint("TOPLEFT", host, "BOTTOMLEFT", 6, -2)
+            bar:SetPoint("TOPRIGHT", host, "BOTTOMRIGHT", -6, -2)
+        else
+            -- Offset left by 62px so the bar never overlaps Blizzard's circular top-left portrait.
+            bar:SetPoint("BOTTOMLEFT", host, "TOPLEFT", 62, 2)
+            bar:SetPoint("BOTTOMRIGHT", host, "TOPRIGHT", -6, 2)
+        end
+    end
+    bar:SetFrameStrata(hostStrata)
+    bar:SetFrameLevel(math.min(9800, math.max(40, hostLvl + 20)))
+end
+
 local function StyleTalentGuideBar(bar, force)
     if not bar then return end
     local p = Theme and Theme.GetPalette and Theme:GetPalette() or {}
@@ -389,7 +669,7 @@ local function EnsureTalentGuideBar(host)
     local helpBtn = Theme:CreateHelpButton(
         bar,
         L["Help: Chromie Talent Guide"],
-        L["Highlights the next recommended talent for your chosen class role without changing or locking Blizzard's official Talents window."],
+        L["Highlights the next recommended talent across your trees (and prompts Apply Changes when ready) without modifying or locking Blizzard's official Talents window."],
         L["Click 'Role' to switch specialization anytime, or click 'Chromie' for a step-by-step spotlight explanation."]
     )
     helpBtn:SetPoint("RIGHT", bar, "RIGHT", -6, 0)
@@ -466,16 +746,45 @@ function TalentGuideUI:ShowInWindowChromieGuide(force)
         self:OpenRolePickerModal()
         return
     end
-    local host = GetOfficialTalentFrame()
-    if not IsObjShown(host) then
+    if not IsOfficialTalentsShown() then
         self:ShowOpenMenuGuide(force)
         return
     end
+    local host, sub, kind = GetOfficialTalentComponents()
     local role = TG:GetSelectedRole()
     if not role then
         self:OpenRolePickerModal()
         return
     end
+
+    local ptSummary = TG.GetPointSummary and TG:GetPointSummary() or { unspent = TG:GetUnspentPoints(), hasPendingChanges = false }
+    local unspent = ptSummary.unspent or 0
+    local hasPending = ptSummary.hasPendingChanges == true
+    local roleTitle = L[role.labelKey] or role.labelKey
+
+    if hasPending and unspent <= 0 then
+        local applyBtn = FindOfficialApplyButton()
+        Theme:ShowNpcGuide({
+            key = "talent_guide_window",
+            manual = (force == true),
+            doneLabel = L["Got it!"],
+            steps = {
+                {
+                    title = L["Apply Your Staged Talents"],
+                    tag = roleTitle,
+                    target = function() return FindOfficialApplyButton() or host end,
+                    text = L["You have staged your talent points and are ready to confirm!\n\nClick the highlighted |cff22c55eApply Changes|r button below to save your build."],
+                    actionLabel = applyBtn and L["Change Role"] or nil,
+                    onAction = applyBtn and function()
+                        Theme:HideNpcGuide("talent_guide_window")
+                        TalentGuideUI:OpenRolePickerModal()
+                    end or nil,
+                },
+            },
+        })
+        return
+    end
+
     local rec = TG:GetNextRecommendation()
     if not rec then
         Theme:ShowNpcGuide({
@@ -485,7 +794,7 @@ function TalentGuideUI:ShowInWindowChromieGuide(force)
             steps = {
                 {
                     title = L["Chromie's Talent Guide"],
-                    tag = L[role.labelKey] or role.labelKey,
+                    tag = roleTitle,
                     text = L["Your talent tree is up to date! Whenever you level up and gain a new talent point, open this window and I will highlight your next pick."],
                 },
             },
@@ -493,12 +802,11 @@ function TalentGuideUI:ShowInWindowChromieGuide(force)
         return
     end
 
-    local curTab = GetOfficialSelectedTab(host)
-    local unspent = rec.unspent or 0
-    local roleTitle = L[role.labelKey] or role.labelKey
+    local unifiedView = IsMultiTreeUnifiedView(kind, sub)
+    local curTab = unifiedView and rec.tab or GetOfficialSelectedTab(host)
     local steps = {}
 
-    if curTab ~= rec.tab then
+    if (not unifiedView) and curTab ~= rec.tab then
         steps[#steps + 1] = {
             title = L["Open the Recommended Tree"],
             tag = roleTitle,
@@ -507,22 +815,29 @@ function TalentGuideUI:ShowInWindowChromieGuide(force)
                 :format(roleTitle, rec.tabName or "", rec.name or ""),
         }
     else
-        local ptsLine = (unspent > 0)
-            and L["You have |cff22c55e%d|r unspent talent point(s). Click the highlighted icon to learn it!"]
+        local ptsLine
+        if unspent > 0 and hasPending then
+            ptsLine = L["You have |cff22c55e%d|r unspent talent point(s) remaining. Click the highlighted icon to preview it, then click Apply Changes when done!"]
                 :format(unspent)
-            or L["You have no unspent points right now — this will be your next pick when you level up!"]
+        elseif unspent > 0 then
+            ptsLine = L["You have |cff22c55e%d|r unspent talent point(s). Click the highlighted icon to select it (and click Apply Changes when finished)!"]
+                :format(unspent)
+        else
+            ptsLine = L["You have no unspent points right now — this will be your next pick when you level up!"]
+        end
         steps[#steps + 1] = {
             title = L["Next Talent: %s"]:format(rec.name or ""),
             tag = roleTitle .. " · " .. (rec.tabName or ""),
             target = function()
-                local btn = FindOfficialTalentButton(rec.index)
+                local btn = FindOfficialTalentButton(rec)
                 if btn and CheckTalentButtonInScrollViewport(btn) == "visible" then
                     return btn
                 end
                 return GetOfficialTalentScrollFrame() or host
             end,
-            text = L["Recommended rank: |cffffd24d%d/%d|r -> |cff22c55e%d/%d|r\n\n%s\n\n%s"]
+            text = L["Tree: |cff58a6ff%s|r · Rank: |cffffd24d%d/%d|r -> |cff22c55e%d/%d|r\n\n%s\n\n%s"]
                 :format(
+                    rec.tabName or "",
                     rec.rank or 0,
                     rec.maxRank or 1,
                     math.min((rec.rank or 0) + 1, rec.maxRank or 1),
@@ -548,40 +863,37 @@ end
 
 function TalentGuideUI:RefreshScrollOverlaysOnly()
     local TG = ns.TalentGuide
-    local host = GetOfficialTalentFrame()
-    if not TG or not TG:IsEnabled() or not IsObjShown(host) then
+    if not TG or not TG:IsEnabled() or not IsOfficialTalentsShown() then
         HideOverlays()
+        return
+    end
+    local host, sub, kind = GetOfficialTalentComponents()
+    local ptSummary = TG.GetPointSummary and TG:GetPointSummary() or { unspent = TG:GetUnspentPoints(), hasPendingChanges = false }
+    local unspent = ptSummary.unspent or 0
+    local hasPending = ptSummary.hasPendingChanges == true
+    if hasPending and unspent <= 0 and TG:IsGlowEnabled() then
+        local applyBtn = FindOfficialApplyButton()
+        if applyBtn then
+            ShowOverlayOnTarget(applyBtn, L["APPLY"])
+        else
+            HideOverlays()
+        end
         return
     end
     local rec = TG:GetNextRecommendation()
-    if not rec or not TG:IsGlowEnabled() or (rec.unspent or 0) <= 0 then
+    if not rec or not TG:IsGlowEnabled() or unspent <= 0 then
         HideOverlays()
         return
     end
-    local curTab = GetOfficialSelectedTab(host)
-    if curTab ~= rec.tab then
+    local unifiedView = IsMultiTreeUnifiedView(kind, sub)
+    if (not unifiedView) and GetOfficialSelectedTab(host) ~= rec.tab then
         return
     end
-    local tBtn = FindOfficialTalentButton(rec.index)
+    local tBtn = FindOfficialTalentButton(rec)
     local clipState = tBtn and CheckTalentButtonInScrollViewport(tBtn) or "missing"
     local scrollHint = ""
     if tBtn and clipState == "visible" then
-        local ov = EnsureNextOverlay()
-        if (not ov:IsShown()) or ov._lastBtn ~= tBtn then
-            ov._lastBtn = tBtn
-            local lvl = (tBtn.GetFrameLevel and Safe.Number(Safe.Call(tBtn.GetFrameLevel, tBtn)) or 30) + 12
-            ov:ClearAllPoints()
-            ov:SetFrameLevel(lvl)
-            ov:SetPoint("TOPLEFT", tBtn, "TOPLEFT", 0, 0)
-            ov:SetPoint("BOTTOMRIGHT", tBtn, "BOTTOMRIGHT", 0, 0)
-            ov.pillFs:SetText(L["NEXT"])
-            local pw = math.max(44, math.ceil((ov.pillFs:GetStringWidth() or 36) + 10))
-            ov.pillBg:SetWidth(pw)
-            ov:Show()
-            if ov._pulseAg then
-                pcall(ov._pulseAg.Play, ov._pulseAg)
-            end
-        end
+        ShowOverlayOnTarget(tBtn, L["NEXT"])
     else
         HideOverlays()
         if clipState == "below" then
@@ -592,14 +904,13 @@ function TalentGuideUI:RefreshScrollOverlaysOnly()
     end
     local bar = self.talentBar
     if bar and bar:IsShown() and bar.statusFs then
-        bar.statusFs:SetText("|cffffd24d" .. L["Next:"] .. "|r |cff22c55e" .. (rec.name or "") .. "|r (" .. tostring(rec.rank or 0) .. "/" .. tostring(rec.maxRank or 1) .. ") · " .. tostring(rec.unspent or 0) .. " " .. L["pt"] .. scrollHint)
+        bar.statusFs:SetText("|cffffd24d" .. L["Next:"] .. "|r |cff22c55e" .. (rec.name or "") .. "|r (" .. tostring(rec.rank or 0) .. "/" .. tostring(rec.maxRank or 1) .. " · " .. (rec.tabName or "") .. ") · " .. tostring(unspent) .. " " .. L["pt"] .. scrollHint)
     end
 end
 
 function TalentGuideUI:RefreshOfficialWindow()
     local TG = ns.TalentGuide
-    local host = GetOfficialTalentFrame()
-    if not TG or not TG:IsEnabled() or not IsObjShown(host) then
+    if not TG or not TG:IsEnabled() or not IsOfficialTalentsShown() then
         HideOverlays()
         if self.talentBar then
             self.talentBar:Hide()
@@ -607,16 +918,10 @@ function TalentGuideUI:RefreshOfficialWindow()
         return
     end
 
+    local host, sub, kind = GetOfficialTalentComponents()
     local bar = EnsureTalentGuideBar(host)
     StyleTalentGuideBar(bar, false)
-    if bar._lastHost ~= host then
-        bar._lastHost = host
-        bar:ClearAllPoints()
-        -- Offset left by 62px so the bar never overlaps Blizzard's circular top-left portrait.
-        bar:SetPoint("BOTTOMLEFT", host, "TOPLEFT", 62, 2)
-        bar:SetPoint("BOTTOMRIGHT", host, "TOPRIGHT", -6, 2)
-    end
-    bar:SetFrameLevel(math.max(40, (host.GetFrameLevel and Safe.Number(Safe.Call(host.GetFrameLevel, host)) or 20) + 20))
+    AnchorTalentGuideBar(bar, host)
     if not bar:IsShown() then
         bar:Show()
     end
@@ -628,21 +933,42 @@ function TalentGuideUI:RefreshOfficialWindow()
         return
     end
 
-    local rec = TG:GetNextRecommendation()
+    local ptSummary = TG.GetPointSummary and TG:GetPointSummary() or { unspent = TG:GetUnspentPoints(), hasPendingChanges = false }
+    local unspent = ptSummary.unspent or 0
+    local hasPending = ptSummary.hasPendingChanges == true
     local roleName = L[role.labelKey] or role.labelKey
+
+    if hasPending and unspent <= 0 then
+        local applyBtn = FindOfficialApplyButton()
+        if TG:IsGlowEnabled() and applyBtn then
+            if self.tabOverlay then
+                if self.tabOverlay._pulseAg then
+                    pcall(self.tabOverlay._pulseAg.Stop, self.tabOverlay._pulseAg)
+                end
+                self.tabOverlay:Hide()
+            end
+            ShowOverlayOnTarget(applyBtn, L["APPLY"])
+        else
+            HideOverlays()
+        end
+        bar.statusFs:SetText("|cffffd24d" .. L["Pending:"] .. "|r " .. L["Click 'Apply Changes' below to save your talents!"])
+        return
+    end
+
+    local rec = TG:GetNextRecommendation()
     if not rec then
         bar.statusFs:SetText("|cff22c55e" .. roleName .. "|r · " .. L["Build complete!"])
         HideOverlays()
         return
     end
 
-    local unspent = rec.unspent or 0
     local scrollHint = ""
-    local curTab = GetOfficialSelectedTab(host)
+    local unifiedView = IsMultiTreeUnifiedView(kind, sub)
+    local curTab = unifiedView and rec.tab or GetOfficialSelectedTab(host)
 
     if TG:IsGlowEnabled() and unspent > 0 then
-        if curTab == rec.tab then
-            local tBtn = FindOfficialTalentButton(rec.index)
+        if unifiedView or curTab == rec.tab then
+            local tBtn = FindOfficialTalentButton(rec)
             if self.tabOverlay then
                 if self.tabOverlay._pulseAg then
                     pcall(self.tabOverlay._pulseAg.Stop, self.tabOverlay._pulseAg)
@@ -651,20 +977,7 @@ function TalentGuideUI:RefreshOfficialWindow()
             end
             local clipState = tBtn and CheckTalentButtonInScrollViewport(tBtn) or "missing"
             if tBtn and clipState == "visible" then
-                local ov = EnsureNextOverlay()
-                ov._lastBtn = tBtn
-                local lvl = (tBtn.GetFrameLevel and Safe.Number(Safe.Call(tBtn.GetFrameLevel, tBtn)) or 30) + 12
-                ov:ClearAllPoints()
-                ov:SetFrameLevel(lvl)
-                ov:SetPoint("TOPLEFT", tBtn, "TOPLEFT", 0, 0)
-                ov:SetPoint("BOTTOMRIGHT", tBtn, "BOTTOMRIGHT", 0, 0)
-                ov.pillFs:SetText(L["NEXT"])
-                local pw = math.max(44, math.ceil((ov.pillFs:GetStringWidth() or 36) + 10))
-                ov.pillBg:SetWidth(pw)
-                ov:Show()
-                if ov._pulseAg then
-                    pcall(ov._pulseAg.Play, ov._pulseAg)
-                end
+                ShowOverlayOnTarget(tBtn, L["NEXT"])
             else
                 HideOverlays()
                 if clipState == "below" then
@@ -683,7 +996,9 @@ function TalentGuideUI:RefreshOfficialWindow()
             local tabBtn = FindOfficialTreeTabButton(rec.tab)
             if tabBtn then
                 local tov = EnsureTabOverlay()
-                local lvl = (tabBtn.GetFrameLevel and Safe.Number(Safe.Call(tabBtn.GetFrameLevel, tabBtn)) or 30) + 12
+                local strata = (tabBtn.GetFrameStrata and Safe.String(Safe.Call(tabBtn.GetFrameStrata, tabBtn))) or "DIALOG"
+                local lvl = math.min(9800, (tabBtn.GetFrameLevel and Safe.Number(Safe.Call(tabBtn.GetFrameLevel, tabBtn)) or 30) + 12)
+                tov:SetFrameStrata(strata)
                 tov:ClearAllPoints()
                 tov:SetFrameLevel(lvl)
                 tov:SetPoint("BOTTOM", tabBtn, "TOP", 0, 2)
@@ -703,9 +1018,9 @@ function TalentGuideUI:RefreshOfficialWindow()
     end
 
     if unspent > 0 then
-        bar.statusFs:SetText("|cffffd24d" .. L["Next:"] .. "|r |cff22c55e" .. (rec.name or "") .. "|r (" .. tostring(rec.rank or 0) .. "/" .. tostring(rec.maxRank or 1) .. ") · " .. tostring(unspent) .. " " .. L["pt"] .. scrollHint)
+        bar.statusFs:SetText("|cffffd24d" .. L["Next:"] .. "|r |cff22c55e" .. (rec.name or "") .. "|r (" .. tostring(rec.rank or 0) .. "/" .. tostring(rec.maxRank or 1) .. " · " .. (rec.tabName or "") .. ") · " .. tostring(unspent) .. " " .. L["pt"] .. scrollHint)
     else
-        bar.statusFs:SetText("|cffcbd5e1" .. roleName .. "|r · " .. L["Next:"] .. " " .. (rec.name or ""))
+        bar.statusFs:SetText("|cffcbd5e1" .. roleName .. "|r · " .. L["Next:"] .. " " .. (rec.name or "") .. " (" .. (rec.tabName or "") .. ")")
     end
 end
 
@@ -724,8 +1039,7 @@ function TalentGuideUI:ShowOpenMenuGuide(force)
     end
 
     self._awaitingOfficialOpen = true
-    local host = GetOfficialTalentFrame()
-    if IsObjShown(host) then
+    if IsOfficialTalentsShown() then
         self._awaitingOfficialOpen = false
         self:RefreshOfficialWindow()
         self:ShowInWindowChromieGuide(force)
@@ -960,7 +1274,7 @@ local function EnsureRolePickerModal()
         header,
         L["Help: Choose Your Class Role"],
         L["Tells Chromie which role you want to play with this character so she can highlight your next talent step by step inside the official Talents menu."],
-        L["Pick any role below — you can switch roles anytime without losing points. Chromie never spends points automatically; you always click the official talent icon yourself."]
+        L["Pick any role below — you can switch roles anytime without losing points. Chromie never spends points automatically; you always click each talent and Apply Changes yourself."]
     )
     helpBtn:SetPoint("RIGHT", topClose, "LEFT", -6, 0)
     m.helpBtn = helpBtn
@@ -1026,7 +1340,10 @@ local function EnsureRolePickerModal()
             if rid and ns.TalentGuide then
                 ns.TalentGuide:SetSelectedRole(rid)
                 m:Hide()
-                if ns.TalentGuide:GetPlayerLevel() >= 10 then
+                if IsOfficialTalentsShown() then
+                    TalentGuideUI:RefreshOfficialWindow()
+                    TalentGuideUI:ShowInWindowChromieGuide(true)
+                elseif ns.TalentGuide:GetPlayerLevel() >= 10 then
                     TalentGuideUI:ShowOpenMenuGuide(true)
                 else
                     local keyTxt = ns.TalentGuide:GetTalentKeybind()
@@ -1163,102 +1480,237 @@ function TalentGuideUI:ShowLevel10Welcome(force)
     })
 end
 
-local function InstallTalentTooltipHook()
-    if TalentGuideUI._hookedTooltip then return end
-    if not (_G.GameTooltip and type(_G.GameTooltip.SetTalent) == "function") then
+local function AppendTalentRecommendationToTooltip(tip, rec, ownerKey)
+    if not IsSafeObj(tip) or not rec then
         return
     end
-    TalentGuideUI._hookedTooltip = true
-    hooksecurefunc(_G.GameTooltip, "SetTalent", function(tip, tabIdx, talIdx, isInspect, isPet)
-        if not IsSafeObj(tip) then return end
-        if Safe.Value(isInspect) or Safe.Value(isPet) then return end
-        local TG = ns.TalentGuide
-        if not (TG and TG:IsEnabled()) then return end
-        local rec = TG:GetNextRecommendation()
-        if not rec then return end
-        local tNum = Safe.Number(tabIdx)
-        local iNum = Safe.Number(talIdx)
-        if tNum == rec.tab and iNum == rec.index then
-            local roleLbl = (rec.role and (L[rec.role.labelKey] or rec.role.labelKey)) or ""
-            tip:AddLine(" ")
-            tip:AddLine("|T" .. ICON_CHROMIE .. ":14:14:0:-1|t |cff22c55e" .. L["SocialCentral — Recommended Next Talent (%s)"]:format(roleLbl) .. "|r", 0.30, 0.95, 0.62, true)
-            if rec.reasonKey then
-                tip:AddLine(L[rec.reasonKey] or rec.reasonKey, 0.88, 0.92, 0.96, true)
-            end
-            tip:Show()
+    local sig = tostring(rec.nodeID or rec.index or 0) .. ":" .. tostring(rec.tab or 0) .. ":" .. tostring(ownerKey or "")
+    if tip._scTalentTipSig == sig then
+        return
+    end
+    tip._scTalentTipSig = sig
+    local roleLbl = (rec.role and (L[rec.role.labelKey] or rec.role.labelKey)) or ""
+    tip:AddLine(" ")
+    tip:AddLine("|T" .. ICON_CHROMIE .. ":14:14:0:-1|t |cff22c55e" .. L["SocialCentral — Recommended Next Talent (%s)"]:format(roleLbl) .. "|r", 0.30, 0.95, 0.62, true)
+    if rec.reasonKey then
+        tip:AddLine(L[rec.reasonKey] or rec.reasonKey, 0.88, 0.92, 0.96, true)
+    end
+    tip:Show()
+end
+
+local function InstallTalentTooltipHook()
+    if _G.GameTooltip and not TalentGuideUI._tooltipClearHooked then
+        TalentGuideUI._tooltipClearHooked = true
+        if _G.GameTooltip.HookScript then
+            _G.GameTooltip:HookScript("OnTooltipCleared", function(tip)
+                if IsSafeObj(tip) then
+                    tip._scTalentTipSig = nil
+                end
+            end)
+            _G.GameTooltip:HookScript("OnHide", function(tip)
+                if IsSafeObj(tip) then
+                    tip._scTalentTipSig = nil
+                end
+            end)
+            _G.GameTooltip:HookScript("OnShow", function(tip)
+                if not IsSafeObj(tip) or not IsOfficialTalentsShown() then
+                    return
+                end
+                local TG = ns.TalentGuide
+                if not (TG and TG:IsEnabled()) then
+                    return
+                end
+                local owner = tip.GetOwner and Safe.Value(Safe.Call(tip.GetOwner, tip)) or nil
+                local ownerNodeID = ExtractButtonNodeID(owner)
+                if not ownerNodeID then
+                    return
+                end
+                local rec = TG:GetNextRecommendation()
+                if rec and rec.nodeID and ownerNodeID == rec.nodeID then
+                    AppendTalentRecommendationToTooltip(tip, rec, owner)
+                end
+            end)
         end
-    end)
+    end
+
+    if (not TalentGuideUI._hookedEventRegistry) and _G.EventRegistry and type(_G.EventRegistry.RegisterCallback) == "function" then
+        TalentGuideUI._hookedEventRegistry = true
+        _G.EventRegistry:RegisterCallback("TalentDisplay.TooltipCreated", function(_, button, tooltip)
+            local tip = IsSafeObj(tooltip) and tooltip or _G.GameTooltip
+            if not IsSafeObj(tip) or not IsOfficialTalentsShown() then
+                return
+            end
+            local TG = ns.TalentGuide
+            if not (TG and TG:IsEnabled()) then
+                return
+            end
+            local btnNodeID = ExtractButtonNodeID(button)
+            if not btnNodeID then
+                return
+            end
+            local rec = TG:GetNextRecommendation()
+            if rec and rec.nodeID and btnNodeID == rec.nodeID then
+                AppendTalentRecommendationToTooltip(tip, rec, button)
+            end
+        end, "SocialCentralTalentGuideTooltip")
+    end
+
+    if (not TalentGuideUI._hookedTooltip) and _G.GameTooltip and type(_G.GameTooltip.SetTalent) == "function" then
+        TalentGuideUI._hookedTooltip = true
+        hooksecurefunc(_G.GameTooltip, "SetTalent", function(tip, tabIdx, talIdx, isInspect, isPet)
+            if not IsSafeObj(tip) then return end
+            if Safe.Value(isInspect) or Safe.Value(isPet) then return end
+            local TG = ns.TalentGuide
+            if not (TG and TG:IsEnabled()) then return end
+            local rec = TG:GetNextRecommendation()
+            if not rec then return end
+            local tNum = Safe.Number(tabIdx)
+            local iNum = Safe.Number(talIdx)
+            if tNum == rec.tab and iNum == rec.index then
+                AppendTalentRecommendationToTooltip(tip, rec, "legacy_" .. tostring(tNum) .. "_" .. tostring(iNum))
+            end
+        end)
+    end
+end
+
+local function OnOfficialTalentsShown()
+    local TG = ns.TalentGuide
+    if TG then
+        TG:InvalidateCache()
+        local pt = TG.GetPointSummary and TG:GetPointSummary() or { totalSpent = 0, committedSpent = 0, hasPendingChanges = false }
+        TalentGuideUI._lastSpentSnapshot = pt.totalSpent or 0
+        TalentGuideUI._lastCommittedSnapshot = pt.committedSpent or pt.totalSpent or 0
+        TalentGuideUI._lastHasPending = pt.hasPendingChanges == true
+    end
+    TalentGuideUI:RefreshOfficialWindow()
+    if TalentGuideUI._awaitingOfficialOpen then
+        TalentGuideUI._awaitingOfficialOpen = false
+        if Theme and Theme.HideNpcGuide then
+            Theme:HideNpcGuide("talent_guide_open_menu")
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.12, function()
+                if IsOfficialTalentsShown() then
+                    if ns.TalentGuide then
+                        ns.TalentGuide:InvalidateCache()
+                    end
+                    TalentGuideUI:RefreshOfficialWindow()
+                    TalentGuideUI:ShowInWindowChromieGuide(true)
+                end
+            end)
+        else
+            TalentGuideUI:ShowInWindowChromieGuide(true)
+        end
+    elseif C_Timer and C_Timer.After then
+        -- Wait one frame so pooled Blizzard talent buttons finish layout when Blizz opens TalentsFrame.
+        C_Timer.After(0.08, function()
+            if IsOfficialTalentsShown() then
+                TalentGuideUI:RefreshOfficialWindow()
+            end
+        end)
+    end
+end
+
+local function OnOfficialTalentsHidden()
+    if IsOfficialTalentsShown() then
+        return
+    end
+    HideOverlays()
+    if TalentGuideUI.talentBar then
+        TalentGuideUI.talentBar:Hide()
+    end
+    if Theme and Theme.HideNpcGuide then
+        Theme:HideNpcGuide("talent_guide_window")
+        Theme:HideNpcGuide("talent_guide_celebrate")
+    end
 end
 
 local function AttachOfficialTalentHooks()
-    local host = GetOfficialTalentFrame()
+    local host, sub, kind = GetOfficialTalentComponents()
     if not host then return end
 
-    if TalentGuideUI._hookedFrame ~= host then
-        TalentGuideUI._hookedFrame = host
-        host:HookScript("OnShow", function()
-            local TG = ns.TalentGuide
-            if TG then
-                TG:InvalidateCache()
-                local _, spent = TG:GetAllLiveTrees()
-                TalentGuideUI._lastSpentSnapshot = spent
-            end
-            TalentGuideUI:RefreshOfficialWindow()
-            if TalentGuideUI._awaitingOfficialOpen then
-                TalentGuideUI._awaitingOfficialOpen = false
-                if Theme and Theme.HideNpcGuide then
-                    Theme:HideNpcGuide("talent_guide_open_menu")
-                end
-                if C_Timer and C_Timer.After then
-                    C_Timer.After(0.12, function()
-                        TalentGuideUI:RefreshOfficialWindow()
-                        TalentGuideUI:ShowInWindowChromieGuide(true)
-                    end)
-                else
-                    TalentGuideUI:ShowInWindowChromieGuide(true)
-                end
-            end
-        end)
+    if TalentGuideUI._hookedHost ~= host and host.HookScript then
+        TalentGuideUI._hookedHost = host
+        if kind == "legacy" then
+            TalentGuideUI._hookedFrame = host
+            host:HookScript("OnShow", OnOfficialTalentsShown)
+        end
+        host:HookScript("OnHide", OnOfficialTalentsHidden)
 
-        host:HookScript("OnHide", function()
-            HideOverlays()
-            if TalentGuideUI.talentBar then
-                TalentGuideUI.talentBar:Hide()
-            end
-            if Theme and Theme.HideNpcGuide then
-                Theme:HideNpcGuide("talent_guide_window")
-                Theme:HideNpcGuide("talent_guide_celebrate")
-            end
-        end)
-
-        for t = 1, 3 do
-            local tabBtn = _G["PlayerTalentFrameTab" .. tostring(t)] or _G["TalentFrameTab" .. tostring(t)]
-            if IsSafeObj(tabBtn) and tabBtn.HookScript then
-                tabBtn:HookScript("OnClick", function()
-                    if C_Timer and C_Timer.After then
-                        C_Timer.After(0.05, function()
+        if kind == "legacy" then
+            for t = 1, 3 do
+                local tabBtn = _G["PlayerTalentFrameTab" .. tostring(t)] or _G["TalentFrameTab" .. tostring(t)]
+                if IsSafeObj(tabBtn) and tabBtn.HookScript then
+                    tabBtn:HookScript("OnClick", function()
+                        if C_Timer and C_Timer.After then
+                            C_Timer.After(0.05, function()
+                                TalentGuideUI:RefreshOfficialWindow()
+                                if Theme and Theme.IsNpcGuideShown and Theme:IsNpcGuideShown("talent_guide_window") then
+                                    TalentGuideUI:ShowInWindowChromieGuide(true)
+                                end
+                            end)
+                        else
                             TalentGuideUI:RefreshOfficialWindow()
-                            if Theme and Theme.IsNpcGuideShown and Theme:IsNpcGuideShown("talent_guide_window") then
-                                TalentGuideUI:ShowInWindowChromieGuide(true)
-                            end
-                        end)
-                    else
-                        TalentGuideUI:RefreshOfficialWindow()
-                    end
-                end)
+                        end
+                    end)
+                end
             end
+        end
+    end
+
+    if IsSafeObj(sub) and sub ~= host and TalentGuideUI._hookedSub ~= sub and sub.HookScript then
+        TalentGuideUI._hookedSub = sub
+        TalentGuideUI._hookedFrame = host
+        sub:HookScript("OnShow", OnOfficialTalentsShown)
+        sub:HookScript("OnHide", OnOfficialTalentsHidden)
+    end
+
+    if IsSafeObj(sub) and kind ~= "legacy" then
+        local searchBox = sub.SearchBox
+        if IsSafeObj(searchBox) and TalentGuideUI._hookedSearch ~= searchBox and searchBox.HookScript then
+            TalentGuideUI._hookedSearch = searchBox
+            searchBox:HookScript("OnTextChanged", function()
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0.05, function()
+                        TalentGuideUI:RefreshOfficialWindow()
+                    end)
+                end
+            end)
+        end
+        local applyBtn = sub.ApplyButton or host.ApplyButton
+        if IsSafeObj(applyBtn) and TalentGuideUI._hookedApply ~= applyBtn and applyBtn.HookScript then
+            TalentGuideUI._hookedApply = applyBtn
+            applyBtn:HookScript("OnClick", function()
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0.15, function()
+                        if ns.TalentGuide then
+                            ns.TalentGuide:InvalidateCache()
+                        end
+                        TalentGuideUI:RefreshOfficialWindow()
+                    end)
+                end
+            end)
         end
     end
 
     local sf = GetOfficialTalentScrollFrame()
     if sf and TalentGuideUI._hookedScroll ~= sf and sf.HookScript then
         TalentGuideUI._hookedScroll = sf
-        sf:HookScript("OnVerticalScroll", function()
+        local okV = pcall(sf.HookScript, sf, "OnVerticalScroll", function()
             TalentGuideUI:RefreshScrollOverlaysOnly()
         end)
+        if not okV then
+            pcall(sf.HookScript, sf, "OnMouseWheel", function()
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0.03, function()
+                        TalentGuideUI:RefreshScrollOverlaysOnly()
+                    end)
+                end
+            end)
+        end
     end
 
-    if not TalentGuideUI._hookedUpdate then
+    if kind == "legacy" and not TalentGuideUI._hookedUpdate then
         TalentGuideUI._hookedUpdate = true
         if type(_G.PlayerTalentFrame_Update) == "function" then
             hooksecurefunc("PlayerTalentFrame_Update", function()
@@ -1279,10 +1731,35 @@ function TalentGuideUI:Init()
     AttachOfficialTalentHooks()
     InstallTalentTooltipHook()
 
+    local function OnTalentAddonLoaded()
+        AttachOfficialTalentHooks()
+        InstallTalentTooltipHook()
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.10, function()
+                AttachOfficialTalentHooks()
+                if IsOfficialTalentsShown() then
+                    if TalentGuideUI._awaitingOfficialOpen then
+                        OnOfficialTalentsShown()
+                    else
+                        TalentGuideUI:RefreshOfficialWindow()
+                    end
+                end
+            end)
+        elseif IsOfficialTalentsShown() then
+            OnOfficialTalentsShown()
+        end
+    end
+
+    if _G.EventUtil and type(_G.EventUtil.ContinueOnAddOnLoaded) == "function" then
+        for _, addonName in ipairs({ "Blizzard_PlayerSpells", "Blizzard_ClassTalentUI", "Blizzard_TalentUI" }) do
+            pcall(_G.EventUtil.ContinueOnAddOnLoaded, addonName, OnTalentAddonLoaded)
+        end
+    end
+
     local ev = CreateFrame("Frame")
     ns.RegisterEvent(ev, "ADDON_LOADED", function(_, _, loaded)
-        if loaded == "Blizzard_TalentUI" then
-            AttachOfficialTalentHooks()
+        if loaded == "Blizzard_PlayerSpells" or loaded == "Blizzard_ClassTalentUI" or loaded == "Blizzard_TalentUI" then
+            OnTalentAddonLoaded()
         end
     end)
     self._eventFrame = ev
@@ -1290,17 +1767,28 @@ function TalentGuideUI:Init()
     ns:On("TALENT_GUIDE_UPDATED", function()
         AttachOfficialTalentHooks()
         TalentGuideUI:RefreshOfficialWindow()
-        local host = GetOfficialTalentFrame()
         local TG = ns.TalentGuide
-        if IsObjShown(host) and TG then
-            local _, curSpent = TG:GetAllLiveTrees()
-            local spentIncreased = (TalentGuideUI._lastSpentSnapshot ~= nil) and (curSpent > TalentGuideUI._lastSpentSnapshot)
+        if IsOfficialTalentsShown() and TG then
+            local pt = TG.GetPointSummary and TG:GetPointSummary() or {
+                unspent = TG:GetUnspentPoints(),
+                hasPendingChanges = false,
+                totalSpent = 0,
+                committedSpent = 0,
+            }
+            local unspent = pt.unspent or 0
+            local hasPending = pt.hasPendingChanges == true
+            local curSpent = pt.totalSpent or 0
+            local curCommitted = pt.committedSpent or curSpent
+            local committedIncreased = (TalentGuideUI._lastCommittedSnapshot ~= nil) and (curCommitted > TalentGuideUI._lastCommittedSnapshot)
+            local appliedPending = (TalentGuideUI._lastHasPending == true) and (not hasPending) and (curCommitted >= (TalentGuideUI._lastCommittedSnapshot or 0))
             TalentGuideUI._lastSpentSnapshot = curSpent
+            TalentGuideUI._lastCommittedSnapshot = curCommitted
+            TalentGuideUI._lastHasPending = hasPending
+
             if Theme and Theme.IsNpcGuideShown and Theme:IsNpcGuideShown("talent_guide_window") then
-                local unspent = TG:GetUnspentPoints()
-                if unspent > 0 then
+                if unspent > 0 or hasPending then
                     TalentGuideUI:ShowInWindowChromieGuide(true)
-                elseif spentIncreased and TG:IsChromieAvailable() then
+                elseif (committedIncreased or appliedPending) and TG:IsChromieAvailable() then
                     local keyTxt = TG:GetTalentKeybind()
                     Theme:ShowNpcGuide({
                         key = "talent_guide_celebrate",

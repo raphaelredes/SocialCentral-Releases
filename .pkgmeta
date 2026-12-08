@@ -7,6 +7,7 @@ move-folders:
   SocialCentral/Modules/SocialCentral_FlightTimes: SocialCentral_FlightTimes
   SocialCentral/Modules/SocialCentral_Gather: SocialCentral_Gather
   SocialCentral/Modules/SocialCentral_Group: SocialCentral_Group
+  SocialCentral/Modules/SocialCentral_Guide: SocialCentral_Guide
   SocialCentral/Modules/SocialCentral_Guild: SocialCentral_Guild
   SocialCentral/Modules/SocialCentral_KeepTracking: SocialCentral_KeepTracking
   SocialCentral/Modules/SocialCentral_LFG: SocialCentral_LFG

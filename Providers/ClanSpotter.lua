@@ -229,6 +229,23 @@ function Spotter:TrimRuntimeCaches()
     if cc == 0 then
         chatCooldown = {}
     end
+    for uKey in pairs(activePlatesByUnit) do
+        if UnitExists and Safe.Bool(Safe.Call(UnitExists, uKey)) ~= true then
+            activePlatesByUnit[uKey] = nil
+            activePlateCount = math.max(0, activePlateCount - 1)
+        end
+    end
+    for gKey, uKey in pairs(activePlateUnitByGuid) do
+        if not activePlatesByUnit[uKey] then
+            activePlateUnitByGuid[gKey] = nil
+        end
+    end
+    if next(pendingPlateUnits) == nil then
+        pendingPlateUnits = {}
+    end
+    if self._pendingColdPlates and next(self._pendingColdPlates) == nil then
+        self._pendingColdPlates = {}
+    end
 end
 
 local BYSTANDER_COOLDOWN_SECONDS = 25.0
@@ -4456,6 +4473,7 @@ function Spotter:RegisterEvents()
             "BN_FRIEND_INFO_CHANGED",
             "PLAYER_ENTERING_WORLD",
             "ZONE_CHANGED_NEW_AREA",
+            "PLAYER_CONTROL_GAINED",
             "CHAT_MSG_SAY",
             "CHAT_MSG_YELL",
             "CHAT_MSG_EMOTE",
@@ -4557,6 +4575,9 @@ function Spotter:Init()
                 return
             end
             if event == "NAME_PLATE_UNIT_ADDED" then
+                if UnitOnTaxi and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true then
+                    return
+                end
                 local unit = Safe.String(arg1)
                 if not unit then return end
                 local pGuid = nil
@@ -4628,18 +4649,41 @@ function Spotter:Init()
             elseif event == "PLAYER_FOCUS_CHANGED" then
                 Spotter:InspectUnit("focus", false, false, true)
             elseif event == "UPDATE_MOUSEOVER_UNIT" then
+                if UnitOnTaxi and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true then
+                    return
+                end
                 Spotter:InspectUnit("mouseover", false, false, true)
                 if Safe.Value(Safe.Call(UnitExists, "mouseovertarget")) == true and Safe.Value(Safe.Call(UnitIsPlayer, "mouseovertarget")) == true then
                     Spotter:InspectUnit("mouseovertarget", false, false, false)
                 end
             elseif event == "PLAYER_SOFT_FRIEND_CHANGED" then
+                if UnitOnTaxi and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true then
+                    return
+                end
                 Spotter:InspectUnit("softfriend", false, false, false)
             elseif event == "PLAYER_SOFT_ENEMY_CHANGED" then
+                if UnitOnTaxi and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true then
+                    return
+                end
                 Spotter:InspectUnit("softenemy", false, false, false)
             elseif event == "PLAYER_SOFT_INTERACT_CHANGED" then
+                if UnitOnTaxi and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true then
+                    return
+                end
                 Spotter:InspectUnit("softinteract", false, false, false)
             elseif event == "PLAYER_SOFT_TARGET_CHANGED" then
+                if UnitOnTaxi and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true then
+                    return
+                end
                 Spotter:InspectUnit("softtarget", false, false, false)
+            elseif event == "PLAYER_CONTROL_GAINED" then
+                if not (UnitOnTaxi and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true) and C_Timer and C_Timer.After then
+                    C_Timer.After(0.35, function()
+                        if Spotter:IsEnabled() and not (UnitOnTaxi and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true) then
+                            Spotter:RefreshVisibleNameplates(false)
+                        end
+                    end)
+                end
             elseif event == "GROUP_ROSTER_UPDATE" then
                 groupCacheDirty = true
                 if next(Spotter.entries) ~= nil then

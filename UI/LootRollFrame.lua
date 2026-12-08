@@ -481,6 +481,7 @@ local function ApplyAdaptiveLootRollHeight(win, newHeight, newWidth)
     local left = (wasShown and not isDragging and win.GetLeft) and win:GetLeft() or nil
     local right = (wasShown and not isDragging and win.GetRight) and win:GetRight() or nil
     local top = (wasShown and not isDragging and win.GetTop) and win:GetTop() or nil
+    local bot = (wasShown and not isDragging and win.GetBottom) and win:GetBottom() or nil
     local cx
     if wasShown and not isDragging and win.GetCenter then
         cx = win:GetCenter()
@@ -489,21 +490,34 @@ local function ApplyAdaptiveLootRollHeight(win, newHeight, newWidth)
     if UIParent and UIParent.GetSize then
         uw, uh = UIParent:GetSize()
     end
+    local Theme = ns.Theme
+    local growUp = (Theme and Theme.IsWindowBottomAnchored) and Theme:IsWindowBottomAnchored(win, "loot_roll_helper") or false
     if newWidth ~= nil then
         win:SetWidth(ww)
     end
     win:SetHeight(h)
-    -- Pin the top edge (TOPLEFT / TOPRIGHT) so dynamic comparisons, voter tallies, and tabs only expand/collapse downward.
+    -- Pin the active growth edge (BOTTOM in lower screen so tall stacks grow upward; TOP in upper screen downward).
     if wasShown and not isDragging and left and right and top and uw and uh and uw > 0 and uh > 0 then
         local anchorRight = (cx ~= nil and cx >= (uw * 0.5))
-        local clampedTop = math.max(math.min(uh, h), math.min(uh, top))
         win:ClearAllPoints()
-        if anchorRight then
-            local clampedRight = math.max(ww, math.min(uw, right))
-            win:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", clampedRight - uw, clampedTop - uh)
+        if growUp and bot then
+            local clampedBot = math.max(0, math.min(math.max(0, uh - h), bot))
+            if anchorRight then
+                local clampedRight = math.max(ww, math.min(uw, right))
+                win:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", clampedRight - uw, clampedBot)
+            else
+                local clampedLeft = math.max(0, math.min(math.max(0, uw - ww), left))
+                win:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", clampedLeft, clampedBot)
+            end
         else
-            local clampedLeft = math.max(0, math.min(math.max(0, uw - ww), left))
-            win:SetPoint("TOPLEFT", UIParent, "TOPLEFT", clampedLeft, clampedTop - uh)
+            local clampedTop = math.max(math.min(uh, h), math.min(uh, top))
+            if anchorRight then
+                local clampedRight = math.max(ww, math.min(uw, right))
+                win:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", clampedRight - uw, clampedTop - uh)
+            else
+                local clampedLeft = math.max(0, math.min(math.max(0, uw - ww), left))
+                win:SetPoint("TOPLEFT", UIParent, "TOPLEFT", clampedLeft, clampedTop - uh)
+            end
         end
     end
 end
@@ -1124,7 +1138,7 @@ local function BuildIntegratedPicksSection(f, compBox)
         if not (GameTooltip and picksDrawer._tooltipRows and (#picksDrawer._tooltipRows > 0 or (picksDrawer._pendingVoters and #picksDrawer._pendingVoters > 0))) then
             return
         end
-        GameTooltip:SetOwner(selfBtn, "ANCHOR_LEFT")
+        GameTooltip:SetOwner(selfBtn, (ns.Theme and ns.Theme.GetResponsiveTooltipAnchor) and ns.Theme:GetResponsiveTooltipAnchor(selfBtn, "horizontal") or "ANCHOR_LEFT")
         GameTooltip:ClearLines()
         GameTooltip:AddLine(string.format(L["Live Party Choices (%d):"], #picksDrawer._tooltipRows), 1.0, 0.85, 0.28)
         for i = 1, math.min(20, #picksDrawer._tooltipRows) do
@@ -1504,7 +1518,7 @@ function LootRollUI:EnsureFrame()
     f._scLocked = (ns.db and ns.db.settings and ns.db.settings.lootRollCardLock == true) and true or false
     Theme:MakeMovable(f, {
         key = "loot_roll_helper",
-        anchor = "TOP",
+        anchor = "AUTO_VERTICAL",
         handles = { hdr, f },
         allowLockedRestore = true,
         onReset = ApplyDefaultLootRollPlacement,
@@ -1962,11 +1976,7 @@ function LootRollUI:EnsureFrame()
         selfFrame._lastTimerTxt = nil
         WakeLootFrame(selfFrame)
         if Theme and Theme.HasSavedWindowPosition and Theme:HasSavedWindowPosition("loot_roll_helper") then
-            Theme:RestoreWindowPosition(selfFrame, "loot_roll_helper", false, { allowLockedRestore = true })
-            local savedPos = Theme.GetSavedWindowPosition and Theme:GetSavedWindowPosition("loot_roll_helper")
-            if savedPos and savedPos.anchor ~= "TOP" and Theme.SaveWindowPosition then
-                Theme:SaveWindowPosition(selfFrame, "loot_roll_helper", { anchor = "TOP" })
-            end
+            Theme:RestoreWindowPosition(selfFrame, "loot_roll_helper", false, { anchor = "AUTO_VERTICAL", allowLockedRestore = true })
         end
         ApplyAdaptiveLootRollHeight(selfFrame, selfFrame:GetHeight() or 200)
         LootRollUI:SyncCardLockVisual()
@@ -3329,7 +3339,7 @@ function LootRollUI:EnsureResultsButton()
 
     btn:SetScript("OnEnter", function(selfBtn)
         if not GameTooltip then return end
-        GameTooltip:SetOwner(selfBtn, "ANCHOR_LEFT")
+        GameTooltip:SetOwner(selfBtn, (ns.Theme and ns.Theme.GetResponsiveTooltipAnchor) and ns.Theme:GetResponsiveTooltipAnchor(selfBtn, "horizontal") or "ANCHOR_LEFT")
         GameTooltip:ClearLines()
         GameTooltip:AddLine("|cffffd24dSocialCentral|r — " .. L["Loot Roll Results"], 1, 1, 1)
         local runSum = (ns.LootRoll and ns.LootRoll.GetLatestRunSummary) and ns.LootRoll:GetLatestRunSummary() or nil

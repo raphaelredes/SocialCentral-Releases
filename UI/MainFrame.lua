@@ -10880,6 +10880,37 @@ function UI._LayoutHeaderRightControls(f, isCompactHdr, hasUpdate, remoteVer, is
             leftRef = f.headerHelp
         end
     end
+    if f.chromieGuideBtn then
+        f.chromieGuideBtn:ClearAllPoints()
+        f.chromieGuideBtn:SetPoint("RIGHT", leftRef, "LEFT", gap, 0)
+        local showAsk = (not IsSingleTabEmbedded()) and ((not Theme.IsChromieAddonEnabled) or Theme:IsChromieAddonEnabled())
+        if f.chromieGuideBtn._cIco then
+            local showLabel = (not isEmbeddedMode) and (not isCompactHdr)
+            if showLabel then
+                Theme:SetButtonText(f.chromieGuideBtn, "   " .. L["Ask Chromie"])
+                Theme:StyleButton(f.chromieGuideBtn, "default")
+                Theme:AutoFitButton(f.chromieGuideBtn, 94, 14, 152)
+                f.chromieGuideBtn:SetHeight(22)
+                f.chromieGuideBtn._cIco:SetSize(14, 14)
+                f.chromieGuideBtn._cIco:ClearAllPoints()
+                f.chromieGuideBtn._cIco:SetPoint("LEFT", f.chromieGuideBtn, "LEFT", 6, 0)
+            else
+                Theme:SetButtonText(f.chromieGuideBtn, "")
+                f.chromieGuideBtn._scAutoFit = false
+                f.chromieGuideBtn:SetSize(22, isEmbeddedMode and 24 or 22)
+                Theme:StyleButton(f.chromieGuideBtn, "default")
+                f.chromieGuideBtn._cIco:SetSize(15, 15)
+                f.chromieGuideBtn._cIco:ClearAllPoints()
+                f.chromieGuideBtn._cIco:SetPoint("CENTER", f.chromieGuideBtn, "CENTER", 0, 0)
+            end
+        elseif f.chromieGuideBtn.RefreshTheme then
+            f.chromieGuideBtn:RefreshTheme()
+        end
+        f.chromieGuideBtn:SetShown(showAsk)
+        if f.chromieGuideBtn:IsShown() then
+            leftRef = f.chromieGuideBtn
+        end
+    end
     if f.summaryText and f == frame then
         f.summaryText:ClearAllPoints()
         if (not isEmbeddedMode) and Theme:IsBlizzard() and f.blizzChrome then
@@ -11158,6 +11189,7 @@ local function AnchorEmbeddedTabBar(isCompact)
     addRightControl(frame.updateBtn, isCompact and 24 or 110, gap)
     addRightControl(frame.quickBtn, 18, gap)
     addRightControl(frame.headerHelp, 18, gap)
+    addRightControl(frame.chromieGuideBtn, 20, gap)
 
     local fw = math.floor((frame:GetWidth() or (isCompact and 326 or 640)) + 0.5)
     frame.tabBar._scTargetAvailW = math.max(80, fw - 8 - rightReserve)
@@ -12596,12 +12628,14 @@ function UI._BuildMainFrameUnsafe()
         quickBtn or settingsBtn,
         L["Help: SocialCentral Overview"],
         L["Blizzard-safe social center integrating Friends, Guild, Battle.net, Friendly Nearby, Alts Gold, Watchlist (/who), and Clan Hub."],
-        L["Use '/sc', '/sc check Name', or '/sc config', or click the Minimap button. Hover or click '?' beside any option for detailed guidance."],
+        L["Use '/sc', '/sc ask' (Chromie's Encyclopedia), or '/sc config', or click '?' / the hourglass button anytime for help."],
         "RIGHT",
         "LEFT",
         -6,
         0,
         {
+            key = "overview_header_help",
+            guideTopic = "overview",
             target = header,
             moreInfoLabel = L["Explore more window parts >"],
             detailBackLabel = L["< Back to summary"],
@@ -12631,9 +12665,9 @@ function UI._BuildMainFrameUnsafe()
                 {
                     title = L["Settings & Customization"],
                     tag = "4/4 · " .. L["Settings"],
-                    text = L["Click the gear to customize alerts, themes, Radar, and active modules."],
+                    text = L["Click the gear to customize alerts, themes, Radar, and modules — or click Chromie's hourglass icon (/sc ask) to open her searchable encyclopedia anytime!"],
                     target = function()
-                        return frame and ((frame.settingsBtn and frame.settingsBtn:IsShown() and frame.settingsBtn) or frame.settingsCompactBtn)
+                        return frame and (frame.chromieGuideBtn or (frame.settingsBtn and frame.settingsBtn:IsShown() and frame.settingsBtn) or frame.settingsCompactBtn)
                     end,
                 },
             },
@@ -12689,7 +12723,39 @@ function UI._BuildMainFrameUnsafe()
     )
     frame.headerHelp = headerHelp
 
-    summaryText:SetPoint("RIGHT", headerHelp, "LEFT", -10, 0)
+    local chromieGuideBtn = Theme:CreateButton(header, 108, 22, "   " .. L["Ask Chromie"], "default")
+    Theme:AutoFitButton(chromieGuideBtn, 94, 14, 152)
+    chromieGuideBtn:SetHeight(22)
+    local chromieIco = (chromieGuideBtn._textLayer or chromieGuideBtn):CreateTexture(nil, "OVERLAY", nil, 2)
+    chromieIco:SetSize(14, 14)
+    chromieIco:SetPoint("LEFT", chromieGuideBtn, "LEFT", 6, 0)
+    chromieIco:SetTexture("Interface\\Icons\\INV_Misc_PocketWatch_02")
+    chromieIco:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    chromieGuideBtn._cIco = chromieIco
+    chromieGuideBtn:SetPoint("RIGHT", headerHelp, "LEFT", -6, 0)
+    chromieGuideBtn:SetScript("OnClick", function()
+        if GameTooltip then GameTooltip:Hide() end
+        local curTab = activeTab
+        if ns and ns.OpenChromieGuide then
+            ns:OpenChromieGuide(curTab or "overview")
+        end
+    end)
+    chromieGuideBtn:SetScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_BOTTOMLEFT")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["Ask Chromie (Encyclopedia)"], 1.0, 0.85, 0.25, true)
+        GameTooltip:AddLine(L["Ask Chromie anything about SocialCentral features, shortcuts, or /sc commands — she stays ready without slowing your login."], 0.90, 0.93, 0.96, true)
+        GameTooltip:AddLine(L["Shortcut: /sc ask"], 0.45, 0.85, 1.0, true)
+        GameTooltip:Show()
+    end)
+    chromieGuideBtn:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    frame.chromieGuideBtn = chromieGuideBtn
+    themeTargets[#themeTargets + 1] = { btn = chromieGuideBtn, variant = "default" }
+
+    summaryText:SetPoint("RIGHT", chromieGuideBtn, "LEFT", -10, 0)
     summaryText:SetJustifyH("LEFT")
     summaryText:SetWordWrap(false)
 
@@ -13101,7 +13167,38 @@ function UI._BuildMainFrameUnsafe()
         "RIGHT",
         "RIGHT",
         -2,
-        0
+        0,
+        {
+            key = "alts_tab_help",
+            guideTopic = "alts",
+            target = altsBar,
+            steps = {
+                {
+                    title = L["Help: Account Alts & Gold"],
+                    tag = "1/4 · " .. L["Alts & Gold"],
+                    text = L["Every character you log into automatically snapshots its level, rested XP, zone, guild, and combined gold across your account right here."],
+                    target = altsBar,
+                },
+                {
+                    title = L["Account Vault, Recipes & Mail"],
+                    tag = "2/4 · " .. L["Vault & Inventory"],
+                    text = L["Use the sub-views inside this tab to inspect shared bags, banks, guild vaults, known profession recipes, and incoming cross-character mail without relogging!"],
+                    target = function() return frame and frame.content end,
+                },
+                {
+                    title = L["Search & Contextual Filter Bar"],
+                    tag = "3/4 · " .. L["Search"],
+                    text = L["Type any alt name, item, profession, recipe, or guild in Search above to pinpoint which character holds what you need in seconds."],
+                    target = searchBox,
+                },
+                {
+                    title = L["Inspector & Quick Actions"],
+                    tag = "4/4 · " .. L["Actions"],
+                    text = L["Right-click any alt row to open its equipment/professions snapshot, copy its Armory link, compare builds, or remove stale offline characters."],
+                    target = function() return frame and frame.content end,
+                },
+            },
+        }
     )
 
     local altsGoldText = altsBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")

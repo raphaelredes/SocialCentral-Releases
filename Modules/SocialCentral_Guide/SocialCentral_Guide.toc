@@ -1,0 +1,24 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Chromie Encyclopedia (On-Demand)|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Enciclopédia da Crona (Sob Demanda)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Enciclopedia de Cromi (Bajo Demanda)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Enciclopedia de Cromi (Bajo Demanda)|r
+## Notes: Lightweight, Load-on-Demand conversational encyclopedia with Chromie (/sc ask). Zero login memory until opened.
+## Notes-ptBR: Enciclopédia leve em chat direto com a Crona (/sc ask), carregada apenas quando você abrir (0 de memória no login).
+## Notes-esES: Enciclopedia ligera con Cromi (/sc ask) cargada bajo demanda (0 de memoria al iniciar sesión).
+## Notes-esMX: Enciclopedia ligera con Cromi (/sc ask) cargada bajo demanda (0 de memoria al iniciar sesión).
+## Author: raphaelredes
+## Version: 0.2.49
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## LoadOnDemand: 1
+## DefaultState: enabled
+## IconTexture: Interface\Icons\INV_Misc_PocketWatch_02
+
+GuideData.lua
+GuideUI.lua

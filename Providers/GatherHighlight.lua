@@ -1148,6 +1148,13 @@ function Gather:FindSafeSoftInteractPlate(guid, hintUnit)
 end
 
 function Gather:RefreshSoftInteractNode(eventNewGuid, hintUnit, forceEmit)
+    if UnitOnTaxi and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true then
+        if self.activeNode ~= nil then
+            self.activeNode = nil
+            ns:Emit("GATHER_NODE_CHANGED", nil)
+        end
+        return
+    end
     local s = ns.db and ns.db.settings
     if not s or s.gatherHighlightEnabled ~= true or s.gatherHighlightEnhanceRange == false then
         if self.activeNode ~= nil then
@@ -1352,6 +1359,7 @@ function Gather:Init()
     evtFrame:RegisterEvent("CHAT_MSG_SKILL")
     evtFrame:RegisterEvent("SPELLS_CHANGED")
     evtFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+    evtFrame:RegisterEvent("PLAYER_CONTROL_GAINED")
     self._evtFrame = evtFrame
 
     local unitEvtFrame = CreateFrame("Frame")
@@ -1439,6 +1447,9 @@ function Gather:Init()
                 Gather:RefreshSoftInteractNode()
             end
         elseif event == "NAME_PLATE_UNIT_ADDED" then
+            if UnitOnTaxi and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true then
+                return
+            end
             local unitTok = Safe and Safe.String and Safe.String(arg1) or nil
             if unitTok and ns.db and ns.db.settings and ns.db.settings.gatherHighlightEnabled == true then
                 if unitTok == "softinteract"
@@ -1447,6 +1458,17 @@ function Gather:Init()
                 then
                     Gather:RefreshSoftInteractNode(nil, unitTok, true)
                 end
+            end
+        elseif event == "PLAYER_CONTROL_GAINED" then
+            if not (UnitOnTaxi and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true)
+                and ns.db and ns.db.settings and ns.db.settings.gatherHighlightEnabled == true
+                and C_Timer and C_Timer.After
+            then
+                C_Timer.After(0.25, function()
+                    if ns.db and ns.db.settings and ns.db.settings.gatherHighlightEnabled == true then
+                        Gather:RefreshSoftInteractNode()
+                    end
+                end)
             end
         elseif event == "PLAYER_REGEN_ENABLED" then
             if Gather.pendingCVarSync then

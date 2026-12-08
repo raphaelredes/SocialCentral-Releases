@@ -8,7 +8,7 @@
 ## Notes-esES: Activa a la asistente Cromi con burbujas interactivas, recorridos guiados y sugerencias proactivas.
 ## Notes-esMX: Activa a la asistente Cromi con burbujas interactivas, recorridos guiados y sugerencias proactivas.
 ## Author: raphaelredes
-## Version: 0.2.48
+## Version: 0.2.49
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

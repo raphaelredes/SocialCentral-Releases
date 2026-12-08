@@ -8,7 +8,7 @@
 ## Notes-esES: Activa el resaltado oficial en Hierbas, Menas, Bancos de Peces y Tesoros con brillo y botón rápido.
 ## Notes-esMX: Activa el resaltado oficial en Hierbas, Menas, Bancos de Peces y Tesoros con brillo y botón rápido.
 ## Author: raphaelredes
-## Version: 0.2.48
+## Version: 0.2.49
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

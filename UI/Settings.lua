@@ -690,8 +690,13 @@ function Search.RefreshCardStates()
                     end
                 end
             elseif e.kind == "stepper" and e.getter then
-                local u = (e.unit and e.unit ~= "") and (" " .. e.unit) or ""
-                card.sVal:SetText(tostring(e.getter()) .. u)
+                local curV = e.getter()
+                if type(e.formatter) == "function" then
+                    card.sVal:SetText(tostring(e.formatter(curV)))
+                else
+                    local u = (e.unit and e.unit ~= "") and (" " .. e.unit) or ""
+                    card.sVal:SetText(tostring(curV) .. u)
+                end
                 ns.Theme:StyleButton(card.sMinus, "default")
                 ns.Theme:StyleButton(card.sPlus, "default")
                 card.sMinus:SetEnabled(modOn)
@@ -1622,7 +1627,7 @@ local function CreateChoiceRow(parent, anchorTo, yOffset, options, getter, sette
     return row
 end
 
-local function CreateStepperRow(parent, anchorTo, yOffset, minVal, maxVal, unit, getter, setter, stepSize)
+local function CreateStepperRow(parent, anchorTo, yOffset, minVal, maxVal, unit, getter, setter, stepSize, formatter)
     local step = stepSize or 1
     local row = CreateFrame("Frame", nil, parent)
     row:SetPoint("TOPLEFT", anchorTo, "BOTTOMLEFT", 0, yOffset or -6)
@@ -1647,7 +1652,9 @@ local function CreateStepperRow(parent, anchorTo, yOffset, minVal, maxVal, unit,
     end
 
     local function RefreshValue()
-        local txt = (unit and unit ~= "") and string.format("%d %s", getter(), unit) or tostring(getter())
+        local curV = getter()
+        local txt = (type(formatter) == "function") and tostring(formatter(curV))
+            or ((unit and unit ~= "") and string.format("%d %s", curV, unit) or tostring(curV))
         if row._scLastValTxt ~= txt then
             row._scLastValTxt = txt
             valueText:SetText(txt)
@@ -1655,7 +1662,7 @@ local function CreateStepperRow(parent, anchorTo, yOffset, minVal, maxVal, unit,
         local fontSz = GetActiveBodyFontSize()
         local btnH = math.max(24, math.ceil(fontSz + 10))
         local btnW = math.max(28, math.ceil(fontSz + 15))
-        local valW = math.max(88, math.ceil(fontSz * 5.2))
+        local valW = math.max(96, math.ceil(fontSz * 5.8))
         minus:SetSize(btnW, btnH)
         plus:SetSize(btnW, btnH)
         valueText:SetWidth(valW)
@@ -1699,6 +1706,7 @@ local function CreateStepperRow(parent, anchorTo, yOffset, minVal, maxVal, unit,
         maxVal = maxVal,
         unit = unit,
         step = step,
+        formatter = formatter,
         getter = getter,
         setter = setter,
         helpTitle = meta and meta.helpTitle or stepTitle,
@@ -2872,6 +2880,127 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
     }
 end
 
+local function BuildQuickReplyOpacityControls(nf, anchorTo, deps, NotifySettingChanged)
+    local function GetOfficialPctNow()
+        if ns.QuickReply and ns.QuickReply.GetBlizzardOfficialChatAlpha then
+            return math.max(0, math.min(100, math.floor(ns.QuickReply:GetBlizzardOfficialChatAlpha() * 100 + 0.5)))
+        end
+        return 16
+    end
+    local function ApplyLiveOpacity()
+        if ns.Theme and ns.Theme.MarkPromptAnswered then
+            ns.Theme:MarkPromptAnswered("quickReplyFadePromptAnswered", "quick_reply_fade_prompt")
+        end
+        if ns.QuickReply then
+            if ns.QuickReply.UpdateAutoCloseButton then ns.QuickReply:UpdateAutoCloseButton() end
+            if ns.QuickReply.ApplyCombatFadeStep then ns.QuickReply:ApplyCombatFadeStep(0, true) end
+        end
+        NotifySettingChanged("CHAT_UPDATED")
+    end
+
+    local actLbl = CreateFieldLabel(
+        nf, L["SC Chat active background opacity (hovered / typing):"], anchorTo, -10,
+        L["Help: SC Chat Active Opacity"],
+        L["Controls how opaque SC Chat's background and frame chrome stay while you are hovering, clicking, or typing (100% = solid by default, keeping all messages legible)."],
+        L["Adjust opacity in 5-percent steps (0% = clear background, 100% = opaque), or pick presets anytime from SC Chat's top '...' -> Visibility & Transparency menu."]
+    )
+    actLbl:ClearAllPoints()
+    actLbl:SetPoint("TOPLEFT", anchorTo, "BOTTOMLEFT", -24, -10)
+    Search.SetPendingMeta(
+        L["SC Chat active background opacity (hovered / typing):"],
+        L["Help: SC Chat Active Opacity"],
+        L["Controls how opaque SC Chat's background and frame chrome stay while you are hovering, clicking, or typing (100% = solid by default, keeping all messages legible)."],
+        L["Adjust opacity in 5-percent steps (0% = clear background, 100% = opaque), or pick presets anytime from SC Chat's top '...' -> Visibility & Transparency menu."],
+        "quick reply sc chat active transparency opacity active hover"
+    )
+    local actStep = CreateStepperRow(
+        nf, actLbl, -4, 0, 100, "%",
+        function()
+            local v = ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyActiveAlpha)
+            return (v ~= nil) and math.max(0, math.min(100, math.floor(v + 0.5))) or 100
+        end,
+        function(val)
+            if ns.db and ns.db.settings then
+                ns.db.settings.quickReplyActiveAlpha = math.max(0, math.min(100, math.floor((tonumber(val) or 100) + 0.5)))
+                ApplyLiveOpacity()
+            end
+        end,
+        5
+    )
+
+    local inactModeLbl = CreateFieldLabel(
+        nf, L["SC Chat inactive (idle) background transparency:"], actStep, -8,
+        L["Help: SC Chat Inactive Opacity"],
+        L["By default, SC Chat automatically matches Blizzard Official Chat's background opacity while keeping chat messages readable and without altering Official Chat itself."],
+        L["Leave 'Match Blizzard Official Chat (Default)' selected or pick 'Custom (%)' to tune your exact inactive background opacity below."]
+    )
+    Search.SetPendingMeta(
+        L["SC Chat inactive (idle) background transparency:"],
+        L["Help: SC Chat Inactive Opacity"],
+        L["By default, SC Chat automatically matches Blizzard Official Chat's background opacity while keeping chat messages readable and without altering Official Chat itself."],
+        L["Leave 'Match Blizzard Official Chat (Default)' selected or pick 'Custom (%)' to tune your exact inactive background opacity below."],
+        "quick reply sc chat inactive idle transparency opacity blizzard official"
+    )
+    local inactModeRow = CreateChoiceRow(
+        nf, inactModeLbl, -4,
+        {
+            { value = "official", label = L["Match Blizzard Official Chat (Default)"], width = 260 },
+            { value = "custom", label = L["Custom (%)"], width = 150 },
+        },
+        function()
+            local v = ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyInactiveAlpha)
+            return (v ~= nil and v >= 0) and "custom" or "official"
+        end,
+        function(mode)
+            if not (ns.db and ns.db.settings) then return end
+            if mode == "official" then
+                ns.db.settings.quickReplyInactiveAlpha = -1
+            elseif tonumber(ns.db.settings.quickReplyInactiveAlpha or -1) < 0 then
+                ns.db.settings.quickReplyInactiveAlpha = GetOfficialPctNow()
+            end
+            ApplyLiveOpacity()
+        end
+    )
+
+    local inactStepLbl = CreateFieldLabel(
+        nf, L["Custom inactive background opacity (%):"], inactModeRow, -6,
+        L["Help: SC Chat Custom Inactive Opacity"],
+        L["Sets your custom background & chrome opacity percentage whenever SC Chat is inactive (or always when idle timer is set to Always Transparent 0s)."],
+        L["Step from 0% (completely clear background with crisp text) to 100% (opaque), or pick presets from SC Chat's top '...' -> Visibility & Transparency menu."]
+    )
+    inactStepLbl:ClearAllPoints()
+    inactStepLbl:SetPoint("TOPLEFT", inactModeRow, "BOTTOMLEFT", 24, -6)
+    Search.SetPendingMeta(
+        L["Custom inactive background opacity (%):"],
+        L["Help: SC Chat Custom Inactive Opacity"],
+        L["Sets your custom background & chrome opacity percentage whenever SC Chat is inactive (or always when idle timer is set to Always Transparent 0s)."],
+        L["Step from 0% (completely clear background with crisp text) to 100% (opaque), or pick presets from SC Chat's top '...' -> Visibility & Transparency menu."],
+        "quick reply sc chat custom inactive opacity transparency %"
+    )
+    local inactStep = CreateStepperRow(
+        nf, inactStepLbl, -4, 0, 100, "%",
+        function()
+            local v = ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyInactiveAlpha)
+            if v ~= nil and v >= 0 then
+                return math.max(0, math.min(100, math.floor(v + 0.5)))
+            end
+            return GetOfficialPctNow()
+        end,
+        function(val)
+            if ns.db and ns.db.settings then
+                ns.db.settings.quickReplyInactiveAlpha = math.max(0, math.min(100, math.floor((tonumber(val) or 16) + 0.5)))
+                ApplyLiveOpacity()
+            end
+        end,
+        5
+    )
+
+    AddDeps(deps.chat, actLbl, actStep, inactModeLbl, inactModeRow, inactStepLbl, inactStep)
+    AddDeps(deps.qrActive, actLbl, actStep, inactModeLbl, inactModeRow, inactStepLbl, inactStep)
+    AddDeps(deps.qrFade, inactModeLbl, inactModeRow, inactStepLbl, inactStep)
+    return inactStep
+end
+
 local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySettingChanged, refs)
     local mpHeader = AddSectionHeader(
         nf,
@@ -3365,7 +3494,7 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
     )
 
     local qrIdleFadeCb = CreateCheckbox(
-        nf, L["Make Quick Reply transparent after inactivity"], qrEnterOpenCb, -6,
+        nf, L["Make Quick Reply background transparent after inactivity"], qrEnterOpenCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.quickReplyIdleFade ~= false end,
         function(checked)
             ns.db.settings.quickReplyIdleFade = checked
@@ -3380,28 +3509,31 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
             NotifySettingChanged("CHAT_UPDATED")
         end,
         L["Help: Quick Reply Idle Transparency"],
-        L["Keeps Quick Reply visible at all times while automatically fading it to a gentle transparent state after the configured seconds of inactivity."],
-        L["Hovering, clicking, or typing immediately restores full visibility. Uncheck if you want Quick Reply to remain fully opaque at all times."]
+        L["Keeps SC Chat visible at all times while smoothly fading its background and frame chrome to Official Blizzard Chat transparency (or your custom level) without dimming chat text."],
+        L["Hovering, clicking, or typing immediately restores your Active opacity. Set the timer to 0s (Always) for instant idle transparency, or uncheck to stay at Active opacity."]
     )
 
     local qrFadeDurLbl = nf:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     qrFadeDurLbl:SetPoint("TOPLEFT", qrIdleFadeCb, "BOTTOMLEFT", 24, -6)
-    qrFadeDurLbl:SetText(L["Seconds before Quick Reply becomes transparent:"])
+    qrFadeDurLbl:SetText(L["Seconds before SC Chat background turns transparent (0s = Always):"])
     HelpBtn(
         nf, qrFadeDurLbl, L["Help: Quick Reply Transparency Delay"],
-        L["Sets how many seconds Quick Reply waits without interaction before turning transparent (15 seconds by default)."],
-        L["You can also adjust this timer or keep Quick Reply fully opaque directly from the timer button in the Quick Reply header."]
+        L["Sets how many seconds SC Chat waits without interaction before turning transparent (0s = Always Transparent immediately when unfocused, 15s by default)."],
+        L["You can also select Always Transparent, 5s-120s presets, or Always Opaque from the '...' button -> Visibility & Transparency in the SC Chat header."]
     )
 
     Search.SetPendingMeta(
-        L["Seconds before Quick Reply becomes transparent:"],
+        L["Seconds before SC Chat background turns transparent (0s = Always):"],
         L["Help: Quick Reply Transparency Delay"],
-        L["Sets how many seconds Quick Reply waits without interaction before turning transparent (15 seconds by default)."],
-        L["You can also adjust this timer or keep Quick Reply fully opaque directly from the timer button in the Quick Reply header."]
+        L["Sets how many seconds SC Chat waits without interaction before turning transparent (0s = Always Transparent immediately when unfocused, 15s by default)."],
+        L["You can also select Always Transparent, 5s-120s presets, or Always Opaque from the '...' button -> Visibility & Transparency in the SC Chat header."]
     )
     local qrFadeDurStep = CreateStepperRow(
-        nf, qrFadeDurLbl, -4, 5, 120, "s",
-        function() return (ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyFadeDelay)) or 15 end,
+        nf, qrFadeDurLbl, -4, 0, 120, "s",
+        function()
+            local v = ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyFadeDelay)
+            return (v ~= nil) and v or 15
+        end,
         function(val)
             if ns.db and ns.db.settings then
                 ns.db.settings.quickReplyFadeDelay = val
@@ -3410,18 +3542,26 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
                     ns.Theme:MarkPromptAnswered("quickReplyFadePromptAnswered", "quick_reply_fade_prompt")
                 end
                 if ns.QuickReply then
-                    ns.QuickReply._lastOpaqueActivityAt = (GetTime and GetTime()) or 0
+                    ns.QuickReply._lastOpaqueActivityAt = (val == 0) and 0 or ((GetTime and GetTime()) or 0)
                     if ns.QuickReply.UpdateAutoCloseButton then ns.QuickReply:UpdateAutoCloseButton() end
                     if ns.QuickReply.ApplyCombatFadeStep then ns.QuickReply:ApplyCombatFadeStep(0, true) end
                 end
                 NotifySettingChanged("CHAT_UPDATED")
             end
         end,
-        5
+        5,
+        function(val)
+            if (tonumber(val) or 0) <= 0 then
+                return L["Always (0s)"]
+            end
+            return string.format("%d s", math.floor((tonumber(val) or 15) + 0.5))
+        end
     )
 
+    local qrOpacityTail = BuildQuickReplyOpacityControls(nf, qrFadeDurStep, deps, NotifySettingChanged)
+
     local qrAutoCloseCb = CreateCheckbox(
-        nf, L["Auto-close Quick Reply on inactivity (saves draft)"], qrFadeDurStep, -8,
+        nf, L["Auto-close Quick Reply on inactivity (saves draft)"], qrOpacityTail, -8,
         function() return (ns.db and ns.db.settings and ns.db.settings.quickReplyAutoClose == true) or false end,
         function(checked)
             ns.db.settings.quickReplyAutoClose = checked
@@ -3443,7 +3583,7 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         L["Click the Minimap icon anytime to reopen with your draft restored, or toggle Always Show / Auto-close directly in the Quick Reply header."]
     )
     qrAutoCloseCb:ClearAllPoints()
-    qrAutoCloseCb:SetPoint("TOPLEFT", qrFadeDurStep, "BOTTOMLEFT", -24, -8)
+    qrAutoCloseCb:SetPoint("TOPLEFT", qrOpacityTail, "BOTTOMLEFT", -24, -8)
 
     local qrAutoCloseDurLbl = nf:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     qrAutoCloseDurLbl:SetPoint("TOPLEFT", qrAutoCloseCb, "BOTTOMLEFT", 24, -6)
@@ -3737,7 +3877,7 @@ local function BuildMinimapBadgeStyleControls(nf, anchorTo, deps, NotifySettingC
     return styleRow
 end
 
-local function BuildMentionsSettingsSection(nf, anchorTo, deps, NotifySettingChanged)
+local function BuildMentionsSettingsSection(nf, anchorTo, deps, NotifySettingChanged, refs)
     local mentionHeader = AddSectionHeader(
         nf,
         L["Mentions & Keywords Radar"],
@@ -3747,6 +3887,10 @@ local function BuildMentionsSettingsSection(nf, anchorTo, deps, NotifySettingCha
         L["Highlights matched words in gold directly inside chat messages, triggers optional alerts, and logs matches in the Mentions Radar whenever your name, nicknames, or keywords appear in selected channels."],
         L["Separate multiple entries with commas (e.g. 'Onyxia, Crusader, Portal, Tank'). Respects Do Not Disturb and Auto-Silence in Instances."]
     )
+    if refs then
+        refs.sectionTargets = refs.sectionTargets or {}
+        refs.sectionTargets.mentions = mentionHeader
+    end
 
     local enableCb = CreateCheckbox(
         nf, L["Enable Mentions & Keywords Radar"], mentionHeader, -6,
@@ -4831,7 +4975,7 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
         L["Leave unchecked if you prefer the 1-click confirmation toast and chat prompt. You can always review or unflag players in Social -> Avoid List."]
     )
 
-    local mentionsBottom = BuildMentionsSettingsSection(nf, autoAvoidLeaverCb, deps, NotifySettingChanged)
+    local mentionsBottom = BuildMentionsSettingsSection(nf, autoAvoidLeaverCb, deps, NotifySettingChanged, refs)
     AddDeps(deps.guild, clanLfgAlertCb, clanLfgDngOnlyCb, clanLfgNearLevelCb, clanLfgAlertSoundCb, clanFilterLbl, clanFilterInput, clanEventAlertCb, clanSignupAlertCb, clanEventRemindersCb, scoutAlertCb)
     AddDeps(deps.group, avoidGrpCb, leaverAlertCb, autoAvoidLeaverCb)
 
@@ -4889,6 +5033,8 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
                 s.quickReplyEnterOpen = true
                 s.quickReplyIdleFade = true
                 s.quickReplyFadeDelay = 15
+                s.quickReplyActiveAlpha = 100
+                s.quickReplyInactiveAlpha = -1
                 s.quickReplyAutoClose = false
                 s.quickReplyAutoCloseDelay = 10
                 s.quickReplyFadeInCombat = false
@@ -5504,6 +5650,10 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         L["Displays the estimated or recorded flight time in the Flight Map tooltip and shows a live arrival countdown bar at the top of the screen while flying."],
         L["Hover any reachable flight point on the Flight Map to see its duration, then take off to watch the draggable top countdown bar count down to your destination."]
     )
+    if refs then
+        refs.sectionTargets = refs.sectionTargets or {}
+        refs.sectionTargets.flightTimes = flightMapHeader
+    end
     local flightMapTimesCb = CreateCheckbox(
         rd, L["Show flight duration on the Flight Map tooltip"], flightMapHeader, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.flightMapTimesEnabled ~= false end,
@@ -5888,10 +6038,52 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
 
     Search.SetPendingMeta(
         nil, nil, nil, nil,
+        "saque loot rolagem rolagens ouro dinheiro moedas aba exclusiva tab grupo geral"
+    )
+    local separateLootTabCb = CreateCheckbox(
+        gn, L["Separate all loot (drops, rolls, guild loot, money) into exclusive 'Loot' tab"], separateWorldTabCb, -6,
+        function() return (not ns.db or not ns.db.settings or ns.db.settings.separateLootChatTab ~= false) end,
+        function(checked)
+            if ns.Chat and ns.Chat.SetLootTabSeparated then
+                ns.Chat:SetLootTabSeparated(checked)
+            elseif ns.db and ns.db.settings then
+                ns.db.settings.separateLootChatTab = checked and true or false
+                ns:Emit("SETTINGS_UPDATED")
+                ns:Emit("CHAT_UPDATED")
+            end
+        end,
+        L["Help: Separate 'Loot' Chat Tab"],
+        L["Routes all loot pickups, group Need/Greed rolls, Loot Roll winner summaries, guild loot, and gold/currency into its own exclusive 'Loot' tab inside SC Chat and Conversations instead of cluttering Group, Guild, General, or World chat."],
+        L["Uncheck if you prefer seeing group rolls and drops mixed into Group, Guild, and General chat, or click the category filter pill inside the Loot tab to show All, Items, Rolls, or Money."]
+    )
+
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
+        "socialcentral sc icone icon aba tab notificacoes avisos geral limpo"
+    )
+    local separateScTabCb = CreateCheckbox(
+        gn, L["Separate SocialCentral info & notices into dedicated [SC] icon tab"], separateLootTabCb, -6,
+        function() return (not ns.db or not ns.db.settings or ns.db.settings.separateScChatTab ~= false) end,
+        function(checked)
+            if ns.Chat and ns.Chat.SetScTabSeparated then
+                ns.Chat:SetScTabSeparated(checked)
+            elseif ns.db and ns.db.settings then
+                ns.db.settings.separateScChatTab = checked and true or false
+                ns:Emit("SETTINGS_UPDATED")
+                ns:Emit("CHAT_UPDATED")
+            end
+        end,
+        L["Help: Separate SocialCentral [SC] Icon Tab"],
+        L["Moves all SocialCentral announcements, alerts, and command output into a compact icon-only tab in SC Chat (and a SocialCentral row in Conversations) so General stays ultra-clean for real player speech and open channels."],
+        L["Uncheck if you prefer seeing SocialCentral messages mixed into General chat, or right-click the [SC] icon tab anytime to switch."]
+    )
+
+    Search.SetPendingMeta(
+        nil, nil, nil, nil,
         "balao baloes bubble chat bubbles overhead fala personagens design tema theme transparência transparencia"
     )
     local worldBubblesCb = CreateCheckbox(
-        gn, L["Style overhead character speech bubbles with SocialCentral Chat design"], separateWorldTabCb, -6,
+        gn, L["Style overhead character speech bubbles with SocialCentral Chat design"], separateScTabCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.worldChatBubblesStyled ~= false end,
         function(checked)
             if ns.db and ns.db.settings then ns.db.settings.worldChatBubblesStyled = checked end
@@ -5907,6 +6099,10 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
         L["Applies SocialCentral Chat's exact borderless rounded bubble design and active Theme colors to overhead character speech bubbles while keeping them slightly translucent."],
         L["Applies automatically in cities and the open world whenever you change Theme. Inside Dungeons, Raids, and PvP Battlegrounds, the game restricts addons from modifying overhead bubbles, so official bubbles appear automatically there."]
     )
+    if refs then
+        refs.sectionTargets = refs.sectionTargets or {}
+        refs.sectionTargets.worldBubbles = worldBubblesCb
+    end
 
     local worldBubblesClassCb = CreateCheckbox(
         gn, L["Tint overhead speech bubble highlight with speaker's class color"], worldBubblesCb, -6,
@@ -6235,7 +6431,7 @@ local function BuildChatShieldSettingsSection(gn, anchorTo, deps, NotifySettingC
     return actRow
 end
 
-local function BuildLfgSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
+local function BuildLfgSettingsSection(gn, anchorTo, deps, NotifySettingChanged, refs)
     local lfgBulletinCb = CreateCheckbox(
         gn, L["Group LFG listings by Dungeon/Raid (Bulletin Board Mode)"], anchorTo, -6,
         function()
@@ -6254,6 +6450,10 @@ local function BuildLfgSettingsSection(gn, anchorTo, deps, NotifySettingChanged)
         L["Organizes Group Finder (I) Browse results under collapsible dungeon, raid, and quest headers with live group counts and open-slot totals."],
         L["Click any header to collapse or expand that dungeon, or right-click a header to toggle Official Chat LFG Watchers."]
     )
+    if refs then
+        refs.sectionTargets = refs.sectionTargets or {}
+        refs.sectionTargets.lfg = lfgBulletinCb
+    end
 
     local lfgFullCb = CreateCheckbox(
         gn, L["Hide full LFG groups (or 0 open slots for my filtered role)"], lfgBulletinCb, -6,
@@ -6478,10 +6678,48 @@ local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySetting
         L["Can be disabled anytime here, from Chromie's intro dialog, or by unchecking SocialCentral_LootTracker in WoW's Esc -> AddOns window."]
     )
 
+    local trackerFixedHudCb = CreateCheckbox(
+        gn,
+        L["Keep fixed compact mini-window on screen in groups & dungeons (ignores ESC)"],
+        trackerEnabledCb,
+        -4,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.lootTrackerFixedHud ~= false end,
+        function(checked)
+            SetTrackerSetting("lootTrackerFixedHud", checked)
+            if checked and ns.LootTracker and ns.LootTracker.SetHudDismissed then
+                ns.LootTracker:SetHudDismissed(false)
+            end
+            if ns.LootTrackerUI and ns.LootTrackerUI.SyncAutoVisibility then
+                ns.LootTrackerUI:SyncAutoVisibility()
+                ns.LootTrackerUI:Refresh()
+            end
+        end,
+        L["Help: Keep Fixed Mini-Window"],
+        L["Shows the small Who-Has-What mini-window automatically inside dungeons/raids (or active outdoor groups once real loot drops), never closing on ESC, and auto-tucking away when solo outside instances until your next run."],
+        L["Uncheck if you only want to open the loot list manually with /sc drops or the Minimap menu."]
+    )
+
+    local trackerCompactCb = CreateCheckbox(
+        gn,
+        L["Start in compact mini-window mode (1-click '+' to expand)"],
+        trackerFixedHudCb,
+        -4,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.lootTrackerCompactMode ~= false end,
+        function(checked)
+            SetTrackerSetting("lootTrackerCompactMode", checked)
+            if ns.LootTrackerUI and ns.LootTrackerUI.SetCompactMode then
+                ns.LootTrackerUI:SetCompactMode(checked)
+            end
+        end,
+        L["Help: Compact Mini-Window"],
+        L["Displays each drop on a sleek single line showing Item -> Holder in a small movable box instead of the full search window."],
+        L["Also toggleable anytime using the '+' / '-' button (or collapse to a thin bar with the up/down arrow / double-click) or right-clicking the window header."]
+    )
+
     local trackerToastCb = CreateCheckbox(
         gn,
         L["Show floating alert on split combinable pieces or key drops"],
-        trackerEnabledCb,
+        trackerCompactCb,
         -4,
         function() return not ns.db or not ns.db.settings or ns.db.settings.lootTrackerAlertSplitToast ~= false end,
         function(checked)
@@ -6602,7 +6840,7 @@ local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySetting
         AddDeps(deps.primaryBtns, openTrackerBtn)
     end
     if deps and deps.loottracker then
-        AddDeps(deps.loottracker, trackerToastCb, trackerAutoOpenCb, trackerImportantCb, trackerLockCb)
+        AddDeps(deps.loottracker, trackerFixedHudCb, trackerCompactCb, trackerToastCb, trackerAutoOpenCb, trackerImportantCb, trackerLockCb)
     end
     return trackerActRow
 end
@@ -7167,6 +7405,10 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
     local expRow = CreateFrame("Frame", nil, gn)
     expRow:SetPoint("TOPLEFT", generalHistRow, "BOTTOMLEFT", 0, -8)
     expRow:SetSize(490, 26)
+    if refs then
+        refs.sectionTargets = refs.sectionTargets or {}
+        refs.sectionTargets.data = expRow
+    end
     local expBtn = ns.Theme:CreateButton(expRow, 260, 22, L["Export / Import Social Notes & Ignores..."], "default")
     ns.Theme:AutoFitButton(expBtn, 250, 22, 450)
     expBtn:SetPoint("LEFT", expRow, "LEFT", 4, 0)
@@ -7513,7 +7755,7 @@ local function BuildTalentGuideSettingsSection(gn, anchorTo, deps, NotifySetting
             NotifySettingChanged()
         end,
         L["Help: Highlight Recommended Talent"],
-        L["Shows a pulsing border and NEXT tag over the recommended talent (or tree tab) inside the official Talents window without blocking your clicks."],
+        L["Shows a pulsing border and NEXT / APPLY tag over your recommended talent (or Apply Changes button) inside the official Talents window without blocking your clicks."],
         L["Uncheck if you prefer using only Chromie's speech bubble without visual icon highlights."]
     )
 
@@ -7738,6 +7980,47 @@ local function BuildWindowTextSizeSection(gn, anchorTo, deps, refs, NotifySettin
     return previewBox
 end
 
+local function BuildChromieGuideRow(gn, anchor, deps, refs)
+    local row = CreateFrame("Frame", nil, gn)
+    row:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -(6 + (anchor and anchor._scExtraBottom or 0)))
+    row:SetPoint("RIGHT", gn, "RIGHT", -16, 0)
+    row:SetHeight(24)
+
+    local btn = ns.Theme:CreateButton(row, 236, 22, L["Ask Chromie (Encyclopedia)..."], "primary")
+    ns.Theme:AutoFitButton(btn, 210, 18, 320)
+    btn:SetPoint("LEFT", row, "LEFT", 0, 0)
+    btn:SetScript("OnClick", function()
+        if ns and ns.OpenChromieGuide then
+            ns:OpenChromieGuide("overview")
+        end
+    end)
+
+    local helpBtn = HelpBtn(
+        row,
+        btn,
+        L["Ask Chromie (Encyclopedia)"],
+        L["Opens Chromie's interactive encyclopedia chat loaded cleanly on demand — search any feature, browse topics by area, inspect active settings, or jump straight to any screen without slowing down your login."],
+        L["Click here, click 'Ask Chromie' in Main Window / Conversations / SC Chat, left-click Chromie on the Quick Access Bar, or type '/sc ask' in chat."]
+    )
+    RegisterFlowActionRow(row, {
+        { btn = btn, help = helpBtn, minW = 210, padX = 18, maxW = 320 },
+    }, gn, 0)
+    Search.Register({
+        kind = "action",
+        title = L["Ask Chromie (Encyclopedia)"],
+        actionLabel = L["Ask Chromie (Encyclopedia)..."],
+        widget = btn,
+        helpTitle = L["Ask Chromie (Encyclopedia)"],
+        description = L["Opens Chromie's interactive encyclopedia chat loaded cleanly on demand — search any feature, browse topics by area, inspect active settings, or jump straight to any screen without slowing down your login."],
+        howText = L["Click here, click 'Ask Chromie' in Main Window / Conversations / SC Chat, left-click Chromie on the Quick Access Bar, or type '/sc ask' in chat."],
+        onTrigger = function() btn:Click() end,
+    })
+    AddDeps(deps.primaryBtns, btn)
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.encyclopedia = row
+    return row
+end
+
 local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     local langHeader = AddSectionHeader(
         gn, L["Language"], nil, -6,
@@ -7815,6 +8098,8 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         L["Choose between Blizzard Official (default in-game portrait window, dark inset, and charcoal-bronze buttons), Modern Theme (optional dark minimalist UI), or Classic Gold."],
         L["Click your preferred design button (or open the visual Preview Picker below); changes apply immediately across all SocialCentral windows without /reload."]
     )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.theme = themeHeader
     Search.SetPendingMeta(
         L["Visual Theme"],
         L["Help: Theme"],
@@ -7957,7 +8242,7 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         end,
         L["Help: Chromie First-Time Tutorials"],
         L["Asks once when you open a SocialCentral window or tab for the first time whether you want Chromie's interactive tour."],
-        L["Uncheck (or click 'Disable all tips' on any Chromie dialog) to silence automatic first-time tips everywhere; manual [?] help buttons remain available anytime, and you can reactivate Chromie anytime from here or the Quick Access Bar's fixed Chromie button without losing saved progress."]
+        L["Uncheck (or click 'Disable all tips' on any Chromie dialog) to silence automatic first-time tips everywhere; manual [?] help buttons and Chromie's Q&A chat stay available anytime, and you can reactivate auto-tips here or by right-clicking (or Shift+Clicking) the Quick Access Bar's fixed Chromie button."]
     )
     if ns.Theme and ns.Theme.IsChromieAddonEnabled and not ns.Theme:IsChromieAddonEnabled() and tutorialPromptsCb._scLabel then
         tutorialPromptsCb._scLabel:SetText(L["Show Chromie first-time tutorial prompts automatically"] .. "  |cffff9b3d(" .. L["Disabled in AddOns"] .. ")|r")
@@ -7965,8 +8250,28 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     refs.sectionTargets = refs.sectionTargets or {}
     refs.sectionTargets.guides = tutorialPromptsCb
 
+    local guideAskPromptCb = CreateCheckbox(
+        gn, L["Show Chromie question spotlight when opening Encyclopedia"], tutorialPromptsCb, -4,
+        function()
+            return not (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("guideAskTipDismissed"))
+        end,
+        function(checked)
+            if ns.SetAccountTutorialShown then
+                ns:SetAccountTutorialShown("guideAskTipDismissed", not checked)
+            elseif ns.db and ns.db.settings then
+                ns.db.settings.guideAskTipDismissed = (not checked)
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Encyclopedia Open Spotlight"],
+        L["Whenever you open Chromie's Encyclopedia, Chromie highlights the question input bar so you know right away where to type questions or '/sc' commands."],
+        L["Uncheck here (or click 'Don't show on future visits' directly inside Chromie's bubble when opening the Encyclopedia) to turn this reminder off — you can still click '?' anytime!"]
+    )
+
+    local chromieGuideRow = BuildChromieGuideRow(gn, guideAskPromptCb, deps, refs)
+
     local chatModeHeader = CreateFieldLabel(
-        gn, L["Exclusive Chat Mode"], tutorialPromptsCb, -10,
+        gn, L["Exclusive Chat Mode"], chromieGuideRow, -10,
         L["Help: Exclusive Chat Mode"],
         L["Forces an exclusive choice between SocialCentral Chat (Quick Reply & Conversations, hiding Blizzard Official Chat) or Official WoW Chat (hiding and disabling all addon chat)."],
         L["Right-click the Minimap or chat emblem icon at any time to switch modes instantly without reloading."]
@@ -8014,6 +8319,8 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         L["Enhances official item and player tooltips with account-wide alt item counts and saved Social Card notes, Red Flags, and recent companions."],
         L["Toggle either tooltip helper below at any time without affecting Blizzard performance or combat safety."]
     )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.tooltips = tooltipsHeader
     local tooltipItemAltsCb = CreateCheckbox(
         gn, L["Show Alt Item Counts in item tooltips"], tooltipsHeader, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.tooltipItemAlts ~= false end,
@@ -8155,7 +8462,7 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         L["Displays the compact SocialCentral quick-mirror bar and standardized [SC] control button below Blizzard's Group Finder (I) Browse tab."],
         L["You can toggle this anytime from here or via the [SC] button directly on Blizzard's Group Finder bar."]
     )
-    local lfgExtraAnchor = BuildLfgSettingsSection(gn, lfgMirrorCb, deps, NotifySettingChanged)
+    local lfgExtraAnchor = BuildLfgSettingsSection(gn, lfgMirrorCb, deps, NotifySettingChanged, refs)
     local verCb = CreateCheckbox(
         gn, L["Check for addon updates (DBM-style peer alerts)"], lfgExtraAnchor, -6,
         function() return ns.db and ns.db.settings.versionCheck ~= false end,
@@ -8228,6 +8535,9 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 s.lootRollResultsButtonLock = false
                 s.lootRollCardLock = false
                 s.lootTrackerEnabled = false
+                s.lootTrackerFixedHud = true
+                s.lootTrackerCompactMode = true
+                s.lootTrackerCollapsed = false
                 s.lootTrackerAlertSplitToast = true
                 s.lootTrackerAutoOpenOnSplit = false
                 s.lootTrackerImportantOnlyDefault = true
@@ -8271,14 +8581,23 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 s.separateAddonChatTab = false
                 s.separateWorldChatTab = true
                 s.worldTabFilter = "all"
+                s.separateLootChatTab = true
+                s.lootTabFilter = "all"
+                s.separateScChatTab = true
                 s.slashHelpWindowEnabled = true
                 s.worldChatBubblesStyled = true
                 s.worldChatBubblesClassColors = true
                 s.monsterFleeBubble = true
                 s.playerAfkBanner = true
                 if type(s.generalFeedFilters) == "table" then
-                    s.generalFeedFilters.otherAddons = true
-                    s.generalFeedFilters.addonErrors = true
+                    s.generalFeedFilters.public = true
+                    s.generalFeedFilters.sayYell = true
+                    s.generalFeedFilters.loot = false
+                    s.generalFeedFilters.achievement = false
+                    s.generalFeedFilters.monster = false
+                    s.generalFeedFilters.system = false
+                    s.generalFeedFilters.otherAddons = false
+                    s.generalFeedFilters.addonErrors = false
                 end
                 s.chatAntiSpamEnabled = false
                 s.chatAntiSpamBlockFlood = true
@@ -9139,8 +9458,8 @@ local function BuildPanelUnsafe()
     SelectCategoryTab(activeCategoryTab)
     selectCategoryTabFn = SelectCategoryTab
     focusSectionFn = function(sectionKey)
-        if not sectionKey then return end
-        local target = refs.sectionTargets and refs.sectionTargets[sectionKey]
+        if not sectionKey or not refs.sectionTargets then return end
+        local target = refs.sectionTargets[sectionKey] or refs.sectionTargets[tostring(sectionKey):lower()]
         local page = pages and pages[activeCategoryTab]
         if target and page and page:IsShown() then
             ScrollToSectionHeader(page, target)

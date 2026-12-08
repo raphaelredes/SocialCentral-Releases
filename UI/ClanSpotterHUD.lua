@@ -379,7 +379,10 @@ end
 
 local function ShowHUDTooltip(owner, titleText, line1, line2)
     if not GameTooltip then return end
-    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    local tipAnchor = (Theme and Theme.GetResponsiveTooltipAnchor)
+        and Theme:GetResponsiveTooltipAnchor(owner, "horizontal")
+        or "ANCHOR_RIGHT"
+    GameTooltip:SetOwner(owner, tipAnchor)
     GameTooltip:ClearLines()
     GameTooltip:AddLine(titleText or "", 1, 0.85, 0.25)
     if line1 and line1 ~= "" then
@@ -969,6 +972,9 @@ local function ApplySpotterFrameLayout(f, showNav, actionOpen, hasActionNote, cu
         end
     end
 
+    if Theme and Theme.SyncVerticalAutoAnchor then
+        Theme:SyncVerticalAutoAnchor(f, "spotter")
+    end
     f:SetHeight(wantH)
     if ns.NotificationToast and ns.NotificationToast.LayoutStack then
         ns.NotificationToast:LayoutStack()
@@ -1644,13 +1650,16 @@ function SpotterHUD:BuildFrame()
 
     Theme:MakeMovable(f, {
         key = "spotter",
-        anchor = "TOP",
+        anchor = "AUTO_VERTICAL",
         combatLock = true,
         locked = function()
             return ns.db and ns.db.settings and ns.db.settings.spotterLockHUD == true
         end,
         handles = { f, navBar, actionPanel },
-        onStop = function()
+        onStop = function(win)
+            if Theme and Theme.SyncVerticalAutoAnchor then
+                Theme:SyncVerticalAutoAnchor(win, "spotter")
+            end
             if ns.NotificationToast and ns.NotificationToast.LayoutStack then
                 ns.NotificationToast:LayoutStack()
             end

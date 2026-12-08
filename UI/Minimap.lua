@@ -671,6 +671,11 @@ local function OpenContextMenu(anchor)
                     ns.Settings:Open()
                 end
             end)
+            if (not ns.Theme or not ns.Theme.IsChromieAddonEnabled or ns.Theme:IsChromieAddonEnabled()) and ns and ns.OpenChromieGuide then
+                root:CreateButton(L["Ask Chromie (Encyclopedia)..."], function()
+                    ns:OpenChromieGuide("overview")
+                end)
+            end
             root:CreateDivider()
             if not ns.Compat or not ns.Compat.IsWindowIntegrationEnabled or ns.Compat.IsWindowIntegrationEnabled("I") then
                 root:CreateButton(L["Looking for Group (I)"], function()
@@ -2486,7 +2491,7 @@ local function EnsureButton()
     button:SetScript("OnEnter", function(self)
         BadgeCluster:SetHovered(true)
         if GameTooltip then
-            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetOwner(self, (ns.Theme and ns.Theme.GetResponsiveTooltipAnchor) and ns.Theme:GetResponsiveTooltipAnchor(self, "horizontal") or "ANCHOR_LEFT")
             PopulateTooltip(GameTooltip)
             GameTooltip:Show()
         end
@@ -2610,7 +2615,7 @@ local function EnsureChatButton()
     end)
     chatButton:SetScript("OnEnter", function(selfBtn)
         if GameTooltip then
-            GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
+            GameTooltip:SetOwner(selfBtn, (ns.Theme and ns.Theme.GetResponsiveTooltipAnchor) and ns.Theme:GetResponsiveTooltipAnchor(selfBtn, "horizontal") or "ANCHOR_RIGHT")
             PopulateTooltip(GameTooltip)
             GameTooltip:Show()
         end
@@ -7277,6 +7282,33 @@ function QuickReply:InvalidateFocusVisuals()
     end
 end
 
+function QuickReply:GetResolvedChatInputFontSpec(f)
+    f = f or self.frame
+    local SafeRef = ns.Safe
+    local Theme = ns.Theme
+    local sz = (ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyFontSize)) or 0
+    local offPath, offSize, offFlags
+    if Theme and Theme.GetAddonChatFontSpec then
+        offPath, offSize, offFlags = Theme:GetAddonChatFontSpec()
+    elseif Theme and Theme.GetOfficialChatFontSpec then
+        offPath, offSize, offFlags = Theme:GetOfficialChatFontSpec()
+    end
+    local msgFont, msgSize, msgFlags = nil, nil, nil
+    if f and f.msgFrame and f.msgFrame.GetFont then
+        local okM, fp, fs, ff = pcall(f.msgFrame.GetFont, f.msgFrame)
+        local sFp = SafeRef and SafeRef.String(fp) or (type(fp) == "string" and fp or nil)
+        local sFs = SafeRef and SafeRef.Number(fs) or (type(fs) == "number" and fs or nil)
+        local sFf = SafeRef and SafeRef.String(ff) or (type(ff) == "string" and ff or "")
+        if okM and sFp and sFp ~= "" and sFs and sFs > 0 then
+            msgFont, msgSize, msgFlags = sFp, sFs, sFf or ""
+        end
+    end
+    local targetSize = (sz >= 10 and sz <= 24) and sz or (offSize or msgSize or 14)
+    local fontPath = offPath or msgFont or "Fonts\\FRIZQT__.TTF"
+    local fontFlags = (offFlags ~= nil and offFlags ~= "") and offFlags or (msgFlags or "")
+    return fontPath, targetSize, fontFlags
+end
+
 function QuickReply:SyncInputStyleToOfficial(force)
     local f = self.frame
     if not f then
@@ -7289,52 +7321,9 @@ function QuickReply:SyncInputStyleToOfficial(force)
         return
     end
     local SafeRef = ns.Safe
-    local Theme = ns.Theme
     local hdr1 = eb1 and (eb1.header or _G.ChatFrame1EditBoxHeader) or nil
-    local hFont, hSize, hFlags = nil, nil, nil
-    if hdr1 and hdr1.GetFont then
-        local okF, fp, fs, ff = pcall(hdr1.GetFont, hdr1)
-        local sFp = SafeRef and SafeRef.String(fp) or (type(fp) == "string" and fp or nil)
-        local sFs = SafeRef and SafeRef.Number(fs) or (type(fs) == "number" and fs or nil)
-        local sFf = SafeRef and SafeRef.String(ff) or (type(ff) == "string" and ff or "")
-        if okF and sFp and sFp ~= "" and sFs and sFs > 0 then
-            hFont, hSize, hFlags = sFp, sFs, sFf or ""
-        end
-    end
-    local eFont, eSize, eFlags = nil, nil, nil
-    if eb1 and eb1.GetFont then
-        local okE, fp, fs, ff = pcall(eb1.GetFont, eb1)
-        local sFp = SafeRef and SafeRef.String(fp) or (type(fp) == "string" and fp or nil)
-        local sFs = SafeRef and SafeRef.Number(fs) or (type(fs) == "number" and fs or nil)
-        local sFf = SafeRef and SafeRef.String(ff) or (type(ff) == "string" and ff or "")
-        if okE and sFp and sFp ~= "" and sFs and sFs > 0 then
-            eFont, eSize, eFlags = sFp, sFs, sFf or ""
-        end
-    end
-    if (not hFont) and Theme and Theme.GetOfficialChatFontSpec then
-        local offP, offS, offFl = Theme:GetOfficialChatFontSpec()
-        hFont, hSize, hFlags = offP, offS, offFl
-    elseif (not hFont) and _G.ChatFontNormal and _G.ChatFontNormal.GetFont then
-        local okC, fp, fs, ff = pcall(_G.ChatFontNormal.GetFont, _G.ChatFontNormal)
-        local sFp = SafeRef and SafeRef.String(fp) or (type(fp) == "string" and fp or nil)
-        local sFs = SafeRef and SafeRef.Number(fs) or (type(fs) == "number" and fs or nil)
-        local sFf = SafeRef and SafeRef.String(ff) or (type(ff) == "string" and ff or "")
-        if okC and sFp and sFp ~= "" and sFs and sFs > 0 then
-            hFont, hSize, hFlags = sFp, sFs, sFf or ""
-        end
-    end
-    if Theme and Theme.GetOfficialChatFontSpec then
-        local offP, offS, offFl = Theme:GetOfficialChatFontSpec()
-        if (not eFont) or ((tonumber(offS) or 0) > (tonumber(eSize) or 0)) then
-            eFont, eSize, eFlags = offP, offS, offFl
-        end
-        if (tonumber(offS) or 0) > (tonumber(hSize) or 0) then
-            hFont, hSize, hFlags = offP, offS, offFl
-        end
-    end
-    if not eFont then
-        eFont, eSize, eFlags = hFont, hSize, hFlags
-    end
+    local hFont, hSize, hFlags = self:GetResolvedChatInputFontSpec(f)
+    local eFont, eSize, eFlags = hFont, hSize, hFlags
     if f.inputWrap then
         local needInputH = math.max(24, math.min(36, math.ceil((tonumber(eSize) or 14) + 10)))
         if math.abs((f.inputWrap:GetHeight() or 24) - needInputH) >= 1 then
@@ -7394,30 +7383,39 @@ function QuickReply:SyncInputStyleToOfficial(force)
         return
     end
     self._officialInputStyleSig = sig
+    f._scInputPrefixSig = nil
     if f.inputPrefixFs then
         if hFont and f.inputPrefixFs.SetFont then
             pcall(f.inputPrefixFs.SetFont, f.inputPrefixFs, hFont, hSize, hFlags)
-        elseif _G.ChatFontNormal and f.inputPrefixFs.SetFontObject then
-            pcall(f.inputPrefixFs.SetFontObject, f.inputPrefixFs, _G.ChatFontNormal)
         end
         if f.inputPrefixFs.SetShadowOffset then pcall(f.inputPrefixFs.SetShadowOffset, f.inputPrefixFs, sx, sy) end
         if f.inputPrefixFs.SetShadowColor then pcall(f.inputPrefixFs.SetShadowColor, f.inputPrefixFs, sr, sg, sb, sa) end
+        if (f.inputPrefixFs:GetText() or "") ~= "" then
+            f.inputPrefixFs:SetWidth(0)
+            local pw = f.inputPrefixFs:GetStringWidth() or 0
+            if pw > 148 then
+                f.inputPrefixFs:SetWidth(148)
+            end
+        end
         if f.inputWrap then
             f.inputPrefixFs:ClearAllPoints()
             f.inputPrefixFs:SetPoint("LEFT", f.inputWrap, "LEFT", hx, hy)
         end
     end
-    if f.inputBox and eFont and f.inputBox.SetFont then
-        pcall(f.inputBox.SetFont, f.inputBox, eFont, eSize, eFlags)
+    if f.inputBox and eFont then
+        if f.inputBox.SetFont then
+            pcall(f.inputBox.SetFont, f.inputBox, eFont, eSize, eFlags)
+        end
         if f.inputBox.SetShadowOffset then pcall(f.inputBox.SetShadowOffset, f.inputBox, sx, sy) end
         if f.inputBox.SetShadowColor then pcall(f.inputBox.SetShadowColor, f.inputBox, sr, sg, sb, sa) end
+        if f.inputBox.placeholder and f.inputBox.placeholder.SetFont then
+            pcall(f.inputBox.placeholder.SetFont, f.inputBox.placeholder, eFont, eSize, eFlags)
+        end
     end
     if skin and skin._restingLabel then
         local rl = skin._restingLabel
         if hFont and rl.SetFont then
             pcall(rl.SetFont, rl, hFont, hSize, hFlags)
-        elseif _G.ChatFontNormal and rl.SetFontObject then
-            pcall(rl.SetFontObject, rl, _G.ChatFontNormal)
         end
         if rl.SetShadowOffset then pcall(rl.SetShadowOffset, rl, sx, sy) end
         if rl.SetShadowColor then pcall(rl.SetShadowColor, rl, sr, sg, sb, sa) end
@@ -7439,6 +7437,9 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
     local b = (tone and tone[3]) or 0.36
     local hasFocus = (forcedFocus ~= nil) and (forcedFocus == true) or ((eb.HasFocus and eb:HasFocus() == true) == true)
     local hov = (not hasFocus) and ((eb.IsMouseOver and eb:IsMouseOver() == true) == true or (skin.IsMouseOver and skin:IsMouseOver() == true)) or false
+    local opA = (QuickReply._surfaceBgAlpha ~= nil) and QuickReply._surfaceBgAlpha or 1.0
+    local opSig = math.floor(opA * 100 + 0.5)
+    local isOpaque = (opA >= 0.99)
     local br = hasFocus and (QuickReply._focusBorderR or math.min(1, r + (1 - r) * 0.25)) or -1
     local bg = hasFocus and (QuickReply._focusBorderG or math.min(1, g + (1 - g) * 0.25)) or -1
     local bb = hasFocus and (QuickReply._focusBorderB or math.min(1, b + (1 - b) * 0.25)) or -1
@@ -7448,6 +7449,8 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
     if skin._scSkinPalKey == palKey
         and skin._scSkinFocus == hasFocus
         and skin._scSkinHov == hov
+        and skin._scSkinOpSig == opSig
+        and skin._scSkinOpaque == isOpaque
         and skin._scSkinTR == r and skin._scSkinTG == g and skin._scSkinTB == b
         and skin._scSkinBR == br and skin._scSkinBG == bg and skin._scSkinBB == bb
         and skin._scSkinGKey == gKey
@@ -7458,6 +7461,8 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
     skin._scSkinPalKey = palKey
     skin._scSkinFocus = hasFocus
     skin._scSkinHov = hov
+    skin._scSkinOpSig = opSig
+    skin._scSkinOpaque = isOpaque
     skin._scSkinTR, skin._scSkinTG, skin._scSkinTB = r, g, b
     skin._scSkinBR, skin._scSkinBG, skin._scSkinBB = br, bg, bb
     skin._scSkinGKey = gKey
@@ -7466,28 +7471,30 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
     if ns.Theme and ns.Theme.ApplyBackdrop then
         ns.Theme:ApplyBackdrop(skin, "inset", p)
     end
+    local subFill = isOpaque and 1.0 or 0.38
     local inBg = (p and p.inputBg) or QuickReply._DEF_IN_BG
-    if hasFocus then
-        if skin.SetBackdropColor then
-            skin:SetBackdropColor(r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05, 1.0)
-        end
-        if skin.SetBackdropBorderColor then
+    local hasGrad = (skin._scGradBg and skin._scGradBg.IsShown and skin._scGradBg:IsShown()) == true
+    local fillCol = hasFocus and { r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05 } or inBg
+    if ns.Theme and ns.Theme.SetBackdropSurfaceOpacity then
+        skin._scBgOpacity = nil
+        ns.Theme:SetBackdropSurfaceOpacity(skin, subFill, 1.0)
+    end
+    if skin.SetBackdropColor then
+        skin:SetBackdropColor(fillCol[1], fillCol[2], fillCol[3], ((not isOpaque) and hasGrad) and 0 or subFill)
+    end
+    if skin.SetBackdropBorderColor then
+        if hasFocus then
             skin:SetBackdropBorderColor(br, bg, bb, 1.0)
-        end
-        if skin._solidBg then
-            skin._solidBg:SetVertexColor(r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05, 1.0)
-        end
-    else
-        local mult = hov and 0.48 or 0.28
-        if skin.SetBackdropColor then
-            skin:SetBackdropColor(inBg[1], inBg[2], inBg[3], 1.0)
-        end
-        if skin.SetBackdropBorderColor then
+        else
+            local mult = hov and 0.48 or 0.28
             skin:SetBackdropBorderColor(math.min(1, 0.22 + r * mult), math.min(1, 0.23 + g * mult), math.min(1, 0.26 + b * mult), 0.95)
         end
-        if skin._solidBg then
-            skin._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], 1.0)
-        end
+    end
+    if skin._solidBg then
+        skin._solidBg:SetVertexColor(fillCol[1], fillCol[2], fillCol[3], isOpaque and 1.0 or 0.0)
+    end
+    if skin.SetAlpha then
+        skin:SetAlpha(opA)
     end
     if skin._restingLabel then
         if not hasFocus then
@@ -8467,6 +8474,8 @@ function QuickReply:IsWritableThreadKey(threadKey)
         and threadKey ~= ""
         and threadKey ~= "mentions:radar"
         and threadKey ~= "ch:world"
+        and threadKey ~= "ch:loot"
+        and threadKey ~= "ch:sc"
         and threadKey ~= "ch:addons"
         and ns.Chat ~= nil
         and ns.Chat.threads ~= nil
@@ -8474,7 +8483,7 @@ function QuickReply:IsWritableThreadKey(threadKey)
 end
 
 function QuickReply:RecordRecentSentThread(threadKey)
-    if type(threadKey) ~= "string" or threadKey == "" or threadKey == "mentions:radar" or threadKey == "ch:world" or threadKey == "ch:addons" then
+    if type(threadKey) ~= "string" or threadKey == "" or threadKey == "mentions:radar" or threadKey == "ch:world" or threadKey == "ch:loot" or threadKey == "ch:sc" or threadKey == "ch:addons" then
         return
     end
     self._lastSentThreadKey = threadKey
@@ -8920,7 +8929,7 @@ function QuickReply:GetFadeDelaySettings()
     local raw = s and tonumber(s.quickReplyFadeDelay)
     local delay = (raw ~= nil) and raw or 15
     if delay <= 0 then
-        return false, 0
+        delay = 0
     elseif delay < 3 then
         delay = 3
     elseif delay > 120 then
@@ -8929,6 +8938,154 @@ function QuickReply:GetFadeDelaySettings()
         delay = math.floor(delay + 0.5)
     end
     return enabled, delay
+end
+
+function QuickReply:GetBlizzardOfficialChatAlpha()
+    if _G.GetChatWindowInfo then
+        local ok, _, _, _, _, _, winAlpha = pcall(_G.GetChatWindowInfo, 1)
+        local numA = (ok and ns.Safe and ns.Safe.Number) and ns.Safe.Number(winAlpha) or nil
+        if numA ~= nil then
+            return math.max(0.0, math.min(1.0, numA))
+        end
+    end
+    local defA = (ns.Safe and ns.Safe.Number and ns.Safe.Number(_G.DEFAULT_CHATFRAME_ALPHA)) or 0.16
+    return math.max(0.0, math.min(1.0, defA))
+end
+
+function QuickReply:GetTransparencyLevelSettings()
+    local s = ns.db and ns.db.settings
+    local rawAct = s and tonumber(s.quickReplyActiveAlpha)
+    local activePct = (rawAct ~= nil) and math.max(0, math.min(100, math.floor(rawAct + 0.5))) or 100
+    local rawInact = s and tonumber(s.quickReplyInactiveAlpha)
+    local blizzAlpha = self:GetBlizzardOfficialChatAlpha()
+    local blizzPct = math.max(0, math.min(100, math.floor(blizzAlpha * 100 + 0.5)))
+    local inactiveIsOfficial = (rawInact == nil) or (rawInact < 0)
+    local inactivePct = inactiveIsOfficial and blizzPct or math.max(0, math.min(100, math.floor(rawInact + 0.5)))
+    return activePct, inactivePct, inactiveIsOfficial, (activePct / 100), (inactivePct / 100), blizzPct
+end
+
+QuickReply._OPACITY_BACKDROP_CHILDS = {
+    "header", "infoBar", "msgBg", "dueBar", "replyBanner",
+}
+
+QuickReply._OPACITY_GROUP_CHILDS = {
+    "chipsBar", "quickPingsBar",
+}
+
+function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
+    local f = self.frame
+    if not (f and ns.Theme) then
+        return
+    end
+    local curBgA = math.max(0.0, math.min(1.0, tonumber(bgAlpha) or 1.0))
+    local pal = ns.Theme:GetPalette()
+    local palKey = (pal and pal.key) or "dark"
+    local isOfficial = (self.IsOfficialOnlyThread and self:IsOfficialOnlyThread()) == true
+    local ownFocused = (not isOfficial) and (f.inputBox and f.inputBox.HasFocus and f.inputBox:HasFocus()) == true
+    local searchFocused = (f.msgSearchBox and f.msgSearchBox.HasFocus and f.msgSearchBox:HasFocus()) == true
+    local dockedEb = self._activeDockedSkinEb
+    local curSkin = (dockedEb and dockedEb._scDockedSkin) or nil
+    local skinVis = (curSkin and curSkin.IsShown and curSkin:IsShown()) == true
+    if (not forceRefresh)
+        and self._lastSurfaceBgAlpha ~= nil
+        and math.abs(self._lastSurfaceBgAlpha - curBgA) < 0.004
+        and self._lastSurfacePalKey == palKey
+        and self._lastSurfaceSkin == curSkin
+        and self._lastSurfaceSkinVis == skinVis
+        and self._lastSurfaceOfficial == isOfficial
+        and self._lastSurfaceOwnFocus == ownFocused
+        and self._lastSurfaceSearchFocus == searchFocused
+        and self._lastSurfaceDueBar == f.dueBar
+    then
+        return
+    end
+    self._surfaceBgAlpha = curBgA
+    self._lastSurfaceBgAlpha = curBgA
+    self._lastSurfacePalKey = palKey
+    self._lastSurfaceSkin = curSkin
+    self._lastSurfaceSkinVis = skinVis
+    self._lastSurfaceOfficial = isOfficial
+    self._lastSurfaceOwnFocus = ownFocused
+    self._lastSurfaceSearchFocus = searchFocused
+    self._lastSurfaceDueBar = f.dueBar
+
+    local isOpaque = (curBgA >= 0.99)
+    local subFill = isOpaque and 1.0 or 0.38
+    local inBg = (pal and pal.inputBg) or QuickReply._DEF_IN_BG
+
+    if ns.Theme.SetBackdropSurfaceOpacity then
+        ns.Theme:SetBackdropSurfaceOpacity(f, curBgA, curBgA, forceRefresh)
+        for _, childKey in ipairs(QuickReply._OPACITY_BACKDROP_CHILDS) do
+            local child = f[childKey]
+            if child then
+                ns.Theme:SetBackdropSurfaceOpacity(child, subFill, 1.0, forceRefresh)
+                if child._solidBg then
+                    local sCol = (childKey == "replyBanner") and ((pal and pal.inputBg) or (pal and pal.windowBg) or QuickReply._DEF_IN_BG) or inBg
+                    child._solidBg:SetVertexColor(sCol[1], sCol[2], sCol[3], isOpaque and ((childKey == "replyBanner") and 0.96 or 1.0) or 0.0)
+                end
+                if child.SetAlpha then
+                    child:SetAlpha(curBgA)
+                end
+            end
+        end
+        if f.msgSearchBar then
+            if searchFocused and not isOpaque then
+                ns.Theme:SetBackdropSurfaceOpacity(f.msgSearchBar, curBgA, math.max(0.35, curBgA), forceRefresh)
+                f.msgSearchBar:SetAlpha(1.0)
+            else
+                ns.Theme:SetBackdropSurfaceOpacity(f.msgSearchBar, subFill, 1.0, forceRefresh)
+                f.msgSearchBar:SetAlpha(curBgA)
+            end
+        end
+        if f.inputWrap then
+            if f.inputWrap._solidBg then
+                f.inputWrap._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], isOpaque and 1.0 or 0.0)
+            end
+            if ownFocused and not isOpaque then
+                ns.Theme:SetBackdropSurfaceOpacity(f.inputWrap, curBgA, math.max(0.35, curBgA), forceRefresh)
+                f.inputWrap:SetAlpha(1.0)
+            else
+                ns.Theme:SetBackdropSurfaceOpacity(f.inputWrap, subFill, 1.0, forceRefresh)
+                f.inputWrap:SetAlpha(curBgA)
+            end
+        end
+        if curSkin then
+            ns.Theme:SetBackdropSurfaceOpacity(curSkin, subFill, 1.0, forceRefresh)
+            if curSkin._solidBg then
+                curSkin._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], isOpaque and 1.0 or 0.0)
+            end
+            if curSkin.SetAlpha then
+                curSkin:SetAlpha(curBgA)
+            end
+        end
+    else
+        for _, childKey in ipairs(QuickReply._OPACITY_BACKDROP_CHILDS) do
+            local child = f[childKey]
+            if child and child.SetAlpha then child:SetAlpha(curBgA) end
+        end
+        if f.msgSearchBar then f.msgSearchBar:SetAlpha((searchFocused and not isOpaque) and 1.0 or curBgA) end
+        if f.inputWrap then f.inputWrap:SetAlpha((ownFocused and not isOpaque) and 1.0 or curBgA) end
+        if curSkin and curSkin.SetAlpha then curSkin:SetAlpha(curBgA) end
+    end
+    for _, grpKey in ipairs(QuickReply._OPACITY_GROUP_CHILDS) do
+        local grp = f[grpKey]
+        if grp and grp.SetAlpha then
+            grp:SetAlpha(curBgA)
+        end
+    end
+    if type(f._scResizeGrips) == "table" then
+        for _, grip in ipairs(f._scResizeGrips) do
+            if grip and grip.SetAlpha then
+                grip:SetAlpha(curBgA)
+            end
+        end
+    end
+    if f.msgFrame and f.msgFrame.SetVisualFade then
+        f.msgFrame:SetVisualFade(curBgA, 1.0)
+    end
+    if self.UpdateFocusVisuals then
+        self:UpdateFocusVisuals()
+    end
 end
 
 function QuickReply:IsDungeonPersistentMode()
@@ -9022,7 +9179,7 @@ function QuickReply:SetCombatMousePassThrough(passThrough)
     if not singleTargets then
         singleTargets = {
             f, f.header, f.infoBar, f.chipsBar, f.msgBg, f.msgFrame, f.quickPingsBar, f.inputWrap, f.inputBox,
-            f.btnClose, f.btnHelp, f.btnLock, f.btnWindowMenu, f.btnNewChat, f.btnHeaderUnread,
+            f.btnClose, f.btnHelp, f.btnLock, f.btnWindowMenu, f.btnTextSize, f.btnNewChat, f.btnAskChromie, f.btnHeaderUnread,
             f.avatarBtn, f.btnMentionCfg, f.btnCheckWho, f.btnGenChannel, f.btnCharHistory, f.btnGenFilter, f.btnWorldFilter, f.btnGenDropdown, f.btnMsgSearch, f.btnThreadOpts,
             f.btnWhispers, f.chipsPrevBtn, f.chipsNextBtn, f.stickyHeader, f.btnScrollBottom, f.btnAllQuickReplies, f.btnInlineQuickReplies, f.btnSend,
             f.msgSearchBar, f.msgSearchBox, f.msgSearchCloseBtn, f.msgScrollThumb, f.btnPinned, f.replyBanner, f.replyBannerClose,
@@ -9151,6 +9308,9 @@ local function ShouldQuickReplyBeFullyOpaque(selfObj, f)
     if not fadeEnabled then
         return true
     end
+    if fadeDelay <= 0 then
+        return false
+    end
     local lastAct = math.max(selfObj._lastOpaqueActivityAt or 0, selfObj._lastInteractAt or 0, selfObj.lastInputAt or 0, selfObj.openedAt or 0)
     if (now - lastAct) < fadeDelay then
         return true
@@ -9169,50 +9329,68 @@ function QuickReply:ApplyCombatFadeStep(elapsed, instant)
         self._lastPassThroughState = fadeActive
         self:SetCombatMousePassThrough(fadeActive)
     end
-    local targetAlpha = 1.0
-    if fadeActive then
-        targetAlpha = 0.0
-    elseif not ShouldQuickReplyBeFullyOpaque(self, f) then
-        targetAlpha = 0.42
-    end
-    self._combatFadeTargetAlpha = targetAlpha
-    local cur = tonumber(self._combatFadeAlpha)
-    if cur == nil then
-        cur = targetAlpha
+    local wantCombatAlpha = fadeActive and 0.0 or 1.0
+    local curCombat = tonumber(self._combatFadeAlpha)
+    if curCombat == nil then
+        curCombat = wantCombatAlpha
     end
     if instant or not elapsed or elapsed <= 0 then
-        cur = targetAlpha
-    elseif math.abs(cur - targetAlpha) <= 0.01 then
-        cur = targetAlpha
+        curCombat = wantCombatAlpha
+    elseif math.abs(curCombat - wantCombatAlpha) <= 0.01 then
+        curCombat = wantCombatAlpha
     else
-        local speed = (cur < targetAlpha) and 7.0 or (fadeActive and 5.5 or 0.35)
-        local step = math.min(0.12, math.max(0.005, elapsed * speed))
-        if cur < targetAlpha then
-            cur = math.min(targetAlpha, cur + step)
+        local cSpeed = (curCombat < wantCombatAlpha) and 7.0 or 5.5
+        local cStep = math.min(0.14, math.max(0.01, elapsed * cSpeed))
+        if curCombat < wantCombatAlpha then
+            curCombat = math.min(wantCombatAlpha, curCombat + cStep)
         else
-            cur = math.max(targetAlpha, cur - step)
+            curCombat = math.max(wantCombatAlpha, curCombat - cStep)
         end
     end
-    self._combatFadeAnimating = (math.abs(cur - targetAlpha) > 0.01)
+    self._combatFadeTargetAlpha = wantCombatAlpha
+    self._combatFadeAlpha = curCombat
+
+    local isActiveWindow = ShouldQuickReplyBeFullyOpaque(self, f)
+    local _, _, _, activeAlpha, inactiveAlpha = self:GetTransparencyLevelSettings()
+    local targetBgAlpha = fadeActive and (self._bgFadeAlpha or activeAlpha) or (isActiveWindow and activeAlpha or inactiveAlpha)
+    local curBg = tonumber(self._bgFadeAlpha)
+    if curBg == nil then
+        curBg = targetBgAlpha
+    end
+    if instant or not elapsed or elapsed <= 0 then
+        curBg = targetBgAlpha
+    elseif math.abs(curBg - targetBgAlpha) <= 0.008 then
+        curBg = targetBgAlpha
+    else
+        local _, fadeDelay = self:GetFadeDelaySettings()
+        local downSpeed = (fadeDelay <= 0) and 2.4 or 0.65
+        local bSpeed = (curBg < targetBgAlpha) and 7.0 or downSpeed
+        local bStep = math.min(0.14, math.max(0.006, elapsed * bSpeed))
+        if curBg < targetBgAlpha then
+            curBg = math.min(targetBgAlpha, curBg + bStep)
+        else
+            curBg = math.max(targetBgAlpha, curBg - bStep)
+        end
+    end
+    self._bgTargetIsActive = isActiveWindow == true
+    self._bgFadeTargetAlpha = targetBgAlpha
+    self._bgFadeAlpha = curBg
+
+    self._combatFadeAnimating = (math.abs(curCombat - wantCombatAlpha) > 0.01)
+        or (math.abs(curBg - targetBgAlpha) > 0.008)
     if self._combatFadeAnimating and self.WakeOnUpdate then
         self:WakeOnUpdate()
     end
-    self._combatFadeAlpha = cur
+
     local dockedEb = self._activeDockedSkinEb
-    local curSkin = dockedEb and dockedEb._scDockedSkin or nil
-    local isOfficialTab = (self.IsOfficialOnlyThread and self:IsOfficialOnlyThread()) == true
-    if self._lastAppliedQrAlpha ~= cur or self._lastAppliedQrSkin ~= curSkin or self._lastAppliedQrOfficial ~= isOfficialTab then
-        self._lastAppliedQrAlpha = cur
-        self._lastAppliedQrSkin = curSkin
-        self._lastAppliedQrOfficial = isOfficialTab
+    if self._lastAppliedQrAlpha ~= curCombat then
+        self._lastAppliedQrAlpha = curCombat
         if f.SetAlpha then
-            f:SetAlpha(cur)
-        end
-        if f.msgFrame and f.msgFrame.SetVisualFade then
-            f.msgFrame:SetVisualFade(1.0, 1.0)
+            f:SetAlpha(curCombat)
         end
     end
-    if (not fadeActive) and cur <= 0.45 and self._userInteractedWithQr == true and not self._fadePromptCheckedSession then
+    self:ApplySurfaceOpacity(curBg, false)
+    if (not fadeActive) and (not isActiveWindow) and self._userInteractedWithQr == true and not self._fadePromptCheckedSession then
         local nowT = _G.GetTime and _G.GetTime() or 0
         if (nowT - (self.openedAt or nowT)) >= 12 then
             self._fadePromptCheckedSession = true
@@ -9775,11 +9953,14 @@ function QuickReply:UpdateFocusVisuals(nowSec)
     local t = nowSec or (GetTime and GetTime()) or 0
     local edges = f._focusBorderEdges
     local halo = f._focusHaloLayer
+    local opA = (self._surfaceBgAlpha ~= nil) and self._surfaceBgAlpha or 1.0
+    local opSig = math.floor(opA * 100 + 0.5)
 
     if isFocused then
         if self._focusActiveShown
             and self._focusAnimNextAt and t < self._focusAnimNextAt
             and self._focusAnimToneR == r and self._focusAnimToneG == g and self._focusAnimToneB == b
+            and self._focusAnimOpSig == opSig
         then
             return
         end
@@ -9787,26 +9968,30 @@ function QuickReply:UpdateFocusVisuals(nowSec)
         self._focusAnimToneR = r
         self._focusAnimToneG = g
         self._focusAnimToneB = b
+        self._focusAnimOpSig = opSig
         self._focusActiveShown = true
         self._focusDimR = nil
         self._focusDimG = nil
         self._focusDimB = nil
         self._focusDimHover = nil
+        self._focusDimOpSig = nil
         local wave = 0.5 + 0.5 * math.sin(t * 4.8)
         local lift = 0.22 + 0.28 * wave
         local br = r + (1 - r) * lift
         local bg = g + (1 - g) * lift
         local bb = b + (1 - b) * lift
+        local isOpaque = (opA >= 0.99)
+        local ownFocused = (not (self.IsOfficialOnlyThread and self:IsOfficialOnlyThread())) and (box and box.HasFocus and box:HasFocus() == true) == true
         local coreAlpha = 0.88 + 0.12 * wave
 
         if f.SetBackdropBorderColor then
-            f:SetBackdropBorderColor(br, bg, bb, 1.0)
+            f:SetBackdropBorderColor(br, bg, bb, opA)
         end
         if f.toneBar and f.toneBar.SetColorTexture then
             f.toneBar:SetColorTexture(br, bg, bb, 1.0)
         end
         if edges then
-            edges:SetAlpha(1)
+            edges:SetAlpha(opA)
             edges.top:SetColorTexture(br, bg, bb, coreAlpha)
             edges.bottom:SetColorTexture(br, bg, bb, coreAlpha)
             edges.left:SetColorTexture(br, bg, bb, coreAlpha)
@@ -9843,7 +10028,7 @@ function QuickReply:UpdateFocusVisuals(nowSec)
         end
         if halo then
             local ha = 0.34 + 0.34 * wave
-            halo:SetAlpha(1)
+            halo:SetAlpha(opA)
             halo.top:SetColorTexture(r, g, b, ha)
             halo.bottom:SetColorTexture(r, g, b, ha)
             halo.left:SetColorTexture(r, g, b, ha)
@@ -9854,10 +10039,12 @@ function QuickReply:UpdateFocusVisuals(nowSec)
         self._focusBorderR, self._focusBorderG, self._focusBorderB = br, bg, bb
         if inputWrapTarget and inputWrapTarget.SetBackdropBorderColor then
             inputWrapTarget._scInputStyleSig = nil
-            inputWrapTarget:SetBackdropBorderColor(br, bg, bb, 1.0)
-            inputWrapTarget:SetBackdropColor(r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05, 1.0)
+            local hasGrad = (inputWrapTarget._scGradBg and inputWrapTarget._scGradBg.IsShown and inputWrapTarget._scGradBg:IsShown()) == true
+            local useOwnFocusedAlpha = ownFocused and (not isOpaque)
+            inputWrapTarget:SetBackdropBorderColor(br, bg, bb, useOwnFocusedAlpha and math.max(0.35, opA) or 1.0)
+            inputWrapTarget:SetBackdropColor(r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05, ((not isOpaque) and hasGrad) and 0 or (useOwnFocusedAlpha and opA or (isOpaque and 1.0 or 0.38)))
             if inputWrapTarget._solidBg then
-                inputWrapTarget._solidBg:SetVertexColor(r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05, 1.0)
+                inputWrapTarget._solidBg:SetVertexColor(r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05, isOpaque and 1.0 or 0.0)
             end
         end
     else
@@ -9865,22 +10052,25 @@ function QuickReply:UpdateFocusVisuals(nowSec)
         self._focusAnimNextAt = nil
         local inputWrapTarget = f.inputWrap or box
         local hov = ((box and box._scHovered == true) or (f.inputWrap and f.inputWrap.IsMouseOver and f.inputWrap:IsMouseOver() == true)) == true
-        local dimCached = (self._focusDimR == r and self._focusDimG == g and self._focusDimB == b and self._focusDimHover == hov and not (inputWrapTarget and inputWrapTarget._scInputStyleSig ~= nil))
+        local dimCached = (self._focusDimR == r and self._focusDimG == g and self._focusDimB == b and self._focusDimHover == hov and self._focusDimOpSig == opSig and not (inputWrapTarget and inputWrapTarget._scInputStyleSig ~= nil))
         if not dimCached then
             self._focusDimR = r
             self._focusDimG = g
             self._focusDimB = b
             self._focusDimHover = hov
+            self._focusDimOpSig = opSig
+            local isOpaque = (opA >= 0.99)
             local dr = 0.19 + r * 0.10
             local dg = 0.20 + g * 0.10
             local db = 0.23 + b * 0.10
             if f.SetBackdropBorderColor then
-                f:SetBackdropBorderColor(dr, dg, db, 0.90)
+                f:SetBackdropBorderColor(dr, dg, db, 0.90 * opA)
             end
             if f.toneBar and f.toneBar.SetColorTexture then
                 f.toneBar:SetColorTexture(r * 0.45, g * 0.45, b * 0.45, 0.55)
             end
             if edges then
+                edges:SetAlpha(opA)
                 edges.top:SetColorTexture(dr, dg, db, 0.72)
                 edges.bottom:SetColorTexture(dr, dg, db, 0.72)
                 edges.left:SetColorTexture(dr, dg, db, 0.72)
@@ -9902,9 +10092,10 @@ function QuickReply:UpdateFocusVisuals(nowSec)
                 )
                 local pal = ns.Theme and ns.Theme.GetPalette and ns.Theme:GetPalette() or nil
                 local inBg = (pal and pal.inputBg) or QuickReply._DEF_IN_BG
-                inputWrapTarget:SetBackdropColor(inBg[1], inBg[2], inBg[3], 1.0)
+                local hasGrad = (inputWrapTarget._scGradBg and inputWrapTarget._scGradBg.IsShown and inputWrapTarget._scGradBg:IsShown()) == true
+                inputWrapTarget:SetBackdropColor(inBg[1], inBg[2], inBg[3], ((not isOpaque) and hasGrad) and 0 or (isOpaque and 1.0 or 0.38))
                 if inputWrapTarget._solidBg then
-                    inputWrapTarget._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], 1.0)
+                    inputWrapTarget._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], isOpaque and 1.0 or 0.0)
                 end
             end
         end
@@ -10870,6 +11061,10 @@ end
 function QuickReply:IsCombatLogPopupActive(wantKind)
     if wantKind == "world" then
         return (self.frame and self.frame:IsShown() and self.activeKey == "ch:world") == true
+    elseif wantKind == "loot" then
+        return (self.frame and self.frame:IsShown() and self.activeKey == "ch:loot") == true
+    elseif wantKind == "sc" then
+        return (self.frame and self.frame:IsShown() and self.activeKey == "ch:sc") == true
     end
     local pop = self._combatLogFrame
     if not (pop and pop:IsShown()) then
@@ -10903,6 +11098,46 @@ function QuickReply:OpenCombatLogTab(tabKey)
         end
         if self.OpenThread then
             return self:OpenThread("ch:world", false)
+        end
+        return false
+    elseif tabKey == "loot" then
+        if ns.Chat and ns.Chat.EnsureLootThread then
+            if ns.Chat.IsLootTabSeparated and not ns.Chat:IsLootTabSeparated() and ns.Chat.SetLootTabSeparated then
+                ns.Chat:SetLootTabSeparated(true)
+            else
+                ns.Chat:EnsureLootThread()
+            end
+        end
+        if Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode() then
+            if ns.NavigateToModule then
+                ns:NavigateToModule("chat", { threadKey = "ch:loot" })
+            elseif ns.UI and ns.UI.ShowHub then
+                ns.UI:ShowHub("chat")
+            end
+            return true
+        end
+        if self.OpenThread then
+            return self:OpenThread("ch:loot", false)
+        end
+        return false
+    elseif tabKey == "sc" then
+        if ns.Chat and ns.Chat.EnsureScThread then
+            if ns.Chat.IsScTabSeparated and not ns.Chat:IsScTabSeparated() and ns.Chat.SetScTabSeparated then
+                ns.Chat:SetScTabSeparated(true)
+            else
+                ns.Chat:EnsureScThread()
+            end
+        end
+        if Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode() then
+            if ns.NavigateToModule then
+                ns:NavigateToModule("chat", { threadKey = "ch:sc" })
+            elseif ns.UI and ns.UI.ShowHub then
+                ns.UI:ShowHub("chat")
+            end
+            return true
+        end
+        if self.OpenThread then
+            return self:OpenThread("ch:sc", false)
         end
         return false
     end
@@ -11118,7 +11353,26 @@ local function BuildCombatLogFrameUnsafe(self, pop)
         L["Logs (Combat & Addons)"],
         L["Separates Combat Log and Addon Messages/Errors ([Origin: Addon]) into two clean tabs while World Logs (loot, crafting, XP, progress, and system notices) have their own 'World' tab directly inside SC Chat & Conversations."],
         L["Switch between Combat and Addons & Errors at the top (or jump straight to the 'World' tab in chat), filter each view below, click Clear to reset the active tab, or drag the title bar/corner."],
-        18
+        18,
+        {
+            key = "combat_log_help",
+            guideTopic = "combatlog",
+            target = pop,
+            steps = {
+                {
+                    title = L["Logs (Combat & Addons)"],
+                    tag = "1/2 · " .. L["Tabs"],
+                    text = L["Switch between Combat Log and Addon Messages/Errors ([Origin: Addon]) here — while World Logs keep their own filterable 'World' tab right inside SC Chat & Conversations!"],
+                    target = function() return pop.modeBar or pop end,
+                },
+                {
+                    title = L["Logs (Combat & Addons)"],
+                    tag = "2/2 · " .. L["Filters"],
+                    text = L["Narrow down events or specific addon errors with the filter chips below, click Clear to wipe the active tab, or drag the header/corner to resize."],
+                    target = function() return pop.filterBar or pop end,
+                },
+            },
+        }
     )
     btnHelp:SetPoint("RIGHT", btnClose, "LEFT", -3, 0)
     pop.btnHelp = btnHelp
@@ -12219,7 +12473,7 @@ function QuickReply:CloseTabNow(threadKey)
     if not (threadKey and ns.Chat and ns.Chat.CloseQuickReplyTab) then
         return false
     end
-    if threadKey == "ch:general" or threadKey == "ch:world" or threadKey == "ch:addons" or threadKey == "notes:self" or threadKey == "mentions:radar" then
+    if threadKey == "ch:general" or threadKey == "ch:world" or threadKey == "ch:loot" or threadKey == "ch:sc" or threadKey == "ch:addons" or threadKey == "notes:self" or threadKey == "mentions:radar" then
         return false
     end
     local wasActive = (self.activeKey == threadKey)
@@ -12403,7 +12657,7 @@ function QuickReply:OpenClosePinnedTabConfirm(threadKey, threadTitle)
 end
 
 function QuickReply:RequestCloseTab(threadKey, threadTitle)
-    if not threadKey or threadKey == "ch:general" or threadKey == "ch:world" or threadKey == "ch:addons" or threadKey == "notes:self" or threadKey == "mentions:radar" then
+    if not threadKey or threadKey == "ch:general" or threadKey == "ch:world" or threadKey == "ch:loot" or threadKey == "ch:sc" or threadKey == "ch:addons" or threadKey == "notes:self" or threadKey == "mentions:radar" then
         return false
     end
     local isPinned = ns.Chat and ns.Chat.IsQuickReplyPinned and ns.Chat:IsQuickReplyPinned(threadKey) == true
@@ -12549,6 +12803,77 @@ local function OpenQuickReplyPinsMenu(anchorBtn, threadKey, threadTitle)
                             end,
                             onReenable = function()
                                 if ns.Chat and ns.Chat.SetWorldTabSeparated then ns.Chat:SetWorldTabSeparated(true) end
+                                QuickReply._forceMsgRebuild = true
+                                if QuickReply.frame and QuickReply.frame:IsShown() then QuickReply:Refresh() end
+                            end,
+                        })
+                    end
+                end)
+            end
+            root:CreateDivider()
+        elseif threadKey == "ch:loot" then
+            if ns.Chat.PopulateLootFilterMenu then
+                ns.Chat:PopulateLootFilterMenu(root, function()
+                    QuickReply._menuActionPicked = true
+                    QuickReply._forceMsgRebuild = true
+                    if QuickReply.frame and QuickReply.frame:IsShown() then
+                        QuickReply:Refresh()
+                    end
+                end)
+                root:CreateDivider()
+            else
+                root:CreateTitle(L["Loot"])
+            end
+            if ns.Chat.SetLootTabSeparated then
+                root:CreateButton(L["Merge Loot Logs back into Chat"], function()
+                    QuickReply._menuActionPicked = true
+                    ns.Chat:SetLootTabSeparated(false)
+                    QuickReply._forceMsgRebuild = true
+                    if QuickReply.frame and QuickReply.frame:IsShown() then
+                        QuickReply:Refresh()
+                    end
+                    if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                        ns.Theme:NotifyElementHiddenByChromie({
+                            key = "hidden_loot_tab",
+                            title = L["Loot Tab"],
+                            howText = L["To bring the dedicated 'Loot' tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate all loot into 'Loot' tab, or re-enable it in Settings -> General & Tools."],
+                            settingsTab = "general",
+                            settingsSection = "official",
+                            isStillHidden = function()
+                                return ns.Chat and ns.Chat.IsLootTabSeparated and not ns.Chat:IsLootTabSeparated()
+                            end,
+                            onReenable = function()
+                                if ns.Chat and ns.Chat.SetLootTabSeparated then ns.Chat:SetLootTabSeparated(true) end
+                                QuickReply._forceMsgRebuild = true
+                                if QuickReply.frame and QuickReply.frame:IsShown() then QuickReply:Refresh() end
+                            end,
+                        })
+                    end
+                end)
+            end
+            root:CreateDivider()
+        elseif threadKey == "ch:sc" then
+            root:CreateTitle("SocialCentral [SC]")
+            if ns.Chat.SetScTabSeparated then
+                root:CreateButton(L["Merge SocialCentral Info into General"], function()
+                    QuickReply._menuActionPicked = true
+                    ns.Chat:SetScTabSeparated(false)
+                    QuickReply._forceMsgRebuild = true
+                    if QuickReply.frame and QuickReply.frame:IsShown() then
+                        QuickReply:Refresh()
+                    end
+                    if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                        ns.Theme:NotifyElementHiddenByChromie({
+                            key = "hidden_sc_tab",
+                            title = "SocialCentral [SC]",
+                            howText = L["To bring the dedicated [SC] icon tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate SocialCentral info into [SC] tab, or re-enable it in Settings -> General & Tools."],
+                            settingsTab = "general",
+                            settingsSection = "official",
+                            isStillHidden = function()
+                                return ns.Chat and ns.Chat.IsScTabSeparated and not ns.Chat:IsScTabSeparated()
+                            end,
+                            onReenable = function()
+                                if ns.Chat and ns.Chat.SetScTabSeparated then ns.Chat:SetScTabSeparated(true) end
                                 QuickReply._forceMsgRebuild = true
                                 if QuickReply.frame and QuickReply.frame:IsShown() then QuickReply:Refresh() end
                             end,
@@ -13978,6 +14303,13 @@ function QuickReply:EnsureChipButton(idx, targetFrame)
     pinRule:SetVertexColor(1.0, 0.82, 0.25, 0.85)
     pinRule:Hide()
     cBtn._pinRule = pinRule
+    local centerIco = cBtn:CreateTexture(nil, "ARTWORK", nil, 2)
+    centerIco:SetSize(14, 14)
+    centerIco:SetPoint("CENTER", cBtn, "CENTER", 0, 0)
+    centerIco:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\icon")
+    centerIco:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    centerIco:Hide()
+    cBtn._centerIco = centerIco
     cBtn:Hide()
     cBtn:SetScript("OnClick", function(selfBtn, mouseBtn)
         if mouseBtn == "RightButton" and selfBtn._threadKey then
@@ -14038,6 +14370,12 @@ function QuickReply:EnsureChipButton(idx, targetFrame)
             local wfLbl = (ns.Chat and ns.Chat.GetWorldFilterLabel) and ns.Chat:GetWorldFilterLabel() or L["All"]
             GameTooltip:AddLine(L["World Logs"] .. " · " .. wfLbl, 0.44, 0.90, 0.76, true)
             GameTooltip:AddLine(L["Click to filter Loot, Crafting, Progress, and System logs — or right-click for tab options."], 0.65, 0.72, 0.82, true)
+        elseif selfBtn._threadKey == "ch:loot" then
+            local lfLbl = (ns.Chat and ns.Chat.GetLootFilterLabel) and ns.Chat:GetLootFilterLabel() or L["All"]
+            GameTooltip:AddLine(L["Loot Log"] .. " · " .. lfLbl, 0.28, 0.90, 0.46, true)
+            GameTooltip:AddLine(L["Click to filter Items, Rolls, and Money — or right-click for tab options."], 0.65, 0.72, 0.82, true)
+        elseif selfBtn._threadKey == "ch:sc" then
+            GameTooltip:AddLine(L["SocialCentral notices, alerts, and command output appear here cleanly separated from General player chat (read-only). Right-click for tab options."], 0.65, 0.72, 0.82, true)
         elseif selfBtn._threadKey == "ch:addons" then
             GameTooltip:AddLine(L["Notices and [Origin: Addon] system warnings from other addons appear here cleanly separated from General chat."], 0.65, 0.72, 0.82, true)
         elseif selfBtn._threadKey == "notes:self" then
@@ -14096,9 +14434,15 @@ function QuickReply:ApplyTheme()
     if f.msgFrame and f.msgFrame.SetThemePalette then
         f.msgFrame:SetThemePalette(p)
     end
-    if f.stickyHeader and f.msgBg and f.stickyHeader.SetFrameLevel then
-        f.stickyHeader:SetFrameLevel((f.msgBg:GetFrameLevel() or 2) + 4)
+    if f.stickyHeader and f.msgFrame and f.stickyHeader.SetFrameLevel then
+        f.stickyHeader:SetFrameLevel((f.msgFrame:GetFrameLevel() or 2) + 6)
         self:SyncStickySectionHeader(f, p)
+    end
+    if f.btnScrollBottom and f.msgFrame and f.btnScrollBottom.SetFrameLevel then
+        f.btnScrollBottom:SetFrameLevel((f.msgFrame:GetFrameLevel() or 2) + 6)
+    end
+    if f.msgScrollTrack and f.msgFrame and f.msgScrollTrack.SetFrameLevel then
+        f.msgScrollTrack:SetFrameLevel((f.msgFrame:GetFrameLevel() or 2) + 6)
     end
     if f.inlineNotice then
         if ns.Theme and ns.Theme.RefreshInlineNoticeOverlayTheme then
@@ -14161,6 +14505,9 @@ function QuickReply:ApplyTheme()
     end
     if f.btnNewChat then
         ns.Theme:StyleButton(f.btnNewChat, "default")
+    end
+    if f.btnAskChromie then
+        ns.Theme:StyleButton(f.btnAskChromie, "default")
     end
     if f.btnHeaderUnread then
         ns.Theme:StyleButton(f.btnHeaderUnread, "default")
@@ -14267,6 +14614,7 @@ function QuickReply:ApplyTheme()
     end
     self:InvalidateFocusVisuals()
     self:UpdateFocusVisuals()
+    self:ApplySurfaceOpacity(self._surfaceBgAlpha or 1.0, true)
     if self.tutorialDialog and self.tutorialDialog.ApplyTheme then
         self.tutorialDialog:ApplyTheme()
     end
@@ -14277,16 +14625,13 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Colors & ENTER",
         target = "frame",
         badgesKey = "TOUR_COLOR_BADGES",
-        captionKey = "Border color = active chat. Click tabs freely; press ENTER or click the box to type. Sending releases focus.",
-        extraCaptionKey = "Your typed drafts per tab and per message type (/s, /y, /1, /2...) are shared between Quick Reply and Conversations and stay saved across /reload, character logouts, and reconnects — waiting quietly until you press ENTER or click the input box (never grabbing keyboard focus on login). During battle you keep full typing freedom until you send (ENTER), cancel (ESC keeping your draft), or click outside on an enemy or world area (Alt+Up/Down browses sent history).",
+        captionKey = "Border color shows who you're talking to! Click tabs anytime without losing movement keys — press ENTER or click below to type (your drafts wait quietly across /reload and logout until sent).",
     },
     {
         titleKey = "General, Channels & History Filter",
         target = "tabs",
         badgesKey = "TOUR_TABS_BADGES",
-        captionKey = "Click 'General' (or the filter icon) to switch Players Only, Players + NPCs, All Messages, or separate Addons into their own tab; use the dedicated 'World' tab right next to General for filterable Loot, Crafting, Progress, and System logs, and the channel button for /s, /y, /1...",
-        extraCaptionKey = "General, Group, Raid, Guild, Rooms, and non-friend chats show only your connected character's history by default (while friend whispers keep full cross-character history). Use the character filter button in the bar to browse other characters' logs — switching to another tab automatically returns that tab to the current character.",
-        extraCaptionKey2 = "Character tabs show live Online/Offline dots (refreshing periodically while chat stays open), and login checks prioritize characters this char interacts with most.",
+        captionKey = "General focuses purely on clean player speech (/s, /y) & open channels (/1, /2...), while dedicated 'World', 'Loot', and [SC] icon tabs isolate system logs, drops/rolls, and SocialCentral alerts. Switch character history anytime via the filter above!",
     },
     {
         titleKey = "Quick Replies & Links",
@@ -14304,7 +14649,7 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Header & Bar Controls",
         target = "auto_close",
         badgesKey = "TOUR_HEADER_BADGES",
-        captionKey = "+: New Chat · Aa: Text Size · Top '...' has Logs, History, Visibility & Fade · Bar below has Character History Filter, Channel/Category Filters, Search, Pinned Messages (when present), Lv.? check & Thread Actions. Click 'Explore more window parts >' below to walk through every control individually.",
+        captionKey = "+: New Chat · Aa: Text Size · Top '...' has Logs, History, Visibility & Transparency (Always Transparent, 5s-120s Fade, Active/Idle Opacity matching Official Chat) · Bar below has Character History Filter, Channel/Category Filters, Search, Pinned Messages (when present), Lv.? check & Thread Actions. Click 'Explore more window parts >' below to walk through every control individually.",
     },
 }
 
@@ -14319,7 +14664,7 @@ local QUICK_REPLY_DETAIL_STEPS = {
         titleKey = "Window Menu (...) & Lock Icon",
         tagKey = "Window",
         target = "detail_window_lock",
-        captionKey = "'...' lets you Snap SC Chat back over Blizzard's Official Chat, toggle Always Open vs Auto-Fade timing, adjust Combat behavior, reset saved layouts/filters, or open Combat and Addon Logs. Click the Lock icon right beside it to cycle Unlocked, Position Locked, and Fully Locked.",
+        captionKey = "'...' lets you Snap SC Chat back over Blizzard's Official Chat, pick Always Transparent, Timed Fade (5s-120s), or Always Opaque, customize Active & Inactive background opacity (matching Official Chat by default while keeping messages crisp), adjust Combat behavior, or open Combat and Addon Logs. Click the Lock icon beside it to cycle Unlocked, Position Locked, and Fully Locked.",
     },
     {
         titleKey = "Conversation Header & Lv.? Lookup",
@@ -14337,7 +14682,7 @@ local QUICK_REPLY_DETAIL_STEPS = {
         titleKey = "Channel Switcher & Tab Filters",
         tagKey = "Filters",
         target = "detail_channel_filters",
-        captionKey = "Inside General, use these controls to switch outgoing mode (/s Say, /y Yell, /1 General, /2 Trade...) and filter Players Only, Players + NPCs, All Messages, or split Addon spam into its own tab. Inside World, toggle 1-click category chips for Loot, Crafting, Progress, and System notices.",
+        captionKey = "Inside General, use these controls to switch outgoing mode (/s Say, /y Yell, /1 General, /2 Trade...) or keep General clean (Players Only vs NPCs/System) and split Loot, [SC], World, or Addons into their own tabs. Inside Loot or World, use the category pill to filter.",
     },
     {
         titleKey = "Search, Pinned & Actions Gear",
@@ -14372,7 +14717,8 @@ local function FormatQuickReplyTourBadges(badgesKey)
         return "|T" .. onTex .. ":12:12:0:0|t |cff3fb950" .. L["Lit = Typing"] .. "|r    |T" .. offTex .. ":12:12:0:0|t |cff8b949e" .. L["Dark = Game Keys Free"] .. "|r"
     elseif badgesKey == "TOUR_HEADER_BADGES" then
         local fadeEn, fadeSec = QuickReply:GetFadeDelaySettings()
-        local fadeLbl = fadeEn and L["Transparent: %ds"]:format(fadeSec or 15) or L["Always Open (Opaque)"]
+        local fadeLbl = (not fadeEn) and L["Always Open (Opaque)"]
+            or ((fadeSec or 15) <= 0 and L["Always transparent"] or L["Transparent: %ds"]:format(fadeSec or 15))
         return "|cffff9f40[" .. L["Logs (Combat & Addons)"] .. "]|r   ·   |cff3fb950[" .. fadeLbl .. "]|r"
     end
     return ""
@@ -14410,7 +14756,7 @@ local function ResolveQuickReplyTourTarget(targetKind)
     elseif targetKind == "lock" then
         return { qr.btnLock, qr.btnWindowMenu }
     elseif targetKind == "auto_close" then
-        return { qr.btnNewChat, qr.btnWindowMenu, qr.btnHelp, qr.btnMsgSearch, qr.btnPinned, qr.btnThreadOpts, qr.btnCheckWho }
+        return { qr.btnAskChromie, qr.btnNewChat, qr.btnWindowMenu, qr.btnHelp, qr.btnMsgSearch, qr.btnPinned, qr.btnThreadOpts, qr.btnCheckWho }
     end
     return qr
 end
@@ -14427,6 +14773,7 @@ local function ResolveQuickReplyDetailTarget(targetKind)
         end
     end
     if targetKind == "detail_top_controls" then
+        addIfShown(qr.btnAskChromie)
         addIfShown(qr.btnNewChat)
         addIfShown(qr.btnTextSize)
         addIfShown(qr.btnHeaderUnread)
@@ -14530,6 +14877,7 @@ function QuickReply:ShowTutorial(forceShow)
 
     self.tutorialDialog = ns.Theme:ShowNpcGuide({
         key = "quick_reply",
+        guideTopic = "quickreply",
         manual = (forceShow == true),
         doneLabel = L["Got it!"],
         moreInfoLabel = L["Explore more window parts >"],
@@ -15236,7 +15584,7 @@ function QuickReply:MaybeShowIdleFadePrompt()
             {
                 title = L["SC Chat Transparency"],
                 tag = "|cff6b3b09" .. L["Idle Visibility"] .. "|r",
-                text = L["When idle, SC Chat turns gently transparent so your view stays clean — hovering or typing brings it back immediately. Which style do you prefer?\n|cff5c4a35Change anytime in the top '...' menu or Settings -> Notifications.|r"],
+                text = L["When idle, SC Chat's background matches Blizzard Official Chat transparency while keeping all chat messages easy to read — hovering or typing brings back full visibility. Which style do you prefer?\n|cff5c4a35Customize Active/Idle opacity, Always Transparent, or timers anytime in '...' -> Visibility & Transparency or Settings -> Notifications.|r"],
                 target = function()
                     return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.btnWindowMenu or QuickReply.frame) or nil
                 end,
@@ -15246,7 +15594,7 @@ function QuickReply:MaybeShowIdleFadePrompt()
             {
                 title = L["Translucent Idle With Saved Drafts"],
                 tag = "|cff1d4ed8" .. L["Clean Screen View"] .. "|r",
-                text = L["In transparent mode (15s default), SC Chat stays visible so incoming whispers are readable without blocking gameplay — hovering, scrolling, or typing restores full opacity immediately."],
+                text = L["By default (15s idle, or pick Always Transparent), only the window background & chrome fade to Official Chat opacity so messages stay crisp — hovering, scrolling, or typing restores your Active opacity immediately."],
                 target = function()
                     return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.btnWindowMenu or QuickReply.frame) or nil
                 end,
@@ -15254,7 +15602,7 @@ function QuickReply:MaybeShowIdleFadePrompt()
             {
                 title = L["Always Opaque or Auto-Close"],
                 tag = "|cff15803d" .. L["Full Flexibility"] .. "|r",
-                text = L["Via the top '...' menu or Settings -> Notifications you can set custom fade delays (5s-120s), lock full opacity forever, or auto-close on idle while preserving all typed drafts."],
+                text = L["Via the top '...' menu or Settings -> Notifications you can set Always Transparent, custom fade delays (5s-120s), separate Active and Inactive opacity levels, Always Opaque, or auto-close on idle with saved drafts."],
                 target = function()
                     return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.btnWindowMenu or QuickReply.frame) or nil
                 end,
@@ -16088,7 +16436,10 @@ local function OpenQuickReplyMessageActionsMenu(msgFrame, idx, threadKeyArg)
             if ns.SocialPanels and ns.SocialPanels.OpenScheduleMessageModal then
                 root:CreateButton(L["Schedule Message..."], function()
                     QuickReply._menuActionPicked = true
-                    ns.SocialPanels:OpenScheduleMessageModal(k, rawPlain)
+                    local destKey = (k ~= "mentions:radar" and k ~= "ch:world" and k ~= "ch:loot" and k ~= "ch:sc" and k ~= "ch:addons")
+                        and k
+                        or "notes:self"
+                    ns.SocialPanels:OpenScheduleMessageModal(destKey, rawPlain)
                 end)
             end
         end
@@ -16112,6 +16463,11 @@ function QuickReply:UpdateDueBannerUI()
     if not f then return end
     local k = self.activeKey
     local dueList = (k and ns.Chat and ns.Chat.GetDueScheduledMessages) and ns.Chat:GetDueScheduledMessages(k) or {}
+    local isGlobalFallback = false
+    if #dueList == 0 and ns.Chat and ns.Chat.GetDueScheduledMessages then
+        dueList = ns.Chat:GetDueScheduledMessages(nil) or {}
+        isGlobalFallback = (#dueList > 0)
+    end
     local rec = dueList[1]
     if rec then
         if not f.dueBar then
@@ -16141,7 +16497,12 @@ function QuickReply:UpdateDueBannerUI()
             txt:SetWordWrap(false)
             bSend:SetScript("OnClick", function()
                 if db._schedId and ns.Chat and ns.Chat.DispatchDueScheduledMessage then
-                    ns.Chat:DispatchDueScheduledMessage(db._schedId, true)
+                    local okSent, sendMode = ns.Chat:DispatchDueScheduledMessage(db._schedId, true)
+                    if okSent == false and ns.Chat.NotifyScheduledDispatchFailure then
+                        ns.Chat:NotifyScheduledDispatchFailure(sendMode)
+                    elseif sendMode == "prefilled" and ns.Chat.NotifyChatInlineFeedback then
+                        ns.Chat:NotifyChatInlineFeedback(L["Message prefilled in chat — press Enter to send!"])
+                    end
                 end
             end)
             bSnooze:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -16191,7 +16552,10 @@ function QuickReply:UpdateDueBannerUI()
             db.btnSend:SetPoint("RIGHT", db.btnSnooze, "LEFT", -2, 0)
         end
         local tag = rec.isReminder and ("|cffffd24d" .. L["Reminder due:"] .. "|r ") or ("|cff4ade80" .. L["Scheduled due:"] .. "|r ")
-        db.txt:SetText(tag .. tostring(rec.text or ""))
+        local destTag = (isGlobalFallback and rec.targetDisplay and not rec.isReminder)
+            and ("|cff8ab4f8[" .. tostring(rec.targetDisplay) .. "]|r ")
+            or ""
+        db.txt:SetText(destTag .. tag .. tostring(rec.text or ""))
         db:Show()
     elseif f.dueBar then
         f.dueBar._schedId = nil
@@ -16589,14 +16953,15 @@ local function OpenQuickReplySenderMenu(msgFrame, who)
 end
 
 local QUICK_REPLY_AUTOCLOSE_PRESETS = { 5, 10, 15, 20, 30, 45, 60 }
-local QUICK_REPLY_FADE_PRESETS = { 5, 10, 15, 20, 30, 45, 60, 90, 120 }
+local QUICK_REPLY_FADE_PRESETS = { 0, 5, 10, 15, 20, 30, 45, 60, 90, 120 }
+QuickReply._ALPHA_PRESETS = { 0, 15, 25, 40, 50, 65, 80, 90, 100 }
 
 local function ApplyQuickReplyFadeOption(enabled, delaySec)
     if not (ns.db and ns.db.settings) then
         return
     end
     ns.db.settings.quickReplyIdleFade = enabled and true or false
-    if delaySec then
+    if delaySec ~= nil then
         ns.db.settings.quickReplyFadeDelay = delaySec
     end
     if ns.SetAccountTutorialShown then
@@ -16608,9 +16973,45 @@ local function ApplyQuickReplyFadeOption(enabled, delaySec)
         ns.Theme:DismissNpcGuideSilently("quick_reply_fade_prompt")
     end
     QuickReply._menuActionPicked = true
-    QuickReply._lastOpaqueActivityAt = (GetTime and GetTime()) or 0
+    if enabled and delaySec == 0 then
+        QuickReply._lastOpaqueActivityAt = 0
+        QuickReply._lastInteractAt = 0
+        QuickReply.lastInputAt = 0
+    else
+        QuickReply._lastOpaqueActivityAt = (GetTime and GetTime()) or 0
+    end
     QuickReply:UpdateAutoCloseButton()
     QuickReply:ApplyCombatFadeStep(0, true)
+    if ns.Emit then
+        ns:Emit("SETTINGS_UPDATED")
+    end
+end
+
+function QuickReply:ApplyOpacityLevelOption(which, val)
+    if not (ns.db and ns.db.settings) then
+        return
+    end
+    local num = math.floor((tonumber(val) or 0) + 0.5)
+    if which == "active" then
+        ns.db.settings.quickReplyActiveAlpha = math.max(0, math.min(100, num))
+    else
+        if num < 0 then
+            ns.db.settings.quickReplyInactiveAlpha = -1
+        else
+            ns.db.settings.quickReplyInactiveAlpha = math.max(0, math.min(100, num))
+        end
+    end
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("quickReplyFadePromptAnswered", true)
+    else
+        ns.db.settings.quickReplyFadePromptAnswered = true
+    end
+    if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+        ns.Theme:DismissNpcGuideSilently("quick_reply_fade_prompt")
+    end
+    self._menuActionPicked = true
+    self:UpdateAutoCloseButton()
+    self:ApplyCombatFadeStep(0, true)
     if ns.Emit then
         ns:Emit("SETTINGS_UPDATED")
     end
@@ -16651,7 +17052,9 @@ function QuickReply:PopulateVisibilityMenu(root)
     root:CreateTitle(L["Transparency After Inactivity"])
     local addRadio = root.CreateRadio or root.CreateCheckbox
     for _, sec in ipairs(QUICK_REPLY_FADE_PRESETS) do
-        local lbl = (sec == 15) and L["%d seconds (Default)"]:format(sec) or L["%d seconds"]:format(sec)
+        local lbl = (sec == 0 and L["Always transparent"])
+            or (sec == 15 and L["%d seconds (Default)"]:format(sec))
+            or L["%d seconds"]:format(sec)
         if addRadio then
             addRadio(root, lbl, function()
                 local fEn, fSec = QuickReply:GetFadeDelaySettings()
@@ -16677,6 +17080,73 @@ function QuickReply:PopulateVisibilityMenu(root)
         root:CreateButton(opaqueLbl, function()
             ApplyQuickReplyFadeOption(false)
         end)
+    end
+    root:CreateDivider()
+    root:CreateTitle(L["Background & Frame Transparency"])
+    local actPct, inactPct, inactOff, _, _, blizzPct = QuickReply:GetTransparencyLevelSettings()
+    local actSubLbl = L["When Active (hovered / typing): %d%%"]:format(actPct)
+    local actSub = root:CreateButton(actSubLbl)
+    if actSub then
+        local subRadio = actSub.CreateRadio or actSub.CreateCheckbox
+        local offLbl = L["Match Blizzard Official Chat (~%d%%)"]:format(blizzPct)
+        actSub:CreateButton(offLbl, function()
+            QuickReply:ApplyOpacityLevelOption("active", blizzPct)
+        end)
+        actSub:CreateDivider()
+        for _, pct in ipairs(QuickReply._ALPHA_PRESETS) do
+            local pLbl = (pct == 0 and L["0% (Clear background)"])
+                or (pct == 100 and L["100% (Opaque · Default)"])
+                or string.format("%d%%", pct)
+            if subRadio then
+                subRadio(actSub, pLbl, function()
+                    local curAct = QuickReply:GetTransparencyLevelSettings()
+                    return curAct == pct
+                end, function()
+                    QuickReply:ApplyOpacityLevelOption("active", pct)
+                end)
+            else
+                actSub:CreateButton(pLbl, function()
+                    QuickReply:ApplyOpacityLevelOption("active", pct)
+                end)
+            end
+        end
+    end
+    local inactBadge = inactOff and L["Official ~%d%%"]:format(inactPct) or string.format("%d%%", inactPct)
+    local inactSubLbl = L["When Inactive (idle): %s"]:format(inactBadge)
+    local inactSub = root:CreateButton(inactSubLbl)
+    if inactSub then
+        local subRadio = inactSub.CreateRadio or inactSub.CreateCheckbox
+        local offDefLbl = L["Match Blizzard Official Chat (~%d%% · Default)"]:format(blizzPct)
+        if subRadio then
+            subRadio(inactSub, offDefLbl, function()
+                local _, _, isOffNow = QuickReply:GetTransparencyLevelSettings()
+                return isOffNow == true
+            end, function()
+                QuickReply:ApplyOpacityLevelOption("inactive", -1)
+            end)
+        else
+            inactSub:CreateButton(offDefLbl, function()
+                QuickReply:ApplyOpacityLevelOption("inactive", -1)
+            end)
+        end
+        inactSub:CreateDivider()
+        for _, pct in ipairs(QuickReply._ALPHA_PRESETS) do
+            local pLbl = (pct == 0 and L["0% (Clear background)"])
+                or (pct == 100 and L["100% (Opaque)"])
+                or string.format("%d%%", pct)
+            if subRadio then
+                subRadio(inactSub, pLbl, function()
+                    local _, curInact, isOffNow = QuickReply:GetTransparencyLevelSettings()
+                    return (not isOffNow) and curInact == pct
+                end, function()
+                    QuickReply:ApplyOpacityLevelOption("inactive", pct)
+                end)
+            else
+                inactSub:CreateButton(pLbl, function()
+                    QuickReply:ApplyOpacityLevelOption("inactive", pct)
+                end)
+            end
+        end
     end
     root:CreateDivider()
     root:CreateTitle(L["Window Visibility & Auto-Close"])
@@ -16775,6 +17245,12 @@ function QuickReply:OpenWindowMenu(anchorBtn)
                 ns.UI:OpenCommandsModal("official")
             end
         end)
+        if (not ns.Theme or not ns.Theme.IsChromieAddonEnabled or ns.Theme:IsChromieAddonEnabled()) and ns and ns.OpenChromieGuide then
+            root:CreateButton(L["Ask Chromie (Encyclopedia)..."], function()
+                QuickReply._menuActionPicked = true
+                ns:OpenChromieGuide("quickreply")
+            end)
+        end
         local histSub = root:CreateButton(L["Quick History"])
         if histSub then
             QuickReply:PopulateHistoryMenu(histSub)
@@ -17398,20 +17874,34 @@ function QuickReply:OpenWorldFilterMenu(anchorBtn)
     end)
 end
 
+function QuickReply:OpenLootFilterMenu(anchorBtn)
+    if not (MenuUtil and MenuUtil.CreateContextMenu and ns.Chat and ns.Chat.PopulateLootFilterMenu) then
+        return
+    end
+    self._ownMenuOpen = true
+    self._menuActionPicked = false
+    MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
+        ns.Chat:PopulateLootFilterMenu(root, function()
+            QuickReply._menuActionPicked = true
+            QuickReply._forceMsgRebuild = true
+            if QuickReply.frame and QuickReply.frame:IsShown() then
+                QuickReply:Refresh()
+            end
+        end)
+    end)
+end
+
 function QuickReply:ApplyChatFontSize()
     local f = self.frame
     if not (f and f.msgFrame) then return end
     local Theme = ns.Theme
-    local sz = (ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyFontSize)) or 0
-    local offPath, offSize, offFlags
-    if Theme and Theme.GetAddonChatFontSpec then
-        offPath, offSize, offFlags = Theme:GetAddonChatFontSpec()
-    elseif Theme and Theme.GetOfficialChatFontSpec then
-        offPath, offSize, offFlags = Theme:GetOfficialChatFontSpec()
+    local fontPath, targetSize, fontFlags = self:GetResolvedChatInputFontSpec(f)
+    if (not fontPath or not targetSize) and Theme and Theme.GetOfficialChatFontSpec then
+        fontPath, targetSize, fontFlags = Theme:GetOfficialChatFontSpec()
     end
-    local targetSize = (sz >= 10 and sz <= 24) and sz or (offSize or 14)
-    local fontPath = offPath or ((f.msgFrame.GetFont and f.msgFrame:GetFont()) or "Fonts\\FRIZQT__.TTF")
-    local fontFlags = offFlags or ""
+    fontPath = fontPath or "Fonts\\FRIZQT__.TTF"
+    targetSize = targetSize or 14
+    fontFlags = fontFlags or ""
     if f.msgFrame.SetFont then
         pcall(f.msgFrame.SetFont, f.msgFrame, fontPath, targetSize, fontFlags)
     end
@@ -17421,6 +17911,7 @@ function QuickReply:ApplyChatFontSize()
     if f.msgFrame.SetShadowOffset then
         f.msgFrame:SetShadowOffset(1, -1)
     end
+    self:SyncInputStyleToOfficial(true)
 end
 
 function QuickReply:BuildInputPlaceholder(t, titleStr, gTarget)
@@ -17431,6 +17922,10 @@ function QuickReply:BuildInputPlaceholder(t, titleStr, gTarget)
         return L["Click a sender name above to reply, or click 'Keywords' to configure."]
     elseif t.kind == "WORLD" then
         return L["World Logs appear here automatically (read-only) — click a category pill above to filter or General to chat."]
+    elseif t.kind == "LOOT_LOG" then
+        return L["All loot, rolls, guild loot, and gold appear here (read-only) — click the filter pill above or choose Group/General to chat."]
+    elseif t.kind == "SC_LOG" then
+        return L["SocialCentral alerts & command output appear here (read-only) — click General or any conversation tab to chat."]
     elseif t.kind == "ADDONS" then
         return L["Addon warnings & errors appear here (read-only) — click '+' or General to chat."]
     elseif t.kind == "NOTES" then
@@ -17558,7 +18053,7 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
                 })
             end)
         end
-        if k ~= "notes:self" and k ~= "ch:general" and k ~= "ch:world" and k ~= "ch:addons" and ns.Chat.PopulateThreadMuteMenu then
+        if k ~= "notes:self" and k ~= "ch:general" and k ~= "ch:world" and k ~= "ch:loot" and k ~= "ch:sc" and k ~= "ch:addons" and ns.Chat.PopulateThreadMuteMenu then
             local muteTxt = (ns.Chat.FormatThreadMuteStatus and ns.Chat:FormatThreadMuteStatus(k)) or nil
             local muteLbl = muteTxt and (L["Silence Notifications"] .. " |cfff59e0b(" .. L["Muted"] .. ")|r") or L["Silence Notifications"]
             local muteSub = root:CreateButton(muteLbl)
@@ -17573,11 +18068,14 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
             end
         end
         root:CreateDivider()
-        if k ~= "mentions:radar" and k ~= "ch:world" and k ~= "ch:addons" and ns.SocialPanels and ns.SocialPanels.OpenScheduleMessageModal then
+        if ns.SocialPanels and ns.SocialPanels.OpenScheduleMessageModal then
             root:CreateButton(L["Schedule Message / Reminder..."], function()
                 QuickReply._menuActionPicked = true
                 local curTxt = (self.frame and self.frame.inputBox and self.frame.inputBox.GetText) and self.frame.inputBox:GetText() or ""
-                ns.SocialPanels:OpenScheduleMessageModal(k, curTxt)
+                local destKey = (k ~= "mentions:radar" and k ~= "ch:world" and k ~= "ch:loot" and k ~= "ch:sc" and k ~= "ch:addons")
+                    and k
+                    or "notes:self"
+                ns.SocialPanels:OpenScheduleMessageModal(destKey, curTxt)
             end)
         end
         if ns.SocialPanels and ns.SocialPanels.OpenStarredMessagesModal then
@@ -17599,7 +18097,7 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
                 ns.SocialPanels:OpenCreatePollModal(k)
             end)
         end
-        if k ~= "notes:self" and k ~= "ch:general" and k ~= "ch:world" and k ~= "ch:addons" and k ~= "mentions:radar" then
+        if k ~= "notes:self" and k ~= "ch:general" and k ~= "ch:world" and k ~= "ch:loot" and k ~= "ch:sc" and k ~= "ch:addons" and k ~= "mentions:radar" then
             if ns.Chat.GetChatFolders and ns.Chat.ToggleThreadInFolder then
                 local fSub = root:CreateButton(L["Chat Folders"])
                 for _, fObj in ipairs(ns.Chat:GetChatFolders()) do
@@ -17714,8 +18212,18 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
                     QuickReply:Refresh()
                 end)
             end
+        elseif k == "ch:loot" and ns.Chat.PopulateLootFilterMenu then
+            root:CreateDivider()
+            local lfSub = root:CreateButton(L["Filter Loot Log"])
+            if lfSub then
+                ns.Chat:PopulateLootFilterMenu(lfSub, function()
+                    QuickReply._menuActionPicked = true
+                    QuickReply._forceMsgRebuild = true
+                    QuickReply:Refresh()
+                end)
+            end
         end
-        if k ~= "ch:general" and k ~= "ch:world" and k ~= "ch:addons" and k ~= "mentions:radar" and ns.Chat.ToggleQuickReplyPinned then
+        if k ~= "ch:general" and k ~= "ch:world" and k ~= "ch:loot" and k ~= "ch:sc" and k ~= "ch:addons" and k ~= "mentions:radar" and ns.Chat.ToggleQuickReplyPinned then
             root:CreateDivider()
             local isPinned = ns.Chat.IsQuickReplyPinned and ns.Chat:IsQuickReplyPinned(k) == true
             root:CreateButton(isPinned and L["Unpin from Quick Reply"] or L["Pin in Quick Reply"], function()
@@ -17729,6 +18237,31 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
                     QuickReply:RequestCloseTab(k, titleStr)
                 end)
             end
+        elseif k == "ch:sc" and ns.Chat and ns.Chat.SetScTabSeparated then
+            root:CreateDivider()
+            root:CreateButton(L["Merge SocialCentral Info into General"], function()
+                QuickReply._menuActionPicked = true
+                ns.Chat:SetScTabSeparated(false)
+                QuickReply._forceMsgRebuild = true
+                QuickReply:Refresh()
+                if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                    ns.Theme:NotifyElementHiddenByChromie({
+                        key = "hidden_sc_tab",
+                        title = "SocialCentral [SC]",
+                        howText = L["To bring the dedicated [SC] icon tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate SocialCentral info into [SC] tab, or re-enable it in Settings -> General & Tools."],
+                        settingsTab = "general",
+                        settingsSection = "official",
+                        isStillHidden = function()
+                            return ns.Chat and ns.Chat.IsScTabSeparated and not ns.Chat:IsScTabSeparated()
+                        end,
+                        onReenable = function()
+                            if ns.Chat and ns.Chat.SetScTabSeparated then ns.Chat:SetScTabSeparated(true) end
+                            QuickReply._forceMsgRebuild = true
+                            QuickReply:Refresh()
+                        end,
+                    })
+                end
+            end)
         elseif k == "ch:world" and ns.Chat and ns.Chat.SetWorldTabSeparated then
             root:CreateDivider()
             root:CreateButton(L["Merge World Logs into General"], function()
@@ -17748,6 +18281,31 @@ function QuickReply:OpenThreadOptionsMenu(anchorBtn)
                         end,
                         onReenable = function()
                             if ns.Chat and ns.Chat.SetWorldTabSeparated then ns.Chat:SetWorldTabSeparated(true) end
+                            QuickReply._forceMsgRebuild = true
+                            QuickReply:Refresh()
+                        end,
+                    })
+                end
+            end)
+        elseif k == "ch:loot" and ns.Chat and ns.Chat.SetLootTabSeparated then
+            root:CreateDivider()
+            root:CreateButton(L["Merge Loot Logs back into Chat"], function()
+                QuickReply._menuActionPicked = true
+                ns.Chat:SetLootTabSeparated(false)
+                QuickReply._forceMsgRebuild = true
+                QuickReply:Refresh()
+                if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                    ns.Theme:NotifyElementHiddenByChromie({
+                        key = "hidden_loot_tab",
+                        title = L["Loot Tab"],
+                        howText = L["To bring the dedicated 'Loot' tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate all loot into 'Loot' tab, or re-enable it in Settings -> General & Tools."],
+                        settingsTab = "general",
+                        settingsSection = "official",
+                        isStillHidden = function()
+                            return ns.Chat and ns.Chat.IsLootTabSeparated and not ns.Chat:IsLootTabSeparated()
+                        end,
+                        onReenable = function()
+                            if ns.Chat and ns.Chat.SetLootTabSeparated then ns.Chat:SetLootTabSeparated(true) end
                             QuickReply._forceMsgRebuild = true
                             QuickReply:Refresh()
                         end,
@@ -17830,6 +18388,21 @@ function QuickReply:BuildHeaderExtras(f, Theme)
     end)
     f.btnNewChat = btnNewChat
 
+    local btnAskChromie = Theme:CreateButton(hdr, 20, 20, "", "default")
+    Theme:ConfigureIconButton(btnAskChromie, 20, 20, "Interface\\Icons\\INV_Misc_PocketWatch_02", {
+        size = 14,
+        color = { 1.0, 0.86, 0.35 },
+        title = L["Ask Chromie (Encyclopedia)"],
+        desc = L["Open Chromie's dedicated Q&A chat to ask anything about SocialCentral (/sc ask)."],
+    })
+    btnAskChromie:SetScript("OnClick", function()
+        QuickReply:HideWhispersDropdown()
+        if ns and ns.OpenChromieGuide then
+            ns:OpenChromieGuide("quickreply")
+        end
+    end)
+    f.btnAskChromie = btnAskChromie
+
     local btnTextSize = Theme.CreateHeaderTextSizeButton and Theme:CreateHeaderTextSizeButton(hdr, {
         minWidth = 24,
         height = 20,
@@ -17904,6 +18477,11 @@ function QuickReply:LayoutHeaderBar(f, pendingList)
                 f.btnNewChat:ClearAllPoints()
                 f.btnNewChat:SetPoint("RIGHT", f.btnWindowMenu, "LEFT", -2, 0)
             end
+            if f.btnAskChromie then
+                f.btnAskChromie:ClearAllPoints()
+                f.btnAskChromie:SetPoint("RIGHT", f.btnNewChat, "LEFT", -2, 0)
+                f.btnAskChromie:Show()
+            end
             f._hdrChildrenScratch = nil
             f._scHdrLeftSig = nil
         end
@@ -17921,7 +18499,7 @@ function QuickReply:LayoutHeaderBar(f, pendingList)
     local rightUsed = 16
     local hdrChildren = f._hdrChildrenScratch
     if not hdrChildren then
-        hdrChildren = { f.btnClose, f.btnHelp, f.btnLock, f.btnWindowMenu, f.btnTextSize, f.btnNewChat }
+        hdrChildren = { f.btnClose, f.btnHelp, f.btnLock, f.btnWindowMenu, f.btnTextSize, f.btnNewChat, f.btnAskChromie }
         f._hdrChildrenScratch = hdrChildren
     end
     for i = 1, #hdrChildren do
@@ -17971,8 +18549,8 @@ function QuickReply:LayoutHeaderBar(f, pendingList)
                 else
                     f.btnHeaderUnread:SetPoint("LEFT", f.dragGrip2, "RIGHT", 6, 0)
                 end
-            elseif f.btnNewChat then
-                f.toolbarLabel:SetPoint("RIGHT", f.btnNewChat, "LEFT", -4, 0)
+            elseif f.btnAskChromie or f.btnNewChat then
+                f.toolbarLabel:SetPoint("RIGHT", f.btnAskChromie or f.btnNewChat, "LEFT", -4, 0)
             end
         end
     end
@@ -18117,6 +18695,13 @@ function QuickReply:BuildInfoBarExtras(f, Theme)
             end
             QuickReply:OpenWorldFilterMenu(selfBtn)
             return
+        elseif QuickReply.activeKey == "ch:loot" then
+            if mouseBtn == "RightButton" then
+                OpenQuickReplyPinsMenu(selfBtn, "ch:loot", L["Loot"])
+                return
+            end
+            QuickReply:OpenLootFilterMenu(selfBtn)
+            return
         end
         if mouseBtn == "RightButton" then
             OpenQuickReplyPinsMenu(selfBtn, "ch:general", L["General"])
@@ -18132,6 +18717,12 @@ function QuickReply:BuildInfoBarExtras(f, Theme)
             local wfLbl = (ns.Chat and ns.Chat.GetWorldFilterLabel) and ns.Chat:GetWorldFilterLabel() or L["All"]
             GameTooltip:SetText(L["World"] .. " · " .. wfLbl, 0.44, 0.90, 0.76)
             GameTooltip:AddLine(L["Click to filter Loot, Crafting, Progress, and System logs — or right-click for tab options."], 0.90, 0.93, 0.96, true)
+            GameTooltip:Show()
+            return
+        elseif QuickReply.activeKey == "ch:loot" then
+            local lfLbl = (ns.Chat and ns.Chat.GetLootFilterLabel) and ns.Chat:GetLootFilterLabel() or L["All"]
+            GameTooltip:SetText(L["Loot"] .. " · " .. lfLbl, 0.28, 0.90, 0.46)
+            GameTooltip:AddLine(L["Click to filter Items, Rolls, and Money — or right-click for tab options."], 0.90, 0.93, 0.96, true)
             GameTooltip:Show()
             return
         end
@@ -18153,6 +18744,16 @@ function QuickReply:BuildInfoBarExtras(f, Theme)
     btnWorldFilter:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     Theme:AutoFitButton(btnWorldFilter, 58, 16, 138)
     btnWorldFilter:SetScript("OnClick", function(selfBtn, mouseBtn)
+        if QuickReply.activeKey == "ch:loot" then
+            if mouseBtn == "RightButton" and ns.Chat and ns.Chat.CycleLootTabFilter then
+                ns.Chat:CycleLootTabFilter()
+                QuickReply._forceMsgRebuild = true
+                QuickReply:Refresh()
+                return
+            end
+            QuickReply:OpenLootFilterMenu(selfBtn)
+            return
+        end
         if mouseBtn == "RightButton" and ns.Chat and ns.Chat.CycleWorldTabFilter then
             ns.Chat:CycleWorldTabFilter()
             QuickReply._forceMsgRebuild = true
@@ -18163,6 +18764,18 @@ function QuickReply:BuildInfoBarExtras(f, Theme)
     end)
     btnWorldFilter:SetScript("OnEnter", function(selfBtn)
         if not GameTooltip then return end
+        if QuickReply.activeKey == "ch:loot" then
+            local lfKey = (ns.Chat and ns.Chat.GetLootTabFilter) and ns.Chat:GetLootTabFilter() or "all"
+            local lfLbl = (ns.Chat and ns.Chat.GetLootFilterLabel) and ns.Chat:GetLootFilterLabel(lfKey) or L["All"]
+            local cnts = (ns.Chat and ns.Chat.GetLootFilterCounts) and ns.Chat:GetLootFilterCounts() or nil
+            local cntStr = cnts and string.format("%d/%d", tonumber(cnts[lfKey]) or 0, tonumber(cnts.all) or 0) or ""
+            GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+            GameTooltip:ClearLines()
+            GameTooltip:SetText(L["Filter Loot Log"] .. " · " .. lfLbl .. (cntStr ~= "" and (" (" .. cntStr .. ")") or ""), 0.28, 0.90, 0.46)
+            GameTooltip:AddLine(L["Left-click to pick All, Items, Rolls, or Money · Right-click to cycle categories."], 0.90, 0.93, 0.96, true)
+            GameTooltip:Show()
+            return
+        end
         local wfKey = (ns.Chat and ns.Chat.GetWorldTabFilter) and ns.Chat:GetWorldTabFilter() or "all"
         local wfLbl = (ns.Chat and ns.Chat.GetWorldFilterLabel) and ns.Chat:GetWorldFilterLabel(wfKey) or L["All"]
         local cnts = (ns.Chat and ns.Chat.GetWorldFilterCounts) and ns.Chat:GetWorldFilterCounts() or nil
@@ -18254,6 +18867,7 @@ function QuickReply:LayoutInfoBarActions(f, state)
     local winW = math.floor((f:GetWidth() or 444) + 0.5)
     local isGen = (state.isGeneral == true)
     local isWorld = (state.isWorld == true)
+    local isLoot = (state.isLoot == true)
     local showSearchPill = (winW >= 290)
     local showWhoBtn = (state.canCheckWho == true) and (winW >= 260)
 
@@ -18282,7 +18896,7 @@ function QuickReply:LayoutInfoBarActions(f, state)
     end
     if f.btnCheckWho then f.btnCheckWho:SetShown(showWhoBtn) end
     if f.btnGenDropdown then
-        f.btnGenDropdown:SetShown(isGen or isWorld)
+        f.btnGenDropdown:SetShown(isGen or isWorld or isLoot)
     end
     if f.btnGenFilter then
         f.btnGenFilter:SetShown(isGen)
@@ -18300,18 +18914,27 @@ function QuickReply:LayoutInfoBarActions(f, state)
         end
     end
     if f.btnWorldFilter then
-        f.btnWorldFilter:SetShown(isWorld)
-        if isWorld then
-            local wfKey = (ns.Chat and ns.Chat.GetWorldTabFilter) and ns.Chat:GetWorldTabFilter() or "all"
-            local wfLbl = (ns.Chat and ns.Chat.GetWorldFilterLabel) and ns.Chat:GetWorldFilterLabel(wfKey) or L["All"]
-            local cnts = (ns.Chat and ns.Chat.GetWorldFilterCounts) and ns.Chat:GetWorldFilterCounts() or nil
+        local showCatFilt = isWorld or isLoot
+        f.btnWorldFilter:SetShown(showCatFilt)
+        if showCatFilt then
+            local wfKind = isLoot and "loot" or "world"
+            local wfKey = isLoot
+                and ((ns.Chat and ns.Chat.GetLootTabFilter) and ns.Chat:GetLootTabFilter() or "all")
+                or ((ns.Chat and ns.Chat.GetWorldTabFilter) and ns.Chat:GetWorldTabFilter() or "all")
+            local wfLbl = isLoot
+                and ((ns.Chat and ns.Chat.GetLootFilterLabel) and ns.Chat:GetLootFilterLabel(wfKey) or L["All"])
+                or ((ns.Chat and ns.Chat.GetWorldFilterLabel) and ns.Chat:GetWorldFilterLabel(wfKey) or L["All"])
+            local cnts = isLoot
+                and ((ns.Chat and ns.Chat.GetLootFilterCounts) and ns.Chat:GetLootFilterCounts() or nil)
+                or ((ns.Chat and ns.Chat.GetWorldFilterCounts) and ns.Chat:GetWorldFilterCounts() or nil)
             local curCnt = cnts and tonumber(cnts[wfKey]) or 0
             local wfTxt = wfLbl .. (curCnt > 0 and (" (" .. tostring(curCnt) .. ")") or "") .. " v"
             local fontRev = (ns.Theme and ns.Theme._fontScaleRev) or 0
-            if f.btnWorldFilter._scWfTxt ~= wfTxt or f.btnWorldFilter._scWfFontRev ~= fontRev or f.btnWorldFilter._scWfKey ~= wfKey then
+            if f.btnWorldFilter._scWfTxt ~= wfTxt or f.btnWorldFilter._scWfFontRev ~= fontRev or f.btnWorldFilter._scWfKey ~= wfKey or f.btnWorldFilter._scWfKind ~= wfKind then
                 f.btnWorldFilter._scWfTxt = wfTxt
                 f.btnWorldFilter._scWfFontRev = fontRev
                 f.btnWorldFilter._scWfKey = wfKey
+                f.btnWorldFilter._scWfKind = wfKind
                 ns.Theme:SetButtonText(f.btnWorldFilter, wfTxt)
                 ns.Theme:AutoFitButton(f.btnWorldFilter, 58, 16, 138)
             end
@@ -18326,7 +18949,7 @@ function QuickReply:LayoutInfoBarActions(f, state)
         f.btnCharHistory:SetShown(showCharHist)
         if showCharHist and ns.Chat and self.activeKey then
             local chMode = ns.Chat.GetThreadCharHistoryFilter and ns.Chat:GetThreadCharHistoryFilter(self.activeKey) or "current"
-            local compactCh = (winW < 365) or isGen or isWorld
+            local compactCh = (winW < 365) or isGen or isWorld or isLoot
             local chLbl = (ns.Chat.GetCharHistoryFilterButtonLabel and ns.Chat:GetCharHistoryFilterButtonLabel(self.activeKey, compactCh)) or L["This char"]
             local chText = chLbl .. " v"
             local fontRev = (ns.Theme and ns.Theme._fontScaleRev) or 0
@@ -18432,7 +19055,7 @@ function QuickReply:BuildMsgViewportExtras(f, Theme)
         if stickyHeader then
             stickyHeader:SetPoint("TOPLEFT", f.msgBg, "TOPLEFT", 2, -2)
             stickyHeader:SetPoint("TOPRIGHT", f.msgBg, "TOPRIGHT", -2, -2)
-            stickyHeader:SetFrameLevel((f.msgFrame:GetFrameLevel() or 2) + 4)
+            stickyHeader:SetFrameLevel((f.msgFrame:GetFrameLevel() or 2) + 6)
             if Theme.AttachWheelForwarder and f.msgFrame then
                 Theme:AttachWheelForwarder(stickyHeader, f.msgFrame)
             end
@@ -18504,11 +19127,12 @@ function QuickReply:BuildMsgViewportExtras(f, Theme)
     track:SetWidth(4)
     track:SetPoint("TOPLEFT", f.msgFrame, "TOPRIGHT", 3, -2)
     track:SetPoint("BOTTOMLEFT", f.msgFrame, "BOTTOMRIGHT", 3, 2)
-    track:SetFrameLevel((f.msgFrame:GetFrameLevel() or 2) + 4)
+    track:SetFrameLevel((f.msgFrame:GetFrameLevel() or 2) + 6)
     local tBg = track:CreateTexture(nil, "BACKGROUND")
     tBg:SetAllPoints()
     tBg:SetTexture(QR_WHITE8X8)
     tBg:SetVertexColor(1, 1, 1, 0.08)
+    track._tex = tBg
     local thumb = CreateFrame("Button", nil, track)
     thumb:SetWidth(4)
     thumb:SetHeight(22)
@@ -18562,8 +19186,8 @@ function QuickReply:BuildMsgViewportExtras(f, Theme)
         thumb:SetScript("OnUpdate", thumb._dragOnUpdateFn)
     end)
 
-    -- Empty state prompt (top-left aligned, matching search/chat reading axis and clear of bottom notices)
-    local emptyLbl = f.msgBg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    -- Empty state prompt kept on msgFrame so idle backdrop transparency fades only chrome, never message text
+    local emptyLbl = f.msgFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     emptyLbl:SetPoint("TOPLEFT", f.msgBg, "TOPLEFT", 10, -12)
     emptyLbl:SetPoint("TOPRIGHT", f.msgBg, "TOPRIGHT", -16, -12)
     emptyLbl:SetJustifyH("LEFT")
@@ -18733,7 +19357,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
     local btnHelp = Theme:CreateHelpButton(
         header,
         L["Quick Reply Guide"],
-        L["Tabs, Filters & Modes: Click 'General' (or the filter icon) for Players Only, Players + NPCs, All, or split Addons; use 'World' for categorized Loot, Crafting, Progress, and System logs; switch /s, /y, /1 on the right; '+' to message anyone; 'Aa' for text size; 'Ctrl+F' to search; and Thread Options for Scheduling, Starred, Checklists/Polls, Folders, Archive, Disappearing Messages, Logs & Copy."] .. "\n\n" .. L["Per-Character History & Presence: General, Group, Raid, Guild, Rooms, and non-friend chats default to your current character's messages (friend whispers keep cross-character history). Click the character filter button in any tab to browse other characters' logs — switching tabs automatically returns that tab to the current character. Tabs also show live Online/AFK/DND/Offline dots."] .. "\n\n" .. L["Smart Focus & Saved Drafts: Never steals keyboard focus on login — press ENTER or click the box to type. Per-tab and per-channel drafts (/s, /y, /1...) stay saved across /reload and logouts (shared with Conversations), with Alt+Up/Down history and Shift+Click links only when SC Chat is active."] .. "\n\n" .. L["Actions & Formatting: Double-click a bubble to quote reply, right-click for reactions, Star, Forward, Schedule, or Pin (**bold**, *italic*, `code`, ||spoiler||), click the Sticky group/day bar to jump or right-click for teammate actions, and use Lock or '...' to control Auto-Fade or Snap to Official Chat."],
+        L["Tabs, Filters & Modes: General focuses cleanly on players (/s, /y, /1, /2...), while dedicated 'Loot', [SC] icon, 'World', and 'Addons' tabs separate drops, SocialCentral notices, XP/Crafting, and other addon spam; switch /s, /y, /1 on the right; '+' to message anyone; 'Aa' for text size; 'Ctrl+F' to search; and Thread Options for Scheduling, Starred, Checklists/Polls, Folders, Archive, Disappearing Messages, Logs & Copy."] .. "\n\n" .. L["Per-Character History & Presence: General, Group, Raid, Guild, Rooms, and non-friend chats default to your current character's messages (friend whispers keep cross-character history). Click the character filter button in any tab to browse other characters' logs — switching tabs automatically returns that tab to the current character. Tabs also show live Online/AFK/DND/Offline dots."] .. "\n\n" .. L["Smart Focus & Saved Drafts: Never steals keyboard focus on login — press ENTER or click the box to type. Per-tab and per-channel drafts (/s, /y, /1...) stay saved across /reload and logouts (shared with Conversations), with Alt+Up/Down history and Shift+Click links only when SC Chat is active."] .. "\n\n" .. L["Actions & Formatting: Double-click a bubble to quote reply, right-click for reactions, Star, Forward, Schedule, or Pin (**bold**, *italic*, `code`, ||spoiler||), click the Sticky group/day bar to jump or right-click for teammate actions, and use Lock or '...' to set Always Transparent, custom Active/Idle transparency matching Official Chat, or Snap back to position."],
         L["Click '?' anytime to launch Chromie's Quick Reply tour and optionally click 'Explore more window parts >' to inspect every control individually."],
         20
     )
@@ -18775,13 +19399,19 @@ local function BuildQuickReplyFrameUnsafe(self, f)
             or L["Quick Reply: Unlocked"]
         local enabled, delay = QuickReply:GetAutoCloseSettings()
         local fadeEnabled, fadeDelay = QuickReply:GetFadeDelaySettings()
+        local actPct, inactPct, inactOff = QuickReply:GetTransparencyLevelSettings()
+        local fadeModeStr = (not fadeEnabled and L["Always Open (Opaque)"])
+            or (fadeDelay <= 0 and L["Always transparent"])
+            or L["Fade: %ds"]:format(fadeDelay)
+        local inactStr = inactOff and L["Official ~%d%%"]:format(inactPct) or string.format("%d%%", inactPct)
+        local alphaPairStr = string.format("%d%% / %s", actPct, inactStr)
         local visDesc
         if not enabled then
-            visDesc = fadeEnabled and L["Fade: %ds"]:format(fadeDelay) or L["Always Open (Opaque)"]
+            visDesc = fadeModeStr .. " · " .. alphaPairStr
         elseif QuickReply:IsPersistentOpenMode() then
-            visDesc = L["Dungeon: Stay Open"]
+            visDesc = L["Dungeon: Stay Open"] .. " · " .. alphaPairStr
         else
-            visDesc = (delay == 1) and L["Auto-close: 1 second"] or L["Auto-close: %d seconds"]:format(delay)
+            visDesc = ((delay == 1) and L["Auto-close: 1 second"] or L["Auto-close: %d seconds"]:format(delay)) .. " · " .. alphaPairStr
         end
         GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
         GameTooltip:ClearLines()
@@ -18953,6 +19583,10 @@ local function BuildQuickReplyFrameUnsafe(self, f)
             GameTooltip:AddLine(L["Right-click here or on General to filter notifications or switch /s, /y, /1, /2, /3..."], 0.65, 0.78, 0.92, true)
         elseif QuickReply.activeKey == "ch:world" then
             GameTooltip:AddLine(L["Click to filter Loot, Crafting, Progress, and System logs — or right-click for tab options."], 0.65, 0.78, 0.92, true)
+        elseif QuickReply.activeKey == "ch:loot" then
+            GameTooltip:AddLine(L["Click to filter Items, Rolls, and Money — or right-click for tab options."], 0.65, 0.78, 0.92, true)
+        elseif QuickReply.activeKey == "ch:sc" then
+            GameTooltip:AddLine(L["SocialCentral notices, alerts, and command output appear here cleanly separated from General player chat (read-only). Right-click for tab options."], 0.65, 0.78, 0.92, true)
         elseif QuickReply.activeKey == "ch:party" or QuickReply.activeKey == "ch:raid" or QuickReply.activeKey == "ch:instance" then
             GameTooltip:AddLine(L["Messages are separated by day and group session — click any group header or hover any timestamp to see date and teammates."], 0.65, 0.78, 0.92, true)
         end
@@ -19075,7 +19709,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
     msgBg:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, 54)
     f.msgBg = msgBg
 
-    local msgFrame = Theme:CreateChatStreamViewport(msgBg, {
+    local msgFrame = Theme:CreateChatStreamViewport(f, {
         defaultWidth = 412,
         onInteract = function()
             local nowT = GetTime()
@@ -19110,7 +19744,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
     Theme:AutoFitButton(btnScrollBottom, 60, 12, 118)
     btnScrollBottom._scLastPillTxt = "v " .. L["Latest"]
     btnScrollBottom:SetPoint("BOTTOMRIGHT", msgFrame, "BOTTOMRIGHT", -4, 4)
-    btnScrollBottom:SetFrameLevel((msgFrame:GetFrameLevel() or 2) + 5)
+    btnScrollBottom:SetFrameLevel((msgFrame:GetFrameLevel() or 2) + 6)
     btnScrollBottom:Hide()
     btnScrollBottom:SetScript("OnEnter", function(selfBtn)
         if not GameTooltip then return end
@@ -19302,7 +19936,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
     end
     f.inputWrap = inputWrap
 
-    local inputPrefixFs = inputWrap:CreateFontString(nil, "OVERLAY", _G.ChatFontNormal and "ChatFontNormal" or "GameFontHighlight")
+    local inputPrefixFs = inputWrap:CreateFontString(nil, "OVERLAY", (Theme and Theme.GetFontObject) and Theme:GetFontObject("body") or "GameFontHighlightSmall")
     inputPrefixFs:SetPoint("LEFT", inputWrap, "LEFT", 10, 0)
     inputPrefixFs:SetJustifyH("LEFT")
     inputPrefixFs:SetWordWrap(false)
@@ -19390,7 +20024,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
         charCounter:SetPoint("RIGHT", inputWrap, "RIGHT", -rightPad, 0)
         inputEnterHint:ClearAllPoints()
         inputEnterHint:SetPoint("RIGHT", inputWrap, "RIGHT", -(rightPad + 3), 0)
-        if (not curT) or curT.kind == "MENTIONS" or curT.kind == "WORLD" or curT.kind == "ADDONS" or QuickReply:IsOfficialOnlyThread(curT) then
+        if (not curT) or curT.kind == "MENTIONS" or curT.kind == "WORLD" or curT.kind == "LOOT_LOG" or curT.kind == "SC_LOG" or curT.kind == "ADDONS" or QuickReply:IsOfficialOnlyThread(curT) then
             charCounter:Hide()
             if f.inputEnterHint then f.inputEnterHint:Hide() end
             if inputBox.SetTextInsets then inputBox:SetTextInsets(2, 7, 1, 1) end
@@ -19413,7 +20047,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
             charCounter:Show()
             if f.inputEnterHint then f.inputEnterHint:Hide() end
         else
-            local showHint = (len == 0) and ((f:GetWidth() or 444) >= 340) and (curT.kind ~= "MENTIONS") and (curT.kind ~= "WORLD") and (curT.kind ~= "ADDONS")
+            local showHint = (len == 0) and ((f:GetWidth() or 444) >= 340) and (curT.kind ~= "MENTIONS") and (curT.kind ~= "WORLD") and (curT.kind ~= "LOOT_LOG") and (curT.kind ~= "SC_LOG") and (curT.kind ~= "ADDONS")
             if inputBox.SetTextInsets then inputBox:SetTextInsets(2, showHint and 52 or 7, 1, 1) end
             charCounter:Hide()
             if f.inputEnterHint then
@@ -20194,7 +20828,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
                     and (selfFrame.IsMouseOver and selfFrame:IsMouseOver() == true)
                     and (not (QuickReply.IsMouseOverHigherBlizzardBlocker and QuickReply:IsMouseOverHigherBlizzardBlocker()))
                 local fadeOn, fadeDelay = QuickReply:GetFadeDelaySettings()
-                if fadeOn and (not hoveringNow) and (not QuickReply._combatFaded) and (QuickReply._combatFadeTargetAlpha or 1.0) > 0.5 then
+                if fadeOn and (fadeDelay > 0) and (not hoveringNow) and (not QuickReply._combatFaded) and (QuickReply._bgTargetIsActive == true) then
                     local lastAct = math.max(QuickReply._lastOpaqueActivityAt or 0, QuickReply._lastInteractAt or 0, QuickReply.lastInputAt or 0, QuickReply.openedAt or 0)
                     local rem = fadeDelay - (now - lastAct)
                     if rem > 0.05 and C_Timer and C_Timer.After then
@@ -20854,6 +21488,7 @@ local function LayoutQuickReplyChipsBar(f, pending)
             end
             local isSelChip = (item.key == activeKeyNow)
             local itemUnread = item.unread or 0
+            local itemDueSched = tonumber(item.dueScheduledCount) or 0
             local itemDraft = item.hasDraft == true
             local itemPin = item.pinned == true
             local itemAlways = item.isAlwaysFirst == true
@@ -20861,21 +21496,29 @@ local function LayoutQuickReplyChipsBar(f, pending)
             local pres = (ns.Chat and ns.Chat.GetThreadPresenceStatus) and ns.Chat:GetThreadPresenceStatus(item.key) or nil
             local presSig = pres and (tostring(pres.status) .. ":" .. tostring(pres.checking)) or ""
             local dotPrefix = (pres and pres.dotTex) and ("|T" .. pres.dotTex .. ":10:10:0:-1|t ") or ""
+            local isIconOnly = (item.isIconOnly == true) or (item.key == "ch:sc")
+            local iconTex = isIconOnly and (item.iconTex or "Interface\\AddOns\\SocialCentral\\Media\\icon") or ""
             local needTextUpdate = (btn._fullChipTitle ~= fullName)
                 or (btn._chipUnread ~= itemUnread)
+                or (btn._chipDueSched ~= itemDueSched)
                 or (btn._chipHasDraft ~= itemDraft)
                 or (btn._chipPinned ~= itemPin)
                 or (btn._chipAlwaysFirst ~= itemAlways)
                 or (btn._chipMuted ~= itemMuted)
                 or (btn._chipPresSig ~= presSig)
+                or (btn._chipIsIconOnly ~= isIconOnly)
+                or (btn._chipIconTex ~= iconTex)
             btn._threadKey = item.key
             btn._fullChipTitle = fullName
             btn._chipUnread = itemUnread
+            btn._chipDueSched = itemDueSched
             btn._chipHasDraft = itemDraft
             btn._chipPinned = itemPin
             btn._chipAlwaysFirst = itemAlways
             btn._chipMuted = itemMuted
             btn._chipPresSig = presSig
+            btn._chipIsIconOnly = isIconOnly
+            btn._chipIconTex = iconTex
             if pres and pres.label then
                 local srcTxt = pres.sourceLabel and (" · " .. pres.sourceLabel) or ""
                 btn._chipPresStatusText = string.format(L["Status: %s"], pres.label) .. srcTxt
@@ -20886,9 +21529,21 @@ local function LayoutQuickReplyChipsBar(f, pending)
                 btn._chipPresStatusText = nil
             end
             if needTextUpdate then
-                local mutePrefix = itemMuted and ("|T" .. ICON_BELL_OFF .. ":11:11:0:-1|t ") or ""
-                local suffix = (itemUnread > 0) and (" |cff4ade80(" .. itemUnread .. ")|r") or (itemDraft and " |cffffd24d*|r" or "")
-                ns.Theme:SetButtonText(btn, dotPrefix .. mutePrefix .. fullName .. suffix)
+                if isIconOnly then
+                    ns.Theme:SetButtonText(btn, "")
+                    if btn._centerIco then
+                        btn._centerIco:SetTexture(iconTex)
+                        btn._centerIco:Show()
+                    end
+                else
+                    if btn._centerIco then
+                        btn._centerIco:Hide()
+                    end
+                    local mutePrefix = itemMuted and ("|T" .. ICON_BELL_OFF .. ":11:11:0:-1|t ") or ""
+                    local dueTag = (itemDueSched > 0) and (" |TInterface\\Icons\\INV_Misc_PocketWatch_02:11:11:0:-1|t") or ""
+                    local suffix = (itemUnread > 0) and (" |cff4ade80(" .. itemUnread .. ")|r") or (itemDraft and " |cffffd24d*|r" or "")
+                    ns.Theme:SetButtonText(btn, dotPrefix .. mutePrefix .. fullName .. dueTag .. suffix)
+                end
             end
             if btn._pinRule then
                 btn._pinRule:SetShown(itemPin and not itemAlways)
@@ -20913,7 +21568,12 @@ local function LayoutQuickReplyChipsBar(f, pending)
                 end
             end
             local chipFontRev = (ns.Theme and ns.Theme._fontScaleRev) or 0
-            if needTextUpdate or btn._scLastChipCapW ~= chipCapW or btn._scLastChipFontRev ~= chipFontRev or not btn._scAutoFitW then
+            if isIconOnly then
+                btn._scLastChipCapW = chipCapW
+                btn._scLastChipFontRev = chipFontRev
+                btn._scAutoFitW = 26
+                btn:SetWidth(26)
+            elseif needTextUpdate or btn._scLastChipCapW ~= chipCapW or btn._scLastChipFontRev ~= chipFontRev or not btn._scAutoFitW then
                 btn._scLastChipCapW = chipCapW
                 btn._scLastChipFontRev = chipFontRev
                 ns.Theme:AutoFitButton(btn, 44, 14, chipCapW)
@@ -20978,7 +21638,7 @@ local function LayoutQuickReplyChipsBar(f, pending)
     for i = 1, #pending do
         local btn = f.chips[i]
         local bw = widths[i] or 60
-        if btn and bw > availW then
+        if btn and (not btn._chipIsIconOnly) and bw > availW then
             btn._scLastChipCapW = availW
             ns.Theme:AutoFitButton(btn, 44, 14, availW)
             bw = math.floor((btn._scAutoFitW or btn:GetWidth() or availW) + 0.5)
@@ -21145,6 +21805,8 @@ function QuickReply:Refresh()
     end
     local t = self.activeKey and ns.Chat.threads and ns.Chat.threads[self.activeKey]
     if (self.activeKey == "ch:world" and ns.Chat.IsWorldTabSeparated and not ns.Chat:IsWorldTabSeparated())
+        or (self.activeKey == "ch:loot" and ns.Chat.IsLootTabSeparated and not ns.Chat:IsLootTabSeparated())
+        or (self.activeKey == "ch:sc" and ns.Chat.IsScTabSeparated and not ns.Chat:IsScTabSeparated())
         or (self.activeKey == "ch:addons" and ns.Chat.IsAddonTabSeparated and not ns.Chat:IsAddonTabSeparated())
     then
         t = nil
@@ -21183,6 +21845,10 @@ function QuickReply:Refresh()
         return
     end
     self._refreshesSinceGc = (self._refreshesSinceGc or 0) + 1
+    if self._refreshesSinceGc >= 12 and ns.RequestIdleGcStep then
+        self._refreshesSinceGc = 0
+        ns:RequestIdleGcStep(140, 1.5)
+    end
     local Theme = ns.Theme
     local p = (Theme and Theme.GetPalette) and Theme:GetPalette() or nil
 
@@ -21233,6 +21899,7 @@ function QuickReply:Refresh()
                 f.msgTopGlow:SetColorTexture(tc[1], tc[2], tc[3], 0.05)
             end
         end
+        self:ApplySurfaceOpacity(self._surfaceBgAlpha or 1.0, true)
     end
     self:SyncStructuralBandHeights(f)
     self:ApplyChatFontSize()
@@ -21376,7 +22043,7 @@ function QuickReply:Refresh()
     local coloredName = (classFile and ns.Compat and ns.Compat.ClassHex)
         and (ns.Compat.ClassHex(classFile) .. titleStr .. "|r")
         or (tcHex .. titleStr .. "|r")
-    if t.kind == "GENERAL" or t.kind == "WORLD" then
+    if t.kind == "GENERAL" or t.kind == "WORLD" or t.kind == "LOOT_LOG" then
         coloredName = coloredName .. " |TInterface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up:11:11:0:-1|t"
     end
     line1Parts[#line1Parts + 1] = coloredName
@@ -21429,6 +22096,10 @@ function QuickReply:Refresh()
     elseif t.kind == "WORLD" then
         local wfLbl = (ns.Chat and ns.Chat.GetWorldFilterLabel) and ns.Chat:GetWorldFilterLabel() or L["All"]
         chanLabel = L["World Logs"] .. " · " .. wfLbl
+    elseif t.kind == "LOOT_LOG" then
+        local lfLbl = (ns.Chat and ns.Chat.GetLootFilterLabel) and ns.Chat:GetLootFilterLabel() or L["All"]
+        chanLabel = L["Loot Log"] .. " · " .. lfLbl
+    elseif t.kind == "SC_LOG" then chanLabel = L["SocialCentral alerts & command output"]
     elseif t.kind == "ADDONS" then chanLabel = L["Notices and [Origin] errors from addons"]
     elseif t.kind == "PARTY" then
         local inGrp = (ns.Compat and ns.Compat.IsInGroup and ns.Compat.IsInGroup()) == true
@@ -21530,7 +22201,7 @@ function QuickReply:Refresh()
             subParts[#subParts + 1] = stTag
         end
     end
-    local canMuteCur = self.activeKey ~= nil and self.activeKey ~= "notes:self" and self.activeKey ~= "ch:general" and self.activeKey ~= "ch:world" and self.activeKey ~= "ch:addons"
+    local canMuteCur = self.activeKey ~= nil and self.activeKey ~= "notes:self" and self.activeKey ~= "ch:general" and self.activeKey ~= "ch:world" and self.activeKey ~= "ch:loot" and self.activeKey ~= "ch:sc" and self.activeKey ~= "ch:addons"
     local isCurMuted = canMuteCur and ((ns.Chat.IsThreadMuted and ns.Chat:IsThreadMuted(self.activeKey)) == true)
     if isCurMuted then
         subParts[#subParts + 1] = "|cfff59e0b[" .. L["Muted"] .. "]|r"
@@ -21629,16 +22300,21 @@ function QuickReply:Refresh()
         if f.btnMentionCfg then
             f.btnMentionCfg:SetShown(t.kind == "MENTIONS")
         end
-        self:LayoutInfoBarActions(f, {
-            isGeneral = (t.kind == "GENERAL" or self.activeKey == "ch:general"),
-            isWorld = (t.kind == "WORLD" or self.activeKey == "ch:world"),
-            isCharScoped = (ns.Chat and ns.Chat.IsCharScopedThread and ns.Chat:IsCharScopedThread(t)) == true,
-            isPlayer = isPlayerThread,
-            isMentions = (t.kind == "MENTIONS"),
-            canCheckWho = canCheckWho,
-            pinCount = (ns.Chat.GetPinnedMessages and #ns.Chat:GetPinnedMessages(self.activeKey)) or 0,
-            toneRgb = tc,
-        })
+        local infoOpts = f._infoOptsScratch
+        if not infoOpts then
+            infoOpts = {}
+            f._infoOptsScratch = infoOpts
+        end
+        infoOpts.isGeneral = (t.kind == "GENERAL" or self.activeKey == "ch:general")
+        infoOpts.isWorld = (t.kind == "WORLD" or self.activeKey == "ch:world")
+        infoOpts.isLoot = (t.kind == "LOOT_LOG" or self.activeKey == "ch:loot")
+        infoOpts.isCharScoped = (ns.Chat and ns.Chat.IsCharScopedThread and ns.Chat:IsCharScopedThread(t)) == true
+        infoOpts.isPlayer = isPlayerThread
+        infoOpts.isMentions = (t.kind == "MENTIONS")
+        infoOpts.canCheckWho = canCheckWho
+        infoOpts.pinCount = (ns.Chat.GetPinnedMessages and #ns.Chat:GetPinnedMessages(self.activeKey)) or 0
+        infoOpts.toneRgb = tc
+        self:LayoutInfoBarActions(f, infoOpts)
         if self._composeState and self._composeState.threadKey == self.activeKey and ns.Chat and ns.Chat.ValidateComposeTarget then
             local aliveIdx = ns.Chat:ValidateComposeTarget(self.activeKey, "reply", self._composeState.refId, self._composeState.msgIdx)
             if not aliveIdx then
@@ -21730,7 +22406,7 @@ function QuickReply:Refresh()
             pfx = L["Alliance"] .. ":"
         elseif t.kind == "NOTES" then
             pfx = L["Note"] .. ":"
-        elseif t.kind == "MENTIONS" or t.kind == "WORLD" or t.kind == "ADDONS" then
+        elseif t.kind == "MENTIONS" or t.kind == "WORLD" or t.kind == "LOOT_LOG" or t.kind == "SC_LOG" or t.kind == "ADDONS" then
             pfx = ""
         else
             pfx = self:TruncateUtf8(titleStr or "", 16) .. ":"
@@ -21767,7 +22443,7 @@ function QuickReply:Refresh()
         if f.inputBox.placeholder then
             local phTxt = self:BuildInputPlaceholder(t, titleStr, gTarget)
             f._lastInputPlaceholder = phTxt
-            if t.kind == "MENTIONS" or t.kind == "WORLD" or t.kind == "ADDONS" or (f.inputBox:GetText() or "") == "" then
+            if t.kind == "MENTIONS" or t.kind == "WORLD" or t.kind == "LOOT_LOG" or t.kind == "SC_LOG" or t.kind == "ADDONS" or (f.inputBox:GetText() or "") == "" then
                 if f.inputBox.placeholder._scPhText ~= phTxt then
                     f.inputBox.placeholder._scPhText = phTxt
                     f.inputBox.placeholder:SetText(phTxt)
@@ -21779,7 +22455,7 @@ function QuickReply:Refresh()
         f._updateCharCounterFn()
     end
     self:UpdateFocusVisuals()
-    local isReadOnlyTab = (t.kind == "MENTIONS" or t.kind == "WORLD" or t.kind == "ADDONS")
+    local isReadOnlyTab = (t.kind == "MENTIONS" or t.kind == "WORLD" or t.kind == "LOOT_LOG" or t.kind == "SC_LOG" or t.kind == "ADDONS")
     local officialBlockedNow = self:IsOfficialOnlyThread(t) or (self.IsOfficialEditBoxBlockingOwnInput and self:IsOfficialEditBoxBlockingOwnInput() == true)
     if f.inputBox then f.inputBox:SetEnabled((not officialBlockedNow) and not isReadOnlyTab) end
     local nowRef = (GetTime and GetTime()) or 0
@@ -21835,10 +22511,12 @@ function QuickReply:Refresh()
     local curGuildActionRev = (ns.Chat and ns.Chat._guildActionRev) or 0
     local isGeneralThread = (self.activeKey == "ch:general" or t.kind == "GENERAL")
     local isWorldThread = (self.activeKey == "ch:world" or t.kind == "WORLD")
+    local isLootThread = (self.activeKey == "ch:loot" or t.kind == "LOOT_LOG")
     local isCharScopedThread = (ns.Chat and ns.Chat.IsCharScopedThread and ns.Chat:IsCharScopedThread(t)) == true
     local baseGenFilterSig = (isGeneralThread and ns.Chat and ns.Chat.GetGeneralFilterSignature)
         and ns.Chat:GetGeneralFilterSignature()
-        or ((isWorldThread and ns.Chat and ns.Chat.GetWorldFilterSignature) and ns.Chat:GetWorldFilterSignature() or "")
+        or ((isWorldThread and ns.Chat and ns.Chat.GetWorldFilterSignature) and ns.Chat:GetWorldFilterSignature()
+        or ((isLootThread and ns.Chat and ns.Chat.GetLootFilterSignature) and ns.Chat:GetLootFilterSignature() or ""))
     local charHistSig = (isCharScopedThread and ns.Chat and ns.Chat.GetCharHistoryFilterSignature)
         and ns.Chat:GetCharHistoryFilterSignature(self.activeKey)
         or ""
@@ -21846,7 +22524,8 @@ function QuickReply:Refresh()
     local rawSearchQ = self._searchQuery or ""
     local qFold = (rawSearchQ ~= "") and ((ns.Chat and ns.Chat.FoldSearchText) and ns.Chat:FoldSearchText(rawSearchQ) or rawSearchQ:lower()) or ""
     local delivSig = tostring(level or 0) .. ":" .. tostring(classFile or "") .. "|CR:" .. tostring((ns.Chat and ns.Chat._contentRevision) or 0) .. ":"
-    if msgCount > 0 then
+    local canCarryAddonDeliv = (t.kind ~= "GENERAL" and t.kind ~= "WORLD" and t.kind ~= "LOOT_LOG" and t.kind ~= "SC_LOG" and t.kind ~= "ADDONS" and t.kind ~= "NOTES" and t.kind ~= "MENTIONS")
+    if msgCount > 0 and canCarryAddonDeliv then
         local scanStart = math.max(1, msgCount - 149)
         for di = scanStart, msgCount do
             local dm = msgs[di]
@@ -21857,7 +22536,7 @@ function QuickReply:Refresh()
     end
     local curRenderedMsgs = (f.msgFrame.GetNumMessages and f.msgFrame:GetNumMessages()) or 0
 
-    local filterChangedNow = (isGeneralThread or isWorldThread or isCharScopedThread) and (self._renderedGeneralFilterSig ~= genFilterSig)
+    local filterChangedNow = (isGeneralThread or isWorldThread or isLootThread or isCharScopedThread) and (self._renderedGeneralFilterSig ~= genFilterSig)
     local incrementalStart = nil
     local noMsgChange = false
     if sameThread and not self._forceMsgRebuild and self._renderedGeneralFilterSig == genFilterSig and (self._renderedSearchFold or "") == qFold and msgCount == 0 and prevMsgCount == 0 and (curRenderedMsgs == 0 or self._showingEmptyGeneralHint) then
@@ -21902,7 +22581,7 @@ function QuickReply:Refresh()
         local deltaAdded = 0
         local hasOutgoingAdded = false
         if canIncrementalAppend then
-            if (isGeneralThread or isWorldThread or isCharScopedThread) and ns.Chat and ns.Chat.IsThreadEntryVisible then
+            if (isGeneralThread or isWorldThread or isLootThread or isCharScopedThread) and ns.Chat and ns.Chat.IsThreadEntryVisible then
                 for di = incrementalStart, msgCount do
                     local dm = msgs[di]
                     if ns.Chat:IsThreadEntryVisible(self.activeKey, dm) then
@@ -22021,7 +22700,7 @@ function QuickReply:Refresh()
             if f.msgSearchMatchFs then
                 f.msgSearchMatchFs:SetText("")
             end
-            if (isGeneralThread or isWorldThread or isCharScopedThread) and (not canIncrementalAppend) and ns.Chat and ns.Chat.CollectThreadVisibleIndices then
+            if (isGeneralThread or isWorldThread or isLootThread or isCharScopedThread) and (not canIncrementalAppend) and ns.Chat and ns.Chat.CollectThreadVisibleIndices then
                 self._genVisIdxScratch = self._genVisIdxScratch or {}
                 visIdx = ns.Chat:CollectThreadVisibleIndices(self.activeKey, msgs, 150, self._genVisIdxScratch)
                 iterCount = #visIdx
@@ -22042,7 +22721,11 @@ function QuickReply:Refresh()
                 f.msgEmptyLabel:SetText(string.format(L["No messages match '%s'"], rawSearchQ))
                 f.msgEmptyLabel:Show()
             elseif msgCount == 0 then
-                f.msgEmptyLabel:SetText(isWorldThread and L["No world log events captured yet — loot, crafting, XP, skill-ups, and world notices appear here automatically."] or L["No messages yet — press ENTER or click below to type."])
+                local emptyDef = isWorldThread and L["No world log events captured yet — loot, crafting, XP, skill-ups, and world notices appear here automatically."]
+                    or (isLootThread and L["No loot events captured yet — drops, rolls, guild loot, and gold/currency appear here automatically."])
+                    or ((self.activeKey == "ch:sc" or t.kind == "SC_LOG") and L["No SocialCentral messages captured yet — addon alerts and command output appear here automatically."])
+                    or L["No messages yet — press ENTER or click below to type."]
+                f.msgEmptyLabel:SetText(emptyDef)
                 f.msgEmptyLabel:Show()
             else
                 f.msgEmptyLabel:Hide()
@@ -22057,6 +22740,9 @@ function QuickReply:Refresh()
         elseif isWorldThread and (not canIncrementalAppend) and qFold == "" and msgCount > 0 and iterCount == 0 then
             self._showingEmptyGeneralHint = true
             AddQrNotice("|cff9da7b5" .. L["No world log events match this category filter yet — click the filter pill above or choose 'All'."] .. "|r", { isNotice = true })
+        elseif isLootThread and (not canIncrementalAppend) and qFold == "" and msgCount > 0 and iterCount == 0 then
+            self._showingEmptyGeneralHint = true
+            AddQrNotice("|cff9da7b5" .. L["No loot events match this category filter yet — click the filter pill above or choose 'All'."] .. "|r", { isNotice = true })
         elseif iterCount > 0 then
             self._showingEmptyGeneralHint = nil
             local grpRenderMap = ((t.kind == "PARTY" or t.kind == "RAID" or t.kind == "INSTANCE_CHAT") and ns.Chat and ns.Chat.GetThreadGroupRenderMap)
@@ -22715,7 +23401,7 @@ function QuickReply:CloseActiveUnpinnedTabByCtrlW()
         end
     end
     local key = self.activeKey
-    local isFixedCore = (key == "ch:general" or key == "ch:world" or key == "ch:addons" or key == "notes:self" or key == "mentions:radar")
+    local isFixedCore = (key == "ch:general" or key == "ch:world" or key == "ch:loot" or key == "ch:sc" or key == "ch:addons" or key == "notes:self" or key == "mentions:radar")
     local isUserPinned = ns.Chat and ns.Chat.IsQuickReplyPinned and ns.Chat:IsQuickReplyPinned(key) == true
     if isFixedCore or isUserPinned then
         if self.ShowInlineNotice then
@@ -22751,6 +23437,66 @@ function QuickReply:CloseActiveUnpinnedTabByCtrlW()
                                 end,
                                 onReenable = function()
                                     if ns.Chat and ns.Chat.SetWorldTabSeparated then ns.Chat:SetWorldTabSeparated(true) end
+                                    QuickReply._forceMsgRebuild = true
+                                    if QuickReply.Refresh then QuickReply:Refresh() end
+                                end,
+                            })
+                        end
+                    end,
+                })
+            elseif key == "ch:loot" then
+                self:ShowInlineNotice(L["The Loot tab separates all item drops, rolls, guild loot, and gold/currency into its own clean tab."], {
+                    actionLabel = L["Merge Loot Logs back into Chat"],
+                    onAction = function()
+                        if ns.Chat and ns.Chat.SetLootTabSeparated then
+                            ns.Chat:SetLootTabSeparated(false)
+                        end
+                        QuickReply._forceMsgRebuild = true
+                        if QuickReply.Refresh then
+                            QuickReply:Refresh()
+                        end
+                        if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                            ns.Theme:NotifyElementHiddenByChromie({
+                                key = "hidden_loot_tab",
+                                title = L["Loot"],
+                                howText = L["To bring the dedicated 'Loot' tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate all loot into 'Loot' tab, or re-enable it in Settings -> General & Tools."],
+                                settingsTab = "general",
+                                settingsSection = "official",
+                                isStillHidden = function()
+                                    return ns.Chat and ns.Chat.IsLootTabSeparated and not ns.Chat:IsLootTabSeparated()
+                                end,
+                                onReenable = function()
+                                    if ns.Chat and ns.Chat.SetLootTabSeparated then ns.Chat:SetLootTabSeparated(true) end
+                                    QuickReply._forceMsgRebuild = true
+                                    if QuickReply.Refresh then QuickReply:Refresh() end
+                                end,
+                            })
+                        end
+                    end,
+                })
+            elseif key == "ch:sc" then
+                self:ShowInlineNotice(L["The [SC] icon tab separates SocialCentral alerts and command messages from General player chat."], {
+                    actionLabel = L["Merge SocialCentral Info into General"],
+                    onAction = function()
+                        if ns.Chat and ns.Chat.SetScTabSeparated then
+                            ns.Chat:SetScTabSeparated(false)
+                        end
+                        QuickReply._forceMsgRebuild = true
+                        if QuickReply.Refresh then
+                            QuickReply:Refresh()
+                        end
+                        if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+                            ns.Theme:NotifyElementHiddenByChromie({
+                                key = "hidden_sc_tab",
+                                title = "SocialCentral [SC]",
+                                howText = L["To bring the dedicated [SC] icon tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate SocialCentral info into [SC] tab, or re-enable it in Settings -> General & Tools."],
+                                settingsTab = "general",
+                                settingsSection = "official",
+                                isStillHidden = function()
+                                    return ns.Chat and ns.Chat.IsScTabSeparated and not ns.Chat:IsScTabSeparated()
+                                end,
+                                onReenable = function()
+                                    if ns.Chat and ns.Chat.SetScTabSeparated then ns.Chat:SetScTabSeparated(true) end
                                     QuickReply._forceMsgRebuild = true
                                     if QuickReply.Refresh then QuickReply:Refresh() end
                                 end,
@@ -24791,6 +25537,24 @@ function QuickReply:Init()
     end
     QuickReply:SyncEnterBinding()
     QuickReply:SyncQuickReplyHotkeys()
+    if type(hooksecurefunc) == "function" then
+        if type(_G.FCF_SetWindowAlpha) == "function" and not QuickReply._fcfAlphaHooked then
+            QuickReply._fcfAlphaHooked = true
+            hooksecurefunc("FCF_SetWindowAlpha", function()
+                if QuickReply.frame and QuickReply.frame:IsShown() and QuickReply.ApplyCombatFadeStep then
+                    QuickReply:ApplyCombatFadeStep(0, true)
+                end
+            end)
+        end
+        if type(_G.FCF_ResetChatWindows) == "function" and not QuickReply._fcfResetAlphaHooked then
+            QuickReply._fcfResetAlphaHooked = true
+            hooksecurefunc("FCF_ResetChatWindows", function()
+                if QuickReply.frame and QuickReply.frame:IsShown() and QuickReply.ApplyCombatFadeStep then
+                    QuickReply:ApplyCombatFadeStep(0, true)
+                end
+            end)
+        end
+    end
     ns:On("OFFICIAL_CHAT_FONT_CHANGED", function()
         QuickReply._officialInputStyleSynced = nil
         QuickReply._forceMsgRebuild = true

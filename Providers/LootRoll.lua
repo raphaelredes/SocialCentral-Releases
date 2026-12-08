@@ -1576,13 +1576,19 @@ function LootRoll:AnnounceWinnerInChat(rec)
     local isAddonMode = Compat and Compat.HasChosenChatUiMode and Compat.HasChosenChatUiMode() and Compat.IsAddonChatMode and Compat.IsAddonChatMode()
 
     local function EmitChatLine(txt)
+        local lootSep = ns.Chat and ns.Chat.IsLootTabSeparated and ns.Chat:IsLootTabSeparated()
+        if lootSep and ns.Chat and ns.Chat._RememberLootNoticeVariants then
+            ns.Chat:_RememberLootNoticeVariants(txt)
+        end
         -- Write directly to DEFAULT_CHAT_FRAME so rapid identical boss drops are never dropped by ns:Print's 3s dedup.
         if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
             DEFAULT_CHAT_FRAME:AddMessage("|cff58a6ffSocialCentral|r: " .. txt)
         elseif ns.Print then
             ns:Print("%s", txt)
         end
-        if (not isAddonMode) and ns.Chat and ns.Chat.RecordGeneralMessage then
+        if lootSep and ns.Chat and ns.Chat.RecordLootChannelMessage then
+            ns.Chat:RecordLootChannelMessage("rolls", L["Roll"], txt, 1.0, 0.82, 0.30, nil, false, { textAlreadyTagged = true })
+        elseif (not isAddonMode) and ns.Chat and ns.Chat.RecordGeneralMessage then
             ns.Chat:RecordGeneralMessage("LOOT", "SocialCentral", txt, false, nil, "SC", {
                 noSenderColon = false,
                 isStatusNotice = true,

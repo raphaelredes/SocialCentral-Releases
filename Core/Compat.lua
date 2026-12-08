@@ -2827,6 +2827,10 @@ local ADDON_MODULE_MAP = {
     flight = "SocialCentral_FlightTimes",
     gather = "SocialCentral_Gather",
     gatherhighlight = "SocialCentral_Gather",
+    guide = "SocialCentral_Guide",
+    encyclopedia = "SocialCentral_Guide",
+    ask = "SocialCentral_Guide",
+    chromieguide = "SocialCentral_Guide",
     group = "SocialCentral_Group",
     runs = "SocialCentral_Group",
     clan = "SocialCentral_Guild",
@@ -2857,6 +2861,10 @@ local ADDON_MODULE_MAP = {
     watch = "SocialCentral_Social",
     nearby = "SocialCentral_Social",
     socialmemory = "SocialCentral_Social",
+}
+
+local LOD_ADDON_MODULES = {
+    SocialCentral_Guide = true,
 }
 
 local addonModulesSettled = false
@@ -2921,7 +2929,7 @@ function Compat.IsAddonModuleLoaded(modKey)
             return true
         end
     end
-    if addonModulesSettled then
+    if addonModulesSettled and not LOD_ADDON_MODULES[folder] then
         if C_AddOns and C_AddOns.IsAddOnLoaded then
             local okL, loaded = pcall(C_AddOns.IsAddOnLoaded, folder)
             if okL and loaded ~= nil then

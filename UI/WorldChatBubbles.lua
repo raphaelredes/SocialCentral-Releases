@@ -196,6 +196,9 @@ local function ResolveSpeakerClass(lookupKey, guid, isSelf)
 end
 
 local function RecordChatLineForBubble(eventName, msgRaw, authorRaw, guidRaw)
+    if UnitOnTaxi and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true then
+        return
+    end
     if not IsFeatureEnabled() then
         return
     end
@@ -883,7 +886,7 @@ function WorldChatBubbles:MaybeShowFirstBubblePrompt()
 end
 
 local function ScanActiveChatBubbles()
-    if not IsFeatureEnabled() then
+    if (not IsFeatureEnabled()) or (UnitOnTaxi and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true) then
         RestoreAllBubbles()
         return
     end
@@ -941,7 +944,7 @@ local function EnsureWatcherOnUpdate()
 end
 
 local function TriggerBurstScan(duration)
-    if not IsFeatureEnabled() then
+    if (not IsFeatureEnabled()) or (UnitOnTaxi and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true) then
         return
     end
     local nowMono = (GetTime and GetTime()) or 0
@@ -961,8 +964,38 @@ function WorldChatBubbles:IsMonsterFleeEnabled()
     return (not s) or s.monsterFleeBubble ~= false
 end
 
+local function CanAccessNamePlate(plate)
+    if (not plate) or type(plate) ~= "table" then
+        return false
+    end
+    if Safe and Safe.IsSecret and Safe.IsSecret(plate) then
+        return false
+    end
+    if plate.IsForbidden then
+        local okF, forb = pcall(plate.IsForbidden, plate)
+        if (not okF) or forb ~= false then
+            return false
+        end
+    end
+    return true
+end
+
+local function SafePlateIsShown(plate)
+    if (not CanAccessNamePlate(plate)) or (not plate.IsShown) then
+        return false
+    end
+    local ok, shown = pcall(plate.IsShown, plate)
+    if not ok then
+        return false
+    end
+    if Safe and Safe.IsSecret and Safe.IsSecret(shown) then
+        return false
+    end
+    return shown == true
+end
+
 local function IsPlateAnchorSafe(plate)
-    if not CanAccessObj(plate) then
+    if not CanAccessNamePlate(plate) then
         return false
     end
     if plate.IsAnchoringRestricted then
@@ -974,11 +1007,79 @@ local function IsPlateAnchorSafe(plate)
     return true
 end
 
-local function CreateFleeBubbleFrame()
-    local f = CreateFrame("Frame", nil, UIParent)
-    f:SetFrameStrata("MEDIUM")
-    f:SetFrameLevel(42)
-    f:SetClampedToScreen(true)
+local function StripFleeArticle(lowName)
+    if type(lowName) ~= "string" or lowName == "" then
+        return nil
+    end
+    local s = lowName:gsub("^[¡!\"'%s]+", ""):gsub("[!%.%,%s]+$", "")
+    s = s:gsub("^o%s+", ""):gsub("^a%s+", ""):gsub("^os%s+", ""):gsub("^as%s+", "")
+    s = s:gsub("^um%s+", ""):gsub("^uma%s+", ""):gsub("^the%s+", "")
+    s = s:gsub("^el%s+", ""):gsub("^la%s+", ""):gsub("^los%s+", ""):gsub("^las%s+", "")
+    return (s ~= "") and s or nil
+end
+
+local function GetPlateUnitTokenSafe(plate)
+    if not CanAccessNamePlate(plate) then
+        return nil
+    end
+    local tok = Safe and Safe.String and Safe.String(plate.namePlateUnitToken) or nil
+    if (not tok) and plate.UnitFrame then
+        local uf = plate.UnitFrame
+        if type(uf) == "table" and (not (Safe and Safe.IsSecret and Safe.IsSecret(uf))) then
+            local okU, uRaw = pcall(function() return uf.unit end)
+            if okU then
+                tok = Safe and Safe.String and Safe.String(uRaw) or nil
+            end
+        end
+    end
+    return tok
+end
+
+local function GetSafePlateForUnit(unit)
+    if (not unit) or (not C_NamePlate) then
+        return nil
+    end
+    if C_NamePlate.GetNamePlateForUnit then
+        local okP, pl = pcall(C_NamePlate.GetNamePlateForUnit, unit, false)
+        if (not okP) then
+            okP, pl = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+        end
+        if okP and IsPlateAnchorSafe(pl) and SafePlateIsShown(pl) then
+            return pl
+        end
+    end
+    if C_NamePlate.GetNamePlates and UnitIsUnit then
+        local okList, plates = pcall(C_NamePlate.GetNamePlates, false)
+        if (not okList) then
+            okList, plates = pcall(C_NamePlate.GetNamePlates)
+        end
+        if okList and type(plates) == "table" then
+            for i = 1, #plates do
+                local pl = plates[i]
+                if IsPlateAnchorSafe(pl) and SafePlateIsShown(pl) then
+                    local tok = GetPlateUnitTokenSafe(pl)
+                    if tok and (tok == unit or (Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsUnit, tok, unit)) == true)) then
+                        return pl
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function CreateFleeBubbleFrame(parentFrame)
+    local isPlateChild = (parentFrame ~= nil and parentFrame ~= UIParent)
+    local f = CreateFrame("Frame", nil, parentFrame or UIParent)
+    if isPlateChild then
+        if f.SetIgnoreParentAlpha then pcall(f.SetIgnoreParentAlpha, f, true) end
+        local pLvl = (parentFrame.GetFrameLevel and parentFrame:GetFrameLevel()) or 1
+        f:SetFrameLevel(math.min(9500, math.max(180, pLvl + 65)))
+    else
+        f:SetFrameStrata("MEDIUM")
+        f:SetFrameLevel(140)
+        f:SetClampedToScreen(true)
+    end
     f:EnableMouse(false)
     f:Hide()
 
@@ -1088,12 +1189,28 @@ local function LayoutAndThemeFleeFrame(f, msgText)
         fr, fg, fb = 0.180, 0.085, 0.095
     end
     for i = 1, #f.fillList do
-        f.fillList[i]:SetVertexColor(fr, fg, fb, 0.90)
+        f.fillList[i]:SetVertexColor(fr, fg, fb, 0.92)
     end
     f.sheenStrip:SetVertexColor(0.98, 0.56, 0.22, 0.55)
 end
 
-local function EvaluateFleeUnitCandidate(unit, npcLow, guid, wantIsTarget)
+local function EnsurePlateFleeBubble(plate)
+    WorldChatBubbles._plateFlees = WorldChatBubbles._plateFlees or setmetatable({}, { __mode = "k" })
+    local f = WorldChatBubbles._plateFlees[plate]
+    if not f then
+        f = CreateFleeBubbleFrame(plate)
+        WorldChatBubbles._plateFlees[plate] = f
+    else
+        local pLvl = (plate.GetFrameLevel and plate:GetFrameLevel()) or 1
+        local wantLvl = math.min(9500, math.max(180, pLvl + 65))
+        if f.GetFrameLevel and f:GetFrameLevel() < wantLvl then
+            f:SetFrameLevel(wantLvl)
+        end
+    end
+    return f
+end
+
+local function EvaluateFleeUnitCandidate(unit, npcLow, npcShortLow, guid, wantIsTarget)
     if not unit or not UnitExists then
         return nil, nil, -1
     end
@@ -1114,13 +1231,15 @@ local function EvaluateFleeUnitCandidate(unit, npcLow, guid, wantIsTarget)
     local uGuid = Safe and Safe.String and Safe.String(Safe.Call(UnitGUID, unit))
     local uName = Safe and Safe.String and Safe.String(Safe.Call(UnitName, unit))
     local uLow = uName and NormalizeSpeechKey(uName) or nil
+    local uShortLow = uLow and StripFleeArticle(uLow) or nil
     local guidHit = (guid and guid ~= "" and uGuid and uGuid == guid) == true
-    local nameHit = (npcLow and npcLow ~= "" and uLow and uLow == npcLow) == true
-    if (not guidHit) and (not nameHit) then
+    local exactNameHit = (npcLow and npcLow ~= "" and uLow and uLow == npcLow) == true
+    local shortNameHit = (not exactNameHit) and (npcShortLow and npcShortLow ~= "" and uShortLow and uShortLow == npcShortLow) == true
+    if (not guidHit) and (not exactNameHit) and (not shortNameHit) then
         return nil, nil, -1
     end
 
-    local score = guidHit and 1200 or 200
+    local score = guidHit and 1200 or (exactNameHit and 220 or 170)
     if wantIsTarget then
         score = score + 140
     elseif UnitIsUnit and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsUnit, unit, "target")) == true then
@@ -1141,21 +1260,22 @@ local function EvaluateFleeUnitCandidate(unit, npcLow, guid, wantIsTarget)
         score = score + math.floor((1.0 - ratio) * 100)
     end
 
-    local safePlate = nil
-    if C_NamePlate and C_NamePlate.GetNamePlateForUnit then
-        local okP, pl = pcall(C_NamePlate.GetNamePlateForUnit, unit)
-        if okP and IsPlateAnchorSafe(pl) and SafeIsShown(pl) then
-            safePlate = pl
-            score = score + 50
-        end
+    local safePlate = GetSafePlateForUnit(unit)
+    if safePlate then
+        score = score + 250
     end
     return unit, safePlate, score
 end
 
-local function ResolveEnemyFleeAnchor(npcLow, guid)
+local function ResolveEnemyFleeAnchor(npcLow, npcShortLow, guid)
     local bestUnit, bestPlate, bestScore = nil, nil, -1
+    local seenUnits = {}
     local function consider(u, isTgt)
-        local ru, rp, sc = EvaluateFleeUnitCandidate(u, npcLow, guid, isTgt)
+        if (not u) or u == "" or seenUnits[u] then
+            return
+        end
+        seenUnits[u] = true
+        local ru, rp, sc = EvaluateFleeUnitCandidate(u, npcLow, npcShortLow, guid, isTgt)
         if ru and sc > bestScore then
             bestUnit, bestPlate, bestScore = ru, rp, sc
         end
@@ -1163,14 +1283,26 @@ local function ResolveEnemyFleeAnchor(npcLow, guid)
     consider("target", true)
     consider("focus", false)
     consider("mouseover", false)
+    consider("softenemy", false)
     for i = 1, 40 do
         consider("nameplate" .. tostring(i), false)
     end
-    if bestUnit and (not bestPlate) and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
-        local okP, pl = pcall(C_NamePlate.GetNamePlateForUnit, bestUnit)
-        if okP and IsPlateAnchorSafe(pl) then
-            bestPlate = pl
+    if C_NamePlate and C_NamePlate.GetNamePlates then
+        local okList, plates = pcall(C_NamePlate.GetNamePlates, false)
+        if (not okList) then
+            okList, plates = pcall(C_NamePlate.GetNamePlates)
         end
+        if okList and type(plates) == "table" then
+            for i = 1, #plates do
+                local tok = GetPlateUnitTokenSafe(plates[i])
+                if tok then
+                    consider(tok, false)
+                end
+            end
+        end
+    end
+    if bestUnit and (not bestPlate) then
+        bestPlate = GetSafePlateForUnit(bestUnit)
     end
     if bestUnit and (not bestPlate) then
         local isTgtUnit = (bestUnit == "target")
@@ -1195,9 +1327,37 @@ local function ClearAllFleeBubbles()
             end
         end
     end
+    if WorldChatBubbles._plateFlees then
+        for _, pf in pairs(WorldChatBubbles._plateFlees) do
+            if pf and pf.Hide then
+                pf._curYOff = nil
+                pf:Hide()
+            end
+        end
+    end
     if WorldChatBubbles._fleeWatcher then
         WorldChatBubbles._fleeWatcher:SetScript("OnUpdate", nil)
     end
+end
+
+local function ResolvePlateFleeYOffset(plate)
+    local yOff = 12
+    local badges = ns.ClanSpotter and ns.ClanSpotter.plateBadges or nil
+    local b = badges and badges[plate] or nil
+    if b and b.IsShown then
+        local okS, bShown = pcall(b.IsShown, b)
+        if okS and bShown == true then
+            local bh = 20
+            if b.GetHeight then
+                local okH, hVal = pcall(b.GetHeight, b)
+                if okH and type(hVal) == "number" and hVal > 0 then
+                    bh = hVal
+                end
+            end
+            yOff = math.ceil(bh) + 14
+        end
+    end
+    return yOff
 end
 
 local function SyncFleeBubbles()
@@ -1214,7 +1374,7 @@ local function SyncFleeBubbles()
         if (not rec) or nowMono >= (rec.expiresAt or 0) then
             table.remove(list, idx)
         else
-            local unit, anchorFrame, isTgtFrameFallback = ResolveEnemyFleeAnchor(rec.npcLow, rec.guid)
+            local unit, anchorFrame, isTgtFrameFallback = ResolveEnemyFleeAnchor(rec.npcLow, rec.npcShortLow, rec.guid)
             rec.unit = unit
             rec.anchor = anchorFrame
             rec.isFallback = isTgtFrameFallback
@@ -1229,18 +1389,46 @@ local function SyncFleeBubbles()
     pool = pool or {}
     WorldChatBubbles._fleePool = pool
     local usedAnchor = {}
+    local usedPlates = {}
     local slotIdx = 0
     local activePal = (Theme and Theme.GetPalette and Theme:GetPalette().key) or "dark"
     for i = 1, #list do
         local rec = list[i]
-        if rec.anchor and CanAccessObj(rec.anchor) and (rec.isFallback or (IsPlateAnchorSafe(rec.anchor) and SafeIsShown(rec.anchor))) then
-            if not usedAnchor[rec.anchor] then
-                usedAnchor[rec.anchor] = true
+        local validAnchor = false
+        if rec.anchor then
+            if rec.isFallback then
+                validAnchor = CanAccessObj(rec.anchor) and SafeIsShown(rec.anchor)
+            else
+                validAnchor = IsPlateAnchorSafe(rec.anchor) and SafePlateIsShown(rec.anchor)
+            end
+        end
+        if validAnchor and (not usedAnchor[rec.anchor]) then
+            usedAnchor[rec.anchor] = true
+            local rem = (rec.expiresAt or nowMono) - nowMono
+            local alpha = (rem < 0.65) and math.max(0, rem / 0.65) or 1.0
+            if not rec.isFallback then
+                local pFrame = EnsurePlateFleeBubble(rec.anchor)
+                usedPlates[rec.anchor] = pFrame
+                if pFrame._lastMsg ~= rec.text or pFrame._lastPal ~= activePal then
+                    pFrame._lastMsg = rec.text
+                    pFrame._lastPal = activePal
+                    LayoutAndThemeFleeFrame(pFrame, rec.text)
+                end
+                pFrame:SetAlpha(alpha)
+                local yOff = ResolvePlateFleeYOffset(rec.anchor)
+                if pFrame._curYOff ~= yOff then
+                    pFrame._curYOff = yOff
+                    pFrame:ClearAllPoints()
+                    pFrame:SetPoint("BOTTOM", rec.anchor, "TOP", 0, yOff)
+                    if pFrame.tailFill then pFrame.tailFill:Show() end
+                end
+                pFrame:Show()
+            else
                 slotIdx = slotIdx + 1
                 if slotIdx <= 4 then
                     local frame = pool[slotIdx]
                     if not frame then
-                        frame = CreateFleeBubbleFrame()
+                        frame = CreateFleeBubbleFrame(UIParent)
                         pool[slotIdx] = frame
                     end
                     if frame._lastMsg ~= rec.text or frame._lastPal ~= activePal then
@@ -1248,11 +1436,9 @@ local function SyncFleeBubbles()
                         frame._lastPal = activePal
                         LayoutAndThemeFleeFrame(frame, rec.text)
                     end
-                    local rem = (rec.expiresAt or nowMono) - nowMono
-                    local alpha = (rem < 0.65) and math.max(0, rem / 0.65) or 1.0
                     frame:SetAlpha(alpha)
                     local anchorBelow = false
-                    if rec.isFallback and UIParent and UIParent.GetTop and rec.anchor.GetTop then
+                    if UIParent and UIParent.GetTop and rec.anchor.GetTop then
                         local okT, aTop = pcall(rec.anchor.GetTop, rec.anchor)
                         local okU, uTop = pcall(UIParent.GetTop, UIParent)
                         if okT and okU and type(aTop) == "number" and type(uTop) == "number" and aTop > (uTop - 110) then
@@ -1267,7 +1453,7 @@ local function SyncFleeBubbles()
                             frame:SetPoint("TOP", rec.anchor, "BOTTOM", -12, -14)
                             if frame.tailFill then frame.tailFill:Hide() end
                         else
-                            frame:SetPoint("BOTTOM", rec.anchor, "TOP", 0, rec.isFallback and 6 or 14)
+                            frame:SetPoint("BOTTOM", rec.anchor, "TOP", 0, 6)
                             if frame.tailFill then frame.tailFill:Show() end
                         end
                     end
@@ -1281,6 +1467,14 @@ local function SyncFleeBubbles()
             pool[k]._curAnchor = nil
             pool[k]._lastAnchorBelow = nil
             pool[k]:Hide()
+        end
+    end
+    if WorldChatBubbles._plateFlees then
+        for plate, pf in pairs(WorldChatBubbles._plateFlees) do
+            if pf and pf ~= usedPlates[plate] and pf.Hide then
+                pf._curYOff = nil
+                pf:Hide()
+            end
         end
     end
     return true
@@ -1303,6 +1497,22 @@ local function UpdateFleeBubblesAndWatcher()
     end
 end
 
+function WorldChatBubbles:OnFleePlateRemoved(unitToken)
+    if self._plateFlees and unitToken and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
+        local okP, pl = pcall(C_NamePlate.GetNamePlateForUnit, unitToken, false)
+        if not okP then
+            okP, pl = pcall(C_NamePlate.GetNamePlateForUnit, unitToken)
+        end
+        if okP and pl and self._plateFlees[pl] then
+            self._plateFlees[pl]._curYOff = nil
+            self._plateFlees[pl]:Hide()
+        end
+    end
+    if self._activeFlees and #self._activeFlees > 0 then
+        UpdateFleeBubblesAndWatcher()
+    end
+end
+
 function WorldChatBubbles:ShowMonsterFleeBubble(npcName, msgText, guid)
     if not self:IsMonsterFleeEnabled() then
         return
@@ -1314,6 +1524,7 @@ function WorldChatBubbles:ShowMonsterFleeBubble(npcName, msgText, guid)
     local cleanNpc = Safe and Safe.String and Safe.String(npcName) or nil
     if cleanNpc == "" then cleanNpc = nil end
     local npcLow = cleanNpc and NormalizeSpeechKey(cleanNpc) or nil
+    local npcShortLow = npcLow and StripFleeArticle(npcLow) or nil
     local cleanGuid = Safe and Safe.String and Safe.String(guid) or nil
     if cleanGuid == "" then cleanGuid = nil end
     if (not npcLow or npcLow == "") and (not cleanGuid or cleanGuid == "") then
@@ -1327,6 +1538,7 @@ function WorldChatBubbles:ShowMonsterFleeBubble(npcName, msgText, guid)
         local existing = list[i]
         if existing and ((cleanGuid and existing.guid == cleanGuid) or ((not cleanGuid) and npcLow and existing.npcLow == npcLow)) then
             existing.text = cleanTxt
+            existing.npcShortLow = existing.npcShortLow or npcShortLow
             existing.expiresAt = nowMono + 3.8
             UpdateFleeBubblesAndWatcher()
             return
@@ -1338,6 +1550,7 @@ function WorldChatBubbles:ShowMonsterFleeBubble(npcName, msgText, guid)
     list[#list + 1] = {
         guid = cleanGuid,
         npcLow = npcLow,
+        npcShortLow = npcShortLow,
         text = cleanTxt,
         expiresAt = nowMono + 3.8,
     }
@@ -1451,7 +1664,7 @@ local function EnsureAfkBannerFrame()
     end)
     closeBtn:HookScript("OnEnter", function(btn)
         if not GameTooltip then return end
-        GameTooltip:SetOwner(btn, "ANCHOR_TOP")
+        GameTooltip:SetOwner(btn, (Theme and Theme.GetResponsiveTooltipAnchor) and Theme:GetResponsiveTooltipAnchor(btn, "vertical") or "ANCHOR_TOP")
         GameTooltip:ClearLines()
         GameTooltip:SetText(L["Hide AFK notice for now"], 1, 1, 1)
         GameTooltip:AddLine(L["Hides this banner until you return and go Away (AFK) again."], 0.85, 0.88, 0.92, true)
@@ -1561,6 +1774,9 @@ local function LayoutAndStyleAfkBanner()
     local boxH = math.max(52, th1 + th2 + 20)
     if math.abs((f:GetWidth() or 0) - boxW) > 1 or math.abs((f:GetHeight() or 0) - boxH) > 1 then
         f:SetSize(boxW, boxH)
+    end
+    if f:IsShown() and (not f._scDragging) and Theme and Theme.ClampFrameToScreen then
+        Theme:ClampFrameToScreen(f, 8)
     end
 end
 
@@ -1715,6 +1931,36 @@ function WorldChatBubbles:RefreshAll(forceRestyle)
     TriggerBurstScan(0.45)
 end
 
+function WorldChatBubbles:TrimRuntimeCaches()
+    local nowMono = (GetTime and GetTime()) or 0
+    if type(recentSpeech) == "table" and next(recentSpeech) ~= nil then
+        local c = 0
+        for k, rec in pairs(recentSpeech) do
+            if type(rec) ~= "table" or (nowMono - (tonumber(rec.ts) or 0)) > RECENT_SPEECH_TTL then
+                recentSpeech[k] = nil
+            else
+                c = c + 1
+            end
+        end
+        if c == 0 or c > MAX_RECENT_SPEECH then
+            recentSpeech = {}
+        end
+    end
+    if type(activeStyled) == "table" and next(activeStyled) == nil then
+        activeStyled = {}
+    end
+    if watchFrame and watchFrame.GetScript and watchFrame:GetScript("OnUpdate") then
+        if (not IsFeatureEnabled()) or (next(activeStyled) == nil and nowMono >= (burstUntil or 0)) then
+            watchFrame:SetScript("OnUpdate", nil)
+        end
+    end
+    if self._fleeWatcher and self._fleeWatcher.GetScript and self._fleeWatcher:GetScript("OnUpdate") then
+        if (not self._activeFlees) or #self._activeFlees == 0 then
+            ClearAllFleeBubbles()
+        end
+    end
+end
+
 function WorldChatBubbles:Init()
     if isBooted then
         return
@@ -1748,11 +1994,20 @@ function WorldChatBubbles:Init()
             end
         end
     end)
-    for _, fleeEv in ipairs({ "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "PLAYER_TARGET_CHANGED" }) do
-        ns.RegisterEvent(WorldChatBubbles, fleeEv, function()
-            if WorldChatBubbles._activeFlees and #WorldChatBubbles._activeFlees > 0 then
-                UpdateFleeBubblesAndWatcher()
-            end
+    ns.RegisterEvent(WorldChatBubbles, "NAME_PLATE_UNIT_ADDED", function()
+        if WorldChatBubbles._activeFlees and #WorldChatBubbles._activeFlees > 0 then
+            UpdateFleeBubblesAndWatcher()
+        end
+    end)
+    ns.RegisterEvent(WorldChatBubbles, "PLAYER_TARGET_CHANGED", function()
+        if WorldChatBubbles._activeFlees and #WorldChatBubbles._activeFlees > 0 then
+            UpdateFleeBubblesAndWatcher()
+        end
+    end)
+    for _, remEv in ipairs({ "NAME_PLATE_UNIT_REMOVED", "FORBIDDEN_NAME_PLATE_UNIT_ADDED" }) do
+        ns.RegisterEvent(WorldChatBubbles, remEv, function(_, _, unitToken)
+            local u = Safe and Safe.String and Safe.String(unitToken) or nil
+            WorldChatBubbles:OnFleePlateRemoved(u)
         end)
     end
 

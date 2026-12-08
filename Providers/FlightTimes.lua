@@ -1235,35 +1235,41 @@ local function UpdateTimerBarContent()
         return
     end
 
-    local _, gold, _, muted, accent = GetFlightClockColors()
+    local p, gold, _, muted, accent = GetFlightClockColors()
+    local palKey = (p and p.key) or "dark"
     local rawDest = (type(dstName) == "string" and dstName ~= "") and dstName or L["In Flight"]
-    local destStr = rawDest
-    if #rawDest > 22 then
-        local shortHead = rawDest:match("^([^,]+),")
-        if shortHead and shortHead ~= "" then
-            destStr = shortHead:match("^%s*(.-)%s*$") or shortHead
+    if f._lastStaticSrc ~= srcName or f._lastStaticDst ~= rawDest or f._lastStaticQual ~= quality then
+        f._lastStaticSrc = srcName
+        f._lastStaticDst = rawDest
+        f._lastStaticQual = quality
+        local destStr = rawDest
+        if #rawDest > 22 then
+            local shortHead = rawDest:match("^([^,]+),")
+            if shortHead and shortHead ~= "" then
+                destStr = shortHead:match("^%s*(.-)%s*$") or shortHead
+            end
         end
-    end
-    if f._lastRenderedDestStr ~= destStr then
-        f._lastRenderedDestStr = destStr
-        f.destFs:SetText(destStr)
-    end
+        if f._lastRenderedDestStr ~= destStr then
+            f._lastRenderedDestStr = destStr
+            f.destFs:SetText(destStr)
+        end
 
-    local routeStr
-    if type(srcName) == "string" and srcName ~= "" and srcName ~= rawDest then
-        local shortSrc = srcName:match("^([^,]+),") or srcName
-        shortSrc = shortSrc:match("^%s*(.-)%s*$") or shortSrc
-        routeStr = shortSrc .. " -> " .. rawDest
-    elseif quality == "estimate" then
-        routeStr = L["Estimated arrival"]
-    elseif quality == "recorded" then
-        routeStr = L["Exact recorded route"]
-    else
-        routeStr = L["In Flight"]
-    end
-    if f._lastRenderedRouteStr ~= routeStr then
-        f._lastRenderedRouteStr = routeStr
-        f.routeFs:SetText(routeStr)
+        local routeStr
+        if type(srcName) == "string" and srcName ~= "" and srcName ~= rawDest then
+            local shortSrc = srcName:match("^([^,]+),") or srcName
+            shortSrc = shortSrc:match("^%s*(.-)%s*$") or shortSrc
+            routeStr = shortSrc .. " -> " .. rawDest
+        elseif quality == "estimate" then
+            routeStr = L["Estimated arrival"]
+        elseif quality == "recorded" then
+            routeStr = L["Exact recorded route"]
+        else
+            routeStr = L["In Flight"]
+        end
+        if f._lastRenderedRouteStr ~= routeStr then
+            f._lastRenderedRouteStr = routeStr
+            f.routeFs:SetText(routeStr)
+        end
     end
 
     local isEstimated = (quality == "estimate")
@@ -1271,40 +1277,63 @@ local function UpdateTimerBarContent()
     local fillPct = 0.02
     local tr, tg, tb = gold[1], gold[2], gold[3]
     local br, bg, bb = tr, tg, tb
+    local timeStateKey
 
     if type(estSec) == "number" and estSec > 0 then
         local rem = estSec - elapsed
         if rem > 0.05 then
-            local remStr = FormatDuration(math.ceil(rem)) or "1s"
-            timeStr = isEstimated and ("~" .. remStr) or remStr
+            local wholeSec = math.ceil(rem)
             fillPct = math.min(1.0, math.max(0.02, elapsed / estSec))
             if isEstimated then
                 tr, tg, tb = 0.84, 0.92, 1.0
                 br, bg, bb = accent[1], accent[2], accent[3]
+                timeStateKey = -wholeSec
+            else
+                timeStateKey = wholeSec
+            end
+            if f._lastTimeStateKey ~= timeStateKey or not f._lastRenderedTimeStr then
+                local remStr = FormatDuration(wholeSec) or "1s"
+                timeStr = isEstimated and ("~" .. remStr) or remStr
+            else
+                timeStr = f._lastRenderedTimeStr
             end
         else
-            timeStr = L["Arriving soon..."]
+            timeStateKey = "soon"
+            timeStr = f._lastRenderedTimeStr
+            if f._lastTimeStateKey ~= timeStateKey or not timeStr then
+                timeStr = L["Arriving soon..."]
+            end
             fillPct = 1.0
             tr, tg, tb = 1.0, 0.68, 0.25
             br, bg, bb = 1.0, 0.68, 0.25
         end
     else
-        timeStr = FormatDuration(math.max(1, math.floor(elapsed + 0.5))) or "1s"
+        local wholeEl = math.max(1, math.floor(elapsed + 0.5))
+        timeStateKey = "unk:" .. palKey
         fillPct = 0.45 + 0.40 * math.sin(elapsed * 2.2)
         tr, tg, tb = muted[1], muted[2], muted[3]
         br, bg, bb = accent[1], accent[2], accent[3]
+        if f._lastUnkWholeSec ~= wholeEl or not f._lastRenderedTimeStr then
+            f._lastUnkWholeSec = wholeEl
+            timeStr = FormatDuration(wholeEl) or "1s"
+        else
+            timeStr = f._lastRenderedTimeStr
+        end
     end
 
-    if f._lastRenderedTimeStr ~= timeStr or f._lastTimeColorTag ~= (tostring(tr) .. ":" .. tostring(tg)) then
+    if f._lastTimeStateKey ~= timeStateKey or f._lastRenderedTimeStr ~= timeStr then
+        f._lastTimeStateKey = timeStateKey
         f._lastRenderedTimeStr = timeStr
-        f._lastTimeColorTag = tostring(tr) .. ":" .. tostring(tg)
         f.timeFs:SetText(timeStr)
+    end
+    if f._lastTr ~= tr or f._lastTg ~= tg or f._lastTb ~= tb then
+        f._lastTr, f._lastTg, f._lastTb = tr, tg, tb
         f.timeFs:SetTextColor(tr, tg, tb, 1.0)
     end
     if f.statusBar then
         f.statusBar:SetValue(fillPct)
-        if f._lastBarColTag ~= f._lastTimeColorTag then
-            f._lastBarColTag = f._lastTimeColorTag
+        if f._lastBr ~= br or f._lastBg ~= bg or f._lastBb ~= bb then
+            f._lastBr, f._lastBg, f._lastBb = br, bg, bb
             f.statusBar:SetStatusBarColor(br, bg, bb, 0.95)
         end
     end
@@ -1334,8 +1363,9 @@ local function SyncTimerOnUpdate(f)
                 selfFrame:Hide()
                 return
             end
+            local stepSec = (activeFlightInfo and type(activeFlightInfo.estSec) == "number" and activeFlightInfo.estSec > 0) and 0.25 or 0.15
             selfFrame._scOnUpdateElapsed = (selfFrame._scOnUpdateElapsed or 0) + (dt or 0)
-            if selfFrame._scOnUpdateElapsed < 0.1 then
+            if selfFrame._scOnUpdateElapsed < stepSec then
                 return
             end
             selfFrame._scOnUpdateElapsed = 0
@@ -1468,7 +1498,7 @@ local function EnsureTimerBar()
         if not valid then
             return
         end
-        _G.GameTooltip:SetOwner(selfFrame, "ANCHOR_BOTTOM")
+        _G.GameTooltip:SetOwner(selfFrame, (ns.Theme and ns.Theme.GetResponsiveTooltipAnchor) and ns.Theme:GetResponsiveTooltipAnchor(selfFrame, "vertical") or "ANCHOR_BOTTOM")
         _G.GameTooltip:ClearLines()
         _G.GameTooltip:AddLine(dstName or L["In Flight"], 1.0, 0.85, 0.25)
         if type(srcName) == "string" and srcName ~= "" and srcName ~= dstName then
@@ -1497,7 +1527,7 @@ local function EnsureTimerBar()
     if Theme and Theme.MakeMovable then
         Theme:MakeMovable(f, {
             key = "flight_timer",
-            anchor = "TOP",
+            anchor = "AUTO_VERTICAL",
             combatLock = false,
             handles = { f },
             onStart = function()

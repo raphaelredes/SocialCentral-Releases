@@ -11,6 +11,8 @@ local TalentGuide = {
     _lastKnownLevel = nil,
     _recCache = nil,
     _recDirty = true,
+    _traitSnap = nil,
+    _traitDirty = true,
 }
 ns.TalentGuide = TalentGuide
 table.insert(ns.modules, TalentGuide)
@@ -106,7 +108,7 @@ local CLASS_PROFILES = {
                     "shield slam", "escudada", "embate con escudo",
                     "last stand", "último recurso", "ultimo recurso", "última carga",
                     "defiance", "desafio", "desaf",
-                    "toughness", "resistência", "resistencia", "enter",
+                    "toughness", "resistência", "resistencia", "entereza",
                     "anticipation", "antecipa", "shield specialization", "especialização em escudo",
                     "shield block", "bloquear com escudo", "revenge", "revanche", "revancha",
                     "sunder", "fender", "taunt", "provocar", "concussion", "concuss",
@@ -134,6 +136,7 @@ local CLASS_PROFILES = {
                     "benediction", "bênção", "bendición", "deflection", "deflex",
                     "judgement", "julgamento", "sentencia", "crusader", "cruzado",
                     "two-handed", "duas mãos", "dos manos", "holy strike", "golpe sagrado",
+                    "divine strength", "força divina", "fuerza divina",
                 },
             },
             {
@@ -149,7 +152,7 @@ local CLASS_PROFILES = {
                     "shieldsworn", "holy shield", "escudo sagrado",
                     "blessing of sanctuary", "bênção do santuário", "bendición de salvaguardia",
                     "redoubt", "reduto", "baluarte", "reckoning", "acerto de contas",
-                    "shield specialization", "especialização em escudo", "toughness", "resist",
+                    "shield specialization", "especialização em escudo", "toughness", "resistência", "resistencia",
                     "righteous fury", "fúria íntegra", "furia recta", "seal of fury", "selo da fúria",
                     "anticipation", "antecipa", "precision", "precisão", "precisión",
                 },
@@ -327,7 +330,8 @@ local CLASS_PROFILES = {
                     "atonement", "expiação", "expiación",
                     "inner focus", "foco interior", "enfoque interno",
                     "meditation", "meditação", "meditación", "mental agility", "agilidade mental",
-                    "power word: shield", "escudo", "wand", "varinha", "varita", "unbreakable will",
+                    "power word: shield", "palavra de poder: escudo", "palabra de poder: escudo",
+                    "wand", "varinha", "varita", "unbreakable will",
                 },
             },
             {
@@ -368,7 +372,7 @@ local CLASS_PROFILES = {
                     "flurry", "aluv", "rajada", "elemental weapons", "armas elementais",
                     "weapon mastery", "maestria em armas", "thundering strikes", "golpes trovejantes",
                     "ancestral knowledge", "conhecimento ancestral", "shield specialization",
-                    "ghost wolf", "lobo fantasma", "shamanistic", "xaman",
+                    "ghost wolf", "lobo fantasma", "shamanistic", "ira xam", "chamán",
                 },
             },
             {
@@ -695,9 +699,16 @@ function TalentGuide:GetPreferredComboRole()
     return r and r.comboRole or nil
 end
 
+function TalentGuide:InvalidateTraits()
+    self._traitDirty = true
+    self._traitSnap = nil
+end
+
 function TalentGuide:InvalidateCache()
     self._recDirty = true
     self._recCache = nil
+    self._traitDirty = true
+    self._traitSnap = nil
 end
 
 function TalentGuide:SetSelectedRole(roleId)
@@ -716,18 +727,606 @@ end
 function TalentGuide:MarkIntroShown()
     local cdb = GetCharDB()
     cdb.talentGuideIntroShown = true
-    local s = GetSettings()
-    if s then
-        s.talentGuideIntroAck = true
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("talentGuideIntroAck", true)
+    else
+        local s = GetSettings()
+        if s then
+            s.talentGuideIntroAck = true
+        end
     end
 end
 
 function TalentGuide:HasIntroBeenShown()
     local cdb = GetCharDB()
-    return cdb.talentGuideIntroShown == true
+    if cdb.talentGuideIntroShown == true then
+        return true
+    end
+    if ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("talentGuideIntroAck") then
+        return true
+    end
+    return false
+end
+
+local function IsSafeFrameObj(obj)
+    if type(obj) ~= "table" then
+        return false
+    end
+    if type(obj.IsForbidden) == "function" then
+        local okF, forb = pcall(obj.IsForbidden, obj)
+        if not okF or forb then
+            return false
+        end
+    end
+    return true
+end
+
+local function SafeIsFrameShown(obj)
+    if not IsSafeFrameObj(obj) or type(obj.IsShown) ~= "function" then
+        return false
+    end
+    local ok, shown = pcall(obj.IsShown, obj)
+    return ok and Safe.Value(shown) == true or false
+end
+
+local function SafeCallBooleanMethod(obj, methodName)
+    if not IsSafeFrameObj(obj) or type(obj[methodName]) ~= "function" then
+        return false
+    end
+    local ok, res = pcall(obj[methodName], obj)
+    return ok and Safe.Value(res) == true or false
+end
+
+local function ResolveOfficialTalentConfigID()
+    local activeSpecGroup
+    if type(C_SpecializationInfo) == "table" and type(C_SpecializationInfo.GetActiveSpecGroup) == "function" then
+        activeSpecGroup = Safe.Number(Safe.Call(C_SpecializationInfo.GetActiveSpecGroup))
+    end
+
+    local candidates = {
+        _G.PlayerSpellsFrame and _G.PlayerSpellsFrame.TalentsFrame or nil,
+        _G.ClassTalentFrame and _G.ClassTalentFrame.TalentsTab or nil,
+    }
+    for _, tf in ipairs(candidates) do
+        if SafeIsFrameShown(tf) and not SafeCallBooleanMethod(tf, "IsInspecting") then
+            if type(tf.GetConfigID) == "function" then
+                local okCfg, cfgID = pcall(tf.GetConfigID, tf)
+                local numCfg = okCfg and Safe.Number(cfgID) or nil
+                if numCfg and numCfg > 0 then
+                    return numCfg, activeSpecGroup
+                end
+            end
+        end
+    end
+
+    if type(C_ClassTalents) == "table" and type(C_ClassTalents.GetActiveConfigID) == "function" then
+        local numCfg = Safe.Number(Safe.Call(C_ClassTalents.GetActiveConfigID))
+        if numCfg and numCfg > 0 then
+            return numCfg, activeSpecGroup
+        end
+    end
+
+    if activeSpecGroup and type(C_SpecializationInfo) == "table" and type(C_SpecializationInfo.GetCombatConfigIDForSpecGroup) == "function" then
+        local numCfg = Safe.Number(Safe.Call(C_SpecializationInfo.GetCombatConfigIDForSpecGroup, activeSpecGroup))
+        if numCfg and numCfg > 0 then
+            return numCfg, activeSpecGroup
+        end
+    end
+
+    return nil, activeSpecGroup
+end
+
+local function ResolveSpellDisplayFromID(spellID)
+    if not spellID or spellID <= 0 or type(C_Spell) ~= "table" then
+        return nil, nil
+    end
+    local name, icon
+    if type(C_Spell.GetSpellName) == "function" then
+        local okN, sName = pcall(C_Spell.GetSpellName, spellID)
+        if okN then
+            name = Safe.String(sName)
+        end
+    end
+    if type(C_Spell.GetSpellTexture) == "function" then
+        local okT, sTex = pcall(C_Spell.GetSpellTexture, spellID)
+        if okT then
+            icon = Safe.Value(sTex)
+        end
+    end
+    return name, icon
+end
+
+local function ResolveNodeDisplay(T, configID, info)
+    if type(T.GetEntryInfo) ~= "function" or type(T.GetDefinitionInfo) ~= "function" then
+        return nil, nil, nil, {}
+    end
+    local candidateEntries = {}
+    local seenEntry = {}
+    local activeEntryID = type(info.activeEntry) == "table" and Safe.Number(info.activeEntry.entryID) or nil
+    if activeEntryID and activeEntryID > 0 then
+        candidateEntries[#candidateEntries + 1] = activeEntryID
+        seenEntry[activeEntryID] = true
+    end
+    if type(info.entryIDs) == "table" then
+        for _, eid in ipairs(info.entryIDs) do
+            local nid = Safe.Number(eid)
+            if nid and nid > 0 and not seenEntry[nid] then
+                candidateEntries[#candidateEntries + 1] = nid
+                seenEntry[nid] = true
+            end
+        end
+    end
+
+    local primaryName, primaryIcon, primarySpellID
+    local allNormNames = {}
+    local seenNorm = {}
+    for _, entryID in ipairs(candidateEntries) do
+        local okE, entry = pcall(T.GetEntryInfo, configID, entryID)
+        local defID = (okE and type(entry) == "table") and Safe.Number(entry.definitionID) or nil
+        if defID and defID > 0 then
+            local okD, def = pcall(T.GetDefinitionInfo, defID)
+            if okD and type(def) == "table" then
+                local spellID = Safe.Number(def.overriddenSpellID) or Safe.Number(def.spellID)
+                local ovName = Safe.String(def.overrideName)
+                local ovIcon = Safe.Value(def.overrideIcon)
+                local spName, spIcon = ResolveSpellDisplayFromID(spellID)
+                local nm = (ovName and ovName ~= "") and ovName or spName
+                local ic = ovIcon or spIcon
+                if (not primaryName or primaryName == "") and nm and nm ~= "" then
+                    primaryName = nm
+                end
+                if (not primaryIcon) and ic then
+                    primaryIcon = ic
+                end
+                if (not primarySpellID) and spellID then
+                    primarySpellID = spellID
+                end
+                if nm and nm ~= "" then
+                    local norm = NormalizeText(nm)
+                    if norm ~= "" and not seenNorm[norm] then
+                        seenNorm[norm] = true
+                        allNormNames[#allNormNames + 1] = norm
+                    end
+                end
+                if spName and spName ~= "" then
+                    local normS = NormalizeText(spName)
+                    if normS ~= "" and not seenNorm[normS] then
+                        seenNorm[normS] = true
+                        allNormNames[#allNormNames + 1] = normS
+                    end
+                end
+            end
+        end
+    end
+
+    return primaryName, primaryIcon, primarySpellID, allNormNames
+end
+
+local function ReadTraitConditions(T, configID, info, groupSpent)
+    local hasCondAPI = (type(T.GetConditionInfo) == "function")
+    if type(info.conditionIDs) ~= "table" or #info.conditionIDs == 0 then
+        return true, false
+    end
+    local hasAnyChecked = false
+    for _, cid in ipairs(info.conditionIDs) do
+        local condID = Safe.Number(cid)
+        if condID and condID > 0 and hasCondAPI then
+            local okC, cond = pcall(T.GetConditionInfo, configID, condID)
+            if okC and type(cond) == "table" then
+                hasAnyChecked = true
+                local isMet = Safe.Value(cond.isMet)
+                if isMet == false then
+                    return false, true
+                elseif isMet == nil then
+                    local req = Safe.Number(cond.spentAmountRequired)
+                    if req and groupSpent and groupSpent < req then
+                        return false, true
+                    end
+                end
+            end
+        end
+    end
+    return true, hasAnyChecked
+end
+
+local function ComputeAxisGrid(nodes, key)
+    local vals, seen = {}, {}
+    for _, item in ipairs(nodes) do
+        local v = item[key]
+        if v and not seen[v] then
+            seen[v] = true
+            vals[#vals + 1] = v
+        end
+    end
+    if #vals == 0 then
+        return 0, 1
+    end
+    table.sort(vals)
+    local step = nil
+    for i = 2, #vals do
+        local gap = vals[i] - vals[i - 1]
+        if gap > 0.5 and (not step or gap < step) then
+            step = gap
+        end
+    end
+    return vals[1] or 0, step or 1
+end
+
+local function ReadTreeCurrencyTotals(T, configID, treeID, excludeStaged)
+    if type(T.GetTreeCurrencyInfo) ~= "function" then
+        return nil, nil
+    end
+    local ok, list = pcall(T.GetTreeCurrencyInfo, configID, treeID, excludeStaged and true or false)
+    if not ok or type(list) ~= "table" or #list == 0 then
+        return nil, nil
+    end
+    local qtySum, spentSum = 0, 0
+    for _, entry in ipairs(list) do
+        if type(entry) == "table" then
+            qtySum = qtySum + (Safe.Number(entry.quantity) or 0)
+            spentSum = spentSum + (Safe.Number(entry.spent) or 0)
+        end
+    end
+    return qtySum, spentSum
+end
+
+local function BuildTraitSnapshot(self)
+    if (not self._traitDirty) and self._traitSnap ~= nil then
+        if self._traitSnap == false then
+            return nil
+        end
+        return self._traitSnap
+    end
+
+    local T = _G.C_Traits
+    if type(T) ~= "table" or type(T.GetConfigInfo) ~= "function" or type(T.GetTreeNodes) ~= "function"
+        or type(T.GetNodeInfo) ~= "function" or type(T.GetGroupDisplayInfoByTreeID) ~= "function" then
+        self._traitDirty = false
+        self._traitSnap = false
+        return nil
+    end
+
+    local configID, activeSpecGroup = ResolveOfficialTalentConfigID()
+    if not configID or configID <= 0 then
+        -- Keep _traitDirty = true so login races recover as soon as traits initialize.
+        return nil
+    end
+
+    local okCfg, cfg = pcall(T.GetConfigInfo, configID)
+    local treeID = (okCfg and type(cfg) == "table" and type(cfg.treeIDs) == "table") and Safe.Number(cfg.treeIDs[1]) or nil
+    if not treeID or treeID <= 0 then
+        return nil
+    end
+
+    local okDisp, displays = pcall(T.GetGroupDisplayInfoByTreeID, treeID)
+    if not okDisp or type(displays) ~= "table" or #displays == 0 then
+        return nil
+    end
+
+    local groups = {}
+    for i, d in ipairs(displays) do
+        if type(d) == "table" then
+            local gid = Safe.Number(d.groupID)
+            if gid and gid > 0 then
+                local gName = Safe.String(d.displayName)
+                groups[#groups + 1] = {
+                    tab = i,
+                    groupID = gid,
+                    order = Safe.Number(d.orderIndex) or i,
+                    name = (gName and gName ~= "") and gName or nil,
+                    icon = Safe.Value(d.icon),
+                    pointsSpent = 0,
+                    committedSpent = 0,
+                    nodes = {},
+                    talents = {},
+                }
+            end
+        end
+    end
+    if #groups == 0 then
+        return nil
+    end
+
+    table.sort(groups, function(a, b)
+        if a.order ~= b.order then
+            return a.order < b.order
+        end
+        return a.groupID < b.groupID
+    end)
+
+    local groupIdxById = {}
+    local groupIDs = {}
+    for idx, g in ipairs(groups) do
+        g.tab = idx
+        if not g.name then
+            g.name = L["Tree %d"]:format(idx)
+        end
+        groupIdxById[g.groupID] = idx
+        groupIDs[#groupIDs + 1] = g.groupID
+    end
+
+    local groupCurSpent = {}
+    if type(T.GetGroupCurrencyInfo) == "function" and #groupIDs > 0 then
+        local okGC, gCurList = pcall(T.GetGroupCurrencyInfo, configID, groupIDs)
+        if okGC and type(gCurList) == "table" then
+            for _, ci in ipairs(gCurList) do
+                if type(ci) == "table" and ci.traitNodeGroupID and type(ci.currencyInfos) == "table" then
+                    local c1 = ci.currencyInfos[1]
+                    local gid = Safe.Number(ci.traitNodeGroupID)
+                    if gid and type(c1) == "table" then
+                        groupCurSpent[gid] = Safe.Number(c1.spent) or 0
+                    end
+                end
+            end
+        end
+    end
+
+    local okNodes, nodeIDs = pcall(T.GetTreeNodes, treeID)
+    if not okNodes or type(nodeIDs) ~= "table" then
+        return nil
+    end
+
+    local stagedFlag = false
+    if type(T.ConfigHasStagedChanges) == "function" then
+        local okS, hasStaged = pcall(T.ConfigHasStagedChanges, configID)
+        stagedFlag = (okS and Safe.Value(hasStaged) == true) or false
+    end
+
+    local liveUnspent, liveCurSpent = ReadTreeCurrencyTotals(T, configID, treeID, false)
+    local committedUnspent, committedCurSpent = ReadTreeCurrencyTotals(T, configID, treeID, true)
+
+    local nodeInfoByID = {}
+    local groupSpentNodes = {}
+    local groupCommittedNodes = {}
+    local anyStagedNodeDiff = false
+    local anyCanPurchaseTrue = false
+
+    for _, rawNodeID in ipairs(nodeIDs) do
+        local nodeID = Safe.Number(rawNodeID)
+        if nodeID and nodeID > 0 then
+            local okI, info = pcall(T.GetNodeInfo, configID, nodeID)
+            if okI and type(info) == "table" and Safe.Value(info.isVisible) ~= false then
+                local px = Safe.Number(info.posX)
+                local py = Safe.Number(info.posY)
+                if px and py then
+                    local targetIdx
+                    if type(info.groupIDs) == "table" then
+                        for _, rawGid in ipairs(info.groupIDs) do
+                            local gid = Safe.Number(rawGid)
+                            if gid and groupIdxById[gid] then
+                                targetIdx = groupIdxById[gid]
+                                break
+                            end
+                        end
+                    end
+                    local rawMaxRanks = Safe.Number(info.maxRanks)
+                    if targetIdx and (rawMaxRanks == nil or rawMaxRanks > 0) then
+                        local committedRank = Safe.Number(info.ranksPurchased)
+                        if committedRank == nil then
+                            committedRank = Safe.Number(info.activeRank) or 0
+                        end
+                        local currentRank = Safe.Number(info.currentRank)
+                        if currentRank == nil then
+                            currentRank = committedRank
+                        end
+                        if currentRank ~= committedRank then
+                            anyStagedNodeDiff = true
+                        end
+                        local canPurchase = Safe.Value(info.canPurchaseRank)
+                        if canPurchase == true then
+                            anyCanPurchaseTrue = true
+                        end
+                        local item = {
+                            nodeID = nodeID,
+                            info = info,
+                            posX = px,
+                            posY = py,
+                            rank = math.max(0, currentRank),
+                            committedRank = math.max(0, committedRank),
+                            maxRank = math.max(1, rawMaxRanks or 1),
+                            canPurchase = canPurchase,
+                            meetsEdge = (Safe.Value(info.meetsEdgeRequirements) ~= false),
+                        }
+                        nodeInfoByID[nodeID] = item
+                        local grpNodes = groups[targetIdx].nodes
+                        grpNodes[#grpNodes + 1] = item
+                        groupSpentNodes[targetIdx] = (groupSpentNodes[targetIdx] or 0) + item.rank
+                        groupCommittedNodes[targetIdx] = (groupCommittedNodes[targetIdx] or 0) + item.committedRank
+                    end
+                end
+            end
+        end
+    end
+
+    local hasPendingChanges = stagedFlag or anyStagedNodeDiff
+    if liveUnspent ~= nil and committedUnspent ~= nil and liveUnspent ~= committedUnspent then
+        hasPendingChanges = true
+    end
+
+    local totalSpent, committedSpent = 0, 0
+    for idx, g in ipairs(groups) do
+        local nodeSpent = groupSpentNodes[idx] or 0
+        local nodeComm = groupCommittedNodes[idx] or 0
+        local curSpent = groupCurSpent[g.groupID]
+        if hasPendingChanges then
+            g.pointsSpent = nodeSpent
+        elseif curSpent and curSpent > 0 and nodeSpent == 0 then
+            g.pointsSpent = curSpent
+        else
+            g.pointsSpent = nodeSpent
+        end
+        g.committedSpent = (curSpent and curSpent > 0 and not hasPendingChanges) and curSpent or nodeComm
+        totalSpent = totalSpent + g.pointsSpent
+        committedSpent = committedSpent + g.committedSpent
+    end
+
+    local unspent = liveUnspent
+    if unspent == nil then
+        unspent = committedUnspent
+    end
+    if unspent == nil then
+        if type(UnitCharacterPoints) == "function" then
+            unspent = Safe.Number(Safe.Call(UnitCharacterPoints, "player")) or 0
+        else
+            unspent = 0
+        end
+    end
+    if committedUnspent == nil then
+        committedUnspent = unspent
+    end
+    local stagedDelta = totalSpent - committedSpent
+    if hasPendingChanges and stagedDelta ~= 0 and unspent == committedUnspent and (committedUnspent > 0 or stagedDelta < 0) then
+        unspent = math.max(0, committedUnspent - stagedDelta)
+    end
+    unspent = math.max(0, unspent)
+    committedUnspent = math.max(0, committedUnspent)
+
+    local prereqParentsByNode = {}
+    local visualEdgeType = (_G.Enum and _G.Enum.TraitEdgeType and _G.Enum.TraitEdgeType.VisualOnly) or nil
+    for srcNodeID, item in pairs(nodeInfoByID) do
+        local edges = item.info.visibleEdges
+        if type(edges) == "table" then
+            for _, edge in ipairs(edges) do
+                if type(edge) == "table" then
+                    local dstID = Safe.Number(edge.targetNode)
+                    local eType = Safe.Value(edge.type)
+                    local isVisualOnly = (visualEdgeType ~= nil and eType == visualEdgeType)
+                    if dstID and dstID ~= srcNodeID and nodeInfoByID[dstID] and not isVisualOnly then
+                        local parents = prereqParentsByNode[dstID]
+                        if not parents then
+                            parents = {}
+                            prereqParentsByNode[dstID] = parents
+                        end
+                        parents[#parents + 1] = srcNodeID
+                    end
+                end
+            end
+        end
+    end
+
+    for idx, g in ipairs(groups) do
+        local minX, stepX = ComputeAxisGrid(g.nodes, "posX")
+        local minY, stepY = ComputeAxisGrid(g.nodes, "posY")
+        table.sort(g.nodes, function(a, b)
+            if math.abs(a.posY - b.posY) > 0.5 then
+                return a.posY < b.posY
+            end
+            if math.abs(a.posX - b.posX) > 0.5 then
+                return a.posX < b.posX
+            end
+            return a.nodeID < b.nodeID
+        end)
+
+        local talents = g.talents
+        for orderNum, item in ipairs(g.nodes) do
+            local tier = math.max(1, math.floor((item.posY - minY) / stepY + 0.5) + 1)
+            local col = math.max(1, math.floor((item.posX - minX) / stepX + 0.5) + 1)
+            local nm, icon, spellID, allNormNames = ResolveNodeDisplay(T, configID, item.info)
+            local condsMet, hasCondChecked = ReadTraitConditions(T, configID, item.info, g.pointsSpent)
+            local tierReq = math.max(0, (tier - 1) * 5)
+            local reqOk = item.meetsEdge and condsMet
+            if not hasCondChecked then
+                reqOk = reqOk and (g.pointsSpent >= tierReq)
+            end
+
+            local learnable
+            if item.rank >= item.maxRank then
+                learnable = false
+            elseif unspent > 0 and anyCanPurchaseTrue then
+                learnable = (item.canPurchase == true)
+            elseif unspent > 0 and item.canPurchase ~= nil and not hasPendingChanges then
+                learnable = (item.canPurchase == true) and reqOk
+            else
+                -- When unspent == 0, C_Traits sets canPurchaseRank = false across all nodes; fall back to rank + edge + tier gate.
+                learnable = reqOk
+            end
+
+            if nm and nm ~= "" then
+                if not g.icon and icon and tier == 1 and orderNum == 1 then
+                    g.icon = icon
+                end
+                talents[#talents + 1] = {
+                    tab = idx,
+                    groupID = g.groupID,
+                    index = orderNum,
+                    nodeID = item.nodeID,
+                    name = nm,
+                    normName = NormalizeText(nm),
+                    allNormNames = allNormNames,
+                    icon = icon,
+                    spellID = spellID,
+                    tier = tier,
+                    column = col,
+                    coordKey = tostring(tier) .. ":" .. tostring(col),
+                    rank = item.rank,
+                    committedRank = item.committedRank,
+                    maxRank = item.maxRank,
+                    isExceptional = (item.maxRank == 1),
+                    _meetsEdge = item.meetsEdge,
+                    _condsMet = condsMet,
+                    prereqNodeIDs = prereqParentsByNode[item.nodeID],
+                    learnable = learnable,
+                }
+            end
+        end
+    end
+
+    if committedCurSpent and committedCurSpent > 0 and committedSpent == 0 then
+        committedSpent = committedCurSpent
+    end
+    if liveCurSpent and liveCurSpent > 0 and totalSpent == 0 then
+        totalSpent = liveCurSpent
+    end
+
+    local snap = {
+        isTraitSystem = true,
+        configID = configID,
+        treeID = treeID,
+        activeSpecGroup = activeSpecGroup,
+        groups = groups,
+        unspent = unspent,
+        committedUnspent = committedUnspent,
+        totalSpent = totalSpent,
+        committedSpent = committedSpent,
+        hasPendingChanges = hasPendingChanges,
+        prereqParentsByNode = prereqParentsByNode,
+    }
+    self._traitDirty = false
+    self._traitSnap = snap
+    return snap
+end
+
+function TalentGuide:GetPointSummary()
+    local snap = BuildTraitSnapshot(self)
+    if snap then
+        return {
+            isTraitSystem = true,
+            unspent = snap.unspent or 0,
+            committedUnspent = snap.committedUnspent or 0,
+            hasPendingChanges = snap.hasPendingChanges == true,
+            totalSpent = snap.totalSpent or 0,
+            committedSpent = snap.committedSpent or 0,
+            activeSpecGroup = snap.activeSpecGroup,
+        }
+    end
+    local _, legacySpent = self:GetAllLiveTrees()
+    local legacyUnspent = self:GetUnspentPoints()
+    return {
+        isTraitSystem = false,
+        unspent = legacyUnspent,
+        committedUnspent = legacyUnspent,
+        hasPendingChanges = false,
+        totalSpent = legacySpent or 0,
+        committedSpent = legacySpent or 0,
+        activeSpecGroup = nil,
+    }
 end
 
 function TalentGuide:GetUnspentPoints()
+    local snap = BuildTraitSnapshot(self)
+    if snap then
+        return math.max(0, snap.unspent or 0)
+    end
     if type(GetUnspentTalentPoints) == "function" then
         local ok, pts = pcall(GetUnspentTalentPoints)
         local n = ok and Safe.Number(pts) or nil
@@ -767,6 +1366,18 @@ function TalentGuide:GetTalentKeybind()
 end
 
 function TalentGuide:GetLiveTreeInfo(tabIdx)
+    local snap = BuildTraitSnapshot(self)
+    if snap and snap.groups and snap.groups[tabIdx] then
+        local g = snap.groups[tabIdx]
+        return {
+            tab = g.tab,
+            groupID = g.groupID,
+            name = g.name,
+            icon = g.icon,
+            pointsSpent = g.pointsSpent or 0,
+            committedSpent = g.committedSpent or 0,
+        }
+    end
     if type(GetTalentTabInfo) ~= "function" then
         return nil
     end
@@ -796,6 +1407,23 @@ function TalentGuide:GetLiveTreeInfo(tabIdx)
 end
 
 function TalentGuide:GetAllLiveTrees()
+    local snap = BuildTraitSnapshot(self)
+    if snap and snap.groups then
+        local out = {}
+        local totalSpent = 0
+        for idx, g in ipairs(snap.groups) do
+            out[idx] = {
+                tab = g.tab,
+                groupID = g.groupID,
+                name = g.name,
+                icon = g.icon,
+                pointsSpent = g.pointsSpent or 0,
+                committedSpent = g.committedSpent or 0,
+            }
+            totalSpent = totalSpent + (g.pointsSpent or 0)
+        end
+        return out, totalSpent
+    end
     local out = {}
     local numTabs = 3
     if type(GetNumTalentTabs) == "function" then
@@ -842,9 +1470,15 @@ local function ReadTalentPrereqs(tabIdx, talIdx)
 end
 
 function TalentGuide:GetLiveTalents(tabIdx)
+    local snap = BuildTraitSnapshot(self)
+    if snap and snap.groups and snap.groups[tabIdx] then
+        local g = snap.groups[tabIdx]
+        return g.talents or {}, g.pointsSpent or 0
+    end
+
     local out = {}
     if type(GetNumTalents) ~= "function" or type(GetTalentInfo) ~= "function" then
-        return out
+        return out, 0
     end
     local treeInfo = self:GetLiveTreeInfo(tabIdx)
     local tabPts = (treeInfo and treeInfo.pointsSpent) or 0
@@ -887,7 +1521,7 @@ function TalentGuide:GetLiveTalents(tabIdx)
     for _, tal in ipairs(out) do
         local tierReq = math.max(0, ((tal.tier or 1) - 1) * 5)
         if anyTruthyAvail then
-            -- Trust WoW Forever's live meetsPrereq flag so custom milestone tiers (e.g., 16-pt row) stay exact.
+            -- Trust WoW Forever's live meetsPrereq flag so custom milestone tiers stay exact.
             local availOk = (tal._availVal == true or tal._availVal == 1)
             tal.learnable = (tal.rank < tal.maxRank) and (tal._prereqsMet ~= false) and availOk
         else
@@ -897,14 +1531,29 @@ function TalentGuide:GetLiveTalents(tabIdx)
     return out, tabPts
 end
 
-local function ScoreTalentForRole(tal, role, prereqBoostMap)
+local function TalentMatchesKeyword(tal, kw)
+    if not kw or kw == "" then
+        return false
+    end
+    if tal.allNormNames and #tal.allNormNames > 0 then
+        for _, nm in ipairs(tal.allNormNames) do
+            if nm:find(kw, 1, true) then
+                return true
+            end
+        end
+        return false
+    end
+    local nm = tal.normName or ""
+    return nm:find(kw, 1, true) ~= nil
+end
+
+local function ScoreTalentForRole(tal, role, prereqBoostMap, prereqBoostNodes)
     local score = 0
     local matchedKeyword = false
-    local nm = tal.normName or ""
 
     if type(role.avoidKeywords) == "table" then
         for _, kw in ipairs(role.avoidKeywords) do
-            if kw ~= "" and nm:find(kw, 1, true) then
+            if TalentMatchesKeyword(tal, kw) then
                 score = score - 180
                 break
             end
@@ -914,7 +1563,7 @@ local function ScoreTalentForRole(tal, role, prereqBoostMap)
     if type(role.priorityKeywords) == "table" then
         local count = #role.priorityKeywords
         for i, kw in ipairs(role.priorityKeywords) do
-            if kw ~= "" and nm:find(kw, 1, true) then
+            if TalentMatchesKeyword(tal, kw) then
                 -- Earlier keywords carry higher weight so iconic capstones and core talents always lead.
                 score = score + 140 + math.max(0, (count - i) * 3)
                 matchedKeyword = true
@@ -923,8 +1572,9 @@ local function ScoreTalentForRole(tal, role, prereqBoostMap)
         end
     end
 
-    -- If this learnable talent unlocks a priority talent directly below it, boost it so we path cleanly into capstones.
-    if prereqBoostMap and tal.coordKey and prereqBoostMap[tal.coordKey] then
+    -- If this learnable talent unlocks a priority talent below it, boost it so we path cleanly into capstones.
+    if (prereqBoostMap and tal.coordKey and prereqBoostMap[tal.coordKey])
+        or (prereqBoostNodes and tal.nodeID and prereqBoostNodes[tal.nodeID]) then
         score = score + 115
         matchedKeyword = true
     end
@@ -935,7 +1585,7 @@ local function ScoreTalentForRole(tal, role, prereqBoostMap)
     if tal.rank > 0 and tal.rank < tal.maxRank then
         score = score + 55
     end
-    -- Progress cleanly down unlocked tiers toward the 16-pt milestone and 31-pt capstone.
+    -- Progress cleanly down unlocked tiers toward milestone and capstone talents.
     score = score + (tal.tier or 1) * 14
     -- Slight deterministic tie-breaker by lower index so sorting is always strict and stable.
     score = score - (tal.index or 0) * 0.01
@@ -944,17 +1594,25 @@ local function ScoreTalentForRole(tal, role, prereqBoostMap)
 end
 
 function TalentGuide:GetNextRecommendation(forceRefresh)
-    if (not forceRefresh) and (not self._recDirty) then
+    if forceRefresh then
+        self._traitDirty = true
+        self._traitSnap = nil
+        self._recDirty = true
+        self._recCache = nil
+    elseif (not self._recDirty) then
         return self._recCache
     end
     self._recDirty = false
     self._recCache = nil
+
     local role = self:GetSelectedRole()
     if not role then
         return nil
     end
+
+    local ptSummary = self:GetPointSummary()
     local trees, totalSpent = self:GetAllLiveTrees()
-    local unspent = self:GetUnspentPoints()
+    local unspent = ptSummary.unspent or 0
 
     local primaryTab = role.primaryTab or 1
     local secondaryTab = role.secondaryTab or ((primaryTab == 1) and 2 or 1)
@@ -967,7 +1625,8 @@ function TalentGuide:GetNextRecommendation(forceRefresh)
     else
         tabOrder = { secondaryTab, primaryTab }
     end
-    for t = 1, 3 do
+    local numTrees = math.max(3, #trees)
+    for t = 1, numTrees do
         if t ~= tabOrder[1] and t ~= tabOrder[2] then
             tabOrder[#tabOrder + 1] = t
         end
@@ -976,22 +1635,54 @@ function TalentGuide:GetNextRecommendation(forceRefresh)
     for orderIdx, tabIdx in ipairs(tabOrder) do
         local talents = self:GetLiveTalents(tabIdx)
         local prereqBoostMap = {}
+        local prereqBoostNodes = {}
+        local nodeToTal = {}
         for _, tal in ipairs(talents) do
-            if (not tal.learnable) and tal.rank < tal.maxRank and type(tal.unmetCoords) == "table" then
-                local _, isPrio = ScoreTalentForRole(tal, role, nil)
+            if tal.nodeID then
+                nodeToTal[tal.nodeID] = tal
+            end
+        end
+
+        for _, tal in ipairs(talents) do
+            if (not tal.learnable) and tal.rank < tal.maxRank then
+                local _, isPrio = ScoreTalentForRole(tal, role, nil, nil)
                 if isPrio or tal.maxRank == 1 then
-                    for _, ck in ipairs(tal.unmetCoords) do
-                        prereqBoostMap[ck] = true
+                    if type(tal.unmetCoords) == "table" then
+                        for _, ck in ipairs(tal.unmetCoords) do
+                            prereqBoostMap[ck] = true
+                        end
+                    end
+                    if type(tal.prereqNodeIDs) == "table" and tal.nodeID then
+                        local queue = { tal.nodeID }
+                        local visited = { [tal.nodeID] = true }
+                        local head = 1
+                        local hops = 0
+                        while head <= #queue and hops < 12 do
+                            local curID = queue[head]
+                            head = head + 1
+                            hops = hops + 1
+                            local curTal = nodeToTal[curID]
+                            if curTal and type(curTal.prereqNodeIDs) == "table" then
+                                for _, parentID in ipairs(curTal.prereqNodeIDs) do
+                                    if not visited[parentID] then
+                                        visited[parentID] = true
+                                        prereqBoostNodes[parentID] = true
+                                        queue[#queue + 1] = parentID
+                                    end
+                                end
+                            end
+                        end
                     end
                 end
             end
         end
+
         local best = nil
         local bestScore = -99999
         local bestMatched = false
         for _, tal in ipairs(talents) do
             if tal.learnable then
-                local sc, matched = ScoreTalentForRole(tal, role, prereqBoostMap)
+                local sc, matched = ScoreTalentForRole(tal, role, prereqBoostMap, prereqBoostNodes)
                 if sc > bestScore then
                     best = tal
                     bestScore = sc
@@ -1015,18 +1706,29 @@ function TalentGuide:GetNextRecommendation(forceRefresh)
             end
             local rec = {
                 tab = tabIdx,
+                groupID = tInfo and tInfo.groupID or best.groupID,
                 tabName = (tInfo and tInfo.name) or (L["Tree %d"]:format(tabIdx)),
                 index = best.index,
+                nodeID = best.nodeID,
                 name = best.name,
+                normName = best.normName,
+                allNormNames = best.allNormNames,
                 icon = best.icon,
+                spellID = best.spellID,
                 tier = best.tier,
                 column = best.column,
                 rank = best.rank,
+                committedRank = best.committedRank,
                 maxRank = best.maxRank,
                 role = role,
                 reasonKey = reasonKey,
                 unspent = unspent,
+                committedUnspent = ptSummary.committedUnspent or unspent,
                 totalSpent = totalSpent,
+                committedSpent = ptSummary.committedSpent or totalSpent,
+                hasPendingChanges = ptSummary.hasPendingChanges == true,
+                isTraitSystem = ptSummary.isTraitSystem == true,
+                activeSpecGroup = ptSummary.activeSpecGroup,
             }
             self._recCache = rec
             return rec
@@ -1084,6 +1786,18 @@ function TalentGuide:Init()
     self.initialized = true
     self._lastKnownLevel = self:GetPlayerLevel()
 
+    local function OnTraitOrTalentStateChanged(checkWelcome)
+        TalentGuide:InvalidateCache()
+        ns:Emit("TALENT_GUIDE_UPDATED")
+        if checkWelcome and TalentGuide:ShouldAutoTriggerLevel10() then
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.6, function()
+                    TalentGuide:TryTriggerLevel10Welcome(false)
+                end)
+            end
+        end
+    end
+
     local ev = CreateFrame("Frame")
     ns.RegisterEvent(ev, "PLAYER_ENTERING_WORLD", function()
         TalentGuide._lastKnownLevel = TalentGuide:GetPlayerLevel()
@@ -1119,20 +1833,31 @@ function TalentGuide:Init()
     end)
 
     ns.RegisterEvent(ev, "CHARACTER_POINTS_CHANGED", function()
-        TalentGuide:InvalidateCache()
-        ns:Emit("TALENT_GUIDE_UPDATED")
-        if TalentGuide:ShouldAutoTriggerLevel10() then
-            if C_Timer and C_Timer.After then
-                C_Timer.After(0.6, function()
-                    TalentGuide:TryTriggerLevel10Welcome(false)
-                end)
-            end
-        end
+        OnTraitOrTalentStateChanged(true)
     end)
 
     ns.RegisterEvent(ev, "PLAYER_TALENT_UPDATE", function()
-        TalentGuide:InvalidateCache()
-        ns:Emit("TALENT_GUIDE_UPDATED")
+        OnTraitOrTalentStateChanged(false)
+    end)
+
+    ns.RegisterEvent(ev, "TRAIT_CONFIG_UPDATED", function()
+        OnTraitOrTalentStateChanged(false)
+    end)
+
+    ns.RegisterEvent(ev, "TRAIT_NODE_CHANGED", function()
+        OnTraitOrTalentStateChanged(false)
+    end)
+
+    ns.RegisterEvent(ev, "TRAIT_TREE_CURRENCY_INFO_UPDATED", function()
+        OnTraitOrTalentStateChanged(true)
+    end)
+
+    ns.RegisterEvent(ev, "ACTIVE_COMBAT_CONFIG_CHANGED", function()
+        OnTraitOrTalentStateChanged(false)
+    end)
+
+    ns.RegisterEvent(ev, "PLAYER_SPECIALIZATION_CHANGED", function()
+        OnTraitOrTalentStateChanged(false)
     end)
 
     ns.RegisterEvent(ev, "PLAYER_REGEN_ENABLED", function()

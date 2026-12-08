@@ -43,6 +43,7 @@ local GetContItemLink = (C_Container and C_Container.GetContainerItemLink) or Ge
 
 local ITEM_CLASS_QUEST = (Enum and Enum.ItemClass and Enum.ItemClass.Questitem) or 12
 local ITEM_CLASS_KEY = (Enum and Enum.ItemClass and Enum.ItemClass.Key) or 13
+local ITEM_CLASS_RECIPE = (Enum and Enum.ItemClass and Enum.ItemClass.Recipe) or 9
 local MAX_SESSION_ITEMS = 180
 local MAX_PENDING_BUFFER = 24
 local BAG_SCAN_MIN_INTERVAL = 0.75
@@ -571,6 +572,126 @@ local function ResolveZoneLabel()
     return cur
 end
 
+local function GetCurrentInstanceContext()
+    local inInst, instType = false, nil
+    if IsInInstance then
+        local okI, rIn, rType = pcall(IsInInstance)
+        if okI and Safe.Bool(rIn) == true then
+            local t = Safe.String(rType)
+            if t == "party" or t == "raid" then
+                inInst = true
+                instType = t
+            end
+        end
+    end
+    local instName = ""
+    if inInst and GetInstanceInfo then
+        local okInfo, rName = pcall(GetInstanceInfo)
+        if okInfo then
+            instName = Safe.String(rName) or ""
+        end
+    end
+    local curZone = ResolveZoneLabel()
+    if instName == "" and inInst then
+        instName = curZone
+    end
+    return inInst, instType, instName, curZone
+end
+
+local function DoesZoneKeyMatch(zoneKey, curZone, instName)
+    if not zoneKey or zoneKey == "" then return false end
+    local zA = LowerUtf8Safe(zoneKey)
+    local zB = LowerUtf8Safe(L[zoneKey] or zoneKey)
+    local cA = LowerUtf8Safe(curZone or "")
+    local cB = LowerUtf8Safe(instName or "")
+    if cA == "" and cB == "" then return false end
+    local function matchPair(candidate, zoneTarget)
+        if candidate == "" or zoneTarget == "" then return false end
+        if candidate == zoneTarget then return true end
+        if #zoneTarget >= 6 and candidate:find(zoneTarget, 1, true) then return true end
+        if #candidate >= 6 and zoneTarget:find(candidate, 1, true) then return true end
+        return false
+    end
+    return matchPair(cA, zA) or matchPair(cA, zB) or matchPair(cB, zA) or matchPair(cB, zB)
+end
+
+local function SplitSignatureSet(sig)
+    local map = {}
+    local count = 0
+    if not sig or sig == "" or sig == "SOLO" then
+        return map, 0
+    end
+    for tok in tostring(sig):gmatch("[^,]+") do
+        if tok ~= "" then
+            map[tok] = true
+            count = count + 1
+        end
+    end
+    return map, count
+end
+
+local function SignaturesSharePeer(sigA, sigB, myLk)
+    if not sigA or not sigB or sigA == "SOLO" or sigB == "SOLO" then
+        return false
+    end
+    local mapA = SplitSignatureSet(sigA)
+    for tok in tostring(sigB):gmatch("[^,]+") do
+        if tok ~= "" and tok ~= myLk and mapA[tok] then
+            return true
+        end
+    end
+    return false
+end
+
+local function CollectLiveSessionSetsAndItems(sess)
+    local liveSets, liveItems = {}, {}
+    for _, rec in ipairs((sess and sess.items) or {}) do
+        if type(rec) == "table" and rec.source ~= "BAG" then
+            if rec.itemID then
+                liveItems[rec.itemID] = true
+            end
+            if rec.splitSetId then
+                liveSets[rec.splitSetId] = true
+            end
+            if rec.resultSetId then
+                liveSets[rec.resultSetId] = true
+            end
+        end
+    end
+    return liveSets, liveItems
+end
+
+local function PruneIrrelevantBagItems(sess, liveSets, liveItems, inInstNow, curZone, instName)
+    if not (sess and type(sess.items) == "table") or #sess.items == 0 then
+        return false
+    end
+    local changed = false
+    for idx = #sess.items, 1, -1 do
+        local rec = sess.items[idx]
+        if type(rec) == "table" and rec.source == "BAG" then
+            local keep = false
+            local pInfo = rec.itemID and PART_BY_ITEM_ID[rec.itemID] or nil
+            local rSet = rec.itemID and RESULT_SET_BY_ITEM_ID[rec.itemID] or nil
+            local kInfo = rec.itemID and SINGLE_KEY_DEFS[rec.itemID] or nil
+            local setId = rec.splitSetId or rec.resultSetId or (pInfo and pInfo.set.id) or (rSet and rSet.id)
+            local zKey = (pInfo and pInfo.set.zoneKey) or (rSet and rSet.zoneKey) or (kInfo and kInfo.zoneKey)
+            if (rec.itemID and liveItems[rec.itemID]) or (setId and liveSets[setId]) then
+                keep = true
+            elseif inInstNow and zKey and DoesZoneKeyMatch(zKey, curZone, instName) then
+                keep = true
+            end
+            if not keep then
+                if rec.entryKey and sess.byKey then
+                    sess.byKey[rec.entryKey] = nil
+                end
+                table.remove(sess.items, idx)
+                changed = true
+            end
+        end
+    end
+    return changed
+end
+
 local function BuildCurrentGroupSignature()
     if not (Compat and Compat.IsInGroup and Compat.IsInGroup()) then
         return "SOLO", 1
@@ -639,8 +760,48 @@ local function EnsureCharSession(self)
             if idx >= MAX_SESSION_ITEMS then break end
         end
     end
+    for _, rec in ipairs(sess.items) do
+        if type(rec) == "table" and rec.classID == ITEM_CLASS_RECIPE and not rec.isRecipe then
+            rec.isRecipe = true
+            rec.isImportant = true
+        end
+    end
+    if sess.hasGroupActivity == nil then
+        local hasGrp = (sess.groupSig and sess.groupSig ~= "SOLO") or (sess.instanceZone and sess.instanceZone ~= "")
+        if not hasGrp then
+            for _, rec in ipairs(sess.items) do
+                if type(rec) == "table" and rec.isSelf == false then
+                    hasGrp = true
+                    break
+                end
+            end
+        end
+        if hasGrp then
+            sess.hasGroupActivity = true
+        end
+    end
+    if sess.hasLiveGroupDrops == nil then
+        local hasLive = false
+        for _, rec in ipairs(sess.items) do
+            if type(rec) == "table" and rec.source ~= "BAG" and (rec.isSelf == false or (sess.instanceZone and sess.instanceZone ~= "") or (sess.groupSig and sess.groupSig ~= "SOLO")) then
+                hasLive = true
+                break
+            end
+        end
+        if hasLive then
+            sess.hasLiveGroupDrops = true
+        end
+    end
+    if not (Compat and Compat.IsInGroup and Compat.IsInGroup()) then
+        sess.hasOutdoorGroupDrops = nil
+    end
     self._sessionCache = sess
     return sess
+end
+
+local function IsInPartyOrRaidInstanceNow()
+    local inInst, instType = GetCurrentInstanceContext()
+    return inInst, instType
 end
 
 local function RebuildByKeyIndex(sess)
@@ -680,6 +841,46 @@ function LootTracker:IsEnabled()
     end
     local s = ns.db and ns.db.settings
     return (s ~= nil and s.lootTrackerEnabled == true) and true or false
+end
+
+function LootTracker:IsFixedHudEnabled()
+    if not self:IsEnabled() then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    return (not s) or (s.lootTrackerFixedHud ~= false)
+end
+
+function LootTracker:IsCompactModeEnabled()
+    local s = ns.db and ns.db.settings
+    return (not s) or (s.lootTrackerCompactMode ~= false)
+end
+
+function LootTracker:GetSession()
+    return EnsureCharSession(self)
+end
+
+function LootTracker:SetHudDismissed(dismissed)
+    local sess = EnsureCharSession(self)
+    sess.hudDismissed = dismissed and true or nil
+end
+
+function LootTracker:ShouldAutoShowHud()
+    if not self:IsFixedHudEnabled() then
+        return false
+    end
+    local sess = EnsureCharSession(self)
+    if sess.hudDismissed == true then
+        return false
+    end
+    if IsInPartyOrRaidInstanceNow() then
+        return true
+    end
+    local inGroup = Compat and Compat.IsInGroup and Compat.IsInGroup()
+    if inGroup and sess.hasOutdoorGroupDrops == true then
+        return true
+    end
+    return false
 end
 
 function LootTracker:SetEnabled(enabled, markPromptAnswered)
@@ -733,14 +934,21 @@ end
 
 function LootTracker:ClearSession()
     local sess = EnsureCharSession(self)
+    local inDungeonOrRaid, _, instName, curZone = GetCurrentInstanceContext()
     sess.items = {}
     sess.byKey = {}
     sess.startedAt = time()
-    sess.zone = ResolveZoneLabel()
-    local sig = BuildCurrentGroupSignature()
+    sess.zone = curZone
+    sess.instanceZone = inDungeonOrRaid and ((instName ~= "" and instName) or curZone) or nil
+    sess.wasInInstance = inDungeonOrRaid and true or nil
+    sess.hudDismissed = nil
+    sess.hasLiveGroupDrops = nil
+    sess.hasOutdoorGroupDrops = nil
+    local sig, cnt = BuildCurrentGroupSignature()
     sess.groupSig = sig
+    sess.hasGroupActivity = (cnt >= 2 or (Compat and Compat.IsInGroup and Compat.IsInGroup()) or inDungeonOrRaid) and true or nil
     self._notifiedStates = {}
-    if self:IsEnabled() then
+    if self:IsEnabled() and inDungeonOrRaid then
         self:ScanOwnBags(true)
     end
     if ns.Emit then
@@ -752,38 +960,66 @@ local function CheckAutoSessionReset(self, reason)
     if not self:IsEnabled() then return end
     local sess = EnsureCharSession(self)
     local curSig, curCnt = BuildCurrentGroupSignature()
-    local inInst, instType
-    if IsInInstance then
-        local okI, rIn, rType = pcall(IsInInstance)
-        if okI then
-            inInst = (Safe.Bool(rIn) == true)
-            instType = Safe.String(rType)
-        end
-    end
-    local curZone = ResolveZoneLabel()
+    local prevSig = sess.groupSig or "SOLO"
+    local inInst, _, instName, curZone = GetCurrentInstanceContext()
+    local myName = GetMyFullNameAndClass()
+    local myLk = MakePlayerLookupKey(myName)
     if reason == "RESET_INSTANCE" then
         self:ClearSession()
         return
     end
     if reason == "GROUP_JOINED_OR_CHANGED" then
-        if sess.groupSig == "SOLO" and curSig ~= "SOLO" and curCnt >= 2 then
-            if (time() - (sess.startedAt or 0)) > 180 or #(sess.items or {}) == 0 then
+        if curSig == "SOLO" then
+            sess.groupSig = "SOLO"
+            sess.hasOutdoorGroupDrops = nil
+            if not inInst and prevSig ~= "SOLO" then
+                sess.hudDismissed = nil
+            end
+        elseif prevSig == "SOLO" and curCnt >= 2 then
+            if (not sess.hasLiveGroupDrops) or (time() - (sess.startedAt or 0)) > 180 or #(sess.items or {}) == 0 then
                 self:ClearSession()
                 return
             end
             sess.groupSig = curSig
-        elseif curSig ~= "SOLO" then
+            sess.hasGroupActivity = true
+            sess.hudDismissed = nil
+        else
+            if (not inInst) and curCnt >= 2 and prevSig ~= curSig and not SignaturesSharePeer(prevSig, curSig, myLk) and (time() - (sess.startedAt or 0)) > 120 then
+                self:ClearSession()
+                return
+            end
             sess.groupSig = curSig
+            sess.hasGroupActivity = true
         end
-    elseif inInst and (instType == "party" or instType == "raid") and curZone ~= "" then
-        if sess.instanceZone and sess.instanceZone ~= "" and sess.instanceZone ~= curZone then
+    elseif inInst and (instName ~= "" or curZone ~= "") then
+        local activeInst = (instName ~= "" and instName) or curZone
+        sess.hasOutdoorGroupDrops = nil
+        if sess.instanceZone and sess.instanceZone ~= "" and not DoesZoneKeyMatch(sess.instanceZone, curZone, activeInst) then
             self:ClearSession()
-            sess = EnsureCharSession(self)
+            return
         end
-        sess.instanceZone = curZone
-        sess.zone = curZone
-    elseif sess.zone == "" and curZone ~= "" then
-        sess.zone = curZone
+        if (not sess.instanceZone or sess.instanceZone == "") and #(sess.items or {}) > 0 and not sess.hasLiveGroupDrops then
+            self:ClearSession()
+            return
+        end
+        sess.instanceZone = activeInst
+        sess.zone = (curZone ~= "" and curZone) or activeInst
+        sess.wasInInstance = true
+        sess.hasGroupActivity = true
+        sess.hudDismissed = nil
+    else
+        if sess.wasInInstance then
+            sess.wasInInstance = nil
+            sess.hasOutdoorGroupDrops = nil
+        end
+        if sess.zone == "" and curZone ~= "" then
+            sess.zone = curZone
+        end
+    end
+    local liveSets, liveItems = CollectLiveSessionSetsAndItems(sess)
+    PruneIrrelevantBagItems(sess, liveSets, liveItems, inInst, curZone, instName)
+    if ns.Emit then
+        ns:Emit("LOOT_TRACKER_UPDATED", "CONTEXT")
     end
 end
 
@@ -855,7 +1091,7 @@ local function FindSplitStatusesAndMaybeAlert(self, silent)
                     end
                     if allowAutoOpen and not ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
                         if ns.LootTrackerUI and ns.LootTrackerUI.OpenWindow then
-                            ns.LootTrackerUI:OpenWindow()
+                            ns.LootTrackerUI:OpenWindow(false, true)
                         end
                     end
                 elseif st.state == "PARTIAL" and allowToast and ns.NotificationToast and ns.NotificationToast.PushNotification then
@@ -898,7 +1134,8 @@ function LootTracker:RecordItemAcquisition(info, suppressAlerts)
     end
     quality = (info.quality ~= nil and tonumber(info.quality)) or quality or 1
     local partInfo, resultSet, keyInfo, isQuestOrKey = MatchCatalogInfo(itemID, itemName, classID)
-    local isImportant = (partInfo ~= nil) or (resultSet ~= nil) or (keyInfo ~= nil) or isQuestOrKey or (quality >= 2)
+    local isRecipe = (classID == ITEM_CLASS_RECIPE)
+    local isImportant = (partInfo ~= nil) or (resultSet ~= nil) or (keyInfo ~= nil) or isQuestOrKey or isRecipe or (quality >= 2)
     -- Skip pure vendor gray trash unless explicitly cataloged/quest item.
     if quality == 0 and not isImportant then
         return false
@@ -921,7 +1158,8 @@ function LootTracker:RecordItemAcquisition(info, suppressAlerts)
     local holderClass = Safe.String(info.holderClass) or LookupGroupMemberClass(holderName, holderLk, Safe.String(info.holderGuid))
 
     if not self:IsEnabled() then
-        if self:IsFeatureAddonLoaded() and not self:HasAnsweredPrompt() and info.fromLiveGroup == true then
+        local inInstPrompt = IsInPartyOrRaidInstanceNow()
+        if self:IsFeatureAddonLoaded() and not self:HasAnsweredPrompt() and info.fromLiveGroup == true and ((not isSelf) or inInstPrompt) then
             local inGrp = Compat and Compat.IsInGroup and Compat.IsInGroup()
             if inGrp then
                 if #self._pendingFirstPromptBuffer >= MAX_PENDING_BUFFER then
@@ -956,11 +1194,20 @@ function LootTracker:RecordItemAcquisition(info, suppressAlerts)
     end
 
     local sess = EnsureCharSession(self)
+    local inInstNow = IsInPartyOrRaidInstanceNow()
+    local inGroupNow = (Compat and Compat.IsInGroup and Compat.IsInGroup()) == true
     local stackKey = BuildItemStackKey(itemLink, itemID, itemName)
     local entryKey = holderLk .. "::" .. stackKey
     local nowWall = tonumber(info.ts) or time()
     local addCount = math.max(1, tonumber(info.count) or 1)
     local sourceKind = Safe.String(info.source) or "LOOT"
+    if sourceKind ~= "BAG" and ((not isSelf) or (info.fromLiveGroup == true) or inInstNow or inGroupNow) then
+        sess.hasGroupActivity = true
+        sess.hasLiveGroupDrops = true
+        if not inInstNow then
+            sess.hasOutdoorGroupDrops = true
+        end
+    end
 
     local existing = sess.byKey[entryKey]
     if existing then
@@ -992,6 +1239,7 @@ function LootTracker:RecordItemAcquisition(info, suppressAlerts)
         existing.holderClass = holderClass or existing.holderClass
         existing.isImportant = isImportant or existing.isImportant
         existing.isQuest = isQuestOrKey or existing.isQuest
+        existing.isRecipe = isRecipe or existing.isRecipe or nil
         existing.isSpecial = (partInfo ~= nil) or (resultSet ~= nil) or (keyInfo ~= nil)
         if partInfo then existing.splitSetId = partInfo.set.id end
         if resultSet then existing.resultSetId = resultSet.id end
@@ -1034,6 +1282,7 @@ function LootTracker:RecordItemAcquisition(info, suppressAlerts)
             lastEventAt = nowWall,
             isImportant = isImportant,
             isQuest = isQuestOrKey,
+            isRecipe = isRecipe and true or nil,
             isSpecial = (partInfo ~= nil) or (resultSet ~= nil) or (keyInfo ~= nil),
             splitSetId = partInfo and partInfo.set.id or nil,
             resultSetId = resultSet and resultSet.id or nil,
@@ -1066,8 +1315,12 @@ function LootTracker:ScanOwnBags(silent)
     local foundParts = {}
     local foundResults = {}
     local inGroup = Compat and Compat.IsInGroup and Compat.IsInGroup()
+    local inInstNow, _, curInstName, curZone = GetCurrentInstanceContext()
+    local sess = EnsureCharSession(self)
+    local liveSets, liveItems = CollectLiveSessionSetsAndItems(sess)
     local myName, myCls = GetMyFullNameAndClass()
     local myLk = MakePlayerLookupKey(myName)
+    local allowBagRecord = (inInstNow or inGroup) and true or false
 
     for bag = 0, 4 do
         local okN, numSlots = pcall(GetContNumSlots, bag)
@@ -1087,12 +1340,18 @@ function LootTracker:ScanOwnBags(silent)
             end
             if itemID then
                 local partInfo, resultSet, keyInfo = MatchCatalogInfo(itemID, nil, nil)
-                if resultSet then
+                local targetZoneKey = (partInfo and partInfo.set.zoneKey)
+                    or (resultSet and resultSet.zoneKey)
+                    or (keyInfo and keyInfo.zoneKey)
+                local setId = (partInfo and partInfo.set.id) or (resultSet and resultSet.id) or nil
+                local matchesActiveInst = inInstNow and targetZoneKey and DoesZoneKeyMatch(targetZoneKey, curZone, curInstName)
+                local matchesLiveRun = (setId and liveSets[setId]) or liveItems[itemID]
+                if resultSet and (matchesActiveInst or matchesLiveRun) then
                     foundResults[resultSet.id] = { itemID = itemID, itemLink = link, holderName = myName, holderClass = myCls, holderLk = myLk }
                 end
                 if partInfo or keyInfo or resultSet then
                     foundParts[itemID] = (foundParts[itemID] or 0) + 1
-                    if inGroup then
+                    if allowBagRecord and (matchesActiveInst or matchesLiveRun) then
                         self:RecordItemAcquisition({
                             itemID = itemID,
                             itemLink = link,
@@ -1108,9 +1367,10 @@ function LootTracker:ScanOwnBags(silent)
         end
     end
 
+    PruneIrrelevantBagItems(sess, liveSets, liveItems, inInstNow, curZone, curInstName)
     self._bagHeldMap = foundParts
     self._bagResultsMap = foundResults
-    if inGroup and not silent then
+    if inInstNow and inGroup and not silent then
         FindSplitStatusesAndMaybeAlert(self, true)
     end
     if ns.Emit then
@@ -1236,6 +1496,7 @@ end
 
 function LootTracker:GetSplitSetStatuses()
     local sess = EnsureCharSession(self)
+    local inInstNow, _, curInstName, curZone = GetCurrentInstanceContext()
     local byItemId = {}
     for _, rec in ipairs(sess.items or {}) do
         if type(rec) == "table" and rec.itemID then
@@ -1253,6 +1514,7 @@ function LootTracker:GetSplitSetStatuses()
         local breakdownParts = {}
         local sigBits = {}
         local firstIcon = nil
+        local hasLiveRec = false
 
         for _, part in ipairs(setDef.parts) do
             local recs = byItemId[part.itemID]
@@ -1260,6 +1522,13 @@ function LootTracker:GetSplitSetStatuses()
             local partIcon = (CItemIconFn and Safe.Value(Safe.Call(CItemIconFn, part.itemID))) or nil
             if recs and #recs > 0 then
                 local primary = recs[1]
+                for _, cand in ipairs(recs) do
+                    if cand.source ~= "BAG" then
+                        hasLiveRec = true
+                        primary = cand
+                        break
+                    end
+                end
                 local hName = primary.holderName or "?"
                 local hLk = primary.holderLk or MakePlayerLookupKey(hName)
                 if not firstIcon then firstIcon = primary.texture or partIcon end
@@ -1290,92 +1559,120 @@ function LootTracker:GetSplitSetStatuses()
         end
 
         local resRecs = setDef.resultItemID and byItemId[setDef.resultItemID] or nil
-        local bagRes = (self._bagResultsMap and self._bagResultsMap[setDef.id]) or nil
-        if (resRecs and #resRecs > 0) or bagRes then
-            local winHolder = (resRecs and resRecs[1] and resRecs[1].holderName) or (bagRes and bagRes.holderName) or "?"
-            local winClass = (resRecs and resRecs[1] and resRecs[1].holderClass) or (bagRes and bagRes.holderClass)
-            local resIcon = (setDef.resultItemID and CItemIconFn and Safe.Value(Safe.Call(CItemIconFn, setDef.resultItemID))) or firstIcon
-            local resName = (setDef.resultItemID and CItemNameFn and Safe.String(Safe.Call(CItemNameFn, setDef.resultItemID))) or (setDef.resultNameKey and L[setDef.resultNameKey]) or L[setDef.titleKey]
-            out[#out + 1] = {
-                id = setDef.id,
-                titleKey = setDef.titleKey,
-                zoneKey = setDef.zoneKey,
-                purposeKey = setDef.purposeKey,
-                samePlayerRequired = setDef.samePlayerRequired == true,
-                state = "COMBINED",
-                resultName = resName,
-                resultLink = (resRecs and resRecs[1] and resRecs[1].itemLink) or (bagRes and bagRes.itemLink),
-                soleHolderName = winHolder,
-                soleHolderClass = winClass,
-                heldParts = heldParts,
-                missingParts = missingParts,
-                holders = holderList,
-                alertIcon = resIcon,
-                signature = "COMBINED:" .. tostring(winHolder),
-            }
-        elseif #heldParts > 0 then
-            local state = "PARTIAL"
-            if setDef.samePlayerRequired and #holderList >= 2 then
-                state = "SPLIT"
-            elseif #missingParts == 0 then
-                state = "READY"
+        if resRecs then
+            for _, cand in ipairs(resRecs) do
+                if cand.source ~= "BAG" then
+                    hasLiveRec = true
+                    break
+                end
             end
-            local heldNames = {}
-            for _, hp in ipairs(heldParts) do heldNames[#heldNames + 1] = hp.name end
-            local missingNames = {}
-            for _, mp in ipairs(missingParts) do missingNames[#missingNames + 1] = mp.name end
-            out[#out + 1] = {
-                id = setDef.id,
-                titleKey = setDef.titleKey,
-                zoneKey = setDef.zoneKey,
-                purposeKey = setDef.purposeKey,
-                samePlayerRequired = setDef.samePlayerRequired == true,
-                state = state,
-                totalParts = #setDef.parts,
-                heldParts = heldParts,
-                missingParts = missingParts,
-                heldNames = heldNames,
-                missingNames = missingNames,
-                holders = holderList,
-                soleHolderName = (#holderList == 1) and holderList[1].name or nil,
-                soleHolderClass = (#holderList == 1) and holderList[1].classFile or nil,
-                shortBreakdown = table.concat(breakdownParts, " · "),
-                alertIcon = firstIcon,
-                signature = table.concat(sigBits, "|"),
-            }
+        end
+        local bagRes = (self._bagResultsMap and self._bagResultsMap[setDef.id]) or nil
+        local zoneRelevant = inInstNow and DoesZoneKeyMatch(setDef.zoneKey, curZone, curInstName)
+        if zoneRelevant or hasLiveRec then
+            if (resRecs and #resRecs > 0) or bagRes then
+                local winHolder = (resRecs and resRecs[1] and resRecs[1].holderName) or (bagRes and bagRes.holderName) or "?"
+                local winClass = (resRecs and resRecs[1] and resRecs[1].holderClass) or (bagRes and bagRes.holderClass)
+                local resIcon = (setDef.resultItemID and CItemIconFn and Safe.Value(Safe.Call(CItemIconFn, setDef.resultItemID))) or firstIcon
+                local resName = (setDef.resultItemID and CItemNameFn and Safe.String(Safe.Call(CItemNameFn, setDef.resultItemID))) or (setDef.resultNameKey and L[setDef.resultNameKey]) or L[setDef.titleKey]
+                out[#out + 1] = {
+                    id = setDef.id,
+                    titleKey = setDef.titleKey,
+                    zoneKey = setDef.zoneKey,
+                    purposeKey = setDef.purposeKey,
+                    samePlayerRequired = setDef.samePlayerRequired == true,
+                    state = "COMBINED",
+                    resultName = resName,
+                    resultLink = (resRecs and resRecs[1] and resRecs[1].itemLink) or (bagRes and bagRes.itemLink),
+                    soleHolderName = winHolder,
+                    soleHolderClass = winClass,
+                    heldParts = heldParts,
+                    missingParts = missingParts,
+                    holders = holderList,
+                    alertIcon = resIcon,
+                    signature = "COMBINED:" .. tostring(winHolder),
+                }
+            elseif #heldParts > 0 then
+                local state = "PARTIAL"
+                if setDef.samePlayerRequired and #holderList >= 2 then
+                    state = "SPLIT"
+                elseif #missingParts == 0 then
+                    state = "READY"
+                end
+                local includePartial = (state ~= "PARTIAL")
+                    or (setDef.samePlayerRequired == true)
+                    or (#heldParts >= 2)
+                    or hasLiveRec
+                if includePartial then
+                    local heldNames = {}
+                    for _, hp in ipairs(heldParts) do heldNames[#heldNames + 1] = hp.name end
+                    local missingNames = {}
+                    for _, mp in ipairs(missingParts) do missingNames[#missingNames + 1] = mp.name end
+                    out[#out + 1] = {
+                        id = setDef.id,
+                        titleKey = setDef.titleKey,
+                        zoneKey = setDef.zoneKey,
+                        purposeKey = setDef.purposeKey,
+                        samePlayerRequired = setDef.samePlayerRequired == true,
+                        state = state,
+                        totalParts = #setDef.parts,
+                        heldParts = heldParts,
+                        missingParts = missingParts,
+                        heldNames = heldNames,
+                        missingNames = missingNames,
+                        holders = holderList,
+                        soleHolderName = (#holderList == 1) and holderList[1].name or nil,
+                        soleHolderClass = (#holderList == 1) and holderList[1].classFile or nil,
+                        shortBreakdown = table.concat(breakdownParts, " · "),
+                        alertIcon = firstIcon,
+                        signature = table.concat(sigBits, "|"),
+                    }
+                end
+            end
         end
     end
 
-    -- Also expose important single-holder dungeon keys held during this run
+    -- Also expose important single-holder dungeon keys held during this run (only if zone-relevant or dropped live)
     for itemID, keyDef in pairs(SINGLE_KEY_DEFS) do
         local recs = byItemId[itemID]
         if recs and #recs > 0 then
             local rec = recs[1]
-            local kIcon = (CItemIconFn and Safe.Value(Safe.Call(CItemIconFn, itemID))) or rec.texture
-            out[#out + 1] = {
-                id = "key:" .. tostring(itemID),
-                isSingleKey = true,
-                titleKey = keyDef.nameKey,
-                zoneKey = keyDef.zoneKey,
-                purposeKey = keyDef.noteKey,
-                state = "KEY_HELD",
-                soleHolderName = rec.holderName or "?",
-                soleHolderClass = rec.holderClass,
-                heldParts = {
-                    {
-                        itemID = itemID,
-                        itemLink = rec.itemLink,
-                        name = rec.itemName or L[keyDef.nameKey],
-                        holderName = rec.holderName or "?",
-                        holderClass = rec.holderClass,
-                        holderLk = rec.holderLk,
-                        texture = kIcon,
+            local hasLiveKey = false
+            for _, cand in ipairs(recs) do
+                if cand.source ~= "BAG" then
+                    hasLiveKey = true
+                    rec = cand
+                    break
+                end
+            end
+            local keyZoneMatch = inInstNow and DoesZoneKeyMatch(keyDef.zoneKey, curZone, curInstName)
+            if hasLiveKey or keyZoneMatch then
+                local kIcon = (CItemIconFn and Safe.Value(Safe.Call(CItemIconFn, itemID))) or rec.texture
+                out[#out + 1] = {
+                    id = "key:" .. tostring(itemID),
+                    isSingleKey = true,
+                    titleKey = keyDef.nameKey,
+                    zoneKey = keyDef.zoneKey,
+                    purposeKey = keyDef.noteKey,
+                    state = "KEY_HELD",
+                    soleHolderName = rec.holderName or "?",
+                    soleHolderClass = rec.holderClass,
+                    heldParts = {
+                        {
+                            itemID = itemID,
+                            itemLink = rec.itemLink,
+                            name = rec.itemName or L[keyDef.nameKey],
+                            holderName = rec.holderName or "?",
+                            holderClass = rec.holderClass,
+                            holderLk = rec.holderLk,
+                            texture = kIcon,
+                        },
                     },
-                },
-                missingParts = {},
-                holders = { { name = rec.holderName or "?", classFile = rec.holderClass, lk = rec.holderLk } },
-                alertIcon = kIcon,
-            }
+                    missingParts = {},
+                    holders = { { name = rec.holderName or "?", classFile = rec.holderClass, lk = rec.holderLk } },
+                    alertIcon = kIcon,
+                }
+            end
         end
     end
 

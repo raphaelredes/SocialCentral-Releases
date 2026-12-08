@@ -791,13 +791,21 @@ local function ApplyBackdropSpec(frame, spec, bg, border, forceOpaque)
         frame:SetBackdrop(spec)
         frame._scAppliedBackdrop = spec
     end
+    local bgMul = (frame._scBgOpacity ~= nil) and frame._scBgOpacity or 1.0
+    local brMul = (frame._scBorderOpacity ~= nil) and frame._scBorderOpacity or bgMul
     if bg then
         local a = forceOpaque and 1.0 or (bg[4] or 1.0)
-        frame:SetBackdropColor(bg[1], bg[2], bg[3], a)
+        frame._scBaseBgR, frame._scBaseBgG, frame._scBaseBgB, frame._scBaseBgA = bg[1], bg[2], bg[3], a
+        frame:SetBackdropColor(bg[1], bg[2], bg[3], a * bgMul)
+    else
+        frame._scBaseBgR, frame._scBaseBgG, frame._scBaseBgB, frame._scBaseBgA = nil, nil, nil, nil
     end
     if border then
         local ba = forceOpaque and 1.0 or (border[4] or 1.0)
-        frame:SetBackdropBorderColor(border[1], border[2], border[3], ba)
+        frame._scBaseBrR, frame._scBaseBrG, frame._scBaseBrB, frame._scBaseBrA = border[1], border[2], border[3], ba
+        frame:SetBackdropBorderColor(border[1], border[2], border[3], ba * brMul)
+    else
+        frame._scBaseBrR, frame._scBaseBrG, frame._scBaseBrB, frame._scBaseBrA = nil, nil, nil, nil
     end
 end
 
@@ -921,8 +929,10 @@ local function SyncDepthPolish(frame, kind, p, isBlizz)
         end
         if isBlizz or p.key == "native" then
             frame._scTopBevel:SetColorTexture(0.96, 0.82, 0.42, 0.32)
+            frame._scTopBevelBaseA = 0.32
         else
             frame._scTopBevel:SetColorTexture(0.68, 0.88, 1.0, 0.24)
+            frame._scTopBevelBaseA = 0.24
         end
         frame._scTopBevel:Show()
     elseif frame._scTopBevel then
@@ -938,7 +948,9 @@ local function SyncDepthPolish(frame, kind, p, isBlizz)
             ish:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -2, -2)
             frame._scInsetTopShade = ish
         end
-        frame._scInsetTopShade:SetColorTexture(0, 0, 0, isBlizz and 0.44 or 0.34)
+        local ishA = isBlizz and 0.44 or 0.34
+        frame._scInsetTopShade:SetColorTexture(0, 0, 0, ishA)
+        frame._scInsetTopShadeBaseA = ishA
         frame._scInsetTopShade:Show()
     elseif frame._scInsetTopShade then
         frame._scInsetTopShade:Hide()
@@ -952,7 +964,9 @@ local function SyncDepthPolish(frame, kind, p, isBlizz)
             bBev:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 1)
             frame._scBotBevel = bBev
         end
-        frame._scBotBevel:SetColorTexture(0, 0, 0, isBlizz and 0.48 or 0.38)
+        local bA = isBlizz and 0.48 or 0.38
+        frame._scBotBevel:SetColorTexture(0, 0, 0, bA)
+        frame._scBotBevelBaseA = bA
         frame._scBotBevel:Show()
     elseif frame._scBotBevel then
         frame._scBotBevel:Hide()
@@ -970,6 +984,17 @@ local function SyncDepthPolish(frame, kind, p, isBlizz)
         frame._scInsetStone:Show()
     elseif frame._scInsetStone then
         frame._scInsetStone:Hide()
+    end
+
+    if frame._scBgOpacity ~= nil then
+        local bgMul = frame._scBgOpacity
+        if frame._scGradBg and frame._scGradBg.SetAlpha then frame._scGradBg:SetAlpha(bgMul) end
+        if frame._scCardSheen and frame._scCardSheen.SetAlpha then frame._scCardSheen:SetAlpha(bgMul) end
+        if frame._foreverSurfaceStone and frame._foreverSurfaceStone.SetAlpha then frame._foreverSurfaceStone:SetAlpha(0.95 * bgMul) end
+        if frame._scInsetStone and frame._scInsetStone.SetVertexColor then frame._scInsetStone:SetVertexColor(0.36, 0.34, 0.32, 0.40 * bgMul) end
+        if frame._scTopBevel and frame._scTopBevel.SetAlpha then frame._scTopBevel:SetAlpha((frame._scTopBevelBaseA or 0.24) * bgMul) end
+        if frame._scBotBevel and frame._scBotBevel.SetAlpha then frame._scBotBevel:SetAlpha((frame._scBotBevelBaseA or 0.38) * bgMul) end
+        if frame._scInsetTopShade and frame._scInsetTopShade.SetAlpha then frame._scInsetTopShade:SetAlpha((frame._scInsetTopShadeBaseA or 0.34) * bgMul) end
     end
 end
 
@@ -1055,7 +1080,7 @@ function Theme:ApplyBackdrop(frame, kind, palette)
 
     -- Mandatory 100% Opacity enforcement for any window, modal, or popup dialog:
     -- Ensure an explicit solid opaque quad is present on the frame's BACKGROUND layer (-8)
-    -- with alpha 1.0 so background elements (text, buttons, 3D world) NEVER bleed through.
+    -- unless a custom backdrop opacity (`_scBgOpacity`, e.g. SC Chat translucency) is active.
     if resolvedKind == "window" then
         if not frame._solidOpaqueBg then
             frame._solidOpaqueBg = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
@@ -1063,7 +1088,8 @@ function Theme:ApplyBackdrop(frame, kind, palette)
         end
         frame._solidOpaqueBg:SetTexture(WHITE8X8)
         local wBg = p.windowBg or Theme._SC.defWindowBg
-        frame._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
+        local solidA = (frame._scBgOpacity ~= nil) and frame._scBgOpacity or 1.0
+        frame._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], solidA)
         frame._solidOpaqueBg:Show()
     end
 
@@ -1118,7 +1144,7 @@ function Theme:ApplyBackdrop(frame, kind, palette)
                     frame._foreverSurfaceStone:SetAllPoints(frame)
                     frame._foreverSurfaceStone:SetAtlas("groupfinder-Stat-StoneBG", false)
                 end
-                frame._foreverSurfaceStone:SetAlpha(0.95)
+                frame._foreverSurfaceStone:SetAlpha(0.95 * ((frame._scBgOpacity ~= nil) and frame._scBgOpacity or 1.0))
                 frame._foreverSurfaceStone:Show()
             elseif frame._foreverSurfaceStone then
                 frame._foreverSurfaceStone:Hide()
@@ -1179,6 +1205,65 @@ function Theme:ApplyBackdrop(frame, kind, palette)
 
     ApplyBackdropSpec(frame, border and BACKDROP_SPEC or FLAT_BACKDROP_SPEC, bg, border, true)
     SyncDepthPolish(frame, resolvedKind, p, false)
+end
+
+--- Adjusts only the background & border chrome opacity on a BackdropTemplate frame while leaving foreground text crisp.
+function Theme:SetBackdropSurfaceOpacity(frame, bgAlpha, borderAlpha, force)
+    if not frame then
+        return
+    end
+    local bgMul = math.max(0, math.min(1, tonumber(bgAlpha) or 1.0))
+    local brMul = (borderAlpha ~= nil) and math.max(0, math.min(1, tonumber(borderAlpha) or bgMul)) or bgMul
+    if (not force)
+        and frame._scBgOpacity ~= nil
+        and math.abs(frame._scBgOpacity - bgMul) < 0.004
+        and math.abs((frame._scBorderOpacity or frame._scBgOpacity) - brMul) < 0.004
+    then
+        return
+    end
+    frame._scBgOpacity = bgMul
+    frame._scBorderOpacity = brMul
+    if frame._solidOpaqueBg then
+        local p = self:GetPalette()
+        local wBg = (p and p.windowBg) or Theme._SC.defWindowBg
+        local solidA = (bgMul >= 0.99 or frame._scBaseBgR == nil) and bgMul or 0
+        frame._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], solidA)
+    end
+    if frame._solidBg and frame._scSolidR then
+        local solidFillA = (bgMul >= 0.99 or frame._scBaseBgR == nil) and ((frame._scSolidBaseA or 1.0) * bgMul) or 0
+        frame._solidBg:SetVertexColor(frame._scSolidR, frame._scSolidG, frame._scSolidB, solidFillA)
+    end
+    if frame.SetBackdropColor and frame._scBaseBgR ~= nil then
+        local skipDupBg = (bgMul < 0.99) and (frame._scGradBg and frame._scGradBg.IsShown and frame._scGradBg:IsShown())
+        frame:SetBackdropColor(frame._scBaseBgR, frame._scBaseBgG, frame._scBaseBgB, skipDupBg and 0 or ((frame._scBaseBgA or 1.0) * bgMul))
+    end
+    if frame.SetBackdropBorderColor and frame._scBaseBrR ~= nil then
+        frame:SetBackdropBorderColor(frame._scBaseBrR, frame._scBaseBrG, frame._scBaseBrB, (frame._scBaseBrA or 1.0) * brMul)
+    end
+    if frame._scInputTopShade and frame._scInputTopShade.SetAlpha then
+        frame._scInputTopShade:SetAlpha(bgMul)
+    end
+    if frame._scGradBg and frame._scGradBg.SetAlpha then
+        frame._scGradBg:SetAlpha(bgMul)
+    end
+    if frame._scCardSheen and frame._scCardSheen.SetAlpha then
+        frame._scCardSheen:SetAlpha(bgMul)
+    end
+    if frame._foreverSurfaceStone and frame._foreverSurfaceStone.SetAlpha then
+        frame._foreverSurfaceStone:SetAlpha(0.95 * bgMul)
+    end
+    if frame._scInsetStone and frame._scInsetStone.SetVertexColor then
+        frame._scInsetStone:SetVertexColor(0.36, 0.34, 0.32, 0.40 * bgMul)
+    end
+    if frame._scTopBevel and frame._scTopBevel.SetAlpha then
+        frame._scTopBevel:SetAlpha((frame._scTopBevelBaseA or 0.24) * bgMul)
+    end
+    if frame._scBotBevel and frame._scBotBevel.SetAlpha then
+        frame._scBotBevel:SetAlpha((frame._scBotBevelBaseA or 0.38) * bgMul)
+    end
+    if frame._scInsetTopShade and frame._scInsetTopShade.SetAlpha then
+        frame._scInsetTopShade:SetAlpha((frame._scInsetTopShadeBaseA or 0.34) * bgMul)
+    end
 end
 
 local function SyncBlizzTextOffset(btn, xOff, yOff)
@@ -1481,7 +1566,7 @@ local function ApplyButtonSurfaceGradient(frame, r, g, b, a, hovered, active, is
         sh:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 1)
         frame._scBtnShadow = sh
     end
-    frame._scBtnShadow:SetColorTexture(0, 0, 0, actFlag and 0.48 or 0.36)
+    frame._scBtnShadow:SetColorTexture(0, 0, 0, (actFlag and 0.48 or 0.36) * alphaVal)
     frame._scBtnShadow:Show()
 end
 
@@ -1513,6 +1598,8 @@ local function ApplyButtonColors(btn, hovered)
     local icoA = icoCol and (icoCol[4] or 1) or -1
     local icoKeep = (icoOpts and icoOpts.keepColorWhenInactive == true) or false
     local hasIco = (btn.ico ~= nil)
+    local bgOp = (btn._scBgOpacity ~= nil) and math.max(0, math.min(1, btn._scBgOpacity)) or 1.0
+    local brOp = (btn._scBorderOpacity ~= nil) and math.max(0, math.min(1, btn._scBorderOpacity)) or bgOp
 
     if btn._scBtnColorClean
         and btn._scThemeKey == p.key
@@ -1529,6 +1616,7 @@ local function ApplyButtonColors(btn, hovered)
         and btn._scColHasIco == hasIco
         and btn._scColIcoKeep == icoKeep
         and btn._scColIcoR == icoR and btn._scColIcoG == icoG and btn._scColIcoB == icoB and btn._scColIcoA == icoA
+        and btn._scColBgOp == bgOp and btn._scColBrOp == brOp
     then
         Theme:SyncButtonLayers(btn)
         return
@@ -1548,6 +1636,8 @@ local function ApplyButtonColors(btn, hovered)
     btn._scColHasIco = hasIco
     btn._scColIcoKeep = icoKeep
     btn._scColIcoR, btn._scColIcoG, btn._scColIcoB, btn._scColIcoA = icoR, icoG, icoB, icoA
+    btn._scColBgOp = bgOp
+    btn._scColBrOp = brOp
 
     local isBlizz = Theme:IsBlizzard(p)
     btn._scThemeKey = p.key
@@ -1574,36 +1664,52 @@ local function ApplyButtonColors(btn, hovered)
                 vis._scAppliedBackdrop = BACKDROP_SPEC
             end
             if active then
-                vis:SetBackdropColor(0.15, 0.13, 0.095, 0.98)
-                vis:SetBackdropBorderColor(0.86, 0.68, 0.24, 1)
-                ApplyButtonSurfaceGradient(vis, 0.16, 0.135, 0.095, 0.98, hovered, true, true, true)
-                vis._topAccent:SetColorTexture(0.98, 0.80, 0.28, 0.98)
+                local actAccentOp = math.max(0.45, brOp)
+                vis:SetBackdropColor(0.15, 0.13, 0.095, 0.98 * bgOp)
+                vis:SetBackdropBorderColor(0.86, 0.68, 0.24, brOp)
+                if bgOp > 0.02 then
+                    ApplyButtonSurfaceGradient(vis, 0.16, 0.135, 0.095, 0.98 * bgOp, hovered, true, true, true)
+                else
+                    if vis._scGradBg then vis._scGradBg:Hide() end
+                    if vis._scBtnShadow then vis._scBtnShadow:Hide() end
+                end
+                vis._topAccent:SetColorTexture(0.98, 0.80, 0.28, 0.98 * actAccentOp)
                 vis._topAccent:Show()
-                vis._bottomBridge:SetColorTexture(0.10, 0.09, 0.08, 1)
+                vis._bottomBridge:SetColorTexture(0.10, 0.09, 0.08, bgOp)
                 vis._bottomBridge:Show()
                 SyncBlizzTextOffset(btn, 0, 0)
                 if btn.label then
                     btn.label:SetTextColor(1.0, 1.0, 1.0)
                 end
             elseif hovered then
-                vis:SetBackdropColor(0.12, 0.105, 0.09, 0.96)
-                vis:SetBackdropBorderColor(0.68, 0.54, 0.23, 1)
-                ApplyButtonSurfaceGradient(vis, 0.12, 0.105, 0.088, 0.96, true, false, true, true)
-                vis._topAccent:SetColorTexture(0.84, 0.66, 0.24, 0.72)
+                vis:SetBackdropColor(0.12, 0.105, 0.09, 0.96 * bgOp)
+                vis:SetBackdropBorderColor(0.68, 0.54, 0.23, brOp)
+                if bgOp > 0.02 then
+                    ApplyButtonSurfaceGradient(vis, 0.12, 0.105, 0.088, 0.96 * bgOp, true, false, true, true)
+                else
+                    if vis._scGradBg then vis._scGradBg:Hide() end
+                    if vis._scBtnShadow then vis._scBtnShadow:Hide() end
+                end
+                vis._topAccent:SetColorTexture(0.84, 0.66, 0.24, 0.72 * brOp)
                 vis._topAccent:Show()
-                vis._bottomBridge:SetColorTexture(0.36, 0.29, 0.16, 0.9)
+                vis._bottomBridge:SetColorTexture(0.36, 0.29, 0.16, 0.9 * bgOp)
                 vis._bottomBridge:Show()
                 SyncBlizzTextOffset(btn, 0, -1)
                 if btn.label then
                     btn.label:SetTextColor(1.0, 0.94, 0.68)
                 end
             else
-                vis:SetBackdropColor(0.075, 0.07, 0.075, 0.92)
-                vis:SetBackdropBorderColor(0.38, 0.31, 0.17, 0.95)
-                ApplyButtonSurfaceGradient(vis, 0.08, 0.075, 0.075, 0.92, false, false, true, true)
-                vis._topAccent:SetColorTexture(0.55, 0.44, 0.18, 0.34)
+                vis:SetBackdropColor(0.075, 0.07, 0.075, 0.92 * bgOp)
+                vis:SetBackdropBorderColor(0.38, 0.31, 0.17, 0.95 * brOp)
+                if bgOp > 0.02 then
+                    ApplyButtonSurfaceGradient(vis, 0.08, 0.075, 0.075, 0.92 * bgOp, false, false, true, true)
+                else
+                    if vis._scGradBg then vis._scGradBg:Hide() end
+                    if vis._scBtnShadow then vis._scBtnShadow:Hide() end
+                end
+                vis._topAccent:SetColorTexture(0.55, 0.44, 0.18, 0.34 * brOp)
                 vis._topAccent:Show()
-                vis._bottomBridge:SetColorTexture(0.32, 0.25, 0.13, 0.85)
+                vis._bottomBridge:SetColorTexture(0.32, 0.25, 0.13, 0.85 * bgOp)
                 vis._bottomBridge:Show()
                 SyncBlizzTextOffset(btn, 0, -1)
                 if btn.label then
@@ -1803,18 +1909,21 @@ local function ApplyButtonColors(btn, hovered)
         end
     end
 
+    btn._scBgOpacity = bgOp
+    btn._scBorderOpacity = brOp
     ApplyBackdropSpec(btn, BACKDROP_SPEC, bg, border, false)
     local bw = btn:GetWidth() or 0
     local bh = btn:GetHeight() or 0
-    if variant ~= "ghost" and btn:IsEnabled() and bg and (bg[4] or 1) > 0.1 then
-        ApplyButtonSurfaceGradient(btn, bg[1], bg[2], bg[3], bg[4] or 1, hovered, active, isBlizz or p.key == "native", variant == "tab")
+    if variant ~= "ghost" and btn:IsEnabled() and bg and ((bg[4] or 1) * bgOp) > 0.04 then
+        ApplyButtonSurfaceGradient(btn, bg[1], bg[2], bg[3], (bg[4] or 1) * bgOp, hovered, active, isBlizz or p.key == "native", variant == "tab")
     else
         btn._scGradR = nil
         if btn._scGradBg then btn._scGradBg:Hide() end
         if btn._scBtnShadow then btn._scBtnShadow:Hide() end
     end
     local suppressGloss = isIconToggle and isQuietInactive and not active and not hovered
-    if variant ~= "ghost" and (not suppressGloss) and btn:IsEnabled() and bw >= 28 and bh >= 18 then
+    local glossScale = (variant == "tab" and active) and math.max(0.45, brOp) or bgOp
+    if variant ~= "ghost" and (not suppressGloss) and btn:IsEnabled() and bw >= 28 and bh >= 18 and glossScale > 0.02 then
         if not btn._scBtnGloss then
             local gloss = btn:CreateTexture(nil, "ARTWORK", nil, 1)
             gloss:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -1)
@@ -1824,10 +1933,10 @@ local function ApplyButtonColors(btn, hovered)
         if variant == "tab" and active then
             btn._scBtnGloss:SetHeight(2)
             local ac = p.accentBorder or sc.defAccentBorder
-            btn._scBtnGloss:SetColorTexture(ac[1], ac[2], ac[3], 0.96)
+            btn._scBtnGloss:SetColorTexture(ac[1], ac[2], ac[3], 0.96 * glossScale)
         else
             btn._scBtnGloss:SetHeight(1)
-            btn._scBtnGloss:SetColorTexture(1, 0.96, 0.86, (variant == "primary" or hovered) and 0.24 or 0.11)
+            btn._scBtnGloss:SetColorTexture(1, 0.96, 0.86, ((variant == "primary" or hovered) and 0.24 or 0.11) * glossScale)
         end
         btn._scBtnGloss:Show()
     elseif btn._scBtnGloss then
@@ -1835,7 +1944,30 @@ local function ApplyButtonColors(btn, hovered)
     end
     if btn.label then
         btn.label:SetTextColor(textColor[1], textColor[2], textColor[3])
+        if btn._scBgOpacity ~= nil and btn._scBgOpacity < 0.65 and not btn._scHasCustomShadow then
+            btn._scHasCustomShadow = true
+            if btn.label.SetShadowColor then btn.label:SetShadowColor(0, 0, 0, 0.95) end
+            if btn.label.SetShadowOffset then btn.label:SetShadowOffset(1, -1) end
+        end
     end
+end
+
+--- Scales a button's background/border fill opacity without dimming its text or icon.
+function Theme:SetButtonBackgroundOpacity(btn, bgAlpha, borderAlpha)
+    if not btn then
+        return
+    end
+    local nextBg = math.max(0, math.min(1, tonumber(bgAlpha) or 1.0))
+    local nextBr = (borderAlpha ~= nil) and math.max(0, math.min(1, tonumber(borderAlpha) or nextBg)) or nextBg
+    if btn._scBgOpacity ~= nil
+        and math.abs(btn._scBgOpacity - nextBg) < 0.004
+        and math.abs((btn._scBorderOpacity or btn._scBgOpacity) - nextBr) < 0.004
+    then
+        return
+    end
+    btn._scBgOpacity = nextBg
+    btn._scBorderOpacity = nextBr
+    ApplyButtonColors(btn, btn._scColHov == true)
 end
 
 --- Resize a button to comfortably fit its localized text label without clipping.
@@ -2057,6 +2189,10 @@ function Theme:ResolveThreadIcon(kind, classFile, generalTarget)
         return "Interface\\Icons\\INV_Misc_Gear_01", TC_SPELL_ICON, 1.0, 0.86, 0.45
     elseif kind == "WORLD" then
         return "Interface\\Icons\\INV_Misc_Note_01", TC_SPELL_ICON, 0.45, 0.90, 0.78
+    elseif kind == "LOOT_LOG" then
+        return "Interface\\Icons\\INV_Misc_Bag_10_Blue", TC_SPELL_ICON, 0.86, 1.0, 0.88
+    elseif kind == "SC_LOG" then
+        return "Interface\\AddOns\\SocialCentral\\Media\\icon", TC_MEDIA_ICON, 1, 1, 1
     elseif kind == "LOCAL_YELL" or (kind == "GENERAL" and generalTarget and generalTarget.isYell) then
         return "Interface\\Icons\\Ability_Warrior_BattleShout", TC_SPELL_ICON, 1.0, 0.68, 0.68
     elseif kind == "PUB_CHANNEL" or (kind == "GENERAL" and generalTarget and generalTarget.channelId) then
@@ -3446,8 +3582,14 @@ function Theme:HandleGameHyperlinkClick(link, text, button, ownerFrame, insertBo
     return false
 end
 
-function Theme:CreateEditBox(parent, opts)
-    opts = opts or {}
+function Theme:CreateEditBox(parent, opts, optHeight, optPlaceholder)
+    if type(opts) ~= "table" then
+        if type(opts) == "number" then
+            opts = { width = opts, height = type(optHeight) == "number" and optHeight or nil, placeholder = type(optPlaceholder) == "string" and optPlaceholder or nil }
+        else
+            opts = {}
+        end
+    end
     self:InstallEditBoxLinkHook()
     local box = CreateFrame("EditBox", opts.name, parent, "BackdropTemplate")
     box._scInsertLinkMode = opts.insertLinkMode or "name"
@@ -3867,6 +4009,30 @@ function Theme:RegisterViewportListener(ownerKey, fn)
     self._viewportListeners[ownerKey] = fn
 end
 
+local function ResolveMoveAnchor(win, opts)
+    local raw = opts and opts.anchor or "CENTER"
+    if type(raw) == "function" then
+        local ok, res = pcall(raw, win)
+        if ok and (res == "TOP" or res == "BOTTOM" or res == "CENTER") then
+            return res
+        end
+        return "CENTER"
+    elseif raw == "AUTO_VERTICAL" and win and UIParent then
+        local top = win.GetTop and win:GetTop() or nil
+        local bot = win.GetBottom and win:GetBottom() or nil
+        local utop = UIParent.GetTop and UIParent:GetTop() or nil
+        local ubot = (UIParent.GetBottom and UIParent:GetBottom()) or 0
+        if top and bot and utop and top == top and bot == bot then
+            local scale = GetRelativeScaleToUIParent(win)
+            local topGap = utop - (top * scale)
+            local botGap = (bot * scale) - ubot
+            return (botGap < topGap) and "BOTTOM" or "TOP"
+        end
+        return "TOP"
+    end
+    return raw
+end
+
 local function SaveWindowCenterOffset(win, posKey, opts)
     if not (win and posKey and ns.db) then return end
     if UIParent and win.GetParent and win:GetParent() ~= UIParent then return end
@@ -3876,7 +4042,8 @@ local function SaveWindowCenterOffset(win, posKey, opts)
     if UIParent then
         ux, uy = UIParent:GetCenter()
     end
-    local anchor = opts and opts.anchor or "CENTER"
+    local anchor = ResolveMoveAnchor(win, opts)
+    local isAutoVert = (opts and opts.anchor == "AUTO_VERTICAL") or nil
 
     if anchor == "TOP" then
         local top = win:GetTop()
@@ -3884,8 +4051,20 @@ local function SaveWindowCenterOffset(win, posKey, opts)
         if cx and top and ux and utop and cx == cx and top == top then
             Theme:SetSavedWindowPosition(posKey, {
                 anchor = "TOP",
+                autoVert = isAutoVert,
                 dx = math.floor((cx * scale - ux) + 0.5),
                 dy = math.floor((top * scale - utop) + 0.5),
+            })
+        end
+    elseif anchor == "BOTTOM" then
+        local bot = win:GetBottom()
+        local ubot = (UIParent and UIParent:GetBottom()) or 0
+        if cx and bot and ux and bot == bot then
+            Theme:SetSavedWindowPosition(posKey, {
+                anchor = "BOTTOM",
+                autoVert = isAutoVert,
+                dx = math.floor((cx * scale - ux) + 0.5),
+                dy = math.floor((bot * scale - ubot) + 0.5),
             })
         end
     else
@@ -3931,7 +4110,7 @@ function Theme:RestoreWindowPosition(win, posKey, combatLock, opts)
     if not (dx and dy and dx == dx and dy == dy) then
         return false
     end
-    local anchor = saved.anchor or (opts and opts.anchor) or "CENTER"
+    local anchor = saved.anchor or ResolveMoveAnchor(win, opts)
 
     if anchor == "TOP" then
         if uw and ww and ww > 0 then
@@ -3943,6 +4122,26 @@ function Theme:RestoreWindowPosition(win, posKey, combatLock, opts)
         end
         win:ClearAllPoints()
         win:SetPoint("TOP", UIParent, "TOP", dx / scale, dy / scale)
+        if opts and opts.anchor == "AUTO_VERTICAL" and not saved.autoVert then
+            local resolved = ResolveMoveAnchor(win, opts)
+            if resolved ~= anchor then
+                SaveWindowCenterOffset(win, posKey, opts)
+                return self:RestoreWindowPosition(win, posKey, combatLock, opts)
+            end
+            saved.autoVert = true
+        end
+        return true
+    elseif anchor == "BOTTOM" then
+        if uw and ww and ww > 0 then
+            local maxX = math.max(0, (uw - ww * scale) * 0.5)
+            dx = math.max(-maxX, math.min(maxX, dx))
+        end
+        if uh and uh > 0 then
+            dy = math.max(0, math.min(uh - 40, dy))
+        end
+        win:ClearAllPoints()
+        win:SetPoint("BOTTOM", UIParent, "BOTTOM", dx / scale, dy / scale)
+        saved.autoVert = (opts and opts.anchor == "AUTO_VERTICAL") or saved.autoVert
         return true
     else
         if uw and uh and ww and wh and ww > 0 and wh > 0 then
@@ -3955,6 +4154,123 @@ function Theme:RestoreWindowPosition(win, posKey, combatLock, opts)
         win:SetPoint("CENTER", UIParent, "CENTER", dx / scale, dy / scale)
         return true
     end
+end
+
+--- Return true when a movable window sits in / is anchored to the lower half of UIParent so it expands upwards.
+function Theme:IsWindowBottomAnchored(win, posKey)
+    if not (win and UIParent) then
+        return false
+    end
+    local saved = posKey and self.GetSavedWindowPosition and self:GetSavedWindowPosition(posKey) or nil
+    if type(saved) == "table" and (saved.anchor == "BOTTOM" or saved.anchor == "TOP") and saved.autoVert then
+        return saved.anchor == "BOTTOM"
+    end
+    local top = win.GetTop and win:GetTop() or nil
+    local bot = win.GetBottom and win:GetBottom() or nil
+    local utop = UIParent.GetTop and UIParent:GetTop() or nil
+    local ubot = (UIParent.GetBottom and UIParent:GetBottom()) or 0
+    if top and bot and utop and top == top and bot == bot then
+        local scale = GetRelativeScaleToUIParent(win)
+        local topGap = utop - (top * scale)
+        local botGap = (bot * scale) - ubot
+        return botGap < topGap
+    end
+    if type(saved) == "table" then
+        if saved.anchor == "BOTTOM" then
+            return true
+        elseif saved.anchor == "TOP" and utop and saved.dy ~= nil then
+            return (utop + (tonumber(saved.dy) or 0) - 90) < (utop * 0.5)
+        end
+    end
+    return false
+end
+
+--- Re-anchor a frame in place to its active TOP or BOTTOM growth edge before resizing dynamically.
+function Theme:SyncVerticalAutoAnchor(win, posKey)
+    if not (win and UIParent) or win._scDragging then
+        return "TOP"
+    end
+    local anchor = self:IsWindowBottomAnchored(win, posKey) and "BOTTOM" or "TOP"
+    local cx = win.GetCenter and win:GetCenter() or nil
+    local top = win.GetTop and win:GetTop() or nil
+    local bot = win.GetBottom and win:GetBottom() or nil
+    local ux = UIParent.GetCenter and UIParent:GetCenter() or nil
+    local utop = UIParent.GetTop and UIParent:GetTop() or nil
+    local ubot = (UIParent.GetBottom and UIParent:GetBottom()) or 0
+    if cx and top and bot and ux and utop and cx == cx and top == top and bot == bot and (not win.GetParent or win:GetParent() == UIParent) then
+        local scale = GetRelativeScaleToUIParent(win)
+        local offX = cx - (ux / scale)
+        local offY = (anchor == "BOTTOM") and (bot - (ubot / scale)) or (top - (utop / scale))
+        win:ClearAllPoints()
+        win:SetPoint(anchor, UIParent, anchor, offX, offY)
+    end
+    return anchor
+end
+
+--- Keep any floating frame strictly inside visible UIParent bounds after dynamic resize or rotation.
+function Theme:ClampFrameToScreen(win, margin)
+    if not (win and UIParent) or win._scDragging then
+        return
+    end
+    if win.GetParent and win:GetParent() ~= UIParent then
+        return
+    end
+    local pad = tonumber(margin) or 6
+    local uw, uh = UIParent:GetSize()
+    local ww, wh = win:GetSize()
+    local left = win.GetLeft and win:GetLeft() or nil
+    local top = win.GetTop and win:GetTop() or nil
+    local bot = win.GetBottom and win:GetBottom() or nil
+    local right = win.GetRight and win:GetRight() or nil
+    if not (uw and uh and ww and wh and left and top and bot and right and uw > 0 and uh > 0) then
+        return
+    end
+    local scale = GetRelativeScaleToUIParent(win)
+    local effW = ww * scale
+    local effH = wh * scale
+    local dxShift, dyShift = 0, 0
+    if right * scale > (uw - pad) then
+        dxShift = (uw - pad) - (right * scale)
+    elseif left * scale < pad then
+        dxShift = pad - (left * scale)
+    end
+    if top * scale > (uh - pad) then
+        dyShift = (uh - pad) - (top * scale)
+    elseif bot * scale < pad then
+        dyShift = pad - (bot * scale)
+    end
+    if math.abs(dxShift) >= 1 or math.abs(dyShift) >= 1 then
+        local cx = win:GetCenter()
+        local ux = UIParent:GetCenter() or (uw * 0.5)
+        if cx then
+            local wantBot = self:IsWindowBottomAnchored(win)
+            local anchor = wantBot and "BOTTOM" or "TOP"
+            local uEdge = wantBot and ((UIParent.GetBottom and UIParent:GetBottom()) or 0) or (UIParent.GetTop and UIParent:GetTop() or uh)
+            local fEdge = wantBot and bot or top
+            local offX = ((cx * scale + dxShift) - ux) / scale
+            local offY = ((fEdge * scale + dyShift) - uEdge) / scale
+            win:ClearAllPoints()
+            win:SetPoint(anchor, UIParent, anchor, offX, offY)
+        end
+    end
+end
+
+--- Choose ANCHOR_TOP / ANCHOR_BOTTOM / ANCHOR_LEFT / ANCHOR_RIGHT away from the nearest screen edge.
+function Theme:GetResponsiveTooltipAnchor(owner, axis)
+    if not (owner and owner.GetCenter and UIParent and UIParent.GetSize) then
+        return (axis == "horizontal") and "ANCHOR_RIGHT" or "ANCHOR_TOP"
+    end
+    local cx, cy = owner:GetCenter()
+    local uw, uh = UIParent:GetSize()
+    if not (cx and cy and uw and uh and uw > 0 and uh > 0) then
+        return (axis == "horizontal") and "ANCHOR_RIGHT" or "ANCHOR_TOP"
+    end
+    local scale = GetRelativeScaleToUIParent(owner)
+    local scX, scY = cx * scale, cy * scale
+    if axis == "horizontal" then
+        return (scX >= (uw * 0.5)) and "ANCHOR_LEFT" or "ANCHOR_RIGHT"
+    end
+    return (scY >= (uh * 0.5)) and "ANCHOR_BOTTOM" or "ANCHOR_TOP"
 end
 
 local function IsHandleAttachedToWindow(handle, win)
@@ -4171,7 +4487,7 @@ function Theme:MakeMovable(win, opts)
             uiScale = 1
         end
         local relScale = winScale / uiScale
-        local anchor = (opts and opts.anchor == "TOP") and "TOP" or "CENTER"
+        local anchor = ResolveMoveAnchor(win, opts)
         local cx, cy = win:GetCenter()
         local ux, uy
         if UIParent then
@@ -4184,6 +4500,13 @@ function Theme:MakeMovable(win, opts)
             if cx and top and ux and utop and cx == cx and top == top then
                 startOffX = cx - (ux / relScale)
                 startOffY = top - (utop / relScale)
+            end
+        elseif anchor == "BOTTOM" then
+            local bot = win:GetBottom()
+            local ubot = (UIParent and UIParent:GetBottom()) or 0
+            if cx and bot and ux and bot == bot then
+                startOffX = cx - (ux / relScale)
+                startOffY = bot - (ubot / relScale)
             end
         else
             if cx and cy and ux and uy and cx == cx and cy == cy then
@@ -4226,6 +4549,11 @@ function Theme:MakeMovable(win, opts)
             if uh and uh > 0 then
                 minOffY = (-uh + 40) / relScale
                 maxOffY = 0
+            end
+        elseif anchor == "BOTTOM" then
+            if uh and uh > 0 then
+                minOffY = 0
+                maxOffY = (uh - 40) / relScale
             end
         elseif uh and wh and wh > 0 then
             local limY = math.max(0, (uh - wh * relScale) * 0.5 / relScale)
@@ -4558,7 +4886,11 @@ local CHROMIE_RESUME_KEYS = {
     "ChromieResume5", "ChromieResume6", "ChromieResume7", "ChromieResume8",
 }
 local CHROMIE_FLAVOR_KEYS = {
-    "ChromieFlavor1", "ChromieFlavor2", "ChromieFlavor3", "ChromieFlavor4",
+    "ChromieFlavor1", "ChromieFlavor2", "ChromieFlavor3",
+    "ChromieFlavor4", "ChromieFlavor5", "ChromieFlavor6",
+}
+local CHROMIE_TOUR_ASK_KEYS = {
+    "ChromieTourAsk1", "ChromieTourAsk2", "ChromieTourAsk3",
 }
 local CHROMIE_PORTRAIT_ANIMS = { 67, 60, 68, 66 }
 local ADAPTED_HEX_CACHE = {}
@@ -5103,6 +5435,11 @@ local function AdaptBubbleTextForWhiteBg(text)
     return (text:gsub("|cff(%x%x%x%x%x%x)", AdaptHexColor))
 end
 
+--- Convert bright dark-theme hex color tags into high-contrast sepia-safe inks for parchment speech bubbles.
+function Theme:AdaptTextForParchment(text)
+    return AdaptBubbleTextForWhiteBg(text)
+end
+
 local function ApplyCircleMaskToTexture(parent, tex)
     if not (parent and parent.CreateMaskTexture and tex and tex.AddMaskTexture) then
         return
@@ -5141,6 +5478,280 @@ local function CreateRoundedBubbleLayer(parent, layerName, subLevel, radius, ins
     vBar:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -inset, inset + effR)
     vBar:SetTexture(WHITE8X8)
     vBar:SetVertexColor(r, g, b, a)
+end
+
+local function SyncParchmentRuledLines(bubble, ruledLines)
+    if not (bubble and ruledLines) then return end
+    local bh = (bubble.GetHeight and bubble:GetHeight()) or 180
+    local bottomMargin = bubble._scRuledBottomMargin or 54
+    local startY = bubble._scRuledStartY or 26
+    local spacing = bubble._scRuledSpacing or 24
+    local maxLineY = bh - bottomMargin
+    for i = 1, #ruledLines do
+        ruledLines[i]:SetShown((startY + i * spacing) < maxLineY)
+    end
+end
+
+--- Style any frame as SocialCentral's iconic rounded aged-parchment Chromie speech bubble (with optional tail & ruled lines).
+function Theme:ApplyComicParchmentBubble(bubble, opts)
+    if not bubble or bubble._scComicParchmentReady then
+        return bubble
+    end
+    bubble._scComicParchmentReady = true
+    opts = type(opts) == "table" and opts or {}
+    local radius = opts.radius or 20
+    local borderCol = opts.borderColor or { 0.25, 0.17, 0.08, 1.0 }
+    local fillCol = opts.fillColor or { 0.905, 0.835, 0.690, 1.0 }
+    local grainAlpha = opts.grainAlpha or 0.72
+    if bubble.SetBackdrop then bubble:SetBackdrop(nil) end
+    CreateRoundedBubbleLayer(bubble, "BACKGROUND", 0, radius, 0, borderCol[1], borderCol[2], borderCol[3], borderCol[4] or 1.0)
+    CreateRoundedBubbleLayer(bubble, "BACKGROUND", 2, radius, 2.5, fillCol[1], fillCol[2], fillCol[3], fillCol[4] or 1.0)
+
+    local paperGrain = bubble:CreateTexture(nil, "BACKGROUND", nil, 3)
+    paperGrain:SetPoint("TOPLEFT", bubble, "TOPLEFT", 14, -12)
+    paperGrain:SetPoint("BOTTOMRIGHT", bubble, "BOTTOMRIGHT", -14, 12)
+    paperGrain:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\parchment.tga")
+    paperGrain:SetVertexColor(0.96, 0.91, 0.82, grainAlpha)
+    bubble.paperGrain = paperGrain
+
+    CreateRoundedBubbleLayer(bubble, "BACKGROUND", 4, math.max(8, radius - 3), 5.5, 0.930, 0.865, 0.730, 0.28)
+
+    local ruledLines = {}
+    local startY = opts.ruledStartY or 26
+    local spacing = opts.ruledSpacing or 24
+    local count = opts.ruledCount or 12
+    bubble._scRuledStartY = startY
+    bubble._scRuledSpacing = spacing
+    bubble._scRuledBottomMargin = opts.ruledBottomMargin or 54
+    for lineIdx = 1, count do
+        local ruled = bubble:CreateTexture(nil, "BACKGROUND", nil, 5)
+        ruled:SetHeight(1)
+        ruled:SetPoint("TOPLEFT", bubble, "TOPLEFT", 20, -(startY + lineIdx * spacing))
+        ruled:SetPoint("TOPRIGHT", bubble, "TOPRIGHT", -20, -(startY + lineIdx * spacing))
+        ruled:SetTexture(WHITE8X8)
+        ruled:SetVertexColor(0.68, 0.57, 0.40, 0.14)
+        ruledLines[lineIdx] = ruled
+    end
+    bubble.ruledLines = ruledLines
+    bubble.SyncRuledLines = function(selfB)
+        SyncParchmentRuledLines(selfB, ruledLines)
+    end
+    bubble:HookScript("OnSizeChanged", function(selfB)
+        SyncParchmentRuledLines(selfB, ruledLines)
+    end)
+
+    if opts.showTail ~= false then
+        local tailY = opts.tailY or -52
+        local tailBorder = bubble:CreateTexture(nil, "ARTWORK", nil, 1)
+        tailBorder:SetSize(20, 20)
+        tailBorder:SetPoint("CENTER", bubble, "TOPLEFT", 0, tailY)
+        tailBorder:SetTexture(WHITE8X8)
+        tailBorder:SetRotation(math.pi * 0.25)
+        tailBorder:SetVertexColor(borderCol[1], borderCol[2], borderCol[3], 1.0)
+        bubble.tailBorder = tailBorder
+
+        local tailFill = bubble:CreateTexture(nil, "ARTWORK", nil, 2)
+        tailFill:SetSize(16, 16)
+        tailFill:SetPoint("CENTER", bubble, "TOPLEFT", 2, tailY)
+        tailFill:SetTexture(WHITE8X8)
+        tailFill:SetRotation(math.pi * 0.25)
+        tailFill:SetVertexColor(fillCol[1], fillCol[2], fillCol[3], 1.0)
+        bubble.tailFill = tailFill
+
+        local tailPatch = bubble:CreateTexture(nil, "ARTWORK", nil, 3)
+        tailPatch:SetSize(14, 24)
+        tailPatch:SetPoint("LEFT", bubble, "TOPLEFT", 2.5, tailY)
+        tailPatch:SetTexture(WHITE8X8)
+        tailPatch:SetVertexColor(fillCol[1], fillCol[2], fillCol[3], 1.0)
+        bubble.tailPatch = tailPatch
+    end
+    SyncParchmentRuledLines(bubble, ruledLines)
+    return bubble
+end
+
+--- Create SocialCentral's signature floating circular Chromie golden medallion portrait (3D model + talk glow + nameplate).
+function Theme:CreateChromiePortraitMedallion(parent, opts)
+    opts = type(opts) == "table" and opts or {}
+    local sz = opts.size or 86
+    local portBox = CreateFrame("Button", nil, parent)
+    portBox:SetSize(sz, sz)
+    portBox:EnableMouse(opts.interactive ~= false)
+    if opts.interactive ~= false then
+        portBox:RegisterForClicks("LeftButtonUp")
+    end
+
+    local glowSz = math.floor(sz * 1.23)
+    local portTalkGlow = portBox:CreateTexture(nil, "BACKGROUND", nil, -2)
+    portTalkGlow:SetSize(glowSz, glowSz)
+    portTalkGlow:SetPoint("CENTER", portBox, "CENTER", 0, 0)
+    portTalkGlow:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\toast-glow")
+    portTalkGlow:SetVertexColor(1.0, 0.84, 0.34, 0.42)
+    portTalkGlow:Hide()
+    portBox.portTalkGlow = portTalkGlow
+    portBox.portTalkAg = CreateGuideAlphaPulseAg(portTalkGlow, 0.20, 0.68, 0.85, "BOUNCE")
+
+    local portGoldRing = portBox:CreateTexture(nil, "BACKGROUND", nil, 1)
+    portGoldRing:SetSize(sz - 2, sz - 2)
+    portGoldRing:SetPoint("CENTER", portBox, "CENTER", 0, 0)
+    portGoldRing:SetTexture(WHITE8X8)
+    portGoldRing:SetVertexColor(0.88, 0.70, 0.24, 1.0)
+    ApplyCircleMaskToTexture(portBox, portGoldRing)
+
+    local portDarkRing = portBox:CreateTexture(nil, "BACKGROUND", nil, 2)
+    portDarkRing:SetSize(sz - 8, sz - 8)
+    portDarkRing:SetPoint("CENTER", portBox, "CENTER", 0, 0)
+    portDarkRing:SetTexture(WHITE8X8)
+    portDarkRing:SetVertexColor(0.15, 0.13, 0.11, 1.0)
+    ApplyCircleMaskToTexture(portBox, portDarkRing)
+
+    local portInnerBg = portBox:CreateTexture(nil, "ARTWORK", nil, 1)
+    portInnerBg:SetSize(sz - 12, sz - 12)
+    portInnerBg:SetPoint("CENTER", portBox, "CENTER", 0, 0)
+    portInnerBg:SetTexture(WHITE8X8)
+    portInnerBg:SetVertexColor(0.11, 0.10, 0.09, 1.0)
+    ApplyCircleMaskToTexture(portBox, portInnerBg)
+
+    local portRing = portBox:CreateTexture(nil, "OVERLAY", nil, 6)
+    portRing:SetPoint("CENTER", portBox, "CENTER", 0, 0)
+    if Theme:HasAtlas("Artifacts-PerkRing-Final") then
+        portRing:SetSize(math.floor(sz * 1.125), math.floor(sz * 1.125))
+        portRing:SetAtlas("Artifacts-PerkRing-Final", false)
+        portRing:SetVertexColor(0.95, 0.84, 0.52, 0.95)
+    elseif Theme:HasAtlas("common-ring-gold") then
+        portRing:SetSize(math.floor(sz * 1.06), math.floor(sz * 1.06))
+        portRing:SetAtlas("common-ring-gold", false)
+        portRing:SetVertexColor(0.98, 0.88, 0.56, 0.95)
+    else
+        portRing:SetAlpha(0)
+    end
+    portBox.portRing = portRing
+
+    local fallbackIco = portBox:CreateTexture(nil, "ARTWORK", nil, 2)
+    fallbackIco:SetSize(sz - 20, sz - 20)
+    fallbackIco:SetPoint("CENTER", portBox, "CENTER", 0, 0)
+    fallbackIco:SetTexture(CHROMIE_FALLBACK_ICON)
+    fallbackIco:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ApplyCircleMaskToTexture(portBox, fallbackIco)
+    portBox.fallbackIco = fallbackIco
+
+    local model = CreateFrame("PlayerModel", nil, portBox)
+    model:SetSize(sz - 14, sz - 14)
+    model:SetPoint("CENTER", portBox, "CENTER", 0, 0)
+    model._scSkipLayerSync = true
+    model._loadedOk = false
+    if model.EnableMouse then model:EnableMouse(false) end
+    local function ApplyCam(selfMod)
+        if selfMod.SetPortraitZoom then pcall(selfMod.SetPortraitZoom, selfMod, 0.66) end
+        if selfMod.SetCamDistanceScale then pcall(selfMod.SetCamDistanceScale, selfMod, 1.06) end
+        if selfMod.SetPosition then pcall(selfMod.SetPosition, selfMod, 0, 0, -0.04) end
+        if selfMod.SetFacing then pcall(selfMod.SetFacing, selfMod, 0.28) end
+        if selfMod.RefreshCamera then pcall(selfMod.RefreshCamera, selfMod) end
+    end
+    model:SetScript("OnModelLoaded", function(selfMod)
+        selfMod._loadedOk = true
+        fallbackIco:Hide()
+        ApplyCam(selfMod)
+        if selfMod.SetAnimation then pcall(selfMod.SetAnimation, selfMod, 60) end
+    end)
+    portBox.model = model
+
+    if opts.showNamePill ~= false then
+        local namePill = CreateFrame("Frame", nil, portBox, "BackdropTemplate")
+        namePill:SetHeight(16)
+        namePill:SetPoint("TOP", portBox, "BOTTOM", 0, 12)
+        namePill:SetFrameLevel((portBox:GetFrameLevel() or 20) + 4)
+        namePill:EnableMouse(false)
+        if namePill.SetBackdrop then
+            namePill:SetBackdrop({
+                bgFile = WHITE8X8,
+                edgeFile = WHITE8X8,
+                edgeSize = 1,
+                insets = { left = 1, right = 1, top = 1, bottom = 1 },
+            })
+            namePill:SetBackdropColor(0.11, 0.08, 0.05, 0.96)
+            namePill:SetBackdropBorderColor(0.76, 0.58, 0.22, 0.95)
+        end
+        local namePillFs = namePill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        namePillFs:SetPoint("CENTER", namePill, "CENTER", 0, 0)
+        namePillFs:SetText(L["Chromie"])
+        namePillFs:SetTextColor(0.98, 0.84, 0.36)
+        namePill:SetWidth(math.max(54, math.ceil((namePillFs:GetStringWidth() or 42) + 14)))
+        portBox.namePill = namePill
+        portBox.namePillFs = namePillFs
+    end
+
+    portBox.SyncLevels = function(selfPort)
+        local baseLvl = (selfPort.GetFrameLevel and selfPort:GetFrameLevel()) or 20
+        if selfPort.model and selfPort.model.SetFrameLevel then
+            selfPort.model:SetFrameLevel(baseLvl + 2)
+        end
+        if selfPort.namePill and selfPort.namePill.SetFrameLevel then
+            selfPort.namePill:SetFrameLevel(baseLvl + 5)
+        end
+    end
+
+    portBox.LoadModel = function(selfPort)
+        if not selfPort.model then return end
+        selfPort:SyncLevels()
+        selfPort.model._loadedOk = false
+        selfPort.fallbackIco:Show()
+        if selfPort.model.ClearModel then pcall(selfPort.model.ClearModel, selfPort.model) end
+        if selfPort.model.SetDisplayInfo then pcall(selfPort.model.SetDisplayInfo, selfPort.model, CHROMIE_DISPLAY_ID) end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.08, function()
+                if selfPort:IsVisible() and selfPort.model and not selfPort.model._loadedOk then
+                    local fid = selfPort.model.GetModelFileID and tonumber(selfPort.model:GetModelFileID()) or 0
+                    if fid <= 0 and selfPort.model.SetCreature then
+                        pcall(selfPort.model.SetCreature, selfPort.model, CHROMIE_NPC_ID, CHROMIE_DISPLAY_ID)
+                    end
+                end
+            end)
+        end
+    end
+
+    portBox.Clear = function(selfPort)
+        StopNpcPortraitSpeech(selfPort)
+        if selfPort.model then
+            selfPort.model._loadedOk = false
+            if selfPort.model.ClearModel then pcall(selfPort.model.ClearModel, selfPort.model) end
+        end
+        if selfPort.fallbackIco then
+            selfPort.fallbackIco:Show()
+        end
+    end
+
+    portBox.PlayTalk = function(selfPort, animId)
+        TriggerNpcPortraitSpeech(selfPort, animId or 60)
+    end
+
+    if opts.interactive ~= false then
+        local function RenderMedTooltip(selfPort)
+            if not GameTooltip then return end
+            local fIdx = selfPort._flavorIdx or 1
+            local fKey = CHROMIE_FLAVOR_KEYS[fIdx] or "ChromieFlavor1"
+            GameTooltip:SetOwner(selfPort, "ANCHOR_TOP")
+            GameTooltip:SetText(L["Chromie"], 1.0, 0.85, 0.28)
+            GameTooltip:AddLine(L["SocialCentral Interactive Guide"], 0.85, 0.90, 0.96, true)
+            GameTooltip:AddLine(L[fKey], 0.96, 0.84, 0.52, true)
+            GameTooltip:AddLine(L["Click portrait to replay greeting."], 0.58, 0.72, 0.88, true)
+            GameTooltip:Show()
+        end
+        portBox:SetScript("OnClick", function(selfPort)
+            local nextA = ((selfPort._portraitAnimIdx or 0) % #CHROMIE_PORTRAIT_ANIMS) + 1
+            selfPort._portraitAnimIdx = nextA
+            selfPort._flavorIdx = ((selfPort._flavorIdx or 0) % #CHROMIE_FLAVOR_KEYS) + 1
+            TriggerNpcPortraitSpeech(selfPort, CHROMIE_PORTRAIT_ANIMS[nextA])
+            if GameTooltip and GameTooltip:IsOwned(selfPort) then
+                RenderMedTooltip(selfPort)
+            end
+        end)
+        portBox:SetScript("OnEnter", RenderMedTooltip)
+        portBox:SetScript("OnLeave", function()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+    end
+
+    return portBox
 end
 
 local function EnsureNpcGuidePopup()
@@ -5302,46 +5913,21 @@ local function EnsureNpcGuidePopup()
     bubble:SetPoint("TOPLEFT", portBox, "TOPRIGHT", 22, 4)
     bubble:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -4, 4)
     bubble:EnableMouse(true)
-    CreateRoundedBubbleLayer(bubble, "BACKGROUND", 0, 20, 0, 0.25, 0.17, 0.08, 1.0)
-    CreateRoundedBubbleLayer(bubble, "BACKGROUND", 2, 20, 2.5, 0.905, 0.835, 0.690, 1.0)
-    local paperGrain = bubble:CreateTexture(nil, "BACKGROUND", nil, 3)
-    paperGrain:SetPoint("TOPLEFT", bubble, "TOPLEFT", 14, -12)
-    paperGrain:SetPoint("BOTTOMRIGHT", bubble, "BOTTOMRIGHT", -14, 12)
-    paperGrain:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\parchment.tga")
-    paperGrain:SetVertexColor(0.96, 0.91, 0.82, 0.72)
-    CreateRoundedBubbleLayer(bubble, "BACKGROUND", 4, 17, 5.5, 0.930, 0.865, 0.730, 0.28)
-    m.ruledLines = {}
-    for lineIdx = 1, 11 do
-        local ruled = bubble:CreateTexture(nil, "BACKGROUND", nil, 5)
-        ruled:SetHeight(1)
-        ruled:SetPoint("TOPLEFT", bubble, "TOPLEFT", 20, -(26 + lineIdx * 24))
-        ruled:SetPoint("TOPRIGHT", bubble, "TOPRIGHT", -20, -(26 + lineIdx * 24))
-        ruled:SetTexture(WHITE8X8)
-        ruled:SetVertexColor(0.68, 0.57, 0.40, 0.14)
-        m.ruledLines[lineIdx] = ruled
-    end
+    Theme:ApplyComicParchmentBubble(bubble, {
+        radius = 20,
+        ruledCount = 11,
+        ruledStartY = 26,
+        ruledSpacing = 24,
+        tailY = -52,
+        showTail = true,
+    })
+    m.ruledLines = bubble.ruledLines
     m.bubble = bubble
     m.popupFadeAg = CreateGuideAlphaPulseAg(m, 0.0, 1.0, 0.16, nil)
 
-    local tailBorder = bubble:CreateTexture(nil, "ARTWORK", nil, 1)
-    tailBorder:SetSize(20, 20)
-    tailBorder:SetPoint("CENTER", bubble, "TOPLEFT", 0, -52)
-    tailBorder:SetTexture(WHITE8X8)
-    tailBorder:SetRotation(math.pi * 0.25)
-    m.tailBorder = tailBorder
-
-    local tailFill = bubble:CreateTexture(nil, "ARTWORK", nil, 2)
-    tailFill:SetSize(16, 16)
-    tailFill:SetPoint("CENTER", bubble, "TOPLEFT", 2, -52)
-    tailFill:SetTexture(WHITE8X8)
-    tailFill:SetRotation(math.pi * 0.25)
-    m.tailFill = tailFill
-
-    local tailPatch = bubble:CreateTexture(nil, "ARTWORK", nil, 3)
-    tailPatch:SetSize(14, 24)
-    tailPatch:SetPoint("LEFT", bubble, "TOPLEFT", 2.5, -52)
-    tailPatch:SetTexture(WHITE8X8)
-    m.tailPatch = tailPatch
+    m.tailBorder = bubble.tailBorder
+    m.tailFill = bubble.tailFill
+    m.tailPatch = bubble.tailPatch
 
     local topCloseBtn = Theme:CreateButton(bubble, 20, 18, "X", "default")
     topCloseBtn:SetPoint("TOPRIGHT", -12, -10)
@@ -5412,6 +5998,43 @@ local function EnsureNpcGuidePopup()
             pcall(specRef.onAcknowledge)
         end
     end
+
+    local askChromieBtn = Theme:CreateButton(m, 96, 18, L["Ask Chromie"], "default")
+    askChromieBtn:SetPoint("TOP", namePill, "BOTTOM", 0, -4)
+    askChromieBtn:SetFrameLevel((portBox:GetFrameLevel() or 866) + 6)
+    if askChromieBtn.label then
+        askChromieBtn.label:SetFontObject(Theme:GetFontObject("meta"))
+    end
+    Theme:AutoFitButton(askChromieBtn, 82, 12, 114)
+    askChromieBtn:SetScript("OnClick", function(selfBtn)
+        if GameTooltip and GameTooltip:IsOwned(selfBtn) then
+            GameTooltip:Hide()
+        end
+        local spec = m._guideSpec
+        local topicHint = m._guideAskTopic
+            or (spec and (spec.guideTopic or spec.helpTitleHint or spec.key or spec.title))
+            or nil
+        m._guideInteracted = true
+        MarkGuideAcknowledged(spec)
+        m._suppressOnClose = true
+        m:Hide()
+        m._suppressOnClose = false
+        if ns and ns.OpenChromieGuide then
+            ns:OpenChromieGuide(topicHint)
+        end
+    end)
+    askChromieBtn:SetScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_BOTTOM")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["Open Chromie's Encyclopedia"], 1.0, 0.85, 0.25, true)
+        GameTooltip:AddLine(L["Ask Chromie anything about SocialCentral, browse topics, search slash commands, or jump straight to the right window."], 0.90, 0.93, 0.96, true)
+        GameTooltip:Show()
+    end)
+    askChromieBtn:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    m.askChromieBtn = askChromieBtn
 
     m.skipBtn = Theme:CreateButton(bubble, 74, 22, L["Close"], "default")
     m.skipBtn:SetPoint("BOTTOMLEFT", 16, 12)
@@ -5528,7 +6151,7 @@ local function EnsureNpcGuidePopup()
         GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
         GameTooltip:ClearLines()
         GameTooltip:AddLine(L["Disable All Chromie Tips"], 1.0, 0.85, 0.25, true)
-        GameTooltip:AddLine(L["Silences automatic Chromie tips and first-time popups across all areas without changing your addon settings.\nManual [?] help buttons remain available anytime, and you can re-enable automatic guides from the Quick Access Bar's Chromie button or Settings -> General & Tools."], 0.90, 0.93, 0.96, true)
+        GameTooltip:AddLine(L["Silences automatic Chromie tips and first-time popups across all areas without changing your addon settings.\nManual [?] help buttons and Chromie's Q&A chat remain available anytime, and you can re-enable automatic guides by right-clicking (or Shift+Clicking) the Quick Access Bar's Chromie button or in Settings -> General & Tools."], 0.90, 0.93, 0.96, true)
         GameTooltip:Show()
     end)
     m.disableAllBtn:SetScript("OnLeave", function()
@@ -5681,6 +6304,7 @@ local function EnsureNpcGuidePopup()
         m.midActionBtn:SetShown(hasMidAction)
         m.moreInfoBtn:SetShown(showMoreInfo)
         if m.disableAllBtn then m.disableAllBtn:SetShown(showDisableAll) end
+        if m.askChromieBtn then m.askChromieBtn:SetShown(spec.hideAskButton ~= true) end
         Theme:SetButtonText(m.skipBtn, st.skipLabel or spec.skipLabel or L["Close"])
         if hasSkipAll then
             Theme:SetButtonText(m.skipAllBtn, spec.skipAllLabel)
@@ -5910,6 +6534,13 @@ local function EnsureNpcGuidePopup()
         if m.moreInfoBtn then Theme:StyleButton(m.moreInfoBtn, "default") end
         if m.disableAllBtn then Theme:StyleButton(m.disableAllBtn, "default") end
         if m.skipAllBtn then Theme:StyleButton(m.skipAllBtn, "default") end
+        if m.askChromieBtn then
+            if m.askChromieBtn.label then m.askChromieBtn.label:SetFontObject(Theme:GetFontObject("meta")) end
+            Theme:StyleButton(m.askChromieBtn, "default")
+            Theme:AutoFitButton(m.askChromieBtn, 82, 12, 114)
+            m.askChromieBtn:SetHeight(18)
+            m.askChromieBtn:SetFrameLevel((m.portBox and m.portBox:GetFrameLevel() or 866) + 6)
+        end
         Theme:StyleButton(m.backBtn, "default")
         Theme:StyleButton(m.nextBtn, "primary")
     end
@@ -6395,6 +7026,7 @@ function Theme:ShowNpcGuide(spec, opts)
     end
     m._suppressOnClose = false
     m._guideSpec = spec
+    m._guideAskTopic = spec.guideTopic or spec.helpTitleHint or spec.key or spec.title
     m._guideStep = (opts and opts.resumeStep) and tonumber(opts.resumeStep) or 1
     m._inDetailMode = (opts and opts.resumeInDetail == true) and true or false
     m._detailStep = (opts and opts.resumeDetailStep) and tonumber(opts.resumeDetailStep) or 1
@@ -6466,12 +7098,15 @@ function Theme:PromptWindowTutorial(spec)
     end
     local accepted = false
     local winTitle = spec.title or (spec.guideSpec and spec.guideSpec.title) or "SocialCentral"
-    local askBody = spec.askText or string.format(L["Quick guide for %s?"], winTitle)
+    local askKey = CHROMIE_TOUR_ASK_KEYS[math.random(1, #CHROMIE_TOUR_ASK_KEYS)] or "ChromieTourAsk1"
+    local askBody = spec.askText or string.format(L[askKey], winTitle)
+    local guideTopicHint = (spec.guideSpec and spec.guideSpec.guideTopic) or spec.tutorialKey
     return self:ShowNpcGuide({
         key = "prompt_" .. tostring(spec.tutorialKey),
+        guideTopic = guideTopicHint,
         title = string.format(L["Chromie — %s"], winTitle),
-        skipLabel = L["Not now"],
-        doneLabel = L["Yes, show tutorial"],
+        skipLabel = L["Maybe later"],
+        doneLabel = L["Show me!"],
         showSkipOnLast = true,
         defaultTarget = spec.guideSpec.defaultTarget,
         isAnchorVisible = spec.isWindowVisible,
@@ -6523,6 +7158,9 @@ function Theme:PromptWindowTutorial(spec)
                         guideCopy[k] = v
                     end
                     guideCopy.manual = true
+                    if not guideCopy.guideTopic then
+                        guideCopy.guideTopic = guideTopicHint
+                    end
                     Theme:ShowNpcGuide(guideCopy)
                 end
             end
@@ -6709,22 +7347,31 @@ function Theme:ShowHelpPopup(title, whatText, howText, opts)
         local wTxt = tostring(whatText or "")
         local hTxt = tostring(howText or "")
         local tTarget = opts and opts.target or nil
-        if wTxt ~= "" then
-            guideSteps[#guideSteps + 1] = {
+        if wTxt ~= "" and hTxt ~= "" and (#wTxt + #hTxt) <= 340 then
+            guideSteps[1] = {
                 title = title or L["Help"],
-                tag = "|cff1d4ed8" .. L["What it does:"] .. "|r",
-                text = wTxt,
-                nextLabel = (hTxt ~= "" and L["How to use >"] or nil),
+                text = "|cff1d4ed8" .. L["What it does:"] .. "|r " .. wTxt
+                    .. "\n\n|cff15803d" .. L["How to use:"] .. "|r " .. hTxt,
                 target = tTarget,
             }
-        end
-        if hTxt ~= "" then
-            guideSteps[#guideSteps + 1] = {
-                title = title or L["Help"],
-                tag = "|cff15803d" .. L["How to use:"] .. "|r",
-                text = hTxt,
-                target = tTarget,
-            }
+        else
+            if wTxt ~= "" then
+                guideSteps[#guideSteps + 1] = {
+                    title = title or L["Help"],
+                    tag = "|cff1d4ed8" .. L["What it does:"] .. "|r",
+                    text = wTxt,
+                    nextLabel = (hTxt ~= "" and L["How to use >"] or nil),
+                    target = tTarget,
+                }
+            end
+            if hTxt ~= "" then
+                guideSteps[#guideSteps + 1] = {
+                    title = title or L["Help"],
+                    tag = "|cff15803d" .. L["How to use:"] .. "|r",
+                    text = hTxt,
+                    target = tTarget,
+                }
+            end
         end
         if #guideSteps == 0 then
             guideSteps[1] = {
@@ -6736,6 +7383,8 @@ function Theme:ShowHelpPopup(title, whatText, howText, opts)
     end
     return self:ShowNpcGuide({
         key = (opts and opts.key) or "help_popup",
+        guideTopic = (opts and opts.guideTopic) or nil,
+        helpTitleHint = title,
         manual = (not opts or opts.manual ~= false) and true or false,
         title = title or L["Help"],
         defaultTarget = opts and opts.target or nil,
@@ -6879,8 +7528,14 @@ local function HelpBtn_OnClick(selfBtn)
     local curOpts = selfBtn._scHelpOpts
     local targetRef = ResolveHelpTargetFrame(selfBtn, curOpts)
     Theme:ShowHelpPopup(selfBtn._scHelpTitle, selfBtn._scHelpWhat, selfBtn._scHelpHow, {
+        key = curOpts and curOpts.key or nil,
+        guideTopic = curOpts and curOpts.guideTopic or nil,
         target = targetRef,
         steps = curOpts and curOpts.steps or nil,
+        detailSteps = curOpts and curOpts.detailSteps or nil,
+        moreInfoLabel = curOpts and curOpts.moreInfoLabel or nil,
+        detailBackLabel = curOpts and curOpts.detailBackLabel or nil,
+        manual = true,
     })
 end
 
@@ -8980,6 +9635,30 @@ local BADGE_TONES = {
         cardBgBot = { 0.05, 0.12, 0.11, 1.0 },
         cardBorder = { 0.36, 0.80, 0.68, 1.0 },
     },
+    loot = {
+        rimTop = { 0.34, 0.94, 0.50, 1.0 },
+        rimBot = { 0.14, 0.58, 0.26, 1.0 },
+        coreTop = { 0.28, 0.88, 0.46, 1.0 },
+        coreBot = { 0.10, 0.48, 0.20, 1.0 },
+        lobe = { 0.36, 0.92, 0.52 },
+        halo = { 0.46, 0.96, 0.60 },
+        accent = { 0.28, 0.90, 0.46 },
+        cardBgTop = { 0.08, 0.19, 0.11, 1.0 },
+        cardBgBot = { 0.04, 0.11, 0.06, 1.0 },
+        cardBorder = { 0.26, 0.80, 0.42, 1.0 },
+    },
+    sc = {
+        rimTop = { 0.44, 0.72, 1.00, 1.0 },
+        rimBot = { 0.18, 0.42, 0.78, 1.0 },
+        coreTop = { 0.36, 0.66, 0.98, 1.0 },
+        coreBot = { 0.14, 0.36, 0.70, 1.0 },
+        lobe = { 0.45, 0.74, 1.00 },
+        halo = { 0.56, 0.80, 1.00 },
+        accent = { 0.35, 0.66, 1.00 },
+        cardBgTop = { 0.08, 0.14, 0.24, 1.0 },
+        cardBgBot = { 0.04, 0.08, 0.15, 1.0 },
+        cardBorder = { 0.32, 0.60, 0.96, 1.0 },
+    },
 }
 
 Theme.CHAT_TONES = BADGE_TONES
@@ -9013,6 +9692,10 @@ function Theme:GetChatToneForKind(kind)
         return "addons"
     elseif k == "WORLD" then
         return "world"
+    elseif k == "LOOT_LOG" then
+        return "loot"
+    elseif k == "SC_LOG" then
+        return "sc"
     elseif k == "WHISPER" or k == "DIRECT" then
         return "whisper"
     end
@@ -10982,7 +11665,7 @@ do
         local fr, fg, fb, sr, sg, sb, br, bg, bb, borderA, sheenA = ResolveBubbleColors(item, palette, isHovering)
         local c = block.bubbleChrome
         if c then
-            local fillA = 0.96 * bAlpha
+            local fillA = ((bAlpha >= 0.99) and 0.96 or 0.76) * bAlpha
             local effBorderA = (borderA or 0.24) * bAlpha
             local effSheenA = (sheenA or 0.14) * bAlpha
             for i = 1, 3 do
