@@ -1705,7 +1705,7 @@ local function CreateRightSideTab(parent, name, lastNative, tooltipTitle, toolti
                     end)
                 end
                 root:CreateButton(L["Settings"], function()
-                    if ns.Settings and ns.Settings.Open then ns.Settings:Open() end
+                    if ns.Settings and ns.Settings.Open then ns.Settings:Open("overview", "windows") end
                 end)
             end)
             return
@@ -4097,6 +4097,14 @@ local function EnsureStandaloneLfgHost()
     hBg:SetTexture(WHITE8X8)
     hBg:SetVertexColor(0.14, 0.11, 0.08, 1.0)
     headerBar._bg = hBg
+    if Theme.HasAtlas and Theme:HasAtlas("groupfinder-Stat-StoneBG") then
+        local hStone = headerBar:CreateTexture(nil, "BACKGROUND", nil, -5)
+        hStone:SetAllPoints()
+        hStone:SetAtlas("groupfinder-Stat-StoneBG", false)
+        hStone:SetAlpha(0.85)
+        hStone:SetShown(Theme.IsBlizzard and Theme:IsBlizzard() or false)
+        headerBar._stoneBg = hStone
+    end
     local hLine = headerBar:CreateTexture(nil, "ARTWORK", nil, 1)
     hLine:SetHeight(1)
     hLine:SetPoint("BOTTOMLEFT", headerBar, "BOTTOMLEFT", 0, 0)
@@ -4105,17 +4113,16 @@ local function EnsureStandaloneLfgHost()
     hLine:SetVertexColor(0.65, 0.50, 0.22, 0.85)
     host.headerBar = headerBar
 
-    local hIcon = headerBar:CreateTexture(nil, "ARTWORK", nil, 2)
-    hIcon:SetSize(16, 16)
-    hIcon:SetPoint("LEFT", headerBar, "LEFT", 8, 0)
-    hIcon:SetTexture(ICON_TEX)
+    local hIcon = Theme:CreateOfficialPortrait(headerBar, ICON_TEX, 22)
+    hIcon:SetPoint("LEFT", headerBar, "LEFT", 6, 0)
 
-    local closeBtn = Theme:CreateButton(host, 22, 18, "X", "default")
-    closeBtn:SetPoint("TOPRIGHT", host, "TOPRIGHT", -6, -5)
+    local closeBtn = Theme:CreateCloseButton(host, {
+        size = 20,
+        levelOffset = 100,
+        onClick = function() host:Hide() end,
+    })
+    closeBtn:SetPoint("TOPRIGHT", host, "TOPRIGHT", -5, -4)
     closeBtn:SetFrameLevel(host:GetFrameLevel() + 100)
-    closeBtn:SetScript("OnClick", function()
-        host:Hide()
-    end)
     host.closeBtn = closeBtn
 
     local helpBtn = Theme:CreateHelpButton(
@@ -4392,6 +4399,9 @@ function LFGFrameTab:ShowSubPanel(customHost)
             Theme:ApplyBackdrop(targetHost, "window", p)
             if targetHost.headerBar then
                 targetHost.headerBar:Show()
+                if targetHost.headerBar._stoneBg then
+                    targetHost.headerBar._stoneBg:SetShown(p and p.key == "blizzard")
+                end
                 if targetHost.headerBar._bg then
                     if p and p.key == "blizzard" then
                         targetHost.headerBar._bg:SetVertexColor(0.18, 0.14, 0.09, 1.0)
@@ -4796,9 +4806,14 @@ function LFGFrameTab:RefreshTheme()
             self.standaloneHost._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
         end
         Theme:ApplyBackdrop(self.standaloneHost, "window", p)
-        if self.standaloneHost.headerBar and self.standaloneHost.headerBar._bg then
-            local hBg = p.headerBg or { 0.12, 0.13, 0.16, 1.0 }
-            self.standaloneHost.headerBar._bg:SetVertexColor(hBg[1], hBg[2], hBg[3], 1.0)
+        if self.standaloneHost.headerBar then
+            if self.standaloneHost.headerBar._stoneBg then
+                self.standaloneHost.headerBar._stoneBg:SetShown(Theme.IsBlizzard and Theme:IsBlizzard(p) or false)
+            end
+            if self.standaloneHost.headerBar._bg then
+                local hBg = p.headerBg or { 0.12, 0.13, 0.16, 1.0 }
+                self.standaloneHost.headerBar._bg:SetVertexColor(hBg[1], hBg[2], hBg[3], 1.0)
+            end
         end
         if self.standaloneHost.closeBtn then
             Theme:StyleButton(self.standaloneHost.closeBtn, "default")
@@ -5042,9 +5057,8 @@ function LFGFrameTab:OpenWhisperTemplateModal()
         titleFs:SetText(L["Apply & Invite Whisper Templates (/w)"])
         m.titleFs = titleFs
 
-        local closeBtn = Theme:CreateButton(m, 24, 22, "X", "default")
-        closeBtn:SetPoint("TOPRIGHT", -12, -12)
-        closeBtn:SetScript("OnClick", function() m:Hide() end)
+        local closeBtn = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+        closeBtn:SetPoint("TOPRIGHT", -10, -10)
         m.closeBtn = closeBtn
 
         local helpBtn = Theme:CreateHelpButton(
@@ -8729,7 +8743,7 @@ local function BuildLfgQuickOptionsMenu(root, includeMirrorOption)
         end
     end)
     root:CreateButton(L["Settings"], function()
-        if ns.Settings and ns.Settings.Open then ns.Settings:Open() end
+        if ns.Settings and ns.Settings.Open then ns.Settings:Open("overview", "windows") end
     end)
 end
 
@@ -9204,6 +9218,7 @@ local function CreateBrowseHeaderControls(selfObj, body)
     local searchBox = Theme:CreateEditBox(browseHeader, {
         height = 24,
         clearButton = true,
+        searchIcon = true,
         placeholder = L["Search dungeon, raid, or player..."],
     })
     searchBox:SetPoint("TOPLEFT", browseHeader, "TOPLEFT", 62, -51)
@@ -9240,12 +9255,15 @@ local function CreateBrowseHeaderControls(selfObj, body)
     browseModeBar:SetPoint("TOPRIGHT", browseHeader, "TOPRIGHT", -12, -80)
     browseModeBar:SetBackdrop({
         bgFile = WHITE8X8,
-        edgeFile = WHITE8X8,
-        edgeSize = 1,
-        insets = { left = 0, right = 0, top = 0, bottom = 0 },
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true,
+        tileEdge = true,
+        tileSize = 12,
+        edgeSize = 8,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
     })
     browseModeBar:SetBackdropColor(0.06, 0.055, 0.05, 0.94)
-    browseModeBar:SetBackdropBorderColor(0.48, 0.38, 0.22, 0.70)
+    browseModeBar:SetBackdropBorderColor(0.56, 0.45, 0.24, 0.85)
     selfObj.controls.browseModeBar = browseModeBar
 
     local smartFitBtn = CreateNativeButton(browseModeBar, nil, 88, 19, L["Need My Role"])
@@ -9585,12 +9603,15 @@ local function BuildSubPanelUnsafe(self, parent, panel, useLfgHost, artInfo)
     roleSuggestBar:SetPoint("TOPRIGHT", roleHeader, "TOPRIGHT", -8, -75)
     roleSuggestBar:SetBackdrop({
         bgFile = WHITE8X8,
-        edgeFile = WHITE8X8,
-        edgeSize = 1,
-        insets = { left = 0, right = 0, top = 0, bottom = 0 },
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true,
+        tileEdge = true,
+        tileSize = 12,
+        edgeSize = 8,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
     })
     roleSuggestBar:SetBackdropColor(0.06, 0.055, 0.05, 0.94)
-    roleSuggestBar:SetBackdropBorderColor(0.48, 0.38, 0.20, 0.72)
+    roleSuggestBar:SetBackdropBorderColor(0.56, 0.45, 0.24, 0.85)
     roleSuggestBar:EnableMouse(true)
     roleSuggestBar:SetScript("OnEnter", function(selfBar)
         local txt = selfBar._fullSuggestText
@@ -10025,12 +10046,15 @@ local function BuildSubPanelUnsafe(self, parent, panel, useLfgHost, artInfo)
     actHeaderBar:SetPoint("TOPRIGHT", activityView, "TOPRIGHT", -4, -36)
     actHeaderBar:SetBackdrop({
         bgFile = WHITE8X8,
-        edgeFile = WHITE8X8,
-        edgeSize = 1,
-        insets = { left = 0, right = 0, top = 0, bottom = 0 },
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true,
+        tileEdge = true,
+        tileSize = 12,
+        edgeSize = 8,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
     })
     actHeaderBar:SetBackdropColor(0.07, 0.065, 0.06, 0.94)
-    actHeaderBar:SetBackdropBorderColor(0.50, 0.40, 0.22, 0.60)
+    actHeaderBar:SetBackdropBorderColor(0.56, 0.45, 0.24, 0.85)
 
     local actAccentBar = actHeaderBar:CreateTexture(nil, "OVERLAY", nil, 2)
     actAccentBar:SetWidth(3)
@@ -12373,7 +12397,7 @@ function LFGFrameTab:PopulateOfficialChatMenu(root, opts)
             end
         end)
         root:CreateButton(L["Settings"], function()
-            if ns.Settings and ns.Settings.Open then ns.Settings:Open("general") end
+            if ns.Settings and ns.Settings.Open then ns.Settings:Open("general", "official") end
         end)
     end
 end
@@ -12766,7 +12790,7 @@ function LFGFrameTab:AttachProfessionButton()
                     end
                 end)
                 root:CreateButton(L["Settings"], function()
-                    if ns.Settings and ns.Settings.Open then ns.Settings:Open("overview") end
+                    if ns.Settings and ns.Settings.Open then ns.Settings:Open("overview", "windows") end
                 end)
             end,
         })

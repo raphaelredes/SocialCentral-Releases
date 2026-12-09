@@ -1732,9 +1732,35 @@ end
 
 function LootTracker:OpenChatDraft(text)
     if not text or text == "" then return false end
-    if ns.QuickReply and ns.QuickReply.OpenPrefilledDraft then
-        ns.QuickReply:OpenPrefilledDraft(text)
-        return true
+    local chatActive = (not Compat or not Compat.IsOfficialChatMode or not Compat.IsOfficialChatMode())
+        and (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("chat"))
+        and (not ns.db or not ns.db.settings or ns.db.settings.quickReplyEnabled ~= false)
+    if chatActive and ns.QuickReply and ns.QuickReply.OpenThread and ns.Chat and ns.Chat.threads then
+        local targetKey, body = nil, text
+        if text:match("^/ra%s+") then
+            if ns.Chat.threads["ch:raid"] then
+                targetKey = "ch:raid"
+                body = text:gsub("^/ra%s+", "", 1)
+            end
+        elseif text:match("^/p%s+") then
+            local inInst = IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE)
+            if inInst and ns.Chat.threads["ch:instance"] then
+                targetKey = "ch:instance"
+            elseif ns.Chat.threads["ch:party"] then
+                targetKey = "ch:party"
+            elseif ns.Chat.threads["ch:instance"] then
+                targetKey = "ch:instance"
+            end
+            if targetKey then
+                body = text:gsub("^/p%s+", "", 1)
+            end
+        elseif ns.Chat.threads["ch:general"] then
+            targetKey = "ch:general"
+            body = text
+        end
+        if targetKey and ns.QuickReply:OpenThread(targetKey, true, body) then
+            return true
+        end
     end
     if ChatFrameUtil and ChatFrameUtil.OpenChat then
         pcall(ChatFrameUtil.OpenChat, text)

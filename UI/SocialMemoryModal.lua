@@ -1114,11 +1114,8 @@ local function EnsureModal()
     bg:SetTexture(WHITE8X8)
     m._solidOpaqueBg = bg
 
-    local titleIco = m:CreateTexture(nil, "ARTWORK")
-    titleIco:SetSize(18, 18)
-    titleIco:SetPoint("TOPLEFT", 14, -12)
-    titleIco:SetTexture(ICON_HISTORY)
-    titleIco:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    local titleIco = Theme:CreateOfficialPortrait(m, ICON_HISTORY, 24)
+    titleIco:SetPoint("TOPLEFT", 12, -9)
     m.titleIco = titleIco
 
     local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -1128,9 +1125,8 @@ local function EnsureModal()
     title:SetText(L["Shared History & Trades"])
     m.title = title
 
-    local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
-    topClose:SetPoint("TOPRIGHT", -10, -10)
-    topClose:SetScript("OnClick", function() m:Hide() end)
+    local topClose = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+    topClose:SetPoint("TOPRIGHT", -8, -8)
     m.topCloseBtn = topClose
 
     local helpBtn = Theme:CreateHelpButton(
@@ -1237,6 +1233,7 @@ local function EnsureModal()
         height = 23,
         maxLetters = 48,
         clearButton = true,
+        searchIcon = true,
         placeholder = L["Search player, item, or zone..."],
     })
     searchBox:SetPoint("RIGHT", controlsBar, "RIGHT", 0, 0)

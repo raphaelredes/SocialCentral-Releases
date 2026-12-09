@@ -758,20 +758,16 @@ local function EnsurePickerWindow()
     hdr:SetHeight(34)
     win._headerFrame = hdr
 
-    local icon = hdr:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(20, 20)
-    icon:SetPoint("LEFT", hdr, "LEFT", 10, 0)
-    icon:SetTexture(ICON_DEFAULT)
-    icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    local icon = ns.Theme:CreateOfficialPortrait(hdr, ICON_DEFAULT, 24)
+    icon:SetPoint("LEFT", hdr, "LEFT", 8, 0)
 
     local title = hdr:CreateFontString(nil, "ARTWORK", ns.Theme:GetFontObject("heading"))
     title:SetPoint("LEFT", icon, "RIGHT", 8, 0)
     title:SetText(L["Keep Tracking"])
     win._title = title
 
-    local closeBtn = ns.Theme:CreateButton(hdr, 22, 20, "X", "default")
-    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", -8, 0)
-    closeBtn:SetScript("OnClick", function() win:Hide() end)
+    local closeBtn = ns.Theme:CreateCloseButton(hdr, { size = 22, onClick = function() win:Hide() end })
+    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", -7, 0)
     win._closeBtn = closeBtn
 
     local helpBtn = ns.Theme:CreateHelpButton(

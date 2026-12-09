@@ -1815,8 +1815,10 @@ function Compat.Whisper(target, draftText)
             if curType ~= "WHISPER" and not (activeEb.IsProtected and activeEb:IsProtected()) then
                 if type(activeEb.SetChatType) == "function" then
                     pcall(activeEb.SetChatType, activeEb, "WHISPER")
-                end
-                if activeEb.SetAttribute then
+                    if type(activeEb.SetTellTarget) == "function" then
+                        pcall(activeEb.SetTellTarget, activeEb, clean)
+                    end
+                elseif activeEb.SetAttribute then
                     pcall(activeEb.SetAttribute, activeEb, "chatType", "WHISPER")
                     pcall(activeEb.SetAttribute, activeEb, "tellTarget", clean)
                 end

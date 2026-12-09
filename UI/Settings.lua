@@ -1825,7 +1825,9 @@ local function CollectDisabledNotificationNames()
     if guildOn and s.clanSignupAlertEnabled == false then out[#out + 1] = L["Guild Signup Alerts"] end
     if guildOn and s.clanEventReminders == false then out[#out + 1] = L["Guild Event Reminders"] end
     if guildOn and s.spotterScoutAlert == false then out[#out + 1] = L["Guild Scout Alerts"] end
+    if chatOn and s.chatScheduledToast == false then out[#out + 1] = L["Show popup alert when reminders or scheduled messages become due"] end
     if s.groupAvoidAlert == false then out[#out + 1] = L["Group Avoid Warnings"] end
+    if s.groupLeaverAlert == false then out[#out + 1] = L["Early Leaver Alerts"] end
     return out
 end
 
@@ -2071,25 +2073,6 @@ local function BuildMasterAddonCard(ov, anchor, yOffset, NotifySettingChanged)
         L["Master in-game switch for SocialCentral. When disabled, SocialCentral hides every window, button, bar, tooltip line, menu entry, and popup, and restores Blizzard's official UI untouched without deleting your saved data."],
         L["Uncheck anytime to pause the entire addon cleanly inside the game, or click Enable SocialCentral here (or type /sc on) whenever you want to turn it back on."]
     )
-    Search.Register({
-        kind = "checkbox",
-        title = L["Enable SocialCentral inside the game"],
-        widget = masterCb,
-        helpTitle = L["Help: Master Addon Switch"],
-        description = L["Master in-game switch for SocialCentral. When disabled, SocialCentral hides every window, button, bar, tooltip line, menu entry, and popup, and restores Blizzard's official UI untouched without deleting your saved data."],
-        howText = L["Uncheck anytime to pause the entire addon cleanly inside the game, or click Enable SocialCentral here (or type /sc on) whenever you want to turn it back on."],
-        getter = function()
-            return (not ns.Compat or not ns.Compat.IsAddonEnabled) or ns.Compat.IsAddonEnabled()
-        end,
-        setter = function(checked)
-            if ns.Compat and ns.Compat.SetAddonEnabled then
-                ns.Compat.SetAddonEnabled(checked)
-            elseif ns.db and ns.db.settings then
-                ns.db.settings.addonEnabled = checked
-                NotifySettingChanged()
-            end
-        end,
-    })
 
     local reenableBtn = ns.Theme:CreateButton(mCard, 170, 22, L["Enable SocialCentral"], "primary")
     reenableBtn:SetPoint("TOPRIGHT", mCard, "TOPRIGHT", -10, -8)
@@ -2265,7 +2248,6 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
             s.embedLfgWindow = true
             s.embedGuildWindow = true
             s.embedCharacterWindow = true
-            s.embedWorldMap = true
             s.embedOfficialChat = true
             s.embedLfgMirrorBar = true
             s.embedMailPicker = true
@@ -2285,6 +2267,11 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
             s.keepTrackingEnabled = true
             s.flightMapTimesEnabled = true
             s.flightTimerBarEnabled = true
+            s.msgPreviewEnabled = true
+            s.worldChatBubblesStyled = true
+            s.monsterFleeBubble = true
+            s.monsterFleeFloatingText = true
+            s.playerAfkBanner = true
             s.doNotDisturb = false
             s.dndUntil = 0
             s.dndUntilLeaveInstance = false
@@ -2295,7 +2282,6 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
             s.embedLfgWindow = false
             s.embedGuildWindow = false
             s.embedCharacterWindow = true
-            s.embedWorldMap = false
             s.embedOfficialChat = true
             s.embedLfgMirrorBar = false
             s.embedMailPicker = true
@@ -2310,6 +2296,11 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
             s.skillComboBarEnabled = false
             s.skillComboShowActionBarBadges = false
             s.talentGuideEnabled = false
+            s.msgPreviewEnabled = true
+            s.worldChatBubblesStyled = true
+            s.monsterFleeBubble = true
+            s.monsterFleeFloatingText = true
+            s.playerAfkBanner = true
             s.doNotDisturb = false
             s.dndUntil = 0
             s.dndUntilLeaveInstance = false
@@ -2320,7 +2311,6 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
             s.embedLfgWindow = false
             s.embedGuildWindow = false
             s.embedCharacterWindow = true
-            s.embedWorldMap = false
             s.embedOfficialChat = false
             s.embedLfgMirrorBar = false
             s.embedMailPicker = false
@@ -2445,7 +2435,7 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
         presetRow,
         -10,
         L["Help: Window Integrations"],
-        L["Turn entire SocialCentral modules and Blizzard window integrations (O, I, J, C, M) on or off immediately without reload."],
+        L["Turn entire SocialCentral modules and Blizzard window integrations (O, I, J, C) on or off immediately without reload."],
         L["Unchecking a module disables its tabs, shortcuts, alerts, and background scanners completely."]
     )
     refs.sectionTargets = refs.sectionTargets or {}
@@ -2625,7 +2615,18 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
     local modChatCb = CreateGridCheckbox(
         winRight, modNearbyCb, -4, L["Conversations (Chat)"],
         function() return not ns.db or not ns.db.settings or ns.db.settings.moduleChatEnabled ~= false end,
-        function(checked) ns.db.settings.moduleChatEnabled = checked; NotifySettingChanged("CHAT_UPDATED") end,
+        function(checked)
+            ns.db.settings.moduleChatEnabled = checked
+            if ns.Minimap and ns.Minimap.ApplyExclusiveChatMode then ns.Minimap:ApplyExclusiveChatMode() end
+            if ns.Minimap and ns.Minimap.Update then ns.Minimap:Update() end
+            if ns.QuickReply and ns.QuickReply.SyncEnterBinding then ns.QuickReply:SyncEnterBinding() end
+            if ns.QuickReply and ns.QuickReply.SyncQuickReplyHotkeys then ns.QuickReply:SyncQuickReplyHotkeys() end
+            if ns.QuickReply and ns.QuickReply.SyncInstanceAutoMode then ns.QuickReply:SyncInstanceAutoMode(false) end
+            if ns.WorldChatBubbles and ns.WorldChatBubbles.RefreshAll then ns.WorldChatBubbles:RefreshAll(true) end
+            if ns.LFGFrameTab and ns.LFGFrameTab.RefreshOfficialChatQuickButton then ns.LFGFrameTab:RefreshOfficialChatQuickButton() end
+            if ns.RefreshOfficialChatConfigToggle then ns:RefreshOfficialChatConfigToggle() end
+            NotifySettingChanged("CHAT_UPDATED")
+        end,
         L["Help: Conversations Module"],
         L["Master toggle for SocialCentral Conversations, Private Rooms, and addon chat popups/sounds."],
         L["Uncheck to hide Conversations and disable all addon chat popups and chimes."]
@@ -3944,13 +3945,13 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         nf, L["Quick Reply message font size:"], qrSayNotifyCb, -8,
         L["Help: Quick Reply Font Size"],
         L["Adjusts the text size inside the floating SC Chat / Quick Reply message stream independently from Blizzard's chat font."],
-        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 16pt for crisp readability. You can also switch this anytime from the Quick Reply gear menu."]
+        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 20pt for crisp readability. You can also switch this anytime from the Quick Reply gear menu."]
     )
     Search.SetPendingMeta(
         L["Quick Reply message font size:"],
         L["Help: Quick Reply Font Size"],
         L["Adjusts the text size inside the floating SC Chat / Quick Reply message stream independently from Blizzard's chat font."],
-        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 16pt for crisp readability. You can also switch this anytime from the Quick Reply gear menu."],
+        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 20pt for crisp readability. You can also switch this anytime from the Quick Reply gear menu."],
         "quick reply fonte font size texto tamanho letra"
     )
     local qrFontRow = CreateChoiceRow(nf, qrFontLbl, -6, {
@@ -4304,8 +4305,6 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
             s.msgPreviewPromptAnswered = true
             s.mentionAlertsEnabled = true
             s.mentionSound = true
-            s.worldBuffsAlerts = true
-            s.worldBuffsExpiryAlert = true
             s.clanLfgAlertEnabled = true
             s.lfgWatchersEnabled = true
             s.lfgApplicantToasts = true
@@ -4313,7 +4312,10 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
             s.clanEventReminders = true
             s.spotterScoutAlert = true
             s.groupAvoidAlert = true
+            s.groupLeaverAlert = true
             s.spotterAutoShowHUD = true
+            s.chatScheduledSound = true
+            s.chatScheduledToast = true
             s.chatSound = true
             s.chatSoundWhispers = true
             s.chatSoundRooms = true
@@ -4939,13 +4941,13 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
         nf, L["Conversations Hub message font size:"], chatExtLast, -8,
         L["Help: Conversations Hub Font Size"],
         L["Adjusts the message text size inside the Main Window's Conversations & Private Rooms panel."],
-        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 16pt. You can also adjust this inside the Conversations panel menu."]
+        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 20pt. You can also adjust this inside the Conversations panel menu."]
     )
     Search.SetPendingMeta(
         L["Conversations Hub message font size:"],
         L["Help: Conversations Hub Font Size"],
         L["Adjusts the message text size inside the Main Window's Conversations & Private Rooms panel."],
-        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 16pt. You can also adjust this inside the Conversations panel menu."],
+        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 20pt. You can also adjust this inside the Conversations panel menu."],
         "conversations hub fonte font size texto tamanho letra"
     )
     local chatHubFontRow = CreateChoiceRow(nf, chatHubFontLbl, -6, {
@@ -4970,9 +4972,9 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
     AddDeps(deps.chatSoundOn, chatSoundWhispersCb, chatSoundRoomsCb, chatSoundAllianceCb, chatSoundGuildCb, chatSoundGroupCb)
 
     local guildAlertsHeader = AddSectionHeader(
-        nf, L["Guild, LFG & World Buff Alerts"], chatHubFontRow, -14,
-        L["Help: Guild & World Buff Alerts"],
-        L["Configure alerts for Guild LFG calls, scheduled Events, World Buff announcements, Scout shares, and Group Avoid safety warnings."],
+        nf, L["Guild, LFG & Group Alerts"], chatHubFontRow, -14,
+        L["Help: Guild, LFG & Group Alerts"],
+        L["Configure alerts for Guild LFG calls, scheduled Events, Scout shares, and Group Avoid or Early Leaver warnings."],
         L["Disable any alert type here or click the crossed-bell button directly on any notification popup."]
     )
     local clanLfgAlertCb = CreateCheckbox(
@@ -5139,8 +5141,6 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
                 s.alerts.chat = true
                 s.alerts.toast = true
                 s.alerts.sound = false
-                s.worldBuffsAlerts = true
-                s.worldBuffsExpiryAlert = true
                 s.toastDuration = 6
                 s.friendOnlineAlertMode = "all"
                 s.friendOnlineAlertToast = true
@@ -5215,6 +5215,7 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
                 s.chatRichFormatting = true
                 s.chatRoomShareHistoryOnJoin = true
                 s.chatScheduledSound = true
+                s.chatScheduledToast = true
                 s.chatHubFontSize = 0
                 s.clanLfgAlertEnabled = true
                 s.clanLfgAlertDungeonsOnly = true
@@ -5254,7 +5255,6 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
             ns:Emit("CHAT_UPDATED")
             ns:Emit("SOCIAL_MEMORY_UPDATED")
             ns:Emit("CLAN_UPDATED")
-            ns:Emit("WORLDBUFFS_UPDATED")
             NotifySettingChanged("SETTINGS_UPDATED")
             for _, sync in ipairs(syncFns) do sync() end
         end
@@ -5898,7 +5898,7 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         if ns.UI and ns.UI.OpenConfirmModal then
             ns.UI:OpenConfirmModal({
                 title = L["Restore Defaults (This Tab)"],
-                message = L["Are you sure you want to restore all Target Radar & World Buff settings on this tab to defaults?"],
+                message = L["Are you sure you want to restore all Radar & Map settings on this tab to defaults?"],
                 confirmText = L["Reset"],
                 confirmVariant = "danger",
                 onConfirm = DoReset,
@@ -5911,16 +5911,16 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         rd,
         resetRadarTabBtn,
         L["Help: Restore Radar Defaults"],
-        L["Resets every Target Radar, World Buff, and nameplate alert setting on this tab back to factory defaults."],
+        L["Resets every Target Radar, Keep Tracking, Collectibles Highlight, and Flight Times setting on this tab back to factory defaults."],
         L["Click and confirm to restore all Radar & Map settings without affecting your other tabs."]
     )
     Search.Register({
         kind = "action",
-        title = L["Restore Defaults (This Tab)"],
+        title = L["Radar & Map"] .. " - " .. L["Restore Defaults (This Tab)"],
         actionLabel = L["Restore Defaults (This Tab)"],
         widget = resetRadarTabBtn,
         helpTitle = L["Help: Restore Radar Defaults"],
-        description = L["Resets every Target Radar, World Buff, and nameplate alert setting on this tab back to factory defaults."],
+        description = L["Resets every Target Radar, Keep Tracking, Collectibles Highlight, and Flight Times setting on this tab back to factory defaults."],
         howText = L["Click and confirm to restore all Radar & Map settings without affecting your other tabs."],
         onTrigger = function() resetRadarTabBtn:Click() end,
     })
@@ -6277,8 +6277,8 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
             if NotifySettingChanged then NotifySettingChanged("CHAT_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("CHAT_UPDATED") end
         end,
         L["Help: Enemy Flee Bubble"],
-        L["Hides repetitive enemy 'attempts to run away in fear!' lines from chat and displays a crisp 'FLEEING!' warning badge directly above the fleeing enemy's nameplate bar (V hotkey)."],
-        L["Keep checked to keep General and Official chat clean in dungeons and the open world. With Enemy Nameplates active (default V key), the warning attaches straight to the fleeing enemy's 3D bar (or falls back to your Target frame when nameplates are off)."]
+        L["Hides repetitive enemy 'attempts to run away in fear!' lines from chat and displays pure 'Fleeing!' text (styled like official damage numbers) directly on the fleeing enemy in the world."],
+        L["Keep checked to keep General and Official chat clean in dungeons and the open world. With Enemy Nameplates active (default V key), the text appears directly over the fleeing enemy character on screen without boxes, icons, or target-portrait clutter."]
     )
 
     Search.SetPendingMeta(
@@ -6296,8 +6296,8 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
             if NotifySettingChanged then NotifySettingChanged("CHAT_UPDATED") else ns:Emit("SETTINGS_UPDATED"); ns:Emit("CHAT_UPDATED") end
         end,
         L["Help: Rising Flee Text"],
-        L["Floats a bold, rising 'Fleeing!' alert (styled like floating combat damage numbers) upward from the enemy's nameplate bar the moment it starts running away."],
-        L["Works alongside the overhead 'FLEEING!' nameplate badge so you catch runners immediately in AoE pulls, even out of the corner of your eye."]
+        L["Animates the 'Fleeing!' combat-style text so it pops and rises smoothly upward from the enemy character on screen, just like official damage numbers."],
+        L["Uncheck if you prefer the pure 'Fleeing!' combat text to stay briefly in place above the enemy character and fade out without rising."]
     )
 
     Search.SetPendingMeta(
@@ -6429,7 +6429,8 @@ local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettin
     })
 
     AddDeps(deps.officialChat, quickBtnCb, shortChanCb, senderTagsCb, editHistCb, fastScrollCb, modQuickActionsCb, hideOfficialGroupCb, hideOfficialGuildCb, hideOfficialWhisperCb, errOriginCb, hideAddonErrorsCb, separateAddonTabCb, showOtherAddonsCb, copyChatBtn)
-    AddDeps(deps.chat, separateWorldTabCb, monsterFleeCb, playerAfkBannerCb)
+    AddDeps(deps.chat, separateWorldTabCb)
+    AddDeps(deps.chatCore, monsterFleeCb, playerAfkBannerCb)
     AddDeps(deps.officialChatShortcutOn, chatButtonLockCb)
     AddDeps(deps.worldBubblesOn, worldBubblesClassCb)
     AddDeps(deps.monsterFleeOn, monsterFleeFloatingTextCb)
@@ -7361,20 +7362,11 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
             lootRollLayoutRow,
             lootRollHideOfficialCb,
             lootRollCompareTipCb,
-            lootRollCardLockCb
-        )
-        AddDeps(
-            depsTbl.group,
-            lootRollHelperCb,
+            lootRollCardLockCb,
             lootRollWinnerSoundCb,
             lootRollWinnerToastCb,
             lootRollWinnerChatCb,
-            lootRollBtnModeHeader,
-            lootRollBtnModeRow,
-            lootRollBtnLockCb,
-            lootRollAutoHideQbCb,
-            lootRollTrackChatCb,
-            openRollResultsBtn
+            lootRollTrackChatCb
         )
         return lootRollActRow
     end
@@ -8780,10 +8772,17 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
             if ns.Theme and ns.Theme.SyncOfficialFontScale then
                 ns.Theme:SyncOfficialFontScale(true)
             end
+            if ns.Minimap and ns.Minimap.ApplyExclusiveChatMode then ns.Minimap:ApplyExclusiveChatMode() end
             if ns.Minimap and ns.Minimap.Update then ns.Minimap:Update() end
             if ns.Clan and ns.Clan.SyncOfficialLfgEvents then
                 ns.Clan:SyncOfficialLfgEvents()
             end
+            if ns.LootRoll and ns.LootRoll.SyncEventRegistration then ns.LootRoll:SyncEventRegistration() end
+            if ns.LootRollUI and ns.LootRollUI.SyncResultsButton then ns.LootRollUI:SyncResultsButton() end
+            if ns.LootTrackerUI and ns.LootTrackerUI.SyncAutoVisibility then ns.LootTrackerUI:SyncAutoVisibility() end
+            if ns.WorldChatBubbles and ns.WorldChatBubbles.RefreshAll then ns.WorldChatBubbles:RefreshAll(true) end
+            if ns.SkillComboUI and ns.SkillComboUI.SyncAll then ns.SkillComboUI:SyncAll() end
+            if ns.KeepTracking and ns.KeepTracking.RefreshPicker then ns.KeepTracking:RefreshPicker() end
             ns:Emit("CHAT_UPDATED")
             ns:Emit("SOCIAL_MEMORY_UPDATED")
             ns:Emit("CLAN_UPDATED")
@@ -9108,6 +9107,7 @@ local function BuildPanelUnsafe()
         social = { _scModKey = "social" },
         watch = { _scModKey = "watch" },
         chat = { _scModKey = "chat" },
+        chatCore = {},
         officialChat = { _scModKey = "officialChat" },
         group = { _scModKey = "group" },
         lootroll = { _scModKey = "lootroll" },
@@ -9534,8 +9534,10 @@ local function BuildPanelUnsafe()
         end
 
         local s = ns.db and ns.db.settings
+        local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
+        local chatLoaded = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("chat")
+        local chatCoreOn = addonOn and chatLoaded and (not s or s.moduleChatEnabled ~= false)
         local modStates = {
-            wb = not s or s.embedWorldMap ~= false,
             radar = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("radar")) and (not s or s.spotterEnabled ~= false),
             gather = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("gather")) and (s ~= nil and s.gatherHighlightEnabled == true),
             keeptracking = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("keeptracking")) and (not s or s.keepTrackingEnabled ~= false),
@@ -9546,7 +9548,8 @@ local function BuildPanelUnsafe()
             watch = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("social")) and (not s or s.moduleWatchlistEnabled ~= false),
             nearby = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("social")) and (not s or s.moduleNearbyEnabled ~= false),
             chat = (not Compat or not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat"),
-            officialChat = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("chat")) and (not s or s.embedOfficialChat ~= false),
+            chatCore = chatCoreOn,
+            officialChat = chatLoaded and (not s or s.embedOfficialChat ~= false),
             group = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("group")) and (not s or s.moduleGroupEnabled ~= false),
             lootroll = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("lootroll")) and (s ~= nil and s.lootRollHelperEnabled == true),
             loottracker = (not Compat or not Compat.IsAddonModuleLoaded or Compat.IsAddonModuleLoaded("loottracker")) and (s ~= nil and s.lootTrackerEnabled == true),
@@ -9575,7 +9578,7 @@ local function BuildPanelUnsafe()
             { "genGroupHistOn", chatModOn and ((not s or s.generalChatHistorySave ~= false) or (not s or s.groupChatHistorySave ~= false)) },
             { "officialChatShortcutOn", not s or s.officialChatShortcutButton ~= false },
             { "worldBubblesOn", not s or s.worldChatBubblesStyled ~= false },
-            { "monsterFleeOn", chatModOn and (not s or s.monsterFleeBubble ~= false) },
+            { "monsterFleeOn", chatCoreOn and (not s or s.monsterFleeBubble ~= false) },
         }
         for _, pair in ipairs(subStates) do
             local list = deps[pair[1]]

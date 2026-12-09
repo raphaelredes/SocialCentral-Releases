@@ -526,13 +526,15 @@ local function EnsureModal()
         end
     end
 
-    local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-    topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-    topCloseBtn:SetScript("OnClick", function()
-        if m.input then m.input:ClearFocus() end
-        if m._multiEdit then m._multiEdit:ClearFocus() end
-        m:Hide()
-    end)
+    local topCloseBtn = Theme:CreateCloseButton(m, {
+        size = 22,
+        onClick = function()
+            if m.input then m.input:ClearFocus() end
+            if m._multiEdit then m._multiEdit:ClearFocus() end
+            m:Hide()
+        end,
+    })
+    topCloseBtn:SetPoint("TOPRIGHT", -8, -8)
     m.topCloseBtn = topCloseBtn
 
     m.helpBtn = AddHelp(
@@ -810,9 +812,8 @@ function UI:OpenConfirmModal(opts)
         m.title:SetJustifyH("LEFT")
         m.title:SetWordWrap(false)
 
-        local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function() m:Hide() end)
+        local topCloseBtn = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -8)
         m.topCloseBtn = topCloseBtn
 
         m.helpBtn = AddHelp(
@@ -974,9 +975,8 @@ function UI:OpenWatchlistDisambiguation(entryId)
         m.title:SetJustifyH("LEFT")
         m.title:SetWordWrap(true)
 
-        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
-        topClose:SetPoint("TOPRIGHT", -10, -10)
-        topClose:SetScript("OnClick", function() m:Hide() end)
+        local topClose = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+        topClose:SetPoint("TOPRIGHT", -8, -8)
         m.topClose = topClose
 
         m.helpBtn = AddHelp(
@@ -1548,13 +1548,15 @@ local function OpenEventModal(prefillTitle, prefillWhen, prefillCat)
         title:SetWordWrap(false)
         title:SetText(L["Create Clan Event Call"])
 
-        local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function()
-            if m.titleInput then m.titleInput:ClearFocus() end
-            if m.whenInput then m.whenInput:ClearFocus() end
-            m:Hide()
-        end)
+        local topCloseBtn = Theme:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                if m.titleInput then m.titleInput:ClearFocus() end
+                if m.whenInput then m.whenInput:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -8)
         m.topCloseBtn = topCloseBtn
 
         m.helpBtn = AddHelp(
@@ -1936,15 +1938,17 @@ local function OpenClanInfoModal()
         title:SetWordWrap(false)
         title:SetText(L["Clan Management & Info"])
 
-        local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function()
-            if m.sumIn then m.sumIn:ClearFocus() end
-            if m.schIn then m.schIn:ClearFocus() end
-            if m.rulIn then m.rulIn:ClearFocus() end
-            if m.conIn then m.conIn:ClearFocus() end
-            m:Hide()
-        end)
+        local topCloseBtn = Theme:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                if m.sumIn then m.sumIn:ClearFocus() end
+                if m.schIn then m.schIn:ClearFocus() end
+                if m.rulIn then m.rulIn:ClearFocus() end
+                if m.conIn then m.conIn:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -8)
         m.topCloseBtn = topCloseBtn
 
         m.helpBtn = AddHelp(
@@ -2160,13 +2164,15 @@ local function OpenDiplomacyModal(prefillGuild, prefillStance, prefillFaction)
         title:SetWordWrap(false)
         title:SetText(L["Guild Diplomacy Registry"])
 
-        local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function()
-            if m.guildIn then m.guildIn:ClearFocus() end
-            if m.reasonIn then m.reasonIn:ClearFocus() end
-            m:Hide()
-        end)
+        local topCloseBtn = Theme:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                if m.guildIn then m.guildIn:ClearFocus() end
+                if m.reasonIn then m.reasonIn:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -8)
         m.topCloseBtn = topCloseBtn
 
         m.helpBtn = AddHelp(
@@ -2456,11 +2462,9 @@ function UI:OpenClanAbsenceModal()
         title:SetPoint("TOPLEFT", 16, -14)
         title:SetText(L["Guild Absence / Vacation"])
 
-        local closeX = Theme:CreateButton(m, 22, 20, "X", "default")
-        closeX:SetPoint("TOPRIGHT", -10, -10)
-        closeX:SetScript("OnClick", function() m:Hide() end)
+        local closeX = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+        closeX:SetPoint("TOPRIGHT", -8, -8)
         m.closeX = closeX
-        m.topCloseBtn = closeX
         m.topCloseBtn = closeX
 
         m.helpBtn = AddHelp(
@@ -2559,11 +2563,9 @@ function UI:OpenCreateGuildPollModal(onCreated)
         title:SetPoint("TOPLEFT", 16, -14)
         title:SetText(L["Create Guild Poll"])
 
-        local closeX = Theme:CreateButton(m, 22, 20, "X", "default")
-        closeX:SetPoint("TOPRIGHT", -10, -10)
-        closeX:SetScript("OnClick", function() m:Hide() end)
+        local closeX = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+        closeX:SetPoint("TOPRIGHT", -8, -8)
         m.closeX = closeX
-        m.topCloseBtn = closeX
         m.topCloseBtn = closeX
 
         m.helpBtn = AddHelp(
@@ -2656,11 +2658,9 @@ function UI:OpenGuildPollsModal()
         title:SetPoint("TOPLEFT", 16, -14)
         title:SetText(L["Guild Polls & Voting"])
 
-        local closeX = Theme:CreateButton(m, 22, 20, "X", "default")
-        closeX:SetPoint("TOPRIGHT", -10, -10)
-        closeX:SetScript("OnClick", function() m:Hide() end)
+        local closeX = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+        closeX:SetPoint("TOPRIGHT", -8, -8)
         m.closeX = closeX
-        m.topCloseBtn = closeX
         m.topCloseBtn = closeX
 
         m.helpBtn = AddHelp(
@@ -2805,11 +2805,9 @@ function UI:OpenGuildRecruitmentModal()
         title:SetPoint("TOPLEFT", 16, -14)
         title:SetText(L["Guild Recruitment Card"])
 
-        local closeX = Theme:CreateButton(m, 22, 20, "X", "default")
-        closeX:SetPoint("TOPRIGHT", -10, -10)
-        closeX:SetScript("OnClick", function() m:Hide() end)
+        local closeX = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+        closeX:SetPoint("TOPRIGHT", -8, -8)
         m.closeX = closeX
-        m.topCloseBtn = closeX
         m.topCloseBtn = closeX
 
         m.helpBtn = AddHelp(
@@ -2937,9 +2935,8 @@ function UI:OpenMySocialProfileModal()
         title:SetPoint("TOPLEFT", 16, -14)
         title:SetText(L["My Social Profile (Opt-In)"])
 
-        local closeX = Theme:CreateButton(m, 22, 20, "X", "default")
-        closeX:SetPoint("TOPRIGHT", -10, -10)
-        closeX:SetScript("OnClick", function() m:Hide() end)
+        local closeX = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+        closeX:SetPoint("TOPRIGHT", -8, -8)
         m.closeX = closeX
         m.topCloseBtn = closeX
 
@@ -3112,13 +3109,15 @@ local function OpenAllianceManagementModal()
         title:SetWordWrap(false)
         title:SetText(L["Alliance Management & Whitelist"])
 
-        local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function()
-            if m.nameIn then m.nameIn:ClearFocus() end
-            if m.tokenIn then m.tokenIn:ClearFocus() end
-            m:Hide()
-        end)
+        local topCloseBtn = Theme:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                if m.nameIn then m.nameIn:ClearFocus() end
+                if m.tokenIn then m.tokenIn:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -8)
         m.topCloseBtn = topCloseBtn
 
         local helpBtn = AddHelp(
@@ -8612,6 +8611,7 @@ local function CreateClanPanel(parent)
         height = 22,
         placeholder = L["Search guild members..."],
         clearButton = true,
+        searchIcon = true,
     })
     peerSearch:SetPoint("LEFT", 0, 0)
     peerSearch:HookScript("OnTextChanged", function(selfBox)
@@ -9128,6 +9128,7 @@ local function CreateClanPanel(parent)
         height = 22,
         placeholder = L["Search guild or reason..."],
         clearButton = true,
+        searchIcon = true,
     })
     dipSearch:HookScript("OnTextChanged", function(selfBox)
         local q = selfBox:GetText() or ""
@@ -9516,6 +9517,7 @@ local function CreateClanPanel(parent)
         height = 22,
         placeholder = L["Search recipes or professions..."],
         clearButton = true,
+        searchIcon = true,
     })
     profSearch:HookScript("OnTextChanged", function(selfBox)
         local q = selfBox:GetText() or ""
@@ -10146,9 +10148,8 @@ function UI:OpenGuildRosterHistoryModal()
         title:SetText(L["Guild Roster History"])
         m.title = title
 
-        local closeBtn = Theme:CreateButton(m, 24, 22, "X", "default")
-        closeBtn:SetPoint("TOPRIGHT", -10, -10)
-        closeBtn:SetScript("OnClick", function() m:Hide() end)
+        local closeBtn = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+        closeBtn:SetPoint("TOPRIGHT", -8, -8)
         m.closeBtn = closeBtn
 
         m.helpBtn = AddHelp(
@@ -10318,6 +10319,7 @@ function UI:OpenGuildRosterHistoryModal()
             height = 22,
             placeholder = L["Search..."],
             clearButton = true,
+            searchIcon = true,
         })
         histSearchBox:SetPoint("LEFT", bar, "LEFT", 0, 0)
         histSearchBox:SetPoint("RIGHT", anchorRight, "LEFT", -6, 0)
@@ -10544,14 +10546,12 @@ local function BuildEmbeddedHostQuickButton(parent, winKey)
         J = L["Guild & Communities (J)"],
         C = L["Character & My Alts (C)"],
         I = L["Group Finder (I)"],
-        M = L["World Buffs (M)"],
     }
     local embedKeys = {
         O = "embedSocialWindow",
         J = "embedGuildWindow",
         C = "embedCharacterWindow",
         I = "embedLfgWindow",
-        M = "embedWorldMap",
     }
     return Theme:CreateOfficialQuickButton(parent, {
         name = "SocialCentralHostQuickBtn_" .. tostring(winKey),
@@ -10790,7 +10790,7 @@ local function BuildEmbeddedHostQuickButton(parent, winKey)
                 end
             end
             root:CreateButton(L["Settings"], function()
-                if ns.Settings and ns.Settings.Open then ns.Settings:Open("general") end
+                if ns.Settings and ns.Settings.Open then ns.Settings:Open("overview", "windows") end
             end)
         end,
     })
@@ -12731,6 +12731,12 @@ function UI._BuildMainFrameUnsafe()
     chromieIco:SetPoint("LEFT", chromieGuideBtn, "LEFT", 6, 0)
     chromieIco:SetTexture("Interface\\Icons\\INV_Misc_PocketWatch_02")
     chromieIco:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    if (chromieGuideBtn._textLayer or chromieGuideBtn).CreateMaskTexture and chromieIco.AddMaskTexture then
+        local cmask = (chromieGuideBtn._textLayer or chromieGuideBtn):CreateMaskTexture()
+        cmask:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        cmask:SetAllPoints(chromieIco)
+        chromieIco:AddMaskTexture(cmask)
+    end
     chromieGuideBtn._cIco = chromieIco
     chromieGuideBtn:SetPoint("RIGHT", headerHelp, "LEFT", -6, 0)
     chromieGuideBtn:SetScript("OnClick", function()
@@ -16855,7 +16861,6 @@ function UI:SyncWorldMapHostCoexistence()
     local wm = _G.WorldMapFrame
     local wmShown = wm and IsSafeHostObj(wm, true) and wm.IsShown and wm:IsShown() == true
     if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
-        or (ns.db and ns.db.settings and ns.db.settings.embedWorldMap == false)
     then
         wmShown = false
     end
@@ -16953,7 +16958,6 @@ end
 
 function MapCoex.QueueSync()
     if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
-        or (ns.db and ns.db.settings and ns.db.settings.embedWorldMap == false)
     then
         if next(MapCoex.suppressed) ~= nil or next(MapCoex.elevated) ~= nil then
             UI:SyncWorldMapHostCoexistence()
@@ -17030,8 +17034,7 @@ function MapCoex.AttachHooks()
             end)
             wm:HookScript("OnSizeChanged", function()
                 if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
-                    or (ns.db and ns.db.settings and ns.db.settings.embedWorldMap == false)
-                then
+                            then
                     return
                 end
                 if wm:IsShown() then
@@ -17043,8 +17046,7 @@ function MapCoex.AttachHooks()
                     if type(wm[mName]) == "function" then
                         hooksecurefunc(wm, mName, function()
                             if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
-                                or (ns.db and ns.db.settings and ns.db.settings.embedWorldMap == false)
-                            then
+                                                    then
                                 return
                             end
                             if wm:IsShown() then
@@ -17078,8 +17080,7 @@ function UI:InstallWorldMapCoexistenceHooks()
         if type(_G.UpdateUIPanelPositions) == "function" then
             hooksecurefunc("UpdateUIPanelPositions", function()
                 if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
-                    or (ns.db and ns.db.settings and ns.db.settings.embedWorldMap == false)
-                then
+                            then
                     if next(MapCoex.suppressed) ~= nil or next(MapCoex.elevated) ~= nil then
                         UI:SyncWorldMapHostCoexistence()
                     end
@@ -17095,8 +17096,7 @@ function UI:InstallWorldMapCoexistenceHooks()
         if type(_G.ShowUIPanel) == "function" then
             hooksecurefunc("ShowUIPanel", function(panelArg)
                 if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
-                    or (ns.db and ns.db.settings and ns.db.settings.embedWorldMap == false)
-                then
+                            then
                     if next(MapCoex.suppressed) ~= nil or next(MapCoex.elevated) ~= nil then
                         UI:SyncWorldMapHostCoexistence()
                     end
@@ -17972,20 +17972,16 @@ function UI._PopulateCommandsModal(m)
     hdr:SetPoint("TOPRIGHT", -14, -10)
     hdr:SetHeight(26)
 
-    local ico = hdr:CreateTexture(nil, "ARTWORK")
-    ico:SetSize(18, 18)
+    local ico = Theme:CreateOfficialPortrait(hdr, "Interface\\Icons\\INV_Misc_Book_09", 24)
     ico:SetPoint("LEFT", hdr, "LEFT", 0, 0)
-    ico:SetTexture("Interface\\Icons\\INV_Misc_Book_09")
-    ico:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
     local titleFs = hdr:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("title"))
     titleFs:SetPoint("LEFT", ico, "RIGHT", 8, 0)
     titleFs:SetText(L["Official & Addon Commands"])
     m.titleFs = titleFs
 
-    local closeX = Theme:CreateButton(hdr, 24, 22, "X", "default")
-    closeX:SetPoint("RIGHT", hdr, "RIGHT", 0, 0)
-    closeX:SetScript("OnClick", function() m:Hide() end)
+    local closeX = Theme:CreateCloseButton(hdr, { size = 22, onClick = function() m:Hide() end })
+    closeX:SetPoint("RIGHT", hdr, "RIGHT", 2, 0)
     m.closeX = closeX
 
     local helpBtn = Theme:CreateHelpButton(
@@ -18055,6 +18051,7 @@ function UI._PopulateCommandsModal(m)
         height = 24,
         maxLetters = 64,
         clearButton = true,
+        searchIcon = true,
         placeholder = L["Search command, alias, addon or description..."],
     })
     searchIn:SetPoint("LEFT", tabAddons, "RIGHT", 10, 0)

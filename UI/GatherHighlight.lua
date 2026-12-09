@@ -407,11 +407,12 @@ local function EnsureBeaconFrame()
     ico:SetTexture(ICON_COLLECTIBLE_BTN)
     f.ico = ico
 
-    local closeBtn = Theme:CreateButton(f, 18, 18, "X", "default")
-    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
-    closeBtn:SetScript("OnClick", function()
-        GatherUI:SetBeaconPreviewMode(false)
-    end)
+    local closeBtn = Theme:CreateCloseButton(f, {
+        size = 18,
+        hitInset = -2,
+        onClick = function() GatherUI:SetBeaconPreviewMode(false) end,
+    })
+    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -5, -5)
     closeBtn:Hide()
     f.closeBtn = closeBtn
 
@@ -1022,19 +1023,20 @@ local function EnsurePromptFrame()
     hdr:SetPoint("TOPRIGHT", -12, -10)
     hdr:SetHeight(24)
 
-    local hIco = hdr:CreateTexture(nil, "ARTWORK")
-    hIco:SetSize(16, 16)
+    local hIco = Theme:CreateOfficialPortrait(hdr, ICON_TEX, 22)
     hIco:SetPoint("LEFT", hdr, "LEFT", 0, 0)
-    hIco:SetTexture(ICON_TEX)
 
-    local closeBtn = Theme:CreateButton(hdr, 20, 18, "X", "default")
-    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 0, 0)
-    closeBtn:SetScript("OnClick", function()
-        if ns.GatherHighlight and ns.GatherHighlight.DismissPrompt then
-            ns.GatherHighlight:DismissPrompt(false)
-        end
-        m:Hide()
-    end)
+    local closeBtn = Theme:CreateCloseButton(hdr, {
+        size = 20,
+        hitInset = -2,
+        onClick = function()
+            if ns.GatherHighlight and ns.GatherHighlight.DismissPrompt then
+                ns.GatherHighlight:DismissPrompt(false)
+            end
+            m:Hide()
+        end,
+    })
+    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 2, 0)
     m.closeBtn = closeBtn
 
     local helpBtn = Theme:CreateHelpButton(

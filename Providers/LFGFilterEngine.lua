@@ -2135,9 +2135,8 @@ function LFG:OpenSavePresetModal(onSaved)
         titleFs:SetText(L["Save Filter Preset"])
         m.titleFs = titleFs
 
-        local closeBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        closeBtn:SetPoint("TOPRIGHT", -12, -12)
-        closeBtn:SetScript("OnClick", function() m:Hide() end)
+        local closeBtn = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+        closeBtn:SetPoint("TOPRIGHT", -10, -10)
         m.closeBtn = closeBtn
 
         local helpBtn = Theme:CreateHelpButton(
@@ -2238,9 +2237,8 @@ function LFG:OpenSoloLevelModal(onChanged)
         titleFs:SetText(L["Players Looking Level Range"])
         m.titleFs = titleFs
 
-        local closeBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        closeBtn:SetPoint("TOPRIGHT", -12, -12)
-        closeBtn:SetScript("OnClick", function() m:Hide() end)
+        local closeBtn = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+        closeBtn:SetPoint("TOPRIGHT", -10, -10)
         m.closeBtn = closeBtn
 
         local helpBtn = Theme:CreateHelpButton(
@@ -2820,24 +2818,23 @@ local function BuildDrawerHeader(drawer)
     hdrRule:SetPoint("BOTTOMRIGHT", hdr, "BOTTOMRIGHT", 0, -1)
     hdrRule:SetColorTexture(0.76, 0.58, 0.28, 0.34)
 
-    local logo = hdr:CreateTexture(nil, "ARTWORK")
-    logo:SetSize(22, 22)
+    local logo = Theme:CreateOfficialPortrait(hdr, ICON_TEX, 24)
     logo:SetPoint("LEFT", hdr, "LEFT", 4, 0)
-    logo:SetTexture(ICON_TEX)
 
-    local closeBtn = Theme:CreateButton(hdr, 26, 24, "X", "default")
-    SetDrawerBtnFont(closeBtn, _G.GameFontNormal)
-    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", -2, 0)
-    closeBtn:SetScript("OnClick", function()
-        if ns.db and ns.db.settings then
-            ns.db.settings.lfgSideDrawerOpen = false
-        end
-        LFG:HideSideDrawer(false)
-        if ns.LFGFrameTab and ns.LFGFrameTab.RefreshData then
-            ns.LFGFrameTab:RefreshData()
-        end
-        EmitBrowseChanged()
-    end)
+    local closeBtn = Theme:CreateCloseButton(hdr, {
+        size = 24,
+        onClick = function()
+            if ns.db and ns.db.settings then
+                ns.db.settings.lfgSideDrawerOpen = false
+            end
+            LFG:HideSideDrawer(false)
+            if ns.LFGFrameTab and ns.LFGFrameTab.RefreshData then
+                ns.LFGFrameTab:RefreshData()
+            end
+            EmitBrowseChanged()
+        end,
+    })
+    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 0, 0)
     drawer.closeBtn = closeBtn
 
     local helpBtn = Theme:CreateHelpButton(

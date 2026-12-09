@@ -3172,6 +3172,7 @@ local function SyncMailPickerBar(mailComposeFrame)
 
     if not mailPickerBar then
         local bar = CreateFrame("Frame", "SocialCentralMailAltBar", mailComposeFrame, "BackdropTemplate")
+        bar._scCompactTrim = true
         bar:EnableMouse(true)
         bar:SetClampedToScreen(true)
         local bg = bar:CreateTexture(nil, "BACKGROUND", nil, -8)
@@ -3570,7 +3571,7 @@ local function EnsureMailRecipientPicker()
                     end
                 end)
                 root:CreateButton(L["Settings"], function()
-                    if ns.Settings and ns.Settings.Open then ns.Settings:Open("overview") end
+                    if ns.Settings and ns.Settings.Open then ns.Settings:Open("overview", "windows") end
                 end)
             end,
         })

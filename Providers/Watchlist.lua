@@ -3260,7 +3260,7 @@ local function EnsureOfficialPopupAlertBanner()
     end
     local f = CreateFrame("Frame", "SocialCentralPopupAlertBanner", UIParent, "BackdropTemplate")
     f:Hide()
-    f:SetSize(380, 62)
+    f:SetSize(392, 66)
     f:SetPoint("TOP", UIParent, "TOP", 0, -140)
     f:EnableMouse(true)
     if ns.Theme and ns.Theme.PrepareTopOverlayModal then
@@ -3273,25 +3273,52 @@ local function EnsureOfficialPopupAlertBanner()
     local solidBg = f:CreateTexture(nil, "BACKGROUND", nil, -8)
     solidBg:SetAllPoints()
     solidBg:SetTexture("Interface\\Buttons\\WHITE8X8")
-    solidBg:SetVertexColor(0.16, 0.04, 0.05, 1.0)
+    solidBg:SetVertexColor(0.12, 0.05, 0.05, 1.0)
     f._solidOpaqueBg = solidBg
-    if f.SetBackdrop then
+    if ns.Theme and ns.Theme.ApplyBackdrop then
+        ns.Theme:ApplyBackdrop(f, "window")
+        if f.SetBackdropBorderColor then
+            f:SetBackdropBorderColor(0.92, 0.28, 0.24, 1.0)
+        end
+    elseif f.SetBackdrop then
         f:SetBackdrop({
             bgFile = "Interface\\Buttons\\WHITE8X8",
-            edgeFile = "Interface\\Buttons\\WHITE8X8",
-            edgeSize = 1,
-            insets = { left = 1, right = 1, top = 1, bottom = 1 },
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            tile = true,
+            tileEdge = true,
+            tileSize = 16,
+            edgeSize = 14,
+            insets = { left = 3, right = 3, top = 3, bottom = 3 },
         })
-        f:SetBackdropColor(0.16, 0.04, 0.05, 1.0)
-        f:SetBackdropBorderColor(0.95, 0.25, 0.25, 1.0)
+        f:SetBackdropColor(0.12, 0.05, 0.05, 1.0)
+        f:SetBackdropBorderColor(0.92, 0.28, 0.24, 1.0)
     end
+    local warnBar = f:CreateTexture(nil, "ARTWORK", nil, 2)
+    warnBar:SetWidth(3)
+    warnBar:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -4)
+    warnBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 3, 4)
+    warnBar:SetColorTexture(0.96, 0.26, 0.24, 0.96)
+    f._warnBar = warnBar
     if type(UISpecialFrames) == "table" then
         table.insert(UISpecialFrames, "SocialCentralPopupAlertBanner")
     end
 
-    local closeBtn = (ns.Theme and ns.Theme.CreateButton) and ns.Theme:CreateButton(f, 20, 20, "X", "default") or CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    local alertCrest
+    if ns.Theme and ns.Theme.CreateOfficialPortrait then
+        alertCrest = ns.Theme:CreateOfficialPortrait(f, "Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew", 26)
+    else
+        alertCrest = CreateFrame("Frame", nil, f)
+        alertCrest:SetSize(26, 26)
+        local tex = alertCrest:CreateTexture(nil, "ARTWORK")
+        tex:SetAllPoints()
+        tex:SetTexture("Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew")
+    end
+    alertCrest:SetPoint("LEFT", f, "LEFT", 11, 0)
+    f._alertCrest = alertCrest
+
+    local closeBtn = (ns.Theme and ns.Theme.CreateCloseButton) and ns.Theme:CreateCloseButton(f, { size = 20, hitInset = -2 }) or CreateFrame("Button", nil, f, "UIPanelCloseButton")
     closeBtn:SetSize(20, 20)
-    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
+    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -5, -5)
     closeBtn:SetScript("OnClick", HideOfficialPopupAlertBanner)
     f.closeBtn = closeBtn
 
@@ -3360,7 +3387,7 @@ local function EnsureOfficialPopupAlertBanner()
                 end
             end)
             root:CreateButton(L["Settings"], function()
-                if ns.Settings and ns.Settings.Open then ns.Settings:Open("general") end
+                if ns.Settings and ns.Settings.Open then ns.Settings:Open("general", "social") end
             end)
         end,
     }) or nil
@@ -3370,7 +3397,7 @@ local function EnsureOfficialPopupAlertBanner()
     end
 
     local titleFs = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    titleFs:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -8)
+    titleFs:SetPoint("TOPLEFT", f, "TOPLEFT", 46, -9)
     titleFs:SetPoint("RIGHT", quickBtn or closeBtn, "LEFT", -6, 0)
     titleFs:SetJustifyH("LEFT")
     titleFs:SetWordWrap(false)
@@ -3435,6 +3462,12 @@ local function CheckOfficialPopupAlert(rawName, contextKind)
     end
 
     local banner = EnsureOfficialPopupAlertBanner()
+    if ns.Theme and ns.Theme.ApplyBackdrop then
+        ns.Theme:ApplyBackdrop(banner, "window")
+        if banner.SetBackdropBorderColor then
+            banner:SetBackdropBorderColor(0.92, 0.28, 0.24, 1.0)
+        end
+    end
     banner.titleFs:SetText("|cffff5555[!] " .. ctxLabel .. ": " .. disp .. "|r")
     banner.detailFs:SetText("|cffffd24d" .. reasonStr .. "|r")
     banner:ClearAllPoints()

@@ -469,7 +469,7 @@ local function SyncModeHeaderControls(f)
         end
     end
     if f.hIco then
-        local icoSz = compact and 15 or 18
+        local icoSz = compact and 17 or 20
         f.hIco:SetSize(icoSz, icoSz)
     end
     if f.closeBtn then f.closeBtn:SetSize(btnW, btnH) end
@@ -1427,18 +1427,16 @@ function LootTrackerUI:EnsureWindow()
     hdrDiv:SetTexture(WHITE8X8)
     hdr._div = hdrDiv
 
-    local hIco = hdr:CreateTexture(nil, "ARTWORK")
-    hIco:SetSize(14, 14)
-    hIco:SetPoint("LEFT", hdr, "LEFT", 8, 0)
-    hIco:SetTexture(ICON_TRACKER)
-    hIco:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    local hIco = Theme:CreateOfficialPortrait(hdr, ICON_TRACKER, 20)
+    hIco:SetPoint("LEFT", hdr, "LEFT", 7, 0)
     f.hIco = hIco
 
-    local closeBtn = Theme:CreateButton(hdr, 19, 18, "X", "default")
-    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", -5, 0)
-    closeBtn:SetScript("OnClick", function()
-        LootTrackerUI:CloseWindow(true)
-    end)
+    local closeBtn = Theme:CreateCloseButton(hdr, {
+        size = 19,
+        hitInset = -2,
+        onClick = function() LootTrackerUI:CloseWindow(true) end,
+    })
+    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", -4, 0)
     closeBtn:HookScript("OnEnter", function(selfBtn)
         if GameTooltip then
             GameTooltip:SetOwner(selfBtn, (Theme and Theme.GetResponsiveTooltipAnchor) and Theme:GetResponsiveTooltipAnchor(selfBtn, "vertical") or "ANCHOR_TOP")
@@ -1804,7 +1802,7 @@ function LootTrackerUI:EnsureWindow()
     end)
     f.clearPlayerFilterBtn = clearPlayerFilterBtn
 
-    local searchBox = Theme:CreateEditBox(ctrlBar, { width = 260, height = 22, placeholder = L["Search item or player name..."] })
+    local searchBox = Theme:CreateEditBox(ctrlBar, { width = 260, height = 22, clearButton = true, searchIcon = true, placeholder = L["Search item or player name..."] })
     searchBox:HookScript("OnTextChanged", function(selfEd)
         LootTrackerUI.searchQuery = (selfEd.GetText and selfEd:GetText()) or ""
         LootTrackerUI._needsScrollReset = true

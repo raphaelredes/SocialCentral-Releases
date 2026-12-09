@@ -1416,20 +1416,27 @@ local function EnsureTimerBar()
     topRule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -1)
     f.topRule = topRule
 
-    local crestBox = CreateFrame("Frame", nil, f, "BackdropTemplate")
-    crestBox:SetSize(28, 28)
+    local crestBox
+    if Theme and Theme.CreateOfficialPortrait then
+        crestBox = Theme:CreateOfficialPortrait(f, ICON_FLIGHT_GRYPHON, 28)
+        f.icon = crestBox.icon
+    else
+        crestBox = CreateFrame("Frame", nil, f, "BackdropTemplate")
+        crestBox:SetSize(28, 28)
+        local icon = crestBox:CreateTexture(nil, "ARTWORK")
+        icon:SetPoint("TOPLEFT", crestBox, "TOPLEFT", 2, -2)
+        icon:SetPoint("BOTTOMRIGHT", crestBox, "BOTTOMRIGHT", -2, 2)
+        icon:SetTexture(ICON_FLIGHT_GRYPHON)
+        icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+        f.icon = icon
+    end
     crestBox:SetPoint("TOPLEFT", f, "TOPLEFT", 7, -6)
     f.crestBox = crestBox
 
-    local icon = crestBox:CreateTexture(nil, "ARTWORK")
-    icon:SetPoint("TOPLEFT", crestBox, "TOPLEFT", 2, -2)
-    icon:SetPoint("BOTTOMRIGHT", crestBox, "BOTTOMRIGHT", -2, 2)
-    icon:SetTexture(ICON_FLIGHT_GRYPHON)
-    icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    f.icon = icon
-
     local closeBtn
-    if Theme and Theme.CreateButton then
+    if Theme and Theme.CreateCloseButton then
+        closeBtn = Theme:CreateCloseButton(f, { size = 19, levelOffset = 12, hitInset = -2 })
+    elseif Theme and Theme.CreateButton then
         closeBtn = Theme:CreateButton(f, 18, 18, "X", "danger")
     else
         closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
@@ -1493,7 +1500,7 @@ local function EnsureTimerBar()
     local sb = CreateFrame("StatusBar", nil, f)
     sb:SetPoint("TOPLEFT", trackBg, "TOPLEFT", 0, 0)
     sb:SetPoint("BOTTOMRIGHT", trackBg, "BOTTOMRIGHT", 0, 0)
-    sb:SetStatusBarTexture(WHITE8X8_TEX)
+    sb:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
     sb:SetMinMaxValues(0, 1)
     sb:SetValue(0)
     sb:SetFrameLevel(f:GetFrameLevel() + 4)

@@ -111,16 +111,16 @@ local ACTION_CATALOG = {
         descKey = "Opens the floating Quick Reply chat box.",
         icon = "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up",
         onClick = function()
-            local chatModOn = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
             local isOfficial = ns.Compat and ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode()
-            if not chatModOn then
-                ns:Print("%s", L["Conversations / Chat module is disabled in Settings."])
-                OpenSettingsSafe("overview")
-                return
-            end
             if isOfficial then
                 ns:Print("%s", L["SocialCentral Chat is switched to Official WoW Chat mode in Settings -> General."])
-                OpenSettingsSafe("general")
+                OpenSettingsSafe("general", "theme")
+                return
+            end
+            local chatModOn = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
+            if not chatModOn then
+                ns:Print("%s", L["Conversations / Chat module is disabled in Settings."])
+                OpenSettingsSafe("overview", "windows")
                 return
             end
             if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() then
@@ -308,10 +308,16 @@ local ACTION_CATALOG = {
         descKey = "Opens SocialCentral Conversations & Private Rooms.",
         icon = "Interface\\AddOns\\SocialCentral\\Media\\toast-mail",
         onClick = function()
+            local isOfficial = ns.Compat and ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode()
+            if isOfficial then
+                ns:Print("%s", L["SocialCentral Chat is switched to Official WoW Chat mode in Settings -> General."])
+                OpenSettingsSafe("general", "theme")
+                return
+            end
             local chatModOn = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
             if not chatModOn then
                 ns:Print("%s", L["Conversations / Chat module is disabled in Settings."])
-                OpenSettingsSafe("overview")
+                OpenSettingsSafe("overview", "windows")
                 return
             end
             if ns.UI and ns.UI.ShowHub then
@@ -334,10 +340,16 @@ local ACTION_CATALOG = {
         descKey = "Opens your saved Personal Notes, Checklists, and Reminders directly.",
         icon = "Interface\\Buttons\\UI-GuildButton-PublicNote-Up",
         onClick = function()
+            local isOfficial = ns.Compat and ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode()
+            if isOfficial then
+                ns:Print("%s", L["SocialCentral Chat is switched to Official WoW Chat mode in Settings -> General."])
+                OpenSettingsSafe("general", "theme")
+                return
+            end
             local chatModOn = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
             if not chatModOn then
                 ns:Print("%s", L["Conversations / Chat module is disabled in Settings."])
-                OpenSettingsSafe("overview")
+                OpenSettingsSafe("overview", "windows")
                 return
             end
             if ns.NavigateToModule then
@@ -357,10 +369,16 @@ local ACTION_CATALOG = {
         descKey = "Opens the Fixed & Periodic Reminder scheduler for Personal Notes.",
         icon = "Interface\\Icons\\INV_Misc_PocketWatch_02",
         onClick = function()
+            local isOfficial = ns.Compat and ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode()
+            if isOfficial then
+                ns:Print("%s", L["SocialCentral Chat is switched to Official WoW Chat mode in Settings -> General."])
+                OpenSettingsSafe("general", "theme")
+                return
+            end
             local chatModOn = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
             if not chatModOn then
                 ns:Print("%s", L["Conversations / Chat module is disabled in Settings."])
-                OpenSettingsSafe("overview")
+                OpenSettingsSafe("overview", "windows")
                 return
             end
             if ns.SocialPanels and ns.SocialPanels.OpenScheduleMessageModal then
@@ -2005,14 +2023,11 @@ function QuickBar:EnsureCustomizeModal()
     hdr:SetHeight(28)
     m.hdr = hdr
 
-    local hIco = hdr:CreateTexture(nil, "ARTWORK")
-    hIco:SetSize(16, 16)
-    hIco:SetPoint("LEFT", hdr, "LEFT", 8, 0)
-    hIco:SetTexture(ICON_TEX)
+    local hIco = Theme:CreateOfficialPortrait(hdr, ICON_TEX, 22)
+    hIco:SetPoint("LEFT", hdr, "LEFT", 6, 0)
 
-    local closeBtn = Theme:CreateButton(hdr, 22, 20, "X", "default")
-    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", -5, 0)
-    closeBtn:SetScript("OnClick", function() m:Hide() end)
+    local closeBtn = Theme:CreateCloseButton(hdr, { size = 21, onClick = function() m:Hide() end })
+    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", -4, 0)
     m.closeBtn = closeBtn
 
     local helpBtn = Theme:CreateHelpButton(

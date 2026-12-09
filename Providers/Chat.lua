@@ -5082,7 +5082,16 @@ function Chat:SetScTabSeparated(enabled)
 end
 
 function Chat:IsAddonTabSeparated()
-    return (ns.db and ns.db.settings and ns.db.settings.separateAddonChatTab == true) == true
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat"))
+    then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    if s and s.moduleChatEnabled == false then
+        return false
+    end
+    return (s and s.separateAddonChatTab == true) == true
 end
 
 function Chat:EnsureAddonsThread()
@@ -5146,7 +5155,9 @@ function Chat:SetAddonTabSeparated(enabled)
 end
 
 function Chat:IsAddonChatErrorSuppressionEnabled()
-    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat"))
+    then
         return false
     end
     local s = ns.db and ns.db.settings
@@ -7054,11 +7065,62 @@ function Chat:_TryAbsorbLevelUpOrSpellLine(rawMsg, normPlain)
     return false
 end
 
+function Chat:IsInvalidCustomSetLinkLine(normPlain)
+    if type(normPlain) ~= "string" or normPlain == "" then
+        return false
+    end
+    for _, gKey in ipairs({
+        "LINK_CUSTOM_SET_INVALID",
+        "INVALID_CUSTOM_SET_LINK",
+        "ERR_INVALID_CUSTOM_SET_LINK",
+        "CUSTOM_SET_INVALID_LINK",
+        "ERR_CUSTOM_SET_INVALID",
+    }) do
+        local gVal = Safe.String(_G[gKey])
+        if gVal and gVal ~= "" then
+            local gLow = (Compat.LowerUtf8 and Compat.LowerUtf8(gVal)) or gVal:lower()
+            local gTrim = gLow:gsub("[%.!%?]+$", "")
+            if gTrim ~= "" and normPlain:find(gTrim, 1, true) then
+                return true
+            end
+        end
+    end
+    return normPlain:find("invalid custom set link", 1, true) ~= nil
+        or normPlain:find("invalid outfit link", 1, true) ~= nil
+        or normPlain:find("conjunto personalizado inválido", 1, true) ~= nil
+        or normPlain:find("conjunto personalizado invalido", 1, true) ~= nil
+        or normPlain:find("link de traje inválido", 1, true) ~= nil
+        or normPlain:find("link de traje invalido", 1, true) ~= nil
+        or normPlain:find("conjunto personalizado no válido", 1, true) ~= nil
+        or normPlain:find("conjunto personalizado no valido", 1, true) ~= nil
+        or normPlain:find("enlace de atuendo no válido", 1, true) ~= nil
+        or normPlain:find("enlace de atuendo no valido", 1, true) ~= nil
+end
+
+function Chat:NotifyInvalidCustomSetLink()
+    if self._notifyingInvalidCustomSet then
+        return
+    end
+    local monoNow = (GetTime and GetTime()) or 0
+    if self._lastInvalidCustomSetFeedbackAt and (monoNow - self._lastInvalidCustomSetFeedbackAt) < 2.0 then
+        return
+    end
+    self._lastInvalidCustomSetFeedbackAt = monoNow
+    self._notifyingInvalidCustomSet = true
+    local msgText = L["WoW rejected that copied /customset code (a known game client bug, not SocialCentral). Use Link Custom Set -> Post in Chat or Save in the Dressing Room instead."]
+    pcall(self.NotifyChatInlineFeedback, self, msgText, { duration = 9.0 })
+    self._notifyingInvalidCustomSet = false
+end
+
 function Chat:_DecorateGeneralOfficialLine(rawMsg, outText, normPlain, r, g, b)
     if type(normPlain) ~= "string" or normPlain == "" then
         return outText, "SYSTEM"
     end
     local cleanRaw = (type(rawMsg) == "string" and rawMsg ~= "") and rawMsg or outText
+    if self:IsInvalidCustomSetLinkLine(normPlain) then
+        local reasonMsg = L["WoW rejected that copied /customset code (a known game client bug, not SocialCentral). Use Link Custom Set -> Post in Chat or Save in the Dressing Room instead."]
+        return "|cffff6b6b[" .. L["Game Bug"] .. "]|r " .. self:WrapColorPreservingResets(cleanRaw, "|cfffecaca") .. " — |cffffd27a" .. reasonMsg .. "|r", "SYSTEM"
+    end
     local originPrefix = (string.format(L["Origin: %s"], ""):match("^([^%%]+)") or "Origin:"):lower()
     local isRedErr = ((tonumber(r) or 1.0) > 0.85 and (tonumber(g) or 1.0) < 0.35 and (tonumber(b) or 1.0) < 0.35)
     if isRedErr or normPlain:find(originPrefix, 1, true) or normPlain:find("[origin:", 1, true) or self:IsAddonActionBlockLine(rawMsg, normPlain) then
@@ -7709,7 +7771,7 @@ function Chat:ClassifyWhisperSystemNotice(rawMsg, normPlain)
 end
 
 function Chat:IsMonsterFleeEmote(msgRaw, authorRaw)
-    if Safe.IsSecret(msgRaw) or Safe.IsSecret(authorRaw) then
+    if Safe.IsSecret(msgRaw) then
         return false, nil, nil
     end
     local msg = Safe.String(msgRaw)
@@ -7721,6 +7783,7 @@ function Chat:IsMonsterFleeEmote(msgRaw, authorRaw)
     if not fleeVerbs then
         fleeVerbs = {
             "tenta fugir com medo",
+            "tenta fugir de medo",
             "tenta fugir apavorad",
             "tenta fugir aterrorizad",
             "tenta fugir amedrontad",
@@ -7730,16 +7793,22 @@ function Chat:IsMonsterFleeEmote(msgRaw, authorRaw)
             "tenta correr com medo",
             "foge com medo",
             "foge apavorad",
+            "foge em panico",
+            "foge em pânico",
             "attempts to run away in fear",
             "attempts to flee in fear",
             "attempts to escape in fear",
+            "attempts to run away in terror",
             "tries to run away in fear",
             "tries to flee in fear",
             "runs away in fear",
+            "flees in terror",
             "intenta huir atemorizad",
             "intenta huir con miedo",
             "intenta huir despavorid",
             "intenta escapar con miedo",
+            "intenta huir presa del pánico",
+            "intenta huir presa del panico",
             "huye atemorizad",
         }
         self._MONSTER_FLEE_PHRASES = fleeVerbs
@@ -7756,12 +7825,16 @@ function Chat:IsMonsterFleeEmote(msgRaw, authorRaw)
         return false, nil, nil
     end
 
-    local author = Safe.String(authorRaw)
+    local author = (not Safe.IsSecret(authorRaw)) and Safe.String(authorRaw) or nil
     local resolvedNpc = (author and author ~= "") and author or nil
     if (not resolvedNpc) and hitPos > 2 then
         local pre = msg:sub(1, hitPos - 1):gsub("^%s*(.-)%s*$", "%1")
-        pre = pre:gsub("^[¡!]+", ""):gsub("^%%1?%$?s%s*", "")
-        if pre ~= "" and pre:sub(1, 1) ~= "[" then
+        pre = pre:gsub("^[¡!]+", ""):gsub("^%%1?%$?s%s*", ""):gsub("^%s*(.-)%s*$", "%1")
+        local preLow = pre ~= "" and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(pre)) or string.lower(pre)) or nil
+        if preLow and preLow ~= "o" and preLow ~= "a" and preLow ~= "os" and preLow ~= "as"
+            and preLow ~= "the" and preLow ~= "el" and preLow ~= "la" and preLow ~= "los" and preLow ~= "las"
+            and pre:sub(1, 1) ~= "["
+        then
             resolvedNpc = pre
         end
     end
@@ -7789,10 +7862,15 @@ function Chat:IsMonsterFleeEmote(msgRaw, authorRaw)
 end
 
 function Chat:IsPlayerAfkSystemBannerEnabled()
-    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat") then
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat"))
+    then
         return false
     end
     local s = ns.db and ns.db.settings
+    if s and s.moduleChatEnabled == false then
+        return false
+    end
     return (not s) or s.playerAfkBanner ~= false
 end
 
@@ -7917,7 +7995,10 @@ function Chat:RecordGeneralOfficialFrameLine(rawMsg, r, g, b, skipEmit, allowCha
         return false, false
     end
     local sFlee = ns.db and ns.db.settings
-    if ((not sFlee) or sFlee.monsterFleeBubble ~= false) and self:IsMonsterFleeEmote(msg) then
+    if ((not sFlee) or sFlee.monsterFleeBubble ~= false)
+        and (not ns.WorldChatBubbles or not ns.WorldChatBubbles.IsEnemyNameplateDisplayPossible or ns.WorldChatBubbles:IsEnemyNameplateDisplayPossible())
+        and self:IsMonsterFleeEmote(msg)
+    then
         return false, false
     end
     if self:HandleSystemAfkLine(msg) then
@@ -8024,13 +8105,17 @@ function Chat:RecordGeneralOfficialFrameLine(rawMsg, r, g, b, skipEmit, allowCha
     if self:_WasRecentlyWorldOnlyNotice(msg) then
         return false, false
     end
-    local isOtherAddon = (not allowChannelBackfill) and (type(callerAddon) == "string" and callerAddon ~= "")
+    local isInvalidCustomSet = (not allowChannelBackfill) and self:IsInvalidCustomSetLinkLine(normPlain)
+    if isInvalidCustomSet then
+        self:NotifyInvalidCustomSetLink()
+    end
+    local isOtherAddon = (not allowChannelBackfill) and (not isInvalidCustomSet) and (type(callerAddon) == "string" and callerAddon ~= "")
     local monoNowLine = (GetTime and GetTime()) or 0
-    local extractedErrOrigin = (not allowChannelBackfill and not isOtherAddon)
+    local extractedErrOrigin = (not allowChannelBackfill and not isOtherAddon and not isInvalidCustomSet)
         and (self:_ExtractThirdPartyOriginFromText(msg) or self:_MatchRecentThirdPartyError(normPlain, monoNowLine))
         or nil
     local isAddonError = (extractedErrOrigin ~= nil and extractedErrOrigin ~= "")
-    if (not allowChannelBackfill) and (not isOtherAddon) and (not isAddonError) and self:IsAddonActionBlockLine(msg, normPlain) then
+    if (not allowChannelBackfill) and (not isOtherAddon) and (not isAddonError) and (not isInvalidCustomSet) and self:IsAddonActionBlockLine(msg, normPlain) then
         isAddonError = true
         extractedErrOrigin = L["Addons"]
     end
@@ -8408,7 +8493,10 @@ function Chat:OnWorldNoticeEvent(eventName, msgRaw, authorRaw, ...)
             self:_RememberMonsterWorldNotice(eventName, hasNpc and author or nil, cleanMsg, emoteLine)
             if eventName == "CHAT_MSG_MONSTER_EMOTE" then
                 local sFlee = ns.db and ns.db.settings
-                if ((not sFlee) or (sFlee.monsterFleeBubble ~= false)) and self:IsMonsterFleeEmote(emoteLine, hasNpc and author or nil) then
+                if ((not sFlee) or (sFlee.monsterFleeBubble ~= false))
+                    and (not ns.WorldChatBubbles or not ns.WorldChatBubbles.IsEnemyNameplateDisplayPossible or ns.WorldChatBubbles:IsEnemyNameplateDisplayPossible())
+                    and self:IsMonsterFleeEmote(emoteLine, hasNpc and author or nil)
+                then
                     return
                 end
             end
@@ -19112,29 +19200,29 @@ function Chat:_EnforceOfficialEditBoxTarget(activeEb, wantKind, wantChanId, clea
     local changed = false
     if wantKind and (postEbType ~= wantKind or (postTell ~= nil and postTell ~= "")) then
         if wantKind ~= "WHISPER" then
-            if activeEb.SetAttribute then
-                pcall(activeEb.SetAttribute, activeEb, "tellTarget", nil)
-            end
             if type(activeEb.SetTellTarget) == "function" then
                 pcall(activeEb.SetTellTarget, activeEb, nil)
+            elseif activeEb.SetAttribute then
+                pcall(activeEb.SetAttribute, activeEb, "tellTarget", nil)
+                activeEb.tellTarget = nil
             end
-            activeEb.tellTarget = nil
         end
         if type(activeEb.SetChatType) == "function" then
             pcall(activeEb.SetChatType, activeEb, wantKind)
-        end
-        if activeEb.SetAttribute then
+            if type(activeEb.SetStickyType) == "function" then
+                pcall(activeEb.SetStickyType, activeEb, wantKind)
+            end
+        elseif activeEb.SetAttribute then
             pcall(activeEb.SetAttribute, activeEb, "chatType", wantKind)
             pcall(activeEb.SetAttribute, activeEb, "stickyType", wantKind)
         end
         changed = true
     end
     if wantChanId and postChanTgt ~= wantChanId then
-        if activeEb.SetAttribute then
-            pcall(activeEb.SetAttribute, activeEb, "channelTarget", wantChanId)
-        end
         if type(activeEb.SetChannelTarget) == "function" then
             pcall(activeEb.SetChannelTarget, activeEb, wantChanId)
+        elseif activeEb.SetAttribute then
+            pcall(activeEb.SetAttribute, activeEb, "channelTarget", wantChanId)
         end
         changed = true
     end
@@ -21906,7 +21994,9 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         return ok
     end
 
-    if _G.hash_SecureCmdList and _G.hash_SecureCmdList[slashKey] ~= nil then
+    if (_G.hash_SecureCmdList and _G.hash_SecureCmdList[slashKey] ~= nil)
+        or slashKey == "/CUSTOMSET" or slashKey == "/OUTFIT"
+    then
         OpenBlizzardChatPrefill(trimmed)
         return true, "slash_prefilled"
     end
@@ -24648,11 +24738,13 @@ local function InstallOfficialChatCaptureHooks()
             end
             if cf.HookScript then
                 cf:HookScript("OnMouseWheel", function(frame, delta)
-                    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat"))
+                    then
                         return
                     end
                     local st = ns.db and ns.db.settings
-                    if st and (st.embedOfficialChat == false or st.officialChatFastScroll == false) then
+                    if st and (st.moduleChatEnabled == false or st.embedOfficialChat == false or st.officialChatFastScroll == false) then
                         return
                     end
                     if not delta or delta == 0 then return end
@@ -24679,10 +24771,14 @@ end
 
 function Chat:RecordSentInputHistory(rawLine, requireOfficialEmbed)
     if restoringEditHistory then return end
-    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat"))
+    then
+        return
+    end
     if Safe.IsSecret(rawLine) then return end
     local st = ns.db and ns.db.settings
-    if st and st.officialChatEditHistory == false then
+    if st and (st.moduleChatEnabled == false or st.officialChatEditHistory == false) then
         return
     end
     if requireOfficialEmbed and st and st.embedOfficialChat == false then
@@ -24730,7 +24826,9 @@ local function SaveOfficialEditHistoryLine(rawLine)
 end
 
 local function RestoreSavedEditHistory()
-    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat"))
+    then
         return
     end
     local st = ns.db and ns.db.settings
@@ -24768,7 +24866,8 @@ local function InstallOfficialEditBoxHistoryHooks()
         seenBoxes[eb] = true
         hooksecurefunc(eb, "AddHistoryLine", function(selfEb, text)
             if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
-                or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+                or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat"))
+                or (ns.db and ns.db.settings and (ns.db.settings.moduleChatEnabled == false or ns.db.settings.embedOfficialChat == false))
             then
                 return
             end
@@ -24829,7 +24928,9 @@ end
 Chat._SHIELD_CLEAN = Chat._SHIELD_CLEAN or { blocked = false }
 
 local function EvaluateShieldDecision(eventName, text, author, guid, lineID, channelLabel)
-    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat"))
+    then
         return Chat._SHIELD_CLEAN
     end
     local cacheKey = (lineID and lineID ~= 0) and (tostring(eventName) .. ":" .. tostring(lineID)) or nil
@@ -24853,7 +24954,7 @@ local function EvaluateShieldDecision(eventName, text, author, guid, lineID, cha
     local s = ns.db and ns.db.settings
     if eventName == "CHAT_MSG_MONSTER_EMOTE" then
         if ((not s) or (s.moduleChatEnabled ~= false and s.monsterFleeBubble ~= false))
-            and (not ns.WorldChatBubbles or not ns.WorldChatBubbles.IsMonsterFleeEnabled or ns.WorldChatBubbles:IsMonsterFleeEnabled())
+            and (not ns.WorldChatBubbles or not ns.WorldChatBubbles.IsEnemyNameplateDisplayPossible or ns.WorldChatBubbles:IsEnemyNameplateDisplayPossible())
             and Chat:IsMonsterFleeEmote(text, author)
         then
             return { blocked = true }
@@ -25198,7 +25299,9 @@ function Chat._ReturnOfficialFilterSafe(ok, ...)
 end
 
 function Chat._OfficialChatShieldFilterImpl(_, eventName, msgRaw, authorRaw, ...)
-    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat"))
+    then
         return false
     end
     if eventName == "CHAT_MSG_BN_WHISPER" or eventName == "CHAT_MSG_BN_WHISPER_INFORM" then
@@ -26553,7 +26656,9 @@ end
 Chat._dispatchOfficialFallback = OnChatEvent
 
 function Chat:IsErrorOriginTaggingEnabled()
-    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat"))
+    then
         return false
     end
     local s = ns.db and ns.db.settings
@@ -26798,7 +26903,10 @@ function Chat:InstallErrorOriginTracker()
 
     local function HandleOfficialSendText(eb, explicitText)
         if not eb then return end
-        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat"))
+            or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+        then
             return
         end
         local nowT = (GetTime and GetTime()) or 0
@@ -27450,6 +27558,7 @@ function Chat:InstallErrorOriginChatFilter()
     self._errorOriginFilterRegistered = true
     local function ErrorOriginSystemFilterImpl(_, _, msgRaw, ...)
         if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat"))
             or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
         then
             return false

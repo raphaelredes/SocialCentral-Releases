@@ -988,12 +988,15 @@ function WorldChatBubbles:IsMonsterFleeFloatingTextEnabled()
     return (not s) or s.monsterFleeFloatingText ~= false
 end
 
-local FLEE_BADGE_HOLD_SEC = 3.8
-local FLEE_FLOAT_DURATION = 1.85
-local FLEE_FLOAT_COOLDOWN = 1.5
-local FLEE_FLOAT_RISE_Y = 70
+local FLEE_BADGE_HOLD_SEC = 3.0
+local FLEE_FLOAT_WAIT_SEC = 2.4
+local FLEE_FLOAT_DURATION = 1.55
+local FLEE_FLOAT_COOLDOWN = 1.2
+local FLEE_FLOAT_BASE_Y = -10
+local FLEE_BASE_FONT_PX = 32
 local fleePlateByUnit = {}
 local fleeFloatLastAt = {}
+local fleePlateLastFloatAt = setmetatable({}, { __mode = "k" })
 
 local function CanAccessNamePlate(plate)
     if (not plate) or type(plate) ~= "table" then
@@ -1011,18 +1014,17 @@ local function CanAccessNamePlate(plate)
     return true
 end
 
-local function SafePlateIsShown(plate)
-    if (not CanAccessNamePlate(plate)) or (not plate.IsShown) then
+local function SafePlateNotHidden(plate)
+    if not CanAccessNamePlate(plate) then
         return false
     end
-    local ok, shown = pcall(plate.IsShown, plate)
-    if not ok then
-        return false
+    if plate.IsShown then
+        local ok, shown = pcall(plate.IsShown, plate)
+        if ok and (not (Safe and Safe.IsSecret and Safe.IsSecret(shown))) and shown == false then
+            return false
+        end
     end
-    if Safe and Safe.IsSecret and Safe.IsSecret(shown) then
-        return false
-    end
-    return shown == true
+    return true
 end
 
 local function IsPlateAnchorSafe(plate)
@@ -1032,6 +1034,44 @@ local function IsPlateAnchorSafe(plate)
     if plate.IsAnchoringRestricted then
         local okR, restricted = pcall(plate.IsAnchoringRestricted, plate)
         if (not okR) or restricted then
+            return false
+        end
+    end
+    return true
+end
+
+local function EnsureFleeHostFrame()
+    if WorldChatBubbles._fleeHost then
+        return WorldChatBubbles._fleeHost
+    end
+    local host = CreateFrame("Frame", nil, UIParent)
+    host:SetAllPoints(UIParent)
+    host:SetFrameStrata("LOW")
+    host:SetFrameLevel(320)
+    host:EnableMouse(false)
+    host:Show()
+    WorldChatBubbles._fleeHost = host
+    return host
+end
+
+function WorldChatBubbles:IsEnemyNameplateDisplayPossible()
+    if not self:IsMonsterFleeEnabled() then
+        return false
+    end
+    if not ReadBubbleCVarBool("nameplateShowEnemies") then
+        return false
+    end
+    if C_NamePlate and C_NamePlate.GetNamePlates then
+        local okList, plates = pcall(C_NamePlate.GetNamePlates, false)
+        if (not okList) or (type(plates) ~= "table") then
+            okList, plates = pcall(C_NamePlate.GetNamePlates)
+        end
+        if okList and type(plates) == "table" and #plates > 0 then
+            for i = 1, #plates do
+                if IsPlateAnchorSafe(plates[i]) then
+                    return true
+                end
+            end
             return false
         end
     end
@@ -1056,7 +1096,7 @@ local function GetPlateUnitTokenSafe(plate)
     local tok = Safe and Safe.String and Safe.String(plate.namePlateUnitToken) or nil
     if (not tok) and plate.UnitFrame then
         local uf = plate.UnitFrame
-        if type(uf) == "table" and (not (Safe and Safe.IsSecret and Safe.IsSecret(uf))) then
+        if CanAccessObj(uf) and type(uf) == "table" then
             local okU, uRaw = pcall(function() return uf.unit end)
             if okU then
                 tok = Safe and Safe.String and Safe.String(uRaw) or nil
@@ -1070,19 +1110,27 @@ local function GetSafePlateForUnit(unit)
     if (not unit) or (not C_NamePlate) then
         return nil
     end
-    local cached = fleePlateByUnit[unit]
-    if cached and IsPlateAnchorSafe(cached) and SafePlateIsShown(cached) then
-        return cached
-    end
     if C_NamePlate.GetNamePlateForUnit then
         local okP, pl = pcall(C_NamePlate.GetNamePlateForUnit, unit, false)
         if (not okP) or (not pl) then
             okP, pl = pcall(C_NamePlate.GetNamePlateForUnit, unit)
         end
-        if okP and IsPlateAnchorSafe(pl) and SafePlateIsShown(pl) then
-            fleePlateByUnit[unit] = pl
+        if okP and IsPlateAnchorSafe(pl) and SafePlateNotHidden(pl) then
+            if unit:sub(1, 9) == "nameplate" then
+                fleePlateByUnit[unit] = pl
+            end
             return pl
         end
+    end
+    if unit:sub(1, 9) == "nameplate" then
+        local cached = fleePlateByUnit[unit]
+        if cached and IsPlateAnchorSafe(cached) and SafePlateNotHidden(cached) then
+            local cTok = GetPlateUnitTokenSafe(cached)
+            if cTok == unit then
+                return cached
+            end
+        end
+        fleePlateByUnit[unit] = nil
     end
     if C_NamePlate.GetNamePlates and UnitIsUnit then
         local okList, plates = pcall(C_NamePlate.GetNamePlates, false)
@@ -1092,10 +1140,12 @@ local function GetSafePlateForUnit(unit)
         if okList and type(plates) == "table" then
             for i = 1, #plates do
                 local pl = plates[i]
-                if IsPlateAnchorSafe(pl) and SafePlateIsShown(pl) then
+                if IsPlateAnchorSafe(pl) and SafePlateNotHidden(pl) then
                     local tok = GetPlateUnitTokenSafe(pl)
                     if tok and (tok == unit or (Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsUnit, tok, unit)) == true)) then
-                        fleePlateByUnit[unit] = pl
+                        if tok:sub(1, 9) == "nameplate" then
+                            fleePlateByUnit[tok] = pl
+                        end
                         return pl
                     end
                 end
@@ -1105,158 +1155,78 @@ local function GetSafePlateForUnit(unit)
     return nil
 end
 
-local function CreateFleeBubbleFrame(parentFrame)
-    local isPlateChild = (parentFrame ~= nil and parentFrame ~= UIParent)
-    local f = CreateFrame("Frame", nil, parentFrame or UIParent)
-    if isPlateChild then
-        local pLvl = (parentFrame.GetFrameLevel and parentFrame:GetFrameLevel()) or 1
-        f:SetFrameLevel(math.min(9500, math.max(180, pLvl + 65)))
-    else
-        f:SetFrameStrata("MEDIUM")
-        f:SetFrameLevel(140)
-        f:SetClampedToScreen(true)
+local function ResolveOfficialDamageFont()
+    if type(_G.DAMAGE_TEXT_FONT) == "string" and _G.DAMAGE_TEXT_FONT ~= "" then
+        return _G.DAMAGE_TEXT_FONT
     end
+    if type(_G.STANDARD_TEXT_FONT) == "string" and _G.STANDARD_TEXT_FONT ~= "" then
+        return _G.STANDARD_TEXT_FONT
+    end
+    return "Fonts\\FRIZQT__.TTF"
+end
+
+local function ApplyFleeCombatTextStyle(txtFs, fontSize)
+    if not txtFs then
+        return
+    end
+    local fPath = ResolveOfficialDamageFont()
+    local sizeNum = fontSize or FLEE_BASE_FONT_PX
+    if txtFs.SetFont then
+        local okFont = pcall(txtFs.SetFont, txtFs, fPath, sizeNum, "OUTLINE")
+        if not okFont then
+            local fallbackPath = (type(_G.STANDARD_TEXT_FONT) == "string" and _G.STANDARD_TEXT_FONT ~= "" and _G.STANDARD_TEXT_FONT)
+                or "Fonts\\FRIZQT__.TTF"
+            pcall(txtFs.SetFont, txtFs, fallbackPath, sizeNum, "OUTLINE")
+        end
+    end
+    txtFs:SetTextColor(1.0, 0.82, 0.0, 1.0)
+    txtFs:SetShadowColor(0.0, 0.0, 0.0, 0.85)
+    txtFs:SetShadowOffset(1.0, -1.0)
+end
+
+local function ComputeFleePopScale(elapsed)
+    if elapsed < 0.06 then
+        return 0.60 + (0.44 * (elapsed / 0.06))
+    elseif elapsed < 0.19 then
+        return 1.04 - (0.34 * ((elapsed - 0.06) / 0.13))
+    end
+    return 0.70
+end
+
+local function CreateFleeSteadyTextFrame()
+    local host = EnsureFleeHostFrame()
+    local f = CreateFrame("Frame", nil, host)
+    f:SetSize(220, 44)
+    f:SetFrameLevel(330)
     f:EnableMouse(false)
     f:Hide()
 
-    local function MakeTex(subLevel, path)
-        local t = f:CreateTexture(nil, "BACKGROUND", nil, subLevel)
-        if path then
-            t:SetTexture(path)
-        end
-        return t
-    end
+    local box = CreateFrame("Frame", nil, f)
+    box:SetSize(220, 44)
+    box:SetPoint("CENTER", f, "CENTER", 0, 0)
+    box:EnableMouse(false)
+    f.scaleBox = box
 
-    f.glow = f:CreateTexture(nil, "BACKGROUND", nil, -7)
-    f.glow:SetTexture(TOAST_GLOW_TEX)
-    f.glow:SetBlendMode("ADD")
-    f.glow:SetVertexColor(1.0, 0.36, 0.12, 0.45)
-
-    f.topFill = MakeTex(-6, WHITE8X8)
-    f.botFill = MakeTex(-6, WHITE8X8)
-    f.midFill = MakeTex(-6, WHITE8X8)
-    f.tlFill = MakeTex(-6, BUBBLE_CORNER_TEX)
-    f.tlFill:SetTexCoord(0, 1, 0, 1)
-    f.trFill = MakeTex(-6, BUBBLE_CORNER_TEX)
-    f.trFill:SetTexCoord(1, 0, 0, 1)
-    f.blFill = MakeTex(-6, BUBBLE_CORNER_TEX)
-    f.blFill:SetTexCoord(0, 1, 1, 0)
-    f.brFill = MakeTex(-6, BUBBLE_CORNER_TEX)
-    f.brFill:SetTexCoord(1, 0, 1, 0)
-    f.sheenStrip = MakeTex(-5, WHITE8X8)
-    f.rimBot = MakeTex(-5, WHITE8X8)
-    f.fillList = {
-        f.topFill, f.botFill, f.midFill,
-        f.tlFill, f.trFill, f.blFill, f.brFill,
-    }
-
-    f.ico = f:CreateTexture(nil, "OVERLAY", nil, 2)
-    f.ico:SetSize(14, 14)
-    f.ico:SetTexture("Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew")
-    f.ico:SetPoint("LEFT", f, "LEFT", 7, 0)
-
-    local fontObj = (Theme and Theme.GetFontObject and Theme:GetFontObject("highlight")) or "GameFontHighlightSmall"
-    f.txt = f:CreateFontString(nil, "OVERLAY", fontObj)
-    f.txt:SetJustifyH("LEFT")
+    local fontObj = (Theme and Theme.GetFontObject and Theme:GetFontObject("title")) or "GameFontNormalLarge"
+    f.txt = box:CreateFontString(nil, "OVERLAY", fontObj)
+    f.txt:SetJustifyH("CENTER")
     f.txt:SetWordWrap(false)
-    f.txt:SetPoint("LEFT", f.ico, "RIGHT", 4, 0)
-    f.txt:SetTextColor(1.0, 0.85, 0.28, 1.0)
-    f.txt:SetShadowColor(0.0, 0.0, 0.0, 0.95)
-    f.txt:SetShadowOffset(1, -1)
-    if Theme and Theme.GetAddonChatFontSpec then
-        local fPath, fSize = Theme:GetAddonChatFontSpec()
-        if fPath and fSize then
-            f.txt:SetFont(fPath, math.max(12, math.min(16, fSize)), "OUTLINE")
-        end
-    end
+    f.txt:SetPoint("CENTER", box, "CENTER", 0, 0)
+    ApplyFleeCombatTextStyle(f.txt, FLEE_BASE_FONT_PX)
     return f
 end
 
-local function LayoutAndThemeFleeFrame(f, msgText)
-    if Theme and Theme.GetAddonChatFontSpec and f.txt and f.txt.SetFont then
-        local fPath, fSize = Theme:GetAddonChatFontSpec()
-        if fPath and fSize then
-            f.txt:SetFont(fPath, math.max(12, math.min(16, fSize)), "OUTLINE")
-        end
-    end
-    f.txt:SetText(msgText or "")
-    f.txt:SetWidth(0)
-    local rawStrW = (f.txt.GetUnboundedStringWidth and f.txt:GetUnboundedStringWidth()) or f.txt:GetStringWidth() or 68
-    local textH = math.max(13, math.ceil(f.txt:GetStringHeight() or 13))
-    local bw = math.min(200, math.max(84, math.ceil(rawStrW) + 33))
-    local bh = math.max(22, textH + 8)
-    local r = math.max(5, math.min(7, math.floor(bh * 0.34)))
-    local midH = math.max(0, bh - (r * 2))
-
-    f:SetSize(bw, bh)
-    f.glow:ClearAllPoints()
-    f.glow:SetPoint("TOPLEFT", f, "TOPLEFT", -10, 7)
-    f.glow:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 10, -7)
-
-    f.tlFill:ClearAllPoints(); f.tlFill:SetSize(r, r); f.tlFill:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
-    f.trFill:ClearAllPoints(); f.trFill:SetSize(r, r); f.trFill:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
-    f.blFill:ClearAllPoints(); f.blFill:SetSize(r, r); f.blFill:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
-    f.brFill:ClearAllPoints(); f.brFill:SetSize(r, r); f.brFill:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
-
-    f.topFill:ClearAllPoints()
-    f.topFill:SetPoint("TOPLEFT", f, "TOPLEFT", r, 0)
-    f.topFill:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", -r, -r)
-
-    f.botFill:ClearAllPoints()
-    f.botFill:SetPoint("TOPLEFT", f, "BOTTOMLEFT", r, r)
-    f.botFill:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -r, 0)
-
-    f.midFill:ClearAllPoints()
-    if midH >= 1 then
-        f.midFill:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -r)
-        f.midFill:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, r)
-        f.midFill:Show()
-    else
-        f.midFill:Hide()
-    end
-
-    f.sheenStrip:ClearAllPoints()
-    f.sheenStrip:SetPoint("TOPLEFT", f, "TOPLEFT", r, -1)
-    f.sheenStrip:SetPoint("TOPRIGHT", f, "TOPRIGHT", -r, -1)
-    f.sheenStrip:SetHeight(2)
-
-    f.rimBot:ClearAllPoints()
-    f.rimBot:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", r, 1)
-    f.rimBot:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -r, 1)
-    f.rimBot:SetHeight(1)
-
-    local pal = Theme and Theme.GetPalette and Theme:GetPalette() or nil
-    local pKey = (pal and pal.key) or "dark"
-    local fr, fg, fb = 0.145, 0.032, 0.038
-    if pKey == "blizzard" then
-        fr, fg, fb = 0.175, 0.052, 0.038
-    elseif pKey == "native" then
-        fr, fg, fb = 0.155, 0.030, 0.048
-    end
-    for i = 1, #f.fillList do
-        f.fillList[i]:SetVertexColor(fr, fg, fb, 0.94)
-    end
-    f.sheenStrip:SetVertexColor(1.0, 0.48, 0.14, 0.92)
-    f.rimBot:SetVertexColor(0.92, 0.22, 0.16, 0.72)
-end
-
-local function EnsurePlateFleeBubble(plate)
+local function EnsurePlateFleeText(plate)
     WorldChatBubbles._plateFlees = WorldChatBubbles._plateFlees or setmetatable({}, { __mode = "k" })
     local f = WorldChatBubbles._plateFlees[plate]
     if not f then
-        f = CreateFleeBubbleFrame(plate)
+        f = CreateFleeSteadyTextFrame()
         WorldChatBubbles._plateFlees[plate] = f
-    else
-        local pLvl = (plate.GetFrameLevel and plate:GetFrameLevel()) or 1
-        local wantLvl = math.min(9500, math.max(180, pLvl + 65))
-        if f.GetFrameLevel and f:GetFrameLevel() < wantLvl then
-            f:SetFrameLevel(wantLvl)
-        end
     end
     return f
 end
 
-local function EvaluateFleeUnitCandidate(unit, npcLow, npcShortLow, guid, wantIsTarget)
+local function EvaluateFleeUnitCandidate(unit, npcLow, npcShortLow, guid, wantIsTarget, excludePlates)
     if not unit or not UnitExists then
         return nil, nil, -1
     end
@@ -1264,7 +1234,8 @@ local function EvaluateFleeUnitCandidate(unit, npcLow, npcShortLow, guid, wantIs
     if not exists then
         return nil, nil, -1
     end
-    local isDead = Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsDead, unit))
+    local deadFn = UnitIsDeadOrGhost or UnitIsDead
+    local isDead = deadFn and Safe and Safe.Bool and Safe.Bool(Safe.Call(deadFn, unit))
     if isDead then
         return nil, nil, -1
     end
@@ -1279,10 +1250,16 @@ local function EvaluateFleeUnitCandidate(unit, npcLow, npcShortLow, guid, wantIs
     local uLow = uName and NormalizeSpeechKey(uName) or nil
     local uShortLow = uLow and StripFleeArticle(uLow) or nil
     local hasIdentityHint = (guid and guid ~= "") or (npcLow and npcLow ~= "")
-    local guidHit = (guid and guid ~= "" and uGuid and uGuid == guid) == true
-    local exactNameHit = (npcLow and npcLow ~= "" and uLow and uLow == npcLow) == true
+    local canVerifyGuid = (guid ~= nil and guid ~= "" and uGuid ~= nil)
+    local canVerifyName = (npcLow ~= nil and npcLow ~= "" and uLow ~= nil)
+    local canVerifyIdentity = canVerifyGuid or canVerifyName
+    local guidHit = canVerifyGuid and (uGuid == guid)
+    local exactNameHit = canVerifyName and (uLow == npcLow)
     local shortNameHit = (not exactNameHit) and (npcShortLow and npcShortLow ~= "" and uShortLow and uShortLow == npcShortLow) == true
-    if hasIdentityHint and (not guidHit) and (not exactNameHit) and (not shortNameHit) then
+    if canVerifyGuid and (not guidHit) then
+        return nil, nil, -1
+    end
+    if (not canVerifyGuid) and canVerifyName and (not exactNameHit) and (not shortNameHit) then
         return nil, nil, -1
     end
 
@@ -1290,11 +1267,11 @@ local function EvaluateFleeUnitCandidate(unit, npcLow, npcShortLow, guid, wantIs
     local hpMax = Safe and Safe.Number and Safe.Number(Safe.Call(UnitHealthMax, unit))
     local ratio = (hp and hpMax and hpMax > 0) and math.max(0, math.min(1, hp / hpMax)) or nil
     local inCombat = Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitAffectingCombat, unit)) == true
-    if (not hasIdentityHint) and (not inCombat) and (not ratio or ratio > 0.35) then
+    if ((not hasIdentityHint) or (not canVerifyIdentity)) and (not inCombat) and (not ratio or ratio > 0.35) then
         return nil, nil, -1
     end
 
-    local score = guidHit and 1200 or (exactNameHit and 220 or (shortNameHit and 170 or 80))
+    local score = guidHit and 1200 or (exactNameHit and 220 or (shortNameHit and 170 or (canVerifyIdentity and 80 or 40)))
     if wantIsTarget then
         score = score + 140
     elseif UnitIsUnit and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsUnit, unit, "target")) == true then
@@ -1315,11 +1292,14 @@ local function EvaluateFleeUnitCandidate(unit, npcLow, npcShortLow, guid, wantIs
     local safePlate = GetSafePlateForUnit(unit)
     if safePlate then
         score = score + 320
+        if excludePlates and excludePlates[safePlate] then
+            score = score - 1000
+        end
     end
     return unit, safePlate, score
 end
 
-local function ResolveEnemyFleeAnchor(npcLow, npcShortLow, guid)
+local function ResolveEnemyFleeAnchor(npcLow, npcShortLow, guid, excludePlates)
     local bestUnit, bestPlate, bestScore = nil, nil, -1
     local seenUnits = {}
     local function consider(u, isTgt)
@@ -1327,7 +1307,7 @@ local function ResolveEnemyFleeAnchor(npcLow, npcShortLow, guid)
             return
         end
         seenUnits[u] = true
-        local ru, rp, sc = EvaluateFleeUnitCandidate(u, npcLow, npcShortLow, guid, isTgt)
+        local ru, rp, sc = EvaluateFleeUnitCandidate(u, npcLow, npcShortLow, guid, isTgt, excludePlates)
         if ru and sc > bestScore then
             bestUnit, bestPlate, bestScore = ru, rp, sc
         end
@@ -1356,43 +1336,29 @@ local function ResolveEnemyFleeAnchor(npcLow, npcShortLow, guid)
     if bestUnit and (not bestPlate) then
         bestPlate = GetSafePlateForUnit(bestUnit)
     end
-    if bestUnit and (not bestPlate) then
-        local isTgtUnit = (bestUnit == "target")
-            or (UnitIsUnit and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsUnit, bestUnit, "target")) == true)
-        if isTgtUnit and _G.TargetFrame and CanAccessObj(_G.TargetFrame) and SafeIsShown(_G.TargetFrame) then
-            return bestUnit, _G.TargetFrame, true
-        end
-    end
-    return bestUnit, bestPlate, false
+    return bestUnit, bestPlate
 end
 
 local function CreateFleeFloatingFrame()
-    local f = CreateFrame("Frame", nil, UIParent)
-    f:SetSize(160, 30)
-    f:SetFrameStrata("HIGH")
-    f:SetFrameLevel(320)
+    local host = EnsureFleeHostFrame()
+    local f = CreateFrame("Frame", nil, host)
+    f:SetSize(220, 44)
+    f:SetFrameLevel(340)
     f:EnableMouse(false)
     f:Hide()
 
-    f.ico = f:CreateTexture(nil, "OVERLAY", nil, 2)
-    f.ico:SetSize(16, 16)
-    f.ico:SetTexture("Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew")
-    f.ico:SetPoint("LEFT", f, "LEFT", 0, 0)
+    local box = CreateFrame("Frame", nil, f)
+    box:SetSize(220, 44)
+    box:SetPoint("CENTER", f, "CENTER", 0, 0)
+    box:EnableMouse(false)
+    f.scaleBox = box
 
     local fontObj = (Theme and Theme.GetFontObject and Theme:GetFontObject("title")) or "GameFontNormalLarge"
-    f.txt = f:CreateFontString(nil, "OVERLAY", fontObj)
-    f.txt:SetJustifyH("LEFT")
+    f.txt = box:CreateFontString(nil, "OVERLAY", fontObj)
+    f.txt:SetJustifyH("CENTER")
     f.txt:SetWordWrap(false)
-    f.txt:SetPoint("LEFT", f.ico, "RIGHT", 5, 0)
-    f.txt:SetTextColor(1.0, 0.82, 0.22, 1.0)
-    f.txt:SetShadowColor(0.0, 0.0, 0.0, 0.98)
-    f.txt:SetShadowOffset(1.5, -1.5)
-    if Theme and Theme.GetAddonChatFontSpec then
-        local fPath, fSize = Theme:GetAddonChatFontSpec()
-        if fPath and fSize then
-            f.txt:SetFont(fPath, math.max(18, math.min(24, fSize + 5)), "THICKOUTLINE")
-        end
-    end
+    f.txt:SetPoint("CENTER", box, "CENTER", 0, 0)
+    ApplyFleeCombatTextStyle(f.txt, FLEE_BASE_FONT_PX)
     return f
 end
 
@@ -1404,9 +1370,10 @@ local function HideAllFleeFloatingTexts()
         for _, ff in ipairs(WorldChatBubbles._fleeFloatPool) do
             if ff then
                 ff._plateAnchor = nil
-                ff._tgtAnchor = nil
                 ff._inUse = nil
-                ff:SetParent(UIParent)
+                if ff.scaleBox then
+                    ff.scaleBox:SetScale(1)
+                end
                 ff:SetScale(1)
                 ff:Hide()
             end
@@ -1416,23 +1383,17 @@ end
 
 local function ClearAllFleeBubbles()
     wipe(fleePlateByUnit)
+    wipe(fleePlateLastFloatAt)
     if WorldChatBubbles._activeFlees then
         wipe(WorldChatBubbles._activeFlees)
-    end
-    if WorldChatBubbles._fleePool then
-        for _, f in ipairs(WorldChatBubbles._fleePool) do
-            if f and f.Hide then
-                f._curAnchor = nil
-                f._lastAnchorBelow = nil
-                f:SetScale(1)
-                f:Hide()
-            end
-        end
     end
     if WorldChatBubbles._plateFlees then
         for _, pf in pairs(WorldChatBubbles._plateFlees) do
             if pf and pf.Hide then
-                pf._curYOff = nil
+                pf._curAnchored = nil
+                if pf.scaleBox then
+                    pf.scaleBox:SetScale(1)
+                end
                 pf:SetScale(1)
                 pf:Hide()
             end
@@ -1445,30 +1406,20 @@ local function ClearAllFleeBubbles()
     end
 end
 
-local function ResolvePlateFleeYOffset(plate)
-    local yOff = 2
-    local badges = ns.ClanSpotter and ns.ClanSpotter.plateBadges or nil
-    local b = badges and badges[plate] or nil
-    if b and b.IsShown then
-        local okS, bShown = pcall(b.IsShown, b)
-        if okS and bShown == true then
-            local bh = 20
-            if b.GetHeight then
-                local okH, hVal = pcall(b.GetHeight, b)
-                if okH and type(hVal) == "number" and hVal > 0 then
-                    bh = hVal
-                end
-            end
-            yOff = math.ceil(bh) + 6
-        end
-    end
-    return yOff
-end
-
-local function SpawnRisingFleeText(anchorFrame, isTgtFallback, labelText)
+local function SpawnRisingFleeText(plateFrame, labelText)
     if not WorldChatBubbles:IsMonsterFleeFloatingTextEnabled() then
-        return
+        return false
     end
+    if (not plateFrame) or (not IsPlateAnchorSafe(plateFrame)) or (not SafePlateNotHidden(plateFrame)) then
+        return false
+    end
+    local nowMono = (GetTime and GetTime()) or 0
+    local lastPlateAt = fleePlateLastFloatAt[plateFrame]
+    if lastPlateAt and (nowMono - lastPlateAt) < FLEE_FLOAT_COOLDOWN then
+        return true
+    end
+    fleePlateLastFloatAt[plateFrame] = nowMono
+
     local pool = WorldChatBubbles._fleeFloatPool or {}
     WorldChatBubbles._fleeFloatPool = pool
     local active = WorldChatBubbles._activeFleeFloats or {}
@@ -1491,61 +1442,40 @@ local function SpawnRisingFleeText(anchorFrame, isTgtFallback, labelText)
         end
     end
     if not ff then
-        return
+        return false
     end
 
-    if Theme and Theme.GetAddonChatFontSpec and ff.txt and ff.txt.SetFont then
-        local fPath, fSize = Theme:GetAddonChatFontSpec()
-        if fPath and fSize then
-            ff.txt:SetFont(fPath, math.max(18, math.min(24, fSize + 5)), "THICKOUTLINE")
-        end
-    end
+    ApplyFleeCombatTextStyle(ff.txt, FLEE_BASE_FONT_PX)
     local txtStr = labelText or L["Fleeing!"]
     ff.txt:SetText(txtStr)
     ff.txt:SetWidth(0)
-    local tw = (ff.txt.GetUnboundedStringWidth and ff.txt:GetUnboundedStringWidth()) or ff.txt:GetStringWidth() or 86
-    local th = math.max(20, math.ceil(ff.txt:GetStringHeight() or 20))
-    ff:SetSize(math.ceil(tw) + 24, th + 6)
-
-    local usePlate = (not isTgtFallback) and anchorFrame and IsPlateAnchorSafe(anchorFrame) and SafePlateIsShown(anchorFrame)
-    local useTgt = isTgtFallback and anchorFrame and CanAccessObj(anchorFrame) and SafeIsShown(anchorFrame)
-    if usePlate then
-        ff:SetParent(anchorFrame)
-        local pLvl = (anchorFrame.GetFrameLevel and anchorFrame:GetFrameLevel()) or 1
-        ff:SetFrameLevel(math.min(9600, math.max(260, pLvl + 95)))
-        ff._plateAnchor = anchorFrame
-        ff._tgtAnchor = nil
-    elseif useTgt then
-        ff:SetParent(UIParent)
-        ff:SetFrameStrata("HIGH")
-        ff:SetFrameLevel(320)
-        ff._plateAnchor = nil
-        ff._tgtAnchor = anchorFrame
-    else
-        ff:SetParent(UIParent)
-        ff:SetFrameStrata("HIGH")
-        ff:SetFrameLevel(320)
-        ff._plateAnchor = nil
-        ff._tgtAnchor = nil
+    local tw = (ff.txt.GetUnboundedStringWidth and ff.txt:GetUnboundedStringWidth()) or ff.txt:GetStringWidth() or 120
+    local th = math.max(28, math.ceil(ff.txt:GetStringHeight() or 32))
+    local boxW = math.ceil(tw) + 16
+    local boxH = th + 8
+    ff:SetSize(boxW, boxH)
+    if ff.scaleBox then
+        ff.scaleBox:SetSize(boxW, boxH)
+        ff.scaleBox:SetScale(ComputeFleePopScale(0))
     end
 
+    ff._plateAnchor = plateFrame
     local seq = (WorldChatBubbles._fleeFloatSeq or 0) + 1
     WorldChatBubbles._fleeFloatSeq = seq
-    local lanes = { 1, -1, 0.45, -0.45 }
+    local lanes = { 0, 1, -1, 0.6, -0.6 }
     local laneDir = lanes[((seq - 1) % #lanes) + 1]
-    local baseY = usePlate and (ResolvePlateFleeYOffset(anchorFrame) + 18) or (useTgt and 24 or 115)
-    local nowMono = (GetTime and GetTime()) or 0
+    local baseY = FLEE_FLOAT_BASE_Y
 
     ff._inUse = true
-    ff:SetScale(1.36)
-    ff:SetAlpha(0.25)
+    ff:SetScale(1)
+    ff:SetAlpha(0.5)
     ff:ClearAllPoints()
-    if ff._plateAnchor then
-        ff:SetPoint("BOTTOM", ff._plateAnchor, "TOP", 0, baseY)
-    elseif ff._tgtAnchor then
-        ff:SetPoint("BOTTOM", ff._tgtAnchor, "TOP", 0, baseY)
-    else
-        ff:SetPoint("CENTER", UIParent, "CENTER", laneDir * 14, baseY)
+    local okPt = pcall(ff.SetPoint, ff, "CENTER", plateFrame, "CENTER", laneDir * 5, baseY)
+    if not okPt then
+        ff._plateAnchor = nil
+        ff._inUse = nil
+        ff:Hide()
+        return false
     end
     ff:Show()
 
@@ -1555,9 +1485,9 @@ local function SpawnRisingFleeText(anchorFrame, isTgtFallback, labelText)
         expiresAt = nowMono + FLEE_FLOAT_DURATION,
         baseY = baseY,
         laneDir = laneDir,
-        plateAnchor = ff._plateAnchor,
-        tgtAnchor = ff._tgtAnchor,
+        plateAnchor = plateFrame,
     }
+    return true
 end
 
 local function SyncFleeFloatingTexts(nowMono)
@@ -1569,14 +1499,20 @@ local function SyncFleeFloatingTexts(nowMono)
     while idx <= #active do
         local rec = active[idx]
         local ff = rec and rec.frame
-        local plateBad = rec and rec.plateAnchor and ((not IsPlateAnchorSafe(rec.plateAnchor)) or (not SafePlateIsShown(rec.plateAnchor)))
-        local tgtBad = rec and rec.tgtAnchor and ((not CanAccessObj(rec.tgtAnchor)) or (not SafeIsShown(rec.tgtAnchor)))
-        if (not ff) or nowMono >= (rec.expiresAt or 0) or plateBad or tgtBad then
+        local plateBad = (not rec) or (not rec.plateAnchor) or (not IsPlateAnchorSafe(rec.plateAnchor)) or (not SafePlateNotHidden(rec.plateAnchor))
+        if (not plateBad) and rec.plateAnchor.IsVisible then
+            local okVis, isVis = pcall(rec.plateAnchor.IsVisible, rec.plateAnchor)
+            if okVis and (not (Safe and Safe.IsSecret and Safe.IsSecret(isVis))) and isVis == false then
+                plateBad = true
+            end
+        end
+        if (not ff) or nowMono >= (rec.expiresAt or 0) or plateBad then
             if ff then
                 ff._plateAnchor = nil
-                ff._tgtAnchor = nil
                 ff._inUse = nil
-                ff:SetParent(UIParent)
+                if ff.scaleBox then
+                    ff.scaleBox:SetScale(1)
+                end
                 ff:SetScale(1)
                 ff:Hide()
             end
@@ -1584,28 +1520,30 @@ local function SyncFleeFloatingTexts(nowMono)
         else
             local elapsed = math.max(0, nowMono - (rec.spawnAt or nowMono))
             local prog = math.min(1.0, elapsed / FLEE_FLOAT_DURATION)
-            local scale = (elapsed < 0.16) and (1.36 - (0.36 * (elapsed / 0.16))) or 1.0
+            local scale = ComputeFleePopScale(elapsed)
             local alpha = 1.0
-            if elapsed < 0.08 then
-                alpha = 0.25 + (0.75 * (elapsed / 0.08))
-            elseif prog > 0.62 then
-                alpha = math.max(0, (1.0 - prog) / 0.38)
+            if elapsed < 0.05 then
+                alpha = 0.50 + (0.50 * (elapsed / 0.05))
+            elseif prog > 0.64 then
+                alpha = math.max(0, (1.0 - prog) / 0.36)
             end
-            local inv = 1.0 - prog
-            local yRise = FLEE_FLOAT_RISE_Y * (1.0 - (inv * inv))
-            local xDrift = (rec.laneDir or 1) * (18 * (prog ^ 0.8))
+            local yRise = (86 * prog) - (30 * prog * prog)
+            local xDrift = (rec.laneDir or 0) * (5 + (22 * prog))
 
-            ff:SetScale(scale)
+            if ff.scaleBox then
+                ff.scaleBox:SetScale(scale)
+            end
             ff:SetAlpha(alpha)
             ff:ClearAllPoints()
-            if rec.plateAnchor then
-                ff:SetPoint("BOTTOM", rec.plateAnchor, "TOP", xDrift, (rec.baseY or 20) + yRise)
-            elseif rec.tgtAnchor then
-                ff:SetPoint("BOTTOM", rec.tgtAnchor, "TOP", xDrift, (rec.baseY or 24) + yRise)
+            local okPt = pcall(ff.SetPoint, ff, "CENTER", rec.plateAnchor, "CENTER", xDrift, (rec.baseY or FLEE_FLOAT_BASE_Y) + yRise)
+            if not okPt then
+                ff._plateAnchor = nil
+                ff._inUse = nil
+                ff:Hide()
+                table.remove(active, idx)
             else
-                ff:SetPoint("CENTER", UIParent, "CENTER", ((rec.laneDir or 1) * 14) + xDrift, (rec.baseY or 115) + yRise)
+                idx = idx + 1
             end
-            idx = idx + 1
         end
     end
     return #active > 0
@@ -1613,24 +1551,17 @@ end
 
 local function SyncFleeBubbles()
     local list = WorldChatBubbles._activeFlees
-    local pool = WorldChatBubbles._fleePool
     local nowMono = (GetTime and GetTime()) or 0
     local hasFloats = SyncFleeFloatingTexts(nowMono)
+    local useFloatingMode = WorldChatBubbles:IsMonsterFleeFloatingTextEnabled()
     if type(list) ~= "table" or #list == 0 then
-        if WorldChatBubbles._fleePool then
-            for _, f in ipairs(WorldChatBubbles._fleePool) do
-                if f and f.Hide then
-                    f._curAnchor = nil
-                    f._lastAnchorBelow = nil
-                    f:SetScale(1)
-                    f:Hide()
-                end
-            end
-        end
         if WorldChatBubbles._plateFlees then
             for _, pf in pairs(WorldChatBubbles._plateFlees) do
                 if pf and pf.Hide then
-                    pf._curYOff = nil
+                    pf._curAnchored = nil
+                    if pf.scaleBox then
+                        pf.scaleBox:SetScale(1)
+                    end
                     pf:SetScale(1)
                     pf:Hide()
                 end
@@ -1643,27 +1574,50 @@ local function SyncFleeBubbles()
         return hasFloats, hasFloats
     end
 
+    local busyPlates = {}
+    if WorldChatBubbles._activeFleeFloats then
+        for i = 1, #WorldChatBubbles._activeFleeFloats do
+            local af = WorldChatBubbles._activeFleeFloats[i]
+            if af and af.plateAnchor and (nowMono - (af.spawnAt or 0)) < FLEE_FLOAT_COOLDOWN then
+                busyPlates[af.plateAnchor] = true
+            end
+        end
+    end
+
+    local deadFn = UnitIsDeadOrGhost or UnitIsDead
     local idx = 1
     while idx <= #list do
         local rec = list[idx]
-        local deadUnit = rec and rec.unit and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsDead, rec.unit)) == true
+        local deadUnit = rec and rec.unit and deadFn and Safe and Safe.Bool and Safe.Bool(Safe.Call(deadFn, rec.unit)) == true
         if (not rec) or deadUnit or nowMono >= (rec.expiresAt or 0) then
             table.remove(list, idx)
         else
-            local unit, anchorFrame, isTgtFrameFallback = ResolveEnemyFleeAnchor(rec.npcLow, rec.npcShortLow, rec.guid)
-            local resolvedDead = unit and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsDead, unit)) == true
+            local unit, plateFrame = ResolveEnemyFleeAnchor(rec.npcLow, rec.npcShortLow, rec.guid, busyPlates)
+            local resolvedDead = unit and deadFn and Safe and Safe.Bool and Safe.Bool(Safe.Call(deadFn, unit)) == true
             if resolvedDead then
                 table.remove(list, idx)
             else
                 rec.unit = unit
-                rec.anchor = anchorFrame
-                rec.isFallback = isTgtFrameFallback
-                if rec._pendingFloat then
-                    rec._pendingFloat = false
-                    SpawnRisingFleeText(anchorFrame, isTgtFrameFallback, rec.floatText)
-                    hasFloats = true
+                rec.anchor = plateFrame
+                if plateFrame then
+                    busyPlates[plateFrame] = true
                 end
-                idx = idx + 1
+                if useFloatingMode then
+                    if rec._pendingFloat and plateFrame then
+                        if SpawnRisingFleeText(plateFrame, rec.floatText) then
+                            rec._pendingFloat = false
+                            hasFloats = true
+                        end
+                    end
+                    if not rec._pendingFloat then
+                        table.remove(list, idx)
+                    else
+                        idx = idx + 1
+                    end
+                else
+                    rec._pendingFloat = false
+                    idx = idx + 1
+                end
             end
         end
     end
@@ -1672,107 +1626,65 @@ local function SyncFleeBubbles()
         return false, false
     end
 
-    pool = pool or {}
-    WorldChatBubbles._fleePool = pool
     local usedAnchor = {}
     local usedPlates = {}
-    local slotIdx = 0
     local needsFast = hasFloats
-    local activePal = (Theme and Theme.GetPalette and Theme:GetPalette().key) or "dark"
-    local pulseAlpha = 0.28 + 0.34 * math.abs(math.sin(nowMono * 4.5))
-    for i = 1, #list do
-        local rec = list[i]
-        local validAnchor = false
-        if rec.anchor then
-            if rec.isFallback then
-                validAnchor = CanAccessObj(rec.anchor) and SafeIsShown(rec.anchor)
-            else
-                validAnchor = IsPlateAnchorSafe(rec.anchor) and SafePlateIsShown(rec.anchor)
-            end
-        end
-        if validAnchor and (not usedAnchor[rec.anchor]) then
-            usedAnchor[rec.anchor] = true
-            local age = math.max(0, nowMono - (rec.startedAt or nowMono))
-            local rem = (rec.expiresAt or nowMono) - nowMono
-            local alpha = (rem < 0.55) and math.max(0, rem / 0.55) or 1.0
-            local popScale = 1.0
-            if age < 0.18 then
-                popScale = 1.24 - (0.24 * (age / 0.18))
-                needsFast = true
-            end
-            if not rec.isFallback then
-                local pFrame = EnsurePlateFleeBubble(rec.anchor)
+    if not useFloatingMode then
+        for i = 1, #list do
+            local rec = list[i]
+            local validPlate = rec.anchor and IsPlateAnchorSafe(rec.anchor) and SafePlateNotHidden(rec.anchor)
+            if validPlate and (not usedAnchor[rec.anchor]) then
+                usedAnchor[rec.anchor] = true
+                local age = math.max(0, nowMono - (rec.startedAt or nowMono))
+                local rem = (rec.expiresAt or nowMono) - nowMono
+                local alpha = (rem < 0.55) and math.max(0, rem / 0.55) or 1.0
+                local popScale = ComputeFleePopScale(age)
+                if age < 0.19 then
+                    needsFast = true
+                end
+                local pFrame = EnsurePlateFleeText(rec.anchor)
                 usedPlates[rec.anchor] = pFrame
-                if pFrame._lastMsg ~= rec.text or pFrame._lastPal ~= activePal then
-                    pFrame._lastMsg = rec.text
-                    pFrame._lastPal = activePal
-                    LayoutAndThemeFleeFrame(pFrame, rec.text)
+                local labelTxt = rec.floatText or L["Fleeing!"]
+                if pFrame._lastMsg ~= labelTxt then
+                    pFrame._lastMsg = labelTxt
+                    ApplyFleeCombatTextStyle(pFrame.txt, FLEE_BASE_FONT_PX)
+                    pFrame.txt:SetText(labelTxt)
+                    pFrame.txt:SetWidth(0)
+                    local tw = (pFrame.txt.GetUnboundedStringWidth and pFrame.txt:GetUnboundedStringWidth()) or pFrame.txt:GetStringWidth() or 120
+                    local th = math.max(28, math.ceil(pFrame.txt:GetStringHeight() or 32))
+                    local boxW = math.ceil(tw) + 16
+                    local boxH = th + 8
+                    pFrame:SetSize(boxW, boxH)
+                    if pFrame.scaleBox then
+                        pFrame.scaleBox:SetSize(boxW, boxH)
+                    end
                 end
-                pFrame:SetScale(popScale)
+                if pFrame.scaleBox then
+                    pFrame.scaleBox:SetScale(popScale)
+                end
                 pFrame:SetAlpha(alpha)
-                if pFrame.glow then
-                    pFrame.glow:SetAlpha(pulseAlpha * alpha)
-                end
-                local yOff = ResolvePlateFleeYOffset(rec.anchor)
-                if pFrame._curYOff ~= yOff then
-                    pFrame._curYOff = yOff
+                if not pFrame._curAnchored then
+                    pFrame._curAnchored = true
                     pFrame:ClearAllPoints()
-                    pFrame:SetPoint("BOTTOM", rec.anchor, "TOP", 0, yOff)
+                    local okPt = pcall(pFrame.SetPoint, pFrame, "CENTER", rec.anchor, "CENTER", 0, -4)
+                    if not okPt then
+                        pFrame._curAnchored = nil
+                        pFrame:Hide()
+                    end
                 end
-                pFrame:Show()
-            else
-                slotIdx = slotIdx + 1
-                if slotIdx <= 4 then
-                    local frame = pool[slotIdx]
-                    if not frame then
-                        frame = CreateFleeBubbleFrame(UIParent)
-                        pool[slotIdx] = frame
-                    end
-                    if frame._lastMsg ~= rec.text or frame._lastPal ~= activePal then
-                        frame._lastMsg = rec.text
-                        frame._lastPal = activePal
-                        LayoutAndThemeFleeFrame(frame, rec.text)
-                    end
-                    frame:SetScale(popScale)
-                    frame:SetAlpha(alpha)
-                    if frame.glow then
-                        frame.glow:SetAlpha(pulseAlpha * alpha)
-                    end
-                    local anchorBelow = false
-                    if UIParent and UIParent.GetTop and rec.anchor.GetTop then
-                        local okT, aTop = pcall(rec.anchor.GetTop, rec.anchor)
-                        local okU, uTop = pcall(UIParent.GetTop, UIParent)
-                        if okT and okU and type(aTop) == "number" and type(uTop) == "number" and aTop > (uTop - 110) then
-                            anchorBelow = true
-                        end
-                    end
-                    if frame._curAnchor ~= rec.anchor or frame._lastAnchorBelow ~= anchorBelow then
-                        frame._curAnchor = rec.anchor
-                        frame._lastAnchorBelow = anchorBelow
-                        frame:ClearAllPoints()
-                        if anchorBelow then
-                            frame:SetPoint("TOP", rec.anchor, "BOTTOM", -12, -10)
-                        else
-                            frame:SetPoint("BOTTOM", rec.anchor, "TOP", 0, 4)
-                        end
-                    end
-                    frame:Show()
+                if pFrame._curAnchored then
+                    pFrame:Show()
                 end
             end
-        end
-    end
-    for k = slotIdx + 1, #pool do
-        if pool[k] and pool[k].Hide then
-            pool[k]._curAnchor = nil
-            pool[k]._lastAnchorBelow = nil
-            pool[k]:SetScale(1)
-            pool[k]:Hide()
         end
     end
     if WorldChatBubbles._plateFlees then
         for plate, pf in pairs(WorldChatBubbles._plateFlees) do
             if pf and pf ~= usedPlates[plate] and pf.Hide then
-                pf._curYOff = nil
+                pf._curAnchored = nil
+                if pf.scaleBox then
+                    pf.scaleBox:SetScale(1)
+                end
                 pf:SetScale(1)
                 pf:Hide()
             end
@@ -1782,7 +1694,7 @@ local function SyncFleeBubbles()
 end
 
 local function OnFleeWatcherUpdate(selfFrame, elapsed)
-    local step = selfFrame._fastTick and 0.033 or 0.055
+    local step = selfFrame._fastTick and 0.016 or 0.050
     local acc = (selfFrame._fleeAccum or 0) + (elapsed or 0)
     if acc < step then
         selfFrame._fleeAccum = acc
@@ -1811,7 +1723,7 @@ function WorldChatBubbles:OnFleePlateAdded(unitToken)
     if not self:IsMonsterFleeEnabled() then
         return
     end
-    if unitToken and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
+    if unitToken and unitToken:sub(1, 9) == "nameplate" and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
         local okP, pl = pcall(C_NamePlate.GetNamePlateForUnit, unitToken, false)
         if (not okP) or (not pl) then
             okP, pl = pcall(C_NamePlate.GetNamePlateForUnit, unitToken)
@@ -1841,7 +1753,7 @@ function WorldChatBubbles:OnFleePlateRemoved(unitToken)
     end
     if removedPlate then
         if self._plateFlees and self._plateFlees[removedPlate] then
-            self._plateFlees[removedPlate]._curYOff = nil
+            self._plateFlees[removedPlate]._curAnchored = nil
             self._plateFlees[removedPlate]:SetScale(1)
             self._plateFlees[removedPlate]:Hide()
         end
@@ -1852,7 +1764,10 @@ function WorldChatBubbles:OnFleePlateRemoved(unitToken)
                     if rec.frame then
                         rec.frame._plateAnchor = nil
                         rec.frame._inUse = nil
-                        rec.frame:SetParent(UIParent)
+                        if rec.frame.scaleBox then
+                            rec.frame.scaleBox:SetScale(1)
+                        end
+                        rec.frame:ClearAllPoints()
                         rec.frame:SetScale(1)
                         rec.frame:Hide()
                     end
@@ -1870,6 +1785,15 @@ function WorldChatBubbles:ShowMonsterFleeBubble(npcName, msgText, guid)
     if not self:IsMonsterFleeEnabled() then
         return
     end
+    if not ReadBubbleCVarBool("nameplateShowEnemies") then
+        if not self._fleePlateHintShownSession then
+            self._fleePlateHintShownSession = true
+            if ns and ns.Print then
+                ns:Print(L["Enemy fleeing alert kept in chat: press V to enable Enemy Nameplates so 'Fleeing!' floats directly over enemies."])
+            end
+        end
+        return
+    end
     local cleanNpc = Safe and Safe.String and Safe.String(npcName) or nil
     if cleanNpc == "" then cleanNpc = nil end
     local npcLow = cleanNpc and NormalizeSpeechKey(cleanNpc) or nil
@@ -1879,24 +1803,44 @@ function WorldChatBubbles:ShowMonsterFleeBubble(npcName, msgText, guid)
 
     local badgeTxt = L["FLEEING!"]
     local floatTxt = L["Fleeing!"]
-    local dedupKey = cleanGuid or npcLow or "_generic_flee"
     local nowMono = (GetTime and GetTime()) or 0
-    local wantFloat = self:IsMonsterFleeFloatingTextEnabled()
-        and ((not fleeFloatLastAt[dedupKey]) or (nowMono - fleeFloatLastAt[dedupKey]) >= FLEE_FLOAT_COOLDOWN)
-    if wantFloat then
-        fleeFloatLastAt[dedupKey] = nowMono
+    local useFloating = self:IsMonsterFleeFloatingTextEnabled()
+    local holdSec = useFloating and FLEE_FLOAT_WAIT_SEC or FLEE_BADGE_HOLD_SEC
+    local wantFloat = useFloating
+    if wantFloat and cleanGuid then
+        if fleeFloatLastAt[cleanGuid] and (nowMono - fleeFloatLastAt[cleanGuid]) < FLEE_FLOAT_COOLDOWN then
+            wantFloat = false
+        else
+            local c = 0
+            for k, ts in pairs(fleeFloatLastAt) do
+                if (nowMono - (ts or 0)) > 15 then
+                    fleeFloatLastAt[k] = nil
+                else
+                    c = c + 1
+                end
+            end
+            if c > 30 then
+                wipe(fleeFloatLastAt)
+            end
+            fleeFloatLastAt[cleanGuid] = nowMono
+        end
     end
 
     self._activeFlees = self._activeFlees or {}
     local list = self._activeFlees
     for i = 1, #list do
         local existing = list[i]
-        if existing and ((cleanGuid and existing.guid == cleanGuid) or ((not cleanGuid) and npcLow and existing.npcLow == npcLow) or ((not cleanGuid) and (not npcLow) and existing.generic)) then
+        local sameGuid = existing and cleanGuid and existing.guid == cleanGuid
+        local sameInstantRepeat = existing and (not cleanGuid) and (not existing.guid)
+            and ((npcLow and existing.npcLow == npcLow) or ((not npcLow) and existing.generic))
+            and (nowMono - (existing.lastEventAt or existing.startedAt or 0)) < 0.15
+        if sameGuid or sameInstantRepeat then
             existing.text = badgeTxt
             existing.floatText = floatTxt
             existing.npcShortLow = existing.npcShortLow or npcShortLow
             existing.startedAt = existing.startedAt or nowMono
-            existing.expiresAt = nowMono + FLEE_BADGE_HOLD_SEC
+            existing.lastEventAt = nowMono
+            existing.expiresAt = nowMono + holdSec
             if wantFloat then
                 existing._pendingFloat = true
             end
@@ -1904,7 +1848,7 @@ function WorldChatBubbles:ShowMonsterFleeBubble(npcName, msgText, guid)
             return
         end
     end
-    if #list >= 4 then
+    if #list >= 6 then
         table.remove(list, 1)
     end
     list[#list + 1] = {
@@ -1915,7 +1859,8 @@ function WorldChatBubbles:ShowMonsterFleeBubble(npcName, msgText, guid)
         text = badgeTxt,
         floatText = floatTxt,
         startedAt = nowMono,
-        expiresAt = nowMono + FLEE_BADGE_HOLD_SEC,
+        lastEventAt = nowMono,
+        expiresAt = nowMono + holdSec,
         _pendingFloat = wantFloat,
     }
     UpdateFleeBubblesAndWatcher()
@@ -1929,6 +1874,9 @@ function WorldChatBubbles:IsPlayerAfkBannerEnabled()
         return false
     end
     local s = ns.db and ns.db.settings
+    if s and s.moduleChatEnabled == false then
+        return false
+    end
     return (not s) or s.playerAfkBanner ~= false
 end
 
@@ -2276,14 +2224,9 @@ function WorldChatBubbles:RefreshAll(forceRestyle)
             HideAllFleeFloatingTexts()
         end
         if forceRestyle then
-            if self._fleePool then
-                for _, f in ipairs(self._fleePool) do
-                    if f then f._lastPal = nil end
-                end
-            end
             if self._plateFlees then
                 for _, pf in pairs(self._plateFlees) do
-                    if pf then pf._lastPal = nil end
+                    if pf then pf._lastMsg = nil end
                 end
             end
             UpdateFleeBubblesAndWatcher()
@@ -2332,7 +2275,9 @@ function WorldChatBubbles:TrimRuntimeCaches()
         end
     end
     if self._fleeWatcher and self._fleeWatcher.GetScript and self._fleeWatcher:GetScript("OnUpdate") then
-        if (not self._activeFlees) or #self._activeFlees == 0 then
+        if ((not self._activeFlees) or #self._activeFlees == 0)
+            and ((not self._activeFleeFloats) or #self._activeFleeFloats == 0)
+        then
             ClearAllFleeBubbles()
         end
     end
@@ -2406,6 +2351,7 @@ function WorldChatBubbles:Init()
     end)
 
     ns.RegisterEvent(WorldChatBubbles, "PLAYER_ENTERING_WORLD", function()
+        wipe(fleeFloatLastAt)
         ClearAllFleeBubbles()
         RestoreAllBubbles()
         wipe(recentSpeech)

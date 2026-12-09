@@ -287,6 +287,14 @@ local function UpdateTopicList()
                     stateDot:SetTexture(DOT_TEX)
                     row.stateDot = stateDot
 
+                    local hl = row:CreateTexture(nil, "HIGHLIGHT")
+                    hl:SetPoint("TOPLEFT", 2, -2)
+                    hl:SetPoint("BOTTOMRIGHT", -2, 2)
+                    hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+                    hl:SetBlendMode("ADD")
+                    hl:SetAlpha(0.35)
+                    row._hl = hl
+
                     local lbl = row:CreateFontString(nil, "OVERLAY", FontObj("caption"))
                     lbl:SetPoint("LEFT", ico, "RIGHT", 6, 0)
                     lbl:SetPoint("RIGHT", stateDot, "LEFT", -5, 0)
@@ -1038,19 +1046,24 @@ local function BuildHeader(win, Theme)
     hdr:SetPoint("TOPRIGHT", win, "TOPRIGHT", -6, -6)
     win.hdr = hdr
 
-    local crest = CreateFrame("Frame", nil, hdr, "BackdropTemplate")
-    crest:SetSize(34, 34)
-    crest:SetPoint("LEFT", hdr, "LEFT", 8, 0)
-    if crest.SetBackdrop then
-        crest:SetBackdrop({ bgFile = WHITE8X8, edgeFile = WHITE8X8, edgeSize = 1 })
-        crest:SetBackdropColor(0.10, 0.08, 0.05, 0.95)
-        crest:SetBackdropBorderColor(0.84, 0.65, 0.24, 0.90)
+    local crest
+    if Theme.CreateOfficialPortrait then
+        crest = Theme:CreateOfficialPortrait(hdr, CHROMIE_FALLBACK_ICON, 34)
+    else
+        crest = CreateFrame("Frame", nil, hdr, "BackdropTemplate")
+        crest:SetSize(34, 34)
+        if crest.SetBackdrop then
+            crest:SetBackdrop({ bgFile = WHITE8X8, edgeFile = WHITE8X8, edgeSize = 1 })
+            crest:SetBackdropColor(0.10, 0.08, 0.05, 0.95)
+            crest:SetBackdropBorderColor(0.84, 0.65, 0.24, 0.90)
+        end
+        local crestIco = crest:CreateTexture(nil, "ARTWORK")
+        crestIco:SetPoint("TOPLEFT", crest, "TOPLEFT", 2, -2)
+        crestIco:SetPoint("BOTTOMRIGHT", crest, "BOTTOMRIGHT", -2, 2)
+        crestIco:SetTexture(CHROMIE_FALLBACK_ICON)
+        crestIco:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     end
-    local crestIco = crest:CreateTexture(nil, "ARTWORK")
-    crestIco:SetPoint("TOPLEFT", crest, "TOPLEFT", 2, -2)
-    crestIco:SetPoint("BOTTOMRIGHT", crest, "BOTTOMRIGHT", -2, 2)
-    crestIco:SetTexture(CHROMIE_FALLBACK_ICON)
-    crestIco:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    crest:SetPoint("LEFT", hdr, "LEFT", 8, 0)
     win.crest = crest
 
     local hdrTools = CreateFrame("Frame", nil, hdr)
@@ -1058,7 +1071,7 @@ local function BuildHeader(win, Theme)
     hdrTools:SetPoint("RIGHT", hdr, "RIGHT", -8, 0)
     win.hdrTools = hdrTools
 
-    local closeBtn = Theme:CreateButton(hdrTools, 22, 20, "X", "default")
+    local closeBtn = Theme.CreateCloseButton and Theme:CreateCloseButton(hdrTools, { size = 22, onClick = function() win:Hide() end }) or Theme:CreateButton(hdrTools, 22, 20, "X", "default")
     closeBtn:SetPoint("RIGHT", hdrTools, "RIGHT", 0, 0)
     closeBtn:SetScript("OnClick", function() win:Hide() end)
     win.closeBtn = closeBtn
@@ -1156,6 +1169,7 @@ local function BuildSidebar(win, Theme)
     local filterBox = Theme:CreateEditBox(leftCol, {
         height = 22,
         clearButton = true,
+        searchIcon = true,
         placeholder = G.UiStr("filterPlaceholder"),
         font = FontObj("meta"),
     })

@@ -96,17 +96,19 @@ function SocialPanels:OpenSocialMetaModal(displayName, rawKey, contextItem)
             Theme:DecorateSectionHeader(m, title, 396)
         end
 
-        local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function()
-            m.folderIn:ClearFocus()
-            m.nickIn:ClearFocus()
-            m.mainIn:ClearFocus()
-            m.noteIn:ClearFocus()
-            m.nativeNoteIn:ClearFocus()
-            if m.bnetNoteIn then m.bnetNoteIn:ClearFocus() end
-            m:Hide()
-        end)
+        local topCloseBtn = Theme:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                m.folderIn:ClearFocus()
+                m.nickIn:ClearFocus()
+                m.mainIn:ClearFocus()
+                m.noteIn:ClearFocus()
+                m.nativeNoteIn:ClearFocus()
+                if m.bnetNoteIn then m.bnetNoteIn:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -8)
         m.topCloseBtn = topCloseBtn
 
         m.helpBtn = AddHelp(
@@ -614,12 +616,14 @@ function SocialPanels:OpenSocialExportImportModal(focusImport)
             Theme:DecorateSectionHeader(m, title, 390)
         end
 
-        local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function()
-            if m.editBox then m.editBox:ClearFocus() end
-            m:Hide()
-        end)
+        local topCloseBtn = Theme:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                if m.editBox then m.editBox:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -8)
         m.topCloseBtn = topCloseBtn
 
         m.helpBtn = AddHelp(
@@ -777,12 +781,14 @@ function SocialPanels:OpenProfessionModal()
         title:SetWordWrap(false)
         title:SetText(L["My Clan Professions"])
 
-        local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function()
-            if m.noteIn then m.noteIn:ClearFocus() end
-            m:Hide()
-        end)
+        local topCloseBtn = Theme:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                if m.noteIn then m.noteIn:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -8)
         m.topCloseBtn = topCloseBtn
 
         m.profModalHelp = AddHelp(
@@ -2547,14 +2553,16 @@ function SocialPanels:ShowDungeonLogFirstRunPrompt(runRec)
             Theme:DecorateSectionHeader(m, title, 390)
         end
 
-        local closeBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        closeBtn:SetPoint("TOPRIGHT", -10, -10)
-        closeBtn:SetScript("OnClick", function()
-            if ns.SetAccountTutorialShown then
-                ns:SetAccountTutorialShown("dungeonLogPromptShown", true)
-            end
-            m:Hide()
-        end)
+        local closeBtn = Theme:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                if ns.SetAccountTutorialShown then
+                    ns:SetAccountTutorialShown("dungeonLogPromptShown", true)
+                end
+                m:Hide()
+            end,
+        })
+        closeBtn:SetPoint("TOPRIGHT", -8, -8)
         m.closeBtn = closeBtn
 
         m.helpBtn = AddHelp(
@@ -3259,6 +3267,7 @@ local function CreateDungeonRunsSubView(panel, listCard)
     local searchBox = Theme:CreateEditBox(topStrip, {
         height = 22,
         clearButton = true,
+        searchIcon = true,
         placeholder = L["Search by dungeon, player or boss..."],
     })
     local lootRollsBtn = Theme:CreateButton(topStrip, 24, 22, "", "default")
@@ -3714,6 +3723,7 @@ local function CreateGroupLfgSubView(panel, listCard)
     local searchBox = Theme:CreateEditBox(bv, {
         height = 22,
         clearButton = true,
+        searchIcon = true,
         placeholder = L["Search dungeon, raid, or player..."],
     })
     searchBox:SetPoint("LEFT", actBtn, "RIGHT", 4, 0)
@@ -4322,9 +4332,8 @@ function SocialPanels:CreateGroupPanel(parent)
             title:SetText(L["Raid Buffs & World Buffs Auditor"])
             m.title = title
 
-            local closeX = Theme:CreateButton(m, 22, 20, "X", "default")
-            closeX:SetPoint("TOPRIGHT", -10, -10)
-            closeX:SetScript("OnClick", function() m:Hide() end)
+            local closeX = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+            closeX:SetPoint("TOPRIGHT", -8, -8)
             m.closeX = closeX
             m.topCloseBtn = closeX
 
@@ -4856,6 +4865,7 @@ function SocialPanels:CreateGroupPanel(parent)
     local recentSearch = Theme:CreateEditBox(listCard, {
         height = 22,
         clearButton = true,
+        searchIcon = true,
         placeholder = L["Search companions by name or zone..."],
     })
     recentSearch:SetPoint("TOPLEFT", 8, -6)
@@ -5873,13 +5883,15 @@ function SocialPanels:OpenAccountIgnoreModal(displayName, rawKey)
         title:SetText(L["Account Ignore (Unlimited)"])
         m.title = title
 
-        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
-        topClose:SetPoint("TOPRIGHT", -10, -10)
-        topClose:SetScript("OnClick", function()
-            if m.nameIn then m.nameIn:ClearFocus() end
-            if m.noteIn then m.noteIn:ClearFocus() end
-            m:Hide()
-        end)
+        local topClose = Theme:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                if m.nameIn then m.nameIn:ClearFocus() end
+                if m.noteIn then m.noteIn:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topClose:SetPoint("TOPRIGHT", -8, -8)
         m.topClose = topClose
 
         m.helpBtn = AddHelp(
@@ -6220,13 +6232,15 @@ function SocialPanels:OpenAddAvoidModal(displayName, rawKey)
         title:SetText(L["Add to Avoid List"])
         m.title = title
 
-        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
-        topClose:SetPoint("TOPRIGHT", -10, -10)
-        topClose:SetScript("OnClick", function()
-            if m.nameIn then m.nameIn:ClearFocus() end
-            if m.noteIn then m.noteIn:ClearFocus() end
-            m:Hide()
-        end)
+        local topClose = Theme:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                if m.nameIn then m.nameIn:ClearFocus() end
+                if m.noteIn then m.noteIn:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topClose:SetPoint("TOPRIGHT", -8, -8)
         m.topClose = topClose
 
         m.helpBtn = AddHelp(
@@ -7805,13 +7819,15 @@ function SocialPanels:OpenOfflineMailModal(targetName, threadKey, prefillBody)
         title:SetText(L["Queue for Mail"])
         m.title = title
 
-        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
-        topClose:SetPoint("TOPRIGHT", -10, -10)
-        topClose:SetScript("OnClick", function()
-            if m.subjIn then m.subjIn:ClearFocus() end
-            if m.bodyIn then m.bodyIn:ClearFocus() end
-            m:Hide()
-        end)
+        local topClose = Theme:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                if m.subjIn then m.subjIn:ClearFocus() end
+                if m.bodyIn then m.bodyIn:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topClose:SetPoint("TOPRIGHT", -8, -8)
         m.topClose = topClose
 
         m.helpBtn = AddHelp(
@@ -8948,6 +8964,7 @@ end
 function SocialPanels:CreateChatPanel(parent)
     local panel = CreateFrame("Frame", nil, parent)
     panel:SetAllPoints()
+    panel._scIsChatWindow = true
     panel._filter = "all"
     panel._compactHideThreads = false
 
@@ -15780,9 +15797,8 @@ local function EnsureAltRemoveModal()
         Theme:DecorateSectionHeader(m, title, 340)
     end
 
-    local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-    topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-    topCloseBtn:SetScript("OnClick", function() m:Hide() end)
+    local topCloseBtn = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+    topCloseBtn:SetPoint("TOPRIGHT", -8, -8)
     m.topCloseBtn = topCloseBtn
 
     m.helpBtn = AddHelp(
@@ -18586,6 +18602,7 @@ function SocialPanels:CreateAltsPanel(parent)
         height = 22,
         placeholder = L["Search items..."],
         clearButton = true,
+        searchIcon = true,
     })
 
     local filterBtn = Theme:CreateButton(itemsToolbar, 24, 22, "", "default")
@@ -20342,12 +20359,14 @@ function SocialPanels:OpenBNetWatchlistPickerModal()
         subTitle:SetWordWrap(false)
         m.subTitle = subTitle
 
-        local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function()
-            if m.searchBox then m.searchBox:ClearFocus() end
-            m:Hide()
-        end)
+        local topCloseBtn = Theme:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                if m.searchBox then m.searchBox:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -8)
         m.topCloseBtn = topCloseBtn
 
         m.helpBtn = AddHelp(
@@ -20366,6 +20385,7 @@ function SocialPanels:OpenBNetWatchlistPickerModal()
             height = 24,
             maxLetters = 64,
             clearButton = true,
+            searchIcon = true,
             placeholder = L["Search Battle.net friend, character, alt or zone..."],
         })
         searchBox:SetPoint("TOPLEFT", 16, -54)
@@ -20962,6 +20982,7 @@ function SocialPanels:OpenFolderBatchModal(initialFolder)
             height = 24,
             maxLetters = 48,
             clearButton = true,
+            searchIcon = true,
             placeholder = L["Search friend by name, guild or folder..."],
         })
         searchInput:SetPoint("LEFT", searchRow, "LEFT", 0, 0)

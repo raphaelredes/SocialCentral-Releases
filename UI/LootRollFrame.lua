@@ -1387,19 +1387,20 @@ function LootRollUI:EnsureFrame()
     hdr._div = hdrDiv
     f.header = hdr
 
-    local hIco = hdr:CreateTexture(nil, "ARTWORK")
-    hIco:SetSize(15, 15)
-    hIco:SetPoint("LEFT", hdr, "LEFT", 8, 0)
-    hIco:SetTexture(ICON_TEX)
+    local hIco = Theme:CreateOfficialPortrait(hdr, ICON_TEX, 20)
+    hIco:SetPoint("LEFT", hdr, "LEFT", 7, 0)
     f.headerIcon = hIco
 
-    local closeBtn = Theme:CreateButton(hdr, 20, 20, "X", "default")
-    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", -6, 0)
-    closeBtn:SetScript("OnClick", function()
-        LootRollUI._userClosedActive = true
-        f:Hide()
-        LootRollUI:SyncResultsButton()
-    end)
+    local closeBtn = Theme:CreateCloseButton(hdr, {
+        size = 20,
+        hitInset = -2,
+        onClick = function()
+            LootRollUI._userClosedActive = true
+            f:Hide()
+            LootRollUI:SyncResultsButton()
+        end,
+    })
+    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", -5, 0)
     f.closeBtn = closeBtn
 
     local helpBtn = Theme:CreateHelpButton(
@@ -3156,9 +3157,6 @@ function LootRollUI:ShouldShowResultsButton()
             end
         end
     end
-    if Compat and Compat.IsModuleEnabled and Compat.IsModuleEnabled("group") == false then
-        return false
-    end
     if ns.LootRoll and ns.LootRoll.GetActiveCount and ns.LootRoll:GetActiveCount() > 0 then
         return true
     end
@@ -4106,6 +4104,7 @@ local function BuildDropsPane(parent)
         width = 216,
         height = 22,
         clearButton = true,
+        searchIcon = true,
         placeholder = L["Search item, boss, player or zone..."],
     })
     searchBox:SetPoint("TOPLEFT", topBar, "TOPLEFT", 2, -2)
@@ -4418,6 +4417,7 @@ local function BuildChatRollsPane(parent)
         width = 190,
         height = 22,
         clearButton = true,
+        searchIcon = true,
         placeholder = L["Search item or roller..."],
     })
     searchBox:SetPoint("TOPLEFT", topBar, "TOPLEFT", 2, -2)
@@ -4664,16 +4664,11 @@ function LootRollUI:EnsureResultsWindow()
     hdr:SetHeight(28)
     win.header = hdr
 
-    local hIco = hdr:CreateTexture(nil, "ARTWORK")
-    hIco:SetSize(16, 16)
-    hIco:SetPoint("LEFT", hdr, "LEFT", 8, 0)
-    hIco:SetTexture(ICON_DICE)
+    local hIco = Theme:CreateOfficialPortrait(hdr, ICON_DICE, 22)
+    hIco:SetPoint("LEFT", hdr, "LEFT", 6, 0)
 
-    local closeBtn = Theme:CreateButton(hdr, 22, 20, "X", "default")
-    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", -5, 0)
-    closeBtn:SetScript("OnClick", function()
-        win:Hide()
-    end)
+    local closeBtn = Theme:CreateCloseButton(hdr, { size = 22, onClick = function() win:Hide() end })
+    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", -4, 0)
     win.closeBtn = closeBtn
 
     local dropsPane

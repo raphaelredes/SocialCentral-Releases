@@ -1014,15 +1014,18 @@ function Toast:EnsureFrame(index)
     ApplyCircleMask(iconBadge, iconTex, 26)
     f.iconTex = iconTex
 
-    local closeBtn = Theme:CreateButton(f, 18, 18, "X", "default")
+    local closeBtn = Theme:CreateCloseButton(f, {
+        size = 19,
+        levelOffset = 10,
+        onClick = function()
+            if f.itemData then
+                Toast:DismissItem(f.itemData)
+            end
+        end,
+    })
     closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -5, -5)
     closeBtn:SetFrameLevel(f:GetFrameLevel() + 10)
     closeBtn:SetHitRectInsets(-1, -4, -4, -2)
-    closeBtn:SetScript("OnClick", function()
-        if f.itemData then
-            Toast:DismissItem(f.itemData)
-        end
-    end)
     f.closeBtn = closeBtn
 
     if Theme and Theme.CreateHelpButton then
@@ -2367,9 +2370,8 @@ function Toast:ShowConfirmDisablePopup(anchorToast, item)
         title:SetText(L["Disable this notification?"])
         pop.titleLbl = title
 
-        local xBtn = Theme:CreateButton(pop, 18, 18, "X", "default")
-        xBtn:SetPoint("TOPRIGHT", -6, -7)
-        xBtn:SetScript("OnClick", function() pop:Hide() end)
+        local xBtn = Theme:CreateCloseButton(pop, { size = 19, hitInset = -2, onClick = function() pop:Hide() end })
+        xBtn:SetPoint("TOPRIGHT", -6, -6)
         pop.xBtn = xBtn
 
         if Theme and Theme.CreateHelpButton then

@@ -1455,14 +1455,16 @@ function SpotterHUD:BuildFrame()
     f.compassBar = compassBar
 
     -- Top-right [X] button kept strictly above compassBar and navBar
-    local closeBtn = Theme:CreateButton(f, 20, 20, "X", "danger")
+    local closeBtn = Theme:CreateCloseButton(f, {
+        size = 21,
+        levelOffset = 50,
+        hitInset = -4,
+        onClick = function() SpotterHUD:CloseByUser() end,
+    })
     closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
     closeBtn:SetFrameLevel(math.max((f:GetFrameLevel() or 40) + 50, compassBar:GetFrameLevel() + 50, navBar:GetFrameLevel() + 50))
     closeBtn:SetHitRectInsets(-4, -4, -4, -4)
     closeBtn:RegisterForClicks("AnyUp")
-    closeBtn:SetScript("OnClick", function()
-        SpotterHUD:CloseByUser()
-    end)
     f.closeBtn = closeBtn
 
     if Theme and Theme.CreateHelpButton then

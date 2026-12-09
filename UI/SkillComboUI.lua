@@ -1874,9 +1874,8 @@ local function BuildSpellPickerUnsafe(pm)
         titleFs:SetText(L["Add Ability, Item or Action"])
         pm.titleFs = titleFs
 
-        local closeBtn = Theme:CreateButton(hdr, 22, 20, "X", "default")
-        closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 0, 0)
-        closeBtn:SetScript("OnClick", function() pm:Hide() end)
+        local closeBtn = Theme:CreateCloseButton(hdr, { size = 22, onClick = function() pm:Hide() end })
+        closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 2, 0)
         pm.closeBtn = closeBtn
 
         local helpBtn = Theme:CreateHelpButton(
@@ -1914,7 +1913,7 @@ local function BuildSpellPickerUnsafe(pm)
         local initTabH = math.max(24, Theme:FlowButtonGroup(tabWrap, pm._tabOrder, 6, 4, 0))
         tabWrap:SetHeight(initTabH)
 
-        local searchBox = Theme:CreateEditBox(pm, { width = 442, height = 24, maxLetters = 64, placeholder = L["Filter abilities, items or actions..."] })
+        local searchBox = Theme:CreateEditBox(pm, { width = 442, height = 24, maxLetters = 64, clearButton = true, searchIcon = true, placeholder = L["Filter abilities, items or actions..."] })
         searchBox:SetPoint("TOPLEFT", tabWrap, "BOTTOMLEFT", 0, -6)
         searchBox:SetPoint("RIGHT", pm, "RIGHT", -14, 0)
         pm.searchBox = searchBox
@@ -3197,9 +3196,8 @@ local function BuildManagerModalUnsafe(m)
     titleFs:SetText(L["Skill Combiner & Class Advisor"])
     m.titleFs = titleFs
 
-    local closeBtn = Theme:CreateButton(hdr, 24, 22, "X", "default")
-    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 0, 0)
-    closeBtn:SetScript("OnClick", function() m:Hide() end)
+    local closeBtn = Theme:CreateCloseButton(hdr, { size = 22, onClick = function() m:Hide() end })
+    closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 2, 0)
     m.closeBtn = closeBtn
 
     local helpBtn = Theme:CreateHelpButton(

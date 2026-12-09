@@ -653,11 +653,13 @@ local function EnsureTalentGuideBar(host)
     borderTop:SetHeight(1.5)
     bar.borderTop = borderTop
 
-    local ico = bar:CreateTexture(nil, "ARTWORK")
-    ico:SetSize(18, 18)
-    ico:SetPoint("LEFT", bar, "LEFT", 7, 0)
-    ico:SetTexture(ICON_CHROMIE)
-    ico:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    local ico = (Theme and Theme.CreateOfficialPortrait) and Theme:CreateOfficialPortrait(bar, ICON_CHROMIE, 22) or bar:CreateTexture(nil, "ARTWORK")
+    if not (Theme and Theme.CreateOfficialPortrait) then
+        ico:SetSize(18, 18)
+        ico:SetTexture(ICON_CHROMIE)
+        ico:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    end
+    ico:SetPoint("LEFT", bar, "LEFT", 6, 0)
     bar.ico = ico
 
     local statusFs = bar:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("caption"))
@@ -1254,20 +1256,16 @@ local function EnsureRolePickerModal()
     hBg:SetAllPoints(header)
     m.headerBg = hBg
 
-    local hIco = header:CreateTexture(nil, "ARTWORK")
-    hIco:SetSize(20, 20)
-    hIco:SetPoint("LEFT", header, "LEFT", 10, 0)
-    hIco:SetTexture(ICON_CHROMIE)
-    hIco:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    local hIco = Theme:CreateOfficialPortrait(header, ICON_CHROMIE, 24)
+    hIco:SetPoint("LEFT", header, "LEFT", 8, 0)
 
     local titleFs = header:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("title"))
     titleFs:SetPoint("LEFT", hIco, "RIGHT", 8, 0)
     titleFs:SetJustifyH("LEFT")
     m.titleFs = titleFs
 
-    local topClose = Theme:CreateButton(header, 24, 22, "X", "default")
-    topClose:SetPoint("RIGHT", header, "RIGHT", -8, 0)
-    topClose:SetScript("OnClick", function() m:Hide() end)
+    local topClose = Theme:CreateCloseButton(header, { size = 22, onClick = function() m:Hide() end })
+    topClose:SetPoint("RIGHT", header, "RIGHT", -7, 0)
     m.topClose = topClose
 
     local helpBtn = Theme:CreateHelpButton(

@@ -8,6 +8,8 @@ local WHITE8X8 = "Interface\\Buttons\\WHITE8X8"
 local listeners = {}
 local decoratedHeaders = setmetatable({}, { __mode = "k" })
 local autoFitButtons = setmetatable({}, { __mode = "k" })
+local closeButtons = setmetatable({}, { __mode = "k" })
+local officialPortraits = setmetatable({}, { __mode = "k" })
 
 function Theme:HasAtlas(atlasName)
     return C_Texture and C_Texture.GetAtlasInfo and atlasName and C_Texture.GetAtlasInfo(atlasName) ~= nil
@@ -140,6 +142,7 @@ Theme._SC = {
     blizzListSurf = { 0.22, 0.17, 0.08 },
     blizzWinBg = { 0.08, 0.075, 0.07 },
     blizzWinBr = { 0.86, 0.80, 0.68 },
+    blizzModernWinBr = { 0.90, 0.78, 0.48 },
     blizzHdrBg = { 0.085, 0.08, 0.07 },
     blizzHdrBr = { 0.46, 0.38, 0.22 },
     blizzInsetBg = { 0.048, 0.045, 0.042 },
@@ -218,6 +221,36 @@ local BLIZZ_SURFACE_BACKDROP = {
     insets = { left = 3, right = 3, top = 3, bottom = 3 },
 }
 
+local BLIZZ_MODERN_WIN_BACKDROP = {
+    bgFile = WHITE8X8,
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    tile = true,
+    tileEdge = true,
+    tileSize = 16,
+    edgeSize = 14,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+}
+
+local BLIZZ_INPUT_BACKDROP = {
+    bgFile = WHITE8X8,
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    tile = true,
+    tileEdge = true,
+    tileSize = 12,
+    edgeSize = 8,
+    insets = { left = 2, right = 2, top = 2, bottom = 2 },
+}
+
+local BLIZZ_TAB_BACKDROP = {
+    bgFile = WHITE8X8,
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    tile = true,
+    tileEdge = true,
+    tileSize = 12,
+    edgeSize = 10,
+    insets = { left = 2, right = 2, top = 2, bottom = 0 },
+}
+
 --- Return the active skin identifier ("blizzard" | "dark" | "native").
 function Theme:GetThemeName()
     local key = ns.db and ns.db.settings and ns.db.settings.theme or "blizzard"
@@ -258,11 +291,30 @@ function Theme:NotifyChanged()
             end
         end
     end
+    for cBtn in pairs(closeButtons) do
+        if cBtn and cBtn._scSyncCloseFn then
+            local ok, err = pcall(cBtn._scSyncCloseFn, cBtn, pal)
+            if (not ok) and errHandler then
+                errHandler(err)
+            end
+        end
+    end
+    for port in pairs(officialPortraits) do
+        if port and port._scSyncPortraitFn then
+            local ok, err = pcall(port._scSyncPortraitFn, port, pal)
+            if (not ok) and errHandler then
+                errHandler(err)
+            end
+        end
+    end
     for _, fn in ipairs(listeners) do
         local ok, err = pcall(fn, pal)
         if (not ok) and errHandler then
             errHandler(err)
         end
+    end
+    if ns and ns.Emit then
+        ns:Emit("THEME_CHANGED", pal)
     end
 end
 
@@ -846,11 +898,108 @@ function Theme:ApplySafeGradient(tex, orient, r1, g1, b1, a1, r2, g2, b2, a2)
     return ApplySafeGradient(tex, orient, r1, g1, b1, a1, r2, g2, b2, a2)
 end
 
+local function IsChatExcludedVisual(obj)
+    local cur = obj
+    for _ = 1, 6 do
+        if not cur then
+            return false
+        end
+        if cur.IsForbidden then
+            local okF, forb = pcall(cur.IsForbidden, cur)
+            if (not okF) or forb then
+                return false
+            end
+        end
+        if cur._scIsChatWindow == true then
+            return true
+        end
+        if cur.GetName then
+            local okN, nm = pcall(cur.GetName, cur)
+            if okN and type(nm) == "string" and nm ~= "" then
+                if nm:find("SocialCentralQuickReply", 1, true) == 1
+                    or nm:find("SocialCentralCombatLog", 1, true) == 1
+                    or nm:find("SocialCentralMsgPreview", 1, true) == 1
+                    or nm:find("SocialCentralWorldBubble", 1, true) == 1
+                    or nm:find("SocialCentralChatAfkBanner", 1, true) == 1
+                    or nm == "SocialCentralChatModePrompt"
+                    or nm:find("ChatFrame", 1, true) == 1
+                then
+                    return true
+                end
+            end
+        end
+        cur = cur.GetParent and cur:GetParent() or nil
+    end
+    return false
+end
+
+local function SyncHelpButtonVisual(btn, pal, hovered)
+    if not btn then return end
+    local p = pal or Theme:GetPalette()
+    local isBlizz = Theme:IsBlizzard(p)
+    local isHov = (hovered ~= nil) and (hovered == true) or (btn._scHelpHovered == true)
+    local useBlizzCoin = isBlizz and (not IsChatExcludedVisual(btn))
+    if useBlizzCoin then
+        if btn._scGradBg then btn._scGradBg:Hide() end
+        if btn._scBtnShadow then btn._scBtnShadow:Hide() end
+        if btn._scBtnGloss then btn._scBtnGloss:Hide() end
+        if btn._scAppliedBackdrop ~= nil and btn.SetBackdrop then
+            btn:SetBackdrop(nil)
+            btn._scAppliedBackdrop = nil
+        end
+        if btn.ico and (not btn._scHelpMasked) and btn.CreateMaskTexture and btn.ico.AddMaskTexture then
+            local msk = btn:CreateMaskTexture()
+            msk:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+            msk:SetAllPoints(btn.ico)
+            btn.ico:AddMaskTexture(msk)
+            btn._scHelpMasked = true
+        end
+        local sz = math.max(14, math.min(btn:GetWidth() or 16, btn:GetHeight() or 16))
+        if not btn._scHelpBlizzRing then
+            local layer = btn._textLayer or btn
+            local ring = layer:CreateTexture(nil, "OVERLAY", nil, 5)
+            ring:SetPoint("CENTER", layer, "CENTER", 0, 0)
+            if HasAtlas("Artifacts-PerkRing-Final") then
+                ring:SetAtlas("Artifacts-PerkRing-Final", false)
+                btn._scHelpRingScale = 1.24
+            elseif HasAtlas("common-ring-gold") then
+                ring:SetAtlas("common-ring-gold", false)
+                btn._scHelpRingScale = 1.18
+            else
+                ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+                ring:SetTexCoord(0.03, 0.84, 0.03, 0.84)
+                btn._scHelpRingScale = 1.26
+            end
+            btn._scHelpBlizzRing = ring
+        end
+        local ringSz = math.floor(sz * (btn._scHelpRingScale or 1.24) + 0.5)
+        btn._scHelpBlizzRing:SetSize(ringSz, ringSz)
+        if btn.ico then
+            local icoSz = math.max(11, sz - 3)
+            btn.ico:SetSize(icoSz, icoSz)
+        end
+        if isHov then
+            btn._scHelpBlizzRing:SetVertexColor(1.0, 0.96, 0.72, 1.0)
+            if btn.ico then btn.ico:SetVertexColor(1.0, 1.0, 1.0, 1.0) end
+        else
+            btn._scHelpBlizzRing:SetVertexColor(0.96, 0.84, 0.44, 0.98)
+            if btn.ico then btn.ico:SetVertexColor(0.98, 0.94, 0.84, 1.0) end
+        end
+        btn._scHelpBlizzRing:Show()
+        btn._scThemeKey = p and p.key or "blizzard"
+        return
+    end
+    if btn._scHelpBlizzRing then
+        btn._scHelpBlizzRing:Hide()
+    end
+end
+
 local function SyncDepthPolish(frame, kind, p, isBlizz)
     if not frame then return end
     local fw = frame.GetWidth and frame:GetWidth() or 0
     local fh = frame.GetHeight and frame:GetHeight() or 0
-    local depthSig = tostring(kind or "") .. ":" .. tostring(p and p.key or "dark") .. ":" .. tostring(math.floor((fw or 0) + 0.5)) .. "x" .. tostring(math.floor((fh or 0) + 0.5)) .. ":" .. (frame._scNoStone and "1" or "0")
+    local isChatExcl = (kind == "window" and isBlizz) and IsChatExcludedVisual(frame) or false
+    local depthSig = tostring(kind or "") .. ":" .. tostring(p and p.key or "dark") .. ":" .. tostring(math.floor((fw or 0) + 0.5)) .. "x" .. tostring(math.floor((fh or 0) + 0.5)) .. ":" .. (frame._scNoStone and "1" or "0") .. ":" .. (isChatExcl and "1" or "0")
     if frame._scDepthSig == depthSig then
         return
     end
@@ -858,11 +1007,12 @@ local function SyncDepthPolish(frame, kind, p, isBlizz)
 
     local isLargeFrame = (not frame._scIsListRow) and (fw == 0 or fw >= 60)
     local isWideFrame = (not frame._scIsListRow) and (fw == 0 or fw >= 100)
-    local wantGrad = isLargeFrame and (kind == "header" or kind == "surface" or kind == "inset" or (kind == "window" and not isBlizz))
+    local wantWinDepth = (kind == "window" and isBlizz and not isChatExcl)
+    local wantGrad = isLargeFrame and (kind == "header" or kind == "surface" or kind == "inset" or (kind == "window" and (not isBlizz or wantWinDepth)))
     local wantSheen = isWideFrame and (kind == "header" or kind == "surface" or kind == "window")
     local wantBevel = isWideFrame and (kind == "header" or kind == "surface")
     local wantBotBevel = isWideFrame and (kind == "header" or kind == "surface")
-    local wantInsetStone = (kind == "inset" and isBlizz and not frame._scNoStone and fw >= 120 and fh >= 80 and HasAtlas("groupfinder-background"))
+    local wantInsetStone = ((kind == "inset") or wantWinDepth) and isBlizz and not frame._scNoStone and fw >= 120 and fh >= 80 and HasAtlas("groupfinder-background")
 
     if wantGrad then
         if not frame._scGradBg then
@@ -895,8 +1045,10 @@ local function SyncDepthPolish(frame, kind, p, isBlizz)
             else
                 ApplySafeGradient(frame._scGradBg, "VERTICAL", 0.058, 0.070, 0.092, 0.88, 0.034, 0.040, 0.056, 0.94)
             end
-        else -- non-blizzard window atmospheric shading
-            if p.key == "native" then
+        else -- window atmospheric shading
+            if isBlizz then
+                ApplySafeGradient(frame._scGradBg, "VERTICAL", 0.055, 0.050, 0.045, 0.78, 0.105, 0.095, 0.082, 0.86)
+            elseif p.key == "native" then
                 ApplySafeGradient(frame._scGradBg, "VERTICAL", 0.085, 0.078, 0.065, 0.96, 0.145, 0.128, 0.102, 0.96)
             else
                 ApplySafeGradient(frame._scGradBg, "VERTICAL", 0.052, 0.062, 0.082, 0.96, 0.088, 0.108, 0.142, 0.96)
@@ -995,7 +1147,9 @@ local function SyncDepthPolish(frame, kind, p, isBlizz)
             st:SetAtlas("groupfinder-background", false)
             frame._scInsetStone = st
         end
-        frame._scInsetStone:SetVertexColor(0.36, 0.34, 0.32, 0.40)
+        local stBaseA = (kind == "window") and 0.25 or 0.40
+        frame._scInsetStoneBaseA = stBaseA
+        frame._scInsetStone:SetVertexColor(0.36, 0.34, 0.32, stBaseA)
         frame._scInsetStone:Show()
     elseif frame._scInsetStone then
         frame._scInsetStone:Hide()
@@ -1006,7 +1160,7 @@ local function SyncDepthPolish(frame, kind, p, isBlizz)
         if frame._scGradBg and frame._scGradBg.SetAlpha then frame._scGradBg:SetAlpha(bgMul) end
         if frame._scCardSheen and frame._scCardSheen.SetAlpha then frame._scCardSheen:SetAlpha(bgMul) end
         if frame._foreverSurfaceStone and frame._foreverSurfaceStone.SetAlpha then frame._foreverSurfaceStone:SetAlpha(0.95 * bgMul) end
-        if frame._scInsetStone and frame._scInsetStone.SetVertexColor then frame._scInsetStone:SetVertexColor(0.36, 0.34, 0.32, 0.40 * bgMul) end
+        if frame._scInsetStone and frame._scInsetStone.SetVertexColor then frame._scInsetStone:SetVertexColor(0.36, 0.34, 0.32, (frame._scInsetStoneBaseA or 0.40) * bgMul) end
         if frame._scTopBevel and frame._scTopBevel.SetAlpha then frame._scTopBevel:SetAlpha((frame._scTopBevelBaseA or 0.24) * bgMul) end
         if frame._scBotBevel and frame._scBotBevel.SetAlpha then frame._scBotBevel:SetAlpha((frame._scBotBevelBaseA or 0.38) * bgMul) end
         if frame._scInsetTopShade and frame._scInsetTopShade.SetAlpha then frame._scInsetTopShade:SetAlpha((frame._scInsetTopShadeBaseA or 0.34) * bgMul) end
@@ -1070,7 +1224,12 @@ function Theme:ApplyBackdrop(frame, kind, palette)
     end
     local p = palette or self:GetPalette()
     local resolvedKind = kind or "surface"
-    local sig = resolvedKind .. ":" .. tostring(p and p.key or "dark")
+    local fwCur = frame.GetWidth and frame:GetWidth() or 0
+    local fhCur = frame.GetHeight and frame:GetHeight() or 0
+    local isCompactTrim = (frame._scCompactTrim == true) or (fhCur > 0 and fhCur < 36) or (fwCur > 0 and fwCur < 48)
+    local isTinySurf = (fhCur > 0 and fhCur < 20) or (fwCur > 0 and fwCur < 32)
+    local isChatExcl = IsChatExcludedVisual(frame)
+    local sig = resolvedKind .. ":" .. tostring(p and p.key or "dark") .. (isChatExcl and ":chat" or "") .. (isCompactTrim and ":c" or "") .. (isTinySurf and ":t" or "")
     if frame._scBackdropSig == sig then
         return
     end
@@ -1148,8 +1307,13 @@ function Theme:ApplyBackdrop(frame, kind, palette)
             if frame._foreverSurfaceStone then
                 frame._foreverSurfaceStone:Hide()
             end
-            ApplyBackdropSpec(frame, BLIZZ_DIALOG_BACKDROP, sc.blizzWinBg, sc.blizzWinBr, true)
-            SyncDepthPolish(frame, "none", p, true)
+            if isChatExcl then
+                ApplyBackdropSpec(frame, BLIZZ_DIALOG_BACKDROP, sc.blizzWinBg, sc.blizzWinBr, true)
+                SyncDepthPolish(frame, "none", p, true)
+            else
+                ApplyBackdropSpec(frame, isCompactTrim and BLIZZ_INPUT_BACKDROP or BLIZZ_MODERN_WIN_BACKDROP, sc.blizzWinBg, sc.blizzModernWinBr, true)
+                SyncDepthPolish(frame, "window", p, true)
+            end
             return
         elseif resolvedKind == "header" then
             ApplyBackdropSpec(frame, hasStoneAtlas and BACKDROP_SPEC or BLIZZ_SURFACE_BACKDROP, sc.blizzHdrBg, sc.blizzHdrBr, true)
@@ -1170,14 +1334,16 @@ function Theme:ApplyBackdrop(frame, kind, palette)
             if frame._foreverSurfaceStone then
                 frame._foreverSurfaceStone:Hide()
             end
-            ApplyBackdropSpec(frame, BACKDROP_SPEC, sc.blizzInsetBg, sc.blizzInsetBr, true)
+            local insetSpec = (not frame._scIsListRow and not isTinySurf and not isChatExcl) and BLIZZ_INPUT_BACKDROP or BACKDROP_SPEC
+            ApplyBackdropSpec(frame, insetSpec, sc.blizzInsetBg, sc.blizzInsetBr, true)
             SyncDepthPolish(frame, "inset", p, true)
             return
         elseif resolvedKind == "surface" then
             if frame._foreverSurfaceStone then
                 frame._foreverSurfaceStone:Hide()
             end
-            ApplyBackdropSpec(frame, BACKDROP_SPEC, sc.blizzSurfBg, sc.blizzSurfBr, true)
+            local surfSpec = (not frame._scIsListRow and not frame._scSkipBevel and not isTinySurf and not isChatExcl) and BLIZZ_INPUT_BACKDROP or BACKDROP_SPEC
+            ApplyBackdropSpec(frame, surfSpec, sc.blizzSurfBg, sc.blizzSurfBr, true)
             SyncDepthPolish(frame, "surface", p, true)
             return
         end
@@ -1268,7 +1434,7 @@ function Theme:SetBackdropSurfaceOpacity(frame, bgAlpha, borderAlpha, force)
         frame._foreverSurfaceStone:SetAlpha(0.95 * bgMul)
     end
     if frame._scInsetStone and frame._scInsetStone.SetVertexColor then
-        frame._scInsetStone:SetVertexColor(0.36, 0.34, 0.32, 0.40 * bgMul)
+        frame._scInsetStone:SetVertexColor(0.36, 0.34, 0.32, (frame._scInsetStoneBaseA or 0.40) * bgMul)
     end
     if frame._scTopBevel and frame._scTopBevel.SetAlpha then
         frame._scTopBevel:SetAlpha((frame._scTopBevelBaseA or 0.24) * bgMul)
@@ -1585,14 +1751,129 @@ local function ApplyButtonSurfaceGradient(frame, r, g, b, a, hovered, active, is
     frame._scBtnShadow:Show()
 end
 
+local function HideBlizzRedButton(btn)
+    local sl = btn and btn._blizzRedSlices
+    if not sl then return end
+    if sl.left then sl.left:Hide() end
+    if sl.center then sl.center:Hide() end
+    if sl.right then sl.right:Hide() end
+    if sl.hl then sl.hl:Hide() end
+end
+
+local function ApplyBlizzRedButton(btn, p, variant, hovered, pushed, enabled, bgOp, bw)
+    if not (HasAtlas("128-RedButton-Left") and HasAtlas("128-RedButton-Center") and HasAtlas("128-RedButton-Right")) then
+        HideBlizzRedButton(btn)
+        return false
+    end
+    local sl = btn._blizzRedSlices
+    if not sl then
+        sl = {
+            left = btn:CreateTexture(nil, "ARTWORK", nil, -3),
+            center = btn:CreateTexture(nil, "ARTWORK", nil, -3),
+            right = btn:CreateTexture(nil, "ARTWORK", nil, -3),
+            hl = btn:CreateTexture(nil, "HIGHLIGHT"),
+        }
+        sl.hl:SetBlendMode("ADD")
+        if HasAtlas("128-RedButton-Highlight") then
+            sl.hl:SetAtlas("128-RedButton-Highlight", false)
+        else
+            sl.hl:SetTexture(WHITE8X8)
+            sl.hl:SetVertexColor(1.0, 0.88, 0.45, 0.16)
+        end
+        sl.hl:SetAllPoints(btn)
+        btn._blizzRedSlices = sl
+    end
+    local capW = math.max(8, math.min(14, math.floor((bw or btn:GetWidth() or 60) * 0.22)))
+    if btn._scRedCapW ~= capW then
+        btn._scRedCapW = capW
+        sl.left:ClearAllPoints()
+        sl.left:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
+        sl.left:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 0)
+        sl.left:SetWidth(capW)
+        sl.right:ClearAllPoints()
+        sl.right:SetPoint("TOPRIGHT", btn, "TOPRIGHT", 0, 0)
+        sl.right:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, 0)
+        sl.right:SetWidth(capW)
+        sl.center:ClearAllPoints()
+        sl.center:SetPoint("TOPLEFT", sl.left, "TOPRIGHT", 0, 0)
+        sl.center:SetPoint("BOTTOMRIGHT", sl.right, "BOTTOMLEFT", 0, 0)
+    end
+    local usePressed = pushed and HasAtlas("128-RedButton-Left-Pressed") and HasAtlas("128-RedButton-Center-Pressed") and HasAtlas("128-RedButton-Right-Pressed")
+    local suffix = usePressed and "-Pressed" or ""
+    if sl._suffix ~= suffix then
+        sl._suffix = suffix
+        sl.left:SetAtlas("128-RedButton-Left" .. suffix, false)
+        sl.center:SetAtlas("128-RedButton-Center" .. suffix, false)
+        sl.right:SetAtlas("128-RedButton-Right" .. suffix, false)
+    end
+    local alpha = bgOp or 1.0
+    local vr, vg, vb = 1.0, 1.0, 1.0
+    if not enabled then
+        vr, vg, vb, alpha = 0.55, 0.55, 0.55, alpha * 0.85
+    elseif variant == "danger" then
+        vr, vg, vb = hovered and 1.0 or 0.96, hovered and 0.86 or 0.72, hovered and 0.84 or 0.72
+    elseif not hovered then
+        vr, vg, vb = 0.94, 0.92, 0.92
+    end
+    for _, seg in ipairs({ sl.left, sl.center, sl.right }) do
+        if seg.SetDesaturated then seg:SetDesaturated(not enabled) end
+        seg:SetVertexColor(vr, vg, vb, alpha)
+        seg:Show()
+    end
+    if sl.hl then
+        sl.hl:SetShown(enabled)
+    end
+    if btn._scAppliedBackdrop ~= nil then
+        btn:SetBackdrop(nil)
+        btn._scAppliedBackdrop = nil
+    end
+    if btn._scGradBg then btn._scGradBg:Hide() end
+    if btn._scBtnShadow then btn._scBtnShadow:Hide() end
+    if btn._scBtnGloss then btn._scBtnGloss:Hide() end
+    if btn._scNavIndicator then btn._scNavIndicator:Hide() end
+    if btn._blizzTabFrame then btn._blizzTabFrame:Hide() end
+    if pushed and enabled then
+        SyncBlizzTextOffset(btn, 1, -1)
+    else
+        SyncBlizzTextOffset(btn, 0, 0)
+    end
+    if btn.label then
+        if not enabled then
+            local dc = p.textDim or { 0.58, 0.55, 0.49 }
+            btn.label:SetTextColor(dc[1], dc[2], dc[3])
+        elseif hovered then
+            btn.label:SetTextColor(1.0, 0.96, 0.68)
+        elseif variant == "danger" then
+            btn.label:SetTextColor(1.0, 0.88, 0.78)
+        else
+            btn.label:SetTextColor(1.0, 0.84, 0.0)
+        end
+        if not btn._scHasCustomShadow then
+            if btn.label.SetShadowColor then btn.label:SetShadowColor(0, 0, 0, 0.95) end
+            if btn.label.SetShadowOffset then btn.label:SetShadowOffset(1, -1) end
+        end
+    end
+    return true
+end
+
 local function ApplyButtonColors(btn, hovered)
     local p = Theme:GetPalette()
+    if btn._scIsCloseButton then
+        return
+    end
+    if btn._scIsHelpBtn then
+        SyncHelpButtonVisual(btn, p, hovered)
+        if Theme:IsBlizzard(p) and (not IsChatExcludedVisual(btn)) then
+            return
+        end
+    end
     if not btn.SetBackdrop then
         return
     end
     local variant = btn._scVariant or "default"
     local active = btn._scActive and true or false
     local isHovered = hovered and true or false
+    local isPushed = btn._scPushed and true or false
     local isEnabled = (not btn.IsEnabled) or (btn:IsEnabled() == true)
     local isIconToggle = (btn._scIconToggle == true)
     local isQuietInactive = (btn._scQuietInactive == true)
@@ -1600,6 +1881,7 @@ local function ApplyButtonColors(btn, hovered)
     local hasNavIcon = (btn._scNavIcon ~= nil)
     local bw = btn:GetWidth() or 0
     local bh = btn:GetHeight() or 0
+    local bwInt = math.floor(bw + 0.5)
     local isWideGloss = (bw >= 28 and bh >= 18)
     local ac = isIconToggle and btn._scToggleActiveCol or nil
     local acR = ac and ac[1] or -1
@@ -1621,7 +1903,9 @@ local function ApplyButtonColors(btn, hovered)
         and btn._scColVar == variant
         and btn._scColAct == active
         and btn._scColHov == isHovered
+        and btn._scColPush == isPushed
         and btn._scColEn == isEnabled
+        and btn._scColW == bwInt
         and btn._scColToggle == isIconToggle
         and btn._scColQuiet == isQuietInactive
         and btn._scColHelpRing == isHelpRing
@@ -1641,7 +1925,9 @@ local function ApplyButtonColors(btn, hovered)
     btn._scColVar = variant
     btn._scColAct = active
     btn._scColHov = isHovered
+    btn._scColPush = isPushed
     btn._scColEn = isEnabled
+    btn._scColW = bwInt
     btn._scColToggle = isIconToggle
     btn._scColQuiet = isQuietInactive
     btn._scColHelpRing = isHelpRing
@@ -1661,7 +1947,9 @@ local function ApplyButtonColors(btn, hovered)
     SyncBlizzTextOffset(btn, 0, 0)
 
     local useBlizzPlate = isBlizz and (variant == "tab")
+    local isChatExclBtn = IsChatExcludedVisual(btn)
     if useBlizzPlate then
+        HideBlizzRedButton(btn)
         local vis = EnsureBlizzButtonVisual(btn, true)
         if vis then
             if btn._scNavIndicator then btn._scNavIndicator:Hide() end
@@ -1674,14 +1962,15 @@ local function ApplyButtonColors(btn, hovered)
             Theme:SyncButtonLayers(btn)
             vis:ClearAllPoints()
             vis:SetAllPoints(btn)
-            if vis._scAppliedBackdrop ~= BACKDROP_SPEC then
-                vis:SetBackdrop(BACKDROP_SPEC)
-                vis._scAppliedBackdrop = BACKDROP_SPEC
+            local tabSpec = isChatExclBtn and BACKDROP_SPEC or BLIZZ_TAB_BACKDROP
+            if vis._scAppliedBackdrop ~= tabSpec then
+                vis:SetBackdrop(tabSpec)
+                vis._scAppliedBackdrop = tabSpec
             end
             if active then
                 local actAccentOp = math.max(0.45, brOp)
-                vis:SetBackdropColor(0.15, 0.13, 0.095, 0.98 * bgOp)
-                vis:SetBackdropBorderColor(0.86, 0.68, 0.24, brOp)
+                vis:SetBackdropColor(0.16, 0.135, 0.095, 0.98 * bgOp)
+                vis:SetBackdropBorderColor(0.90, 0.72, 0.28, brOp)
                 if bgOp > 0.02 then
                     ApplyButtonSurfaceGradient(vis, 0.16, 0.135, 0.095, 0.98 * bgOp, hovered, true, true, true)
                 else
@@ -1690,7 +1979,8 @@ local function ApplyButtonColors(btn, hovered)
                 end
                 vis._topAccent:SetColorTexture(0.98, 0.80, 0.28, 0.98 * actAccentOp)
                 vis._topAccent:Show()
-                vis._bottomBridge:SetColorTexture(0.10, 0.09, 0.08, bgOp)
+                vis._bottomBridge:SetHeight(isChatExclBtn and 2 or 3)
+                vis._bottomBridge:SetColorTexture(0.085, 0.078, 0.070, bgOp)
                 vis._bottomBridge:Show()
                 SyncBlizzTextOffset(btn, 0, 0)
                 if btn.label then
@@ -1698,7 +1988,7 @@ local function ApplyButtonColors(btn, hovered)
                 end
             elseif hovered then
                 vis:SetBackdropColor(0.12, 0.105, 0.09, 0.96 * bgOp)
-                vis:SetBackdropBorderColor(0.68, 0.54, 0.23, brOp)
+                vis:SetBackdropBorderColor(0.76, 0.60, 0.26, brOp)
                 if bgOp > 0.02 then
                     ApplyButtonSurfaceGradient(vis, 0.12, 0.105, 0.088, 0.96 * bgOp, true, false, true, true)
                 else
@@ -1707,7 +1997,8 @@ local function ApplyButtonColors(btn, hovered)
                 end
                 vis._topAccent:SetColorTexture(0.84, 0.66, 0.24, 0.72 * brOp)
                 vis._topAccent:Show()
-                vis._bottomBridge:SetColorTexture(0.36, 0.29, 0.16, 0.9 * bgOp)
+                vis._bottomBridge:SetHeight(2)
+                vis._bottomBridge:SetColorTexture(0.42, 0.34, 0.18, 0.92 * bgOp)
                 vis._bottomBridge:Show()
                 SyncBlizzTextOffset(btn, 0, -1)
                 if btn.label then
@@ -1715,7 +2006,7 @@ local function ApplyButtonColors(btn, hovered)
                 end
             else
                 vis:SetBackdropColor(0.075, 0.07, 0.075, 0.92 * bgOp)
-                vis:SetBackdropBorderColor(0.38, 0.31, 0.17, 0.95 * brOp)
+                vis:SetBackdropBorderColor(0.48, 0.39, 0.22, 0.95 * brOp)
                 if bgOp > 0.02 then
                     ApplyButtonSurfaceGradient(vis, 0.08, 0.075, 0.075, 0.92 * bgOp, false, false, true, true)
                 else
@@ -1724,6 +2015,7 @@ local function ApplyButtonColors(btn, hovered)
                 end
                 vis._topAccent:SetColorTexture(0.55, 0.44, 0.18, 0.34 * brOp)
                 vis._topAccent:Show()
+                vis._bottomBridge:SetHeight(2)
                 vis._bottomBridge:SetColorTexture(0.32, 0.25, 0.13, 0.85 * bgOp)
                 vis._bottomBridge:Show()
                 SyncBlizzTextOffset(btn, 0, -1)
@@ -1739,6 +2031,16 @@ local function ApplyButtonColors(btn, hovered)
     end
 
     if btn._blizzTabFrame then btn._blizzTabFrame:Hide() end
+    local canBlizzRed = isBlizz
+        and (not isIconToggle)
+        and (variant == "primary" or variant == "danger")
+        and bw >= 36 and bh >= 18
+        and ((not hasIco) or (btn.label and (btn.label:GetText() or "") ~= ""))
+        and (not IsChatExcludedVisual(btn))
+    if canBlizzRed and ApplyBlizzRedButton(btn, p, variant, isHovered, isPushed, isEnabled, bgOp, bw) then
+        return
+    end
+    HideBlizzRedButton(btn)
     if variant == "nav" then
         local parent = btn._textLayer or btn
         if btn.label then
@@ -1926,9 +2228,20 @@ local function ApplyButtonColors(btn, hovered)
 
     btn._scBgOpacity = bgOp
     btn._scBorderOpacity = brOp
-    ApplyBackdropSpec(btn, BACKDROP_SPEC, bg, border, false)
-    local bw = btn:GetWidth() or 0
-    local bh = btn:GetHeight() or 0
+    local useCarvedDefault = isBlizz
+        and (not isChatExclBtn)
+        and (not isIconToggle)
+        and (not hasNavIcon)
+        and (variant == "default" or active)
+        and (variant ~= "ghost")
+        and bw >= 32 and bh >= 18
+    if useCarvedDefault and (not hovered) and btn:IsEnabled() then
+        border = active and sc.btnActBlizzBr or { 0.64, 0.53, 0.30, 0.96 }
+    end
+    ApplyBackdropSpec(btn, useCarvedDefault and BLIZZ_INPUT_BACKDROP or BACKDROP_SPEC, bg, border, false)
+    if useCarvedDefault and isPushed and isEnabled then
+        SyncBlizzTextOffset(btn, 1, -1)
+    end
     if variant ~= "ghost" and btn:IsEnabled() and bg and ((bg[4] or 1) * bgOp) > 0.04 then
         ApplyButtonSurfaceGradient(btn, bg[1], bg[2], bg[3], (bg[4] or 1) * bgOp, hovered, active, isBlizz or p.key == "native", variant == "tab")
     else
@@ -1959,7 +2272,7 @@ local function ApplyButtonColors(btn, hovered)
     end
     if btn.label then
         btn.label:SetTextColor(textColor[1], textColor[2], textColor[3])
-        if btn._scBgOpacity ~= nil and btn._scBgOpacity < 0.65 and not btn._scHasCustomShadow then
+        if (useCarvedDefault or (btn._scBgOpacity ~= nil and btn._scBgOpacity < 0.65)) and not btn._scHasCustomShadow then
             btn._scHasCustomShadow = true
             if btn.label.SetShadowColor then btn.label:SetShadowColor(0, 0, 0, 0.95) end
             if btn.label.SetShadowOffset then btn.label:SetShadowOffset(1, -1) end
@@ -2407,8 +2720,229 @@ function Theme:CreateLegendTag(parent, getItemsFn)
     return btn
 end
 
+local function SetNativeCloseRegionAlpha(btn, alphaVal)
+    local getters = { btn.GetNormalTexture, btn.GetPushedTexture, btn.GetHighlightTexture, btn.GetDisabledTexture }
+    for _, getter in ipairs(getters) do
+        if getter then
+            local okT, tex = pcall(getter, btn)
+            if okT and tex and tex.SetAlpha then
+                tex:SetAlpha(alphaVal)
+            end
+        end
+    end
+    if btn.GetRegions then
+        local nReg = select("#", btn:GetRegions())
+        for i = 1, nReg do
+            local reg = select(i, btn:GetRegions())
+            if reg and (not reg._scIsFlatClose) and reg.SetAlpha then
+                reg:SetAlpha(alphaVal)
+            end
+        end
+    end
+end
+
+local function SyncCloseButtonVisual(btn, pal, hovered)
+    if not btn then return end
+    local p = pal or Theme:GetPalette()
+    local isBlizz = Theme:IsBlizzard(p)
+    if isBlizz and btn._scNativeCloseTpl then
+        SetNativeCloseRegionAlpha(btn, 1)
+        if btn._scFlatCloseBox then
+            btn._scFlatCloseBox:Hide()
+        end
+        return
+    end
+    if btn._scNativeCloseTpl then
+        SetNativeCloseRegionAlpha(btn, 0)
+    end
+    local box = btn._scFlatCloseBox
+    if not box then
+        box = CreateFrame("Frame", nil, btn, "BackdropTemplate")
+        box:SetAllPoints(btn)
+        box:EnableMouse(false)
+        box._scIsInternalBtnLayer = true
+        local fs = box:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("control"))
+        fs:SetPoint("CENTER", box, "CENTER", 0, 0)
+        fs:SetText("X")
+        fs._scIsFlatClose = true
+        box._fs = fs
+        btn._scFlatCloseBox = box
+        btn.label = btn.label or fs
+    end
+    if box.SetFrameLevel then
+        box:SetFrameLevel(math.min(9990, (btn:GetFrameLevel() or 1) + 1))
+    end
+    local isHov = (hovered == true) or (btn._scCloseHovered == true)
+    local bg = isHov and p.dangerHoverBg or p.btnBg
+    local br = isHov and p.dangerBorder or p.btnBorder
+    local tc = isHov and Theme._SC.whiteTxt or p.textMuted
+    ApplyBackdropSpec(box, BACKDROP_SPEC, bg, br, false)
+    if box._fs then
+        box._fs:SetTextColor(tc[1], tc[2], tc[3])
+    end
+    box:Show()
+end
+
+local function SyncOfficialPortraitVisual(portBox, pal)
+    if not portBox then return end
+    local p = pal or Theme:GetPalette()
+    local isBlizz = Theme:IsBlizzard(p)
+    local isNat = (p and p.key == "native")
+    if portBox._ring then
+        if isBlizz then
+            portBox._ring:SetVertexColor(0.95, 0.84, 0.56, 1.0)
+        elseif isNat then
+            portBox._ring:SetVertexColor(0.92, 0.76, 0.34, 1.0)
+        else
+            local ac = p.accentBorder or { 0.34, 0.76, 1.0 }
+            portBox._ring:SetVertexColor(ac[1], ac[2], ac[3], 0.92)
+        end
+    end
+    if portBox._bg then
+        local ib = p.insetBg or { 0.04, 0.04, 0.05 }
+        portBox._bg:SetVertexColor(ib[1], ib[2], ib[3], 1.0)
+    end
+end
+
+--- Create a native Blizzard circular portrait medallion with metallic ring bezel.
+function Theme:CreateOfficialPortrait(parent, texturePath, size, opts)
+    opts = opts or {}
+    local sz = size or 36
+    local port = CreateFrame("Frame", opts.name, parent)
+    port:SetSize(sz, sz)
+    if port.EnableMouse then
+        port:EnableMouse(false)
+    end
+
+    local bg = port:CreateTexture(nil, "BACKGROUND", nil, 0)
+    bg:SetSize(sz - 4, sz - 4)
+    bg:SetPoint("CENTER", port, "CENTER", 0, 0)
+    bg:SetTexture(WHITE8X8)
+    port._bg = bg
+
+    local icon = port:CreateTexture(nil, "ARTWORK", nil, 1)
+    icon:SetSize(sz - 4, sz - 4)
+    icon:SetPoint("CENTER", port, "CENTER", 0, 0)
+    port._icon = icon
+    port.icon = icon
+
+    if port.CreateMaskTexture and icon.AddMaskTexture then
+        local maskBg = port:CreateMaskTexture()
+        maskBg:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        maskBg:SetAllPoints(bg)
+        bg:AddMaskTexture(maskBg)
+
+        local maskIco = port:CreateMaskTexture()
+        maskIco:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        maskIco:SetAllPoints(icon)
+        icon:AddMaskTexture(maskIco)
+    end
+
+    local ring = port:CreateTexture(nil, "OVERLAY", nil, 2)
+    ring:SetPoint("CENTER", port, "CENTER", 0, 0)
+    local ringScale = 1.24
+    if HasAtlas("Artifacts-PerkRing-Final") then
+        ring:SetAtlas("Artifacts-PerkRing-Final", false)
+        ringScale = 1.24
+    elseif HasAtlas("common-ring-gold") then
+        ring:SetAtlas("common-ring-gold", false)
+        ringScale = 1.18
+    else
+        ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+        ring:SetTexCoord(0.03, 0.84, 0.03, 0.84)
+        ringScale = 1.26
+    end
+    ring:SetSize(math.floor(sz * ringScale + 0.5), math.floor(sz * ringScale + 0.5))
+    port._ring = ring
+    port._ringScale = ringScale
+    port:HookScript("OnSizeChanged", function(selfPort, w, h)
+        local d = math.max(12, math.min(w or sz, h or sz))
+        local inner = math.max(8, d - 4)
+        if selfPort._bg then selfPort._bg:SetSize(inner, inner) end
+        if selfPort._icon then selfPort._icon:SetSize(inner, inner) end
+        if selfPort._ring then
+            local rs = selfPort._ringScale or 1.24
+            local rSz = math.floor(d * rs + 0.5)
+            selfPort._ring:SetSize(rSz, rSz)
+        end
+    end)
+
+    function port:SetPortraitTexture(nextTex, isAtlas)
+        if isAtlas and nextTex and HasAtlas(nextTex) and self._icon.SetAtlas then
+            self._icon:SetAtlas(nextTex, false)
+            return
+        end
+        local src = nextTex or "Interface\\AddOns\\SocialCentral\\Media\\icon"
+        if _G.SetPortraitToTexture then
+            pcall(_G.SetPortraitToTexture, self._icon, src)
+        else
+            self._icon:SetTexture(src)
+            self._icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        end
+    end
+
+    port:SetPortraitTexture(opts.atlas or texturePath, opts.atlas ~= nil)
+    port._scSyncPortraitFn = SyncOfficialPortraitVisual
+    officialPortraits[port] = true
+    SyncOfficialPortraitVisual(port, self:GetPalette())
+    return port
+end
+
+--- Create a native Blizzard UIPanelCloseButton that cleanly adapts across Blizzard, Classic Gold, and Dark themes.
+function Theme:CreateCloseButton(parent, opts)
+    opts = opts or {}
+    local size = opts.size or 24
+    local ok, btn = pcall(CreateFrame, "Button", opts.name, parent, "UIPanelCloseButton")
+    if (not ok) or not btn then
+        btn = CreateFrame("Button", opts.name, parent, "BackdropTemplate")
+    else
+        btn._scNativeCloseTpl = true
+    end
+    btn._scIsCloseButton = true
+    btn._scLevelOffset = opts.levelOffset or 12
+    btn:SetSize(size, size)
+    local hitPad = opts.hitInset or -3
+    if btn.SetHitRectInsets then
+        btn:SetHitRectInsets(hitPad, hitPad, hitPad, hitPad)
+    end
+    if type(opts.onClick) == "function" then
+        btn:SetScript("OnClick", opts.onClick)
+    end
+    if not btn._scCloseHooked then
+        btn._scCloseHooked = true
+        btn:HookScript("OnEnter", function(selfBtn)
+            selfBtn._scCloseHovered = true
+            SyncCloseButtonVisual(selfBtn, nil, true)
+        end)
+        btn:HookScript("OnLeave", function(selfBtn)
+            selfBtn._scCloseHovered = false
+            SyncCloseButtonVisual(selfBtn, nil, false)
+        end)
+        btn:HookScript("OnShow", function(selfBtn)
+            SyncCloseButtonVisual(selfBtn)
+        end)
+    end
+    btn._scSyncCloseFn = SyncCloseButtonVisual
+    closeButtons[btn] = true
+    SyncCloseButtonVisual(btn, self:GetPalette())
+    return btn
+end
+
 --- Style an existing BackdropTemplate button with hover/disabled visuals.
 function Theme:StyleButton(btn, variant)
+    if not btn then
+        return
+    end
+    if btn._scIsCloseButton then
+        SyncCloseButtonVisual(btn)
+        return
+    end
+    if btn._scIsHelpBtn then
+        SyncHelpButtonVisual(btn)
+        if self:IsBlizzard() and (not IsChatExcludedVisual(btn)) then
+            return
+        end
+    end
     btn._scVariant = variant or "default"
     if not btn._scHooksInstalled then
         btn._scHooksInstalled = true
@@ -2568,11 +3102,14 @@ local function ApplyInputBackdrop(target, focused, hovered, textTarget)
     end
     local p = Theme:GetPalette()
     local isBlizz = Theme:IsBlizzard(p)
+    local isChatExcl = IsChatExcludedVisual(target)
+    local wantBlizzTrim = isBlizz and (not isChatExcl)
+    local desiredSpec = wantBlizzTrim and BLIZZ_INPUT_BACKDROP or BACKDROP_SPEC
     local bg, border, textColor
-    local styleSig = tostring(p and p.key or "dark") .. ":" .. (focused and "F" or "_") .. (hovered and "H" or "_")
-    if target._scAppliedBackdrop ~= BACKDROP_SPEC then
-        target:SetBackdrop(BACKDROP_SPEC)
-        target._scAppliedBackdrop = BACKDROP_SPEC
+    local styleSig = tostring(p and p.key or "dark") .. ":" .. (focused and "F" or "_") .. (hovered and "H" or "_") .. (wantBlizzTrim and "B" or "_")
+    if target._scAppliedBackdrop ~= desiredSpec then
+        target:SetBackdrop(desiredSpec)
+        target._scAppliedBackdrop = desiredSpec
         target._scInputStyleSig = nil
     end
     if target._scInputStyleSig == styleSig then
@@ -2585,9 +3122,9 @@ local function ApplyInputBackdrop(target, focused, hovered, textTarget)
         if focused then
             border = sc.inBlizzFocBr
         elseif hovered then
-            border = sc.inBlizzHovBr
+            border = wantBlizzTrim and { 0.85, 0.68, 0.30, 1.0 } or sc.inBlizzHovBr
         else
-            border = sc.inBlizzDefBr
+            border = wantBlizzTrim and { 0.60, 0.50, 0.30, 1.0 } or sc.inBlizzDefBr
         end
         textColor = sc.inBlizzTxt
     else
@@ -2629,12 +3166,36 @@ function Theme:StyleEditBox(box)
     if not box then
         return
     end
+    local p = self:GetPalette()
+    local isBlizz = self:IsBlizzard(p)
+    local isChatExcl = IsChatExcludedVisual(box)
     if not box._scNoBackdrop then
         ApplyInputBackdrop(box, box._scFocused, box._scHovered, box)
     end
     if box.placeholder then
-        local p = self:GetPalette()
         box.placeholder:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    end
+    if box._scSearchIco then
+        if isBlizz and (not isChatExcl) then
+            if box._scFocused then
+                box._scSearchIco:SetVertexColor(0.98, 0.82, 0.28, 1.0)
+            else
+                box._scSearchIco:SetVertexColor(0.78, 0.72, 0.56, 0.95)
+            end
+        elseif box._scFocused then
+            local ac = p.accentBorder or { 0.35, 0.78, 1.0 }
+            box._scSearchIco:SetVertexColor(ac[1], ac[2], ac[3], 1.0)
+        else
+            local mc = p.textMuted or { 0.68, 0.74, 0.82 }
+            box._scSearchIco:SetVertexColor(mc[1], mc[2], mc[3], 0.90)
+        end
+    end
+    if box._scClearBtn and box._scClearBtn._blizzIco then
+        local useBlizzClr = isBlizz and (not isChatExcl)
+        box._scClearBtn._blizzIco:SetShown(useBlizzClr)
+        if box._scClearBtn.label then
+            box._scClearBtn.label:SetShown(not useBlizzClr)
+        end
     end
 end
 
@@ -2679,9 +3240,12 @@ end
 
 --- Create a crisp, theme-aware, responsively padded EditBox (replaces inconsistent InputBoxTemplate 9-slices).
 function Theme:InstallEditBoxLinkHook()
-    if self._editBoxLinkHooked then return end
-    self._editBoxLinkHooked = true
-    local function HandleChatEditInsertLink(text)
+    if self._hookedChatEditInsertLink and (not (_G.ChatFrameUtil and type(_G.ChatFrameUtil.InsertLink) == "function") or self._hookedChatFrameUtilInsertLink) then
+        return
+    end
+    local HandleChatEditInsertLink = self._handleChatEditInsertLinkFn
+    if not HandleChatEditInsertLink then
+        HandleChatEditInsertLink = function(text)
         if ns and ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
             Theme._explicitChatLinkOnce = nil
             return
@@ -2706,6 +3270,12 @@ function Theme:InstallEditBoxLinkHook()
             or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
             or nil
         if blizzBox and blizzBox.HasFocus and blizzBox:HasFocus() then
+            local chatActiveNow = (not ns.Compat or not ns.Compat.IsAddonModuleLoaded or ns.Compat.IsAddonModuleLoaded("chat"))
+                and (not ns.db or not ns.db.settings or ns.db.settings.moduleChatEnabled ~= false)
+                and (not ns.Compat or not ns.Compat.IsOfficialChatMode or not ns.Compat.IsOfficialChatMode())
+            if not chatActiveNow then
+                return
+            end
             if ns.QuickReply and ns.QuickReply.IsDockedOfficialFocused and ns.QuickReply:IsDockedOfficialFocused() then
                 if ns.QuickReply.ShowActiveOfficialEditBox then
                     ns.QuickReply:ShowActiveOfficialEditBox(blizzBox)
@@ -2747,17 +3317,52 @@ function Theme:InstallEditBoxLinkHook()
             box = nil
             local lastWin = Theme:GetLastActiveWindow()
             local extPanelHovered = (not explicitOnce) and Theme:IsExternalLinkTargetHovered()
+            local isShiftMod = ((IsShiftKeyDown and IsShiftKeyDown() == true)
+                or (IsModifiedClick and IsModifiedClick("CHATLINK") == true)) == true
+            local isAddonChatMode = (ns.Compat and ns.Compat.IsAddonChatMode and ns.Compat.IsAddonChatMode()) == true
+            -- Non-Shift InsertLink calls come from explicit Blizzard UI buttons (e.g. Dressing Room "Link Custom Set").
+            -- When exclusive SC Chat is active and no external box/vendor panel owns the click, route straight to SC Chat.
+            local allowUiLinkAutoTarget = (not isShiftMod) and (not extPanelHovered) and (explicitOnce or isAddonChatMode)
             local hubChatVisible = (ns.UI and ns.UI.IsChatTabVisible and ns.UI:IsChatTabVisible()
                 and Theme._activeChatReplyBox and Theme._activeChatReplyBox.IsVisible and Theme._activeChatReplyBox:IsVisible()
                 and (not Theme._activeChatReplyBox.IsEnabled or Theme._activeChatReplyBox:IsEnabled())) == true
             local qr = ns.QuickReply and ns.QuickReply.frame
             local qrVisible = (qr and qr.IsVisible and qr:IsVisible() and (not ns.QuickReply._combatFaded)) == true
+            if (not qrVisible) and (not hubChatVisible) and allowUiLinkAutoTarget and isAddonChatMode
+                and ns.QuickReply and ns.QuickReply.OpenThread
+                and not (InCombatLockdown and InCombatLockdown())
+                and (not ns.db or not ns.db.settings or ns.db.settings.quickReplyEnabled ~= false)
+                and (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
+            then
+                local fallbackKey = (ns.QuickReply.IsWritableThreadKey and ns.QuickReply:IsWritableThreadKey(ns.QuickReply.activeKey) and ns.QuickReply.activeKey)
+                    or (ns.QuickReply.GetPreservedThreadKey and ns.QuickReply:GetPreservedThreadKey())
+                    or "ch:general"
+                if ns.Chat and ns.Chat.threads and ns.Chat.threads[fallbackKey] then
+                    ns.QuickReply:OpenThread(fallbackKey, false)
+                elseif ns.QuickReply.OpenLatest then
+                    ns.QuickReply:OpenLatest(false, false, true)
+                end
+                qr = ns.QuickReply and ns.QuickReply.frame
+                qrVisible = (qr and qr.IsVisible and qr:IsVisible() and (not ns.QuickReply._combatFaded)) == true
+            elseif qrVisible and allowUiLinkAutoTarget and ns.QuickReply
+                and ns.QuickReply.IsWritableThreadKey and not ns.QuickReply:IsWritableThreadKey(ns.QuickReply.activeKey)
+                and ns.QuickReply.SelectThread
+                and not (InCombatLockdown and InCombatLockdown())
+            then
+                local fallbackKey = (ns.QuickReply.GetEnterTargetThreadKey and ns.QuickReply:GetEnterTargetThreadKey())
+                    or (ns.QuickReply.GetPreservedThreadKey and ns.QuickReply:GetPreservedThreadKey())
+                    or "ch:general"
+                if fallbackKey and ns.Chat and ns.Chat.threads and ns.Chat.threads[fallbackKey] then
+                    ns.QuickReply:SelectThread(fallbackKey, false)
+                end
+            end
             local qrOpaqueReady = (qrVisible and (not qr.GetAlpha or qr:GetAlpha() >= 0.85)) == true
-            local qrSelected = (not extPanelHovered) and (
-                (explicitOnce and qrVisible)
+            local qrSelected = (not extPanelHovered) and qrVisible and (
+                explicitOnce
+                or allowUiLinkAutoTarget
                 or (qrOpaqueReady and lastWin == "quick_reply" and (not ns.QuickReply.interactedOutside))
             )
-            local hubSelected = (not extPanelHovered) and hubChatVisible and (explicitOnce or lastWin == "hub_chat")
+            local hubSelected = (not extPanelHovered) and hubChatVisible and (explicitOnce or allowUiLinkAutoTarget or lastWin == "hub_chat")
             local qrHovered = (qrVisible and qr.IsMouseOver and qr:IsMouseOver()) == true
             if qrSelected and ((not hubSelected) or lastWin == "quick_reply" or qrHovered) then
                 if ns.QuickReply.IsOfficialOnlyThread and ns.QuickReply:IsOfficialOnlyThread() then
@@ -2773,6 +3378,8 @@ function Theme:InstallEditBoxLinkHook()
             end
         end
         if useQrOfficial and ns.QuickReply and ns.QuickReply.ActivateDockedOfficialInput then
+            Theme._lastUiAutoInsertedText = text
+            Theme._lastUiAutoInsertedAt = monoNow
             ns.QuickReply.interactedOutside = false
             ns.QuickReply.lastInputAt = monoNow
             ns.QuickReply._lastOpaqueActivityAt = monoNow
@@ -2825,9 +3432,16 @@ function Theme:InstallEditBoxLinkHook()
             end
         end
         if inserted ~= "" and box.Insert then
+            local isQrTarget = (box == (ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame.inputBox))
+            local isHubTarget = (box == Theme._activeChatReplyBox)
+            if isQrTarget or isHubTarget then
+                Theme._lastUiAutoInsertedText = text
+                Theme._lastUiAutoInsertedAt = monoNow
+                Theme._lastUiAutoInsertedTarget = isQrTarget and "qr" or "hub"
+            end
             box:Insert(inserted)
             if focusQrInput and ns.QuickReply and ns.QuickReply.FocusInputBox then
-                ns.QuickReply:FocusInputBox()
+                ns.QuickReply:FocusInputBox(nil, { fromDirectClick = true, deferOfficialDeactivate = true })
                 if box.SetCursorPosition then
                     box:SetCursorPosition(#(box:GetText() or ""))
                 end
@@ -2839,10 +3453,15 @@ function Theme:InstallEditBoxLinkHook()
             end
         end
     end
-    if type(_G.ChatEdit_InsertLink) == "function" then
+        self._handleChatEditInsertLinkFn = HandleChatEditInsertLink
+    end
+    self._editBoxLinkHooked = true
+    if type(_G.ChatEdit_InsertLink) == "function" and not self._hookedChatEditInsertLink then
+        self._hookedChatEditInsertLink = true
         hooksecurefunc("ChatEdit_InsertLink", HandleChatEditInsertLink)
     end
-    if _G.ChatFrameUtil and type(_G.ChatFrameUtil.InsertLink) == "function" then
+    if _G.ChatFrameUtil and type(_G.ChatFrameUtil.InsertLink) == "function" and not self._hookedChatFrameUtilInsertLink then
+        self._hookedChatFrameUtilInsertLink = true
         hooksecurefunc(_G.ChatFrameUtil, "InsertLink", HandleChatEditInsertLink)
     end
 end
@@ -3615,8 +4234,9 @@ function Theme:CreateEditBox(parent, opts, optHeight, optPlaceholder)
     box:SetSize(opts.width or 180, opts.height or 24)
     box:SetAutoFocus(opts.autoFocus == true)
     box:SetFontObject(opts.font or GameFontHighlight)
+    local leftInset = opts.searchIcon and 23 or 9
     local rightInset = opts.clearButton and 22 or 9
-    box:SetTextInsets(9, rightInset, 2, 2)
+    box:SetTextInsets(leftInset, rightInset, 2, 2)
     box:SetJustifyH("LEFT")
     if opts.maxLetters then
         box:SetMaxLetters(opts.maxLetters)
@@ -3625,8 +4245,20 @@ function Theme:CreateEditBox(parent, opts, optHeight, optPlaceholder)
         box:SetNumeric(true)
     end
 
+    if opts.searchIcon then
+        local sIco = box:CreateTexture(nil, "ARTWORK")
+        sIco:SetSize(12, 12)
+        sIco:SetPoint("LEFT", box, "LEFT", 7, 0)
+        if HasAtlas("common-search-magnifyingglass") and sIco.SetAtlas then
+            sIco:SetAtlas("common-search-magnifyingglass", false)
+        else
+            sIco:SetTexture("Interface\\Common\\UI-Searchbox-Icon")
+        end
+        box._scSearchIco = sIco
+    end
+
     local placeholder = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    placeholder:SetPoint("LEFT", box, "LEFT", 9, 0)
+    placeholder:SetPoint("LEFT", box, "LEFT", leftInset, 0)
     placeholder:SetPoint("RIGHT", box, "RIGHT", -rightInset, 0)
     placeholder:SetJustifyH("LEFT")
     placeholder:SetWordWrap(false)
@@ -3643,11 +4275,24 @@ function Theme:CreateEditBox(parent, opts, optHeight, optPlaceholder)
         xText:SetPoint("CENTER", 0, 0)
         xText:SetText("x")
         clearBtn.label = xText
+        local bIco = clearBtn:CreateTexture(nil, "ARTWORK")
+        bIco:SetSize(14, 14)
+        bIco:SetPoint("CENTER", 0, 0)
+        if HasAtlas("common-search-clearbutton") and bIco.SetAtlas then
+            bIco:SetAtlas("common-search-clearbutton", false)
+        else
+            bIco:SetTexture("Interface\\FriendsFrame\\ClearBroadcastIcon")
+        end
+        bIco:SetVertexColor(0.85, 0.82, 0.74, 0.72)
+        bIco:Hide()
+        clearBtn._blizzIco = bIco
         clearBtn:SetScript("OnEnter", function()
             xText:SetFontObject(GameFontHighlightSmall)
+            bIco:SetVertexColor(1.0, 0.96, 0.84, 1.0)
         end)
         clearBtn:SetScript("OnLeave", function()
             xText:SetFontObject(GameFontDisableSmall)
+            bIco:SetVertexColor(0.85, 0.82, 0.74, 0.72)
         end)
         clearBtn:SetScript("OnClick", function()
             box:SetText("")
@@ -3769,7 +4414,10 @@ function Theme:StyleSearchBox(searchBox)
     searchBox:SetTextInsets(22, 22, 2, 2)
     if searchBox.searchIcon then
         searchBox.searchIcon:ClearAllPoints()
-        searchBox.searchIcon:SetPoint("LEFT", searchBox, "LEFT", 6, 0)
+        searchBox.searchIcon:SetPoint("LEFT", searchBox, "LEFT", 7, 0)
+        if Theme:IsBlizzard() and not IsChatExcludedVisual(searchBox) then
+            searchBox.searchIcon:SetVertexColor(0.88, 0.80, 0.52, 0.96)
+        end
     end
     if searchBox.Instructions then
         searchBox.Instructions:ClearAllPoints()
@@ -7319,9 +7967,8 @@ local function ShowStaticHelpBox(title, whatText, howText)
         titleLbl:SetWordWrap(true)
         box.titleLbl = titleLbl
 
-        local closeBtn = Theme:CreateButton(box, 22, 20, "X", "default")
-        closeBtn:SetPoint("TOPRIGHT", box, "TOPRIGHT", -10, -10)
-        closeBtn:SetScript("OnClick", function() box:Hide() end)
+        local closeBtn = Theme:CreateCloseButton(box, { size = 22, onClick = function() box:Hide() end })
+        closeBtn:SetPoint("TOPRIGHT", box, "TOPRIGHT", -8, -8)
         box.closeBtn = closeBtn
 
         local bodyLbl = box:CreateFontString(nil, "ARTWORK", Theme:GetFontObject("body"))
@@ -7588,6 +8235,7 @@ end
 function Theme:CreateHelpButton(parent, title, whatText, howText, size, opts)
     local sz = size or 16
     local btn = self:CreateButton(parent, sz, sz, "", "default")
+    btn._scIsHelpBtn = true
     btn:SetHitRectInsets(-2, -2, -2, -2)
 
     local aura = btn:CreateTexture(nil, "BACKGROUND", nil, -1)
@@ -7602,6 +8250,7 @@ function Theme:CreateHelpButton(parent, title, whatText, howText, size, opts)
         size = math.max(12, sz - 3),
         color = { 0.94, 0.90, 0.80 },
     })
+    SyncHelpButtonVisual(btn, self:GetPalette(), false)
     btn._scHelpTitle = title
     btn._scHelpWhat = whatText
     btn._scHelpHow = howText
@@ -7678,12 +8327,14 @@ function Theme:ShowUpdatePopup(localVer, remoteVer, url)
         m.title:SetPoint("TOPRIGHT", -36, -14)
         m.title:SetJustifyH("LEFT")
 
-        local topCloseBtn = self:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function()
-            if m.input then m.input:ClearFocus() end
-            m:Hide()
-        end)
+        local topCloseBtn = self:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                if m.input then m.input:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -8)
         m.topCloseBtn = topCloseBtn
 
         m.desc = m:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -7781,9 +8432,8 @@ function Theme:ShowReloadPrompt(langLabel)
         m.title:SetPoint("TOPRIGHT", -36, -14)
         m.title:SetJustifyH("LEFT")
 
-        local topCloseBtn = self:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function() m:Hide() end)
+        local topCloseBtn = self:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -8)
         m.topCloseBtn = topCloseBtn
 
         m.desc = m:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -8230,8 +8880,8 @@ function Theme:ShowWelcomeSetupMenu(fromFirstLoad)
         hIco:SetPoint("LEFT", hdr, "LEFT", 0, 0)
         hIco:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\icon")
 
-        local closeBtn = self:CreateButton(hdr, 24, 22, "X", "default")
-        closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 0, 0)
+        local closeBtn = self:CreateCloseButton(hdr, { size = 22 })
+        closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 2, 0)
         m.closeBtn = closeBtn
 
         local helpBtn = self:CreateHelpButton(
@@ -8539,8 +9189,8 @@ function Theme:ShowThemeWelcomePicker()
         self:MakeMovable(m, { key = "themePicker" })
         table.insert(UISpecialFrames, "SocialCentralThemePicker")
 
-        local closeBtn = self:CreateButton(m, 24, 22, "X", "default")
-        closeBtn:SetPoint("TOPRIGHT", -14, -14)
+        local closeBtn = self:CreateCloseButton(m, { size = 22 })
+        closeBtn:SetPoint("TOPRIGHT", -10, -10)
         m.closeBtn = closeBtn
 
         m.helpBtn = self:CreateHelpButton(
@@ -8674,72 +9324,89 @@ function Theme:ShowThemeWelcomePicker()
             preview:SetHeight(196)
 
             if isBlizzSample then
-                preview:SetBackdrop(BACKDROP_SPEC)
+                preview:SetBackdrop(BLIZZ_MODERN_WIN_BACKDROP)
                 preview:SetBackdropColor(0.085, 0.08, 0.072, 1.0)
-                preview:SetBackdropBorderColor(0.56, 0.48, 0.30, 1.0)
+                preview:SetBackdropBorderColor(0.90, 0.78, 0.48, 1.0)
 
                 local pHdr = preview:CreateTexture(nil, "ARTWORK")
-                pHdr:SetPoint("TOPLEFT", 2, -2)
-                pHdr:SetPoint("TOPRIGHT", -2, -2)
+                pHdr:SetPoint("TOPLEFT", 3, -3)
+                pHdr:SetPoint("TOPRIGHT", -3, -3)
                 pHdr:SetHeight(24)
-                pHdr:SetColorTexture(0.07, 0.065, 0.055, 1.0)
+                if HasAtlas("groupfinder-Stat-StoneBG") then
+                    pHdr:SetAtlas("groupfinder-Stat-StoneBG", false)
+                else
+                    pHdr:SetColorTexture(0.08, 0.07, 0.06, 1.0)
+                end
 
                 local port = preview:CreateTexture(nil, "OVERLAY")
-                port:SetSize(26, 26)
-                port:SetPoint("TOPLEFT", 4, -2)
+                port:SetSize(24, 24)
+                port:SetPoint("TOPLEFT", 5, -3)
                 if SetPortraitToTexture then
                     pcall(SetPortraitToTexture, port, "Interface\\AddOns\\SocialCentral\\Media\\icon")
                 else
                     port:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\icon")
                 end
+                local pRing = preview:CreateTexture(nil, "OVERLAY", nil, 3)
+                pRing:SetSize(30, 30)
+                pRing:SetPoint("CENTER", port, "CENTER", 0, 0)
+                if HasAtlas("Artifacts-PerkRing-Final") then
+                    pRing:SetAtlas("Artifacts-PerkRing-Final", false)
+                elseif HasAtlas("common-ring-gold") then
+                    pRing:SetAtlas("common-ring-gold", false)
+                else
+                    pRing:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+                    pRing:SetTexCoord(0.03, 0.84, 0.03, 0.84)
+                end
+                pRing:SetVertexColor(0.95, 0.84, 0.56, 1.0)
 
                 local pTitle = preview:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-                pTitle:SetPoint("LEFT", port, "RIGHT", 6, 0)
+                pTitle:SetPoint("LEFT", port, "RIGHT", 7, 0)
                 pTitle:SetText("SocialCentral")
                 pTitle:SetTextColor(1.0, 0.82, 0.0)
 
                 local pClose = CreateFrame("Frame", nil, preview, "BackdropTemplate")
-                pClose:SetSize(14, 14)
+                pClose:SetSize(15, 15)
                 pClose:SetPoint("TOPRIGHT", -6, -6)
                 pClose:SetBackdrop(BACKDROP_SPEC)
-                pClose:SetBackdropColor(0.22, 0.19, 0.14, 1.0)
-                pClose:SetBackdropBorderColor(0.84, 0.66, 0.24, 1.0)
+                pClose:SetBackdropColor(0.56, 0.12, 0.10, 1.0)
+                pClose:SetBackdropBorderColor(0.92, 0.74, 0.28, 1.0)
                 local pCloseTxt = pClose:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                pCloseTxt:SetPoint("CENTER", 0, 1)
+                pCloseTxt:SetPoint("CENTER", 0, 0)
                 pCloseTxt:SetText("x")
+                pCloseTxt:SetTextColor(1.0, 0.90, 0.56)
 
                 local pTab1 = CreateFrame("Frame", nil, preview, "BackdropTemplate")
-                pTab1:SetSize(58, 16)
-                pTab1:SetPoint("TOPLEFT", 8, -30)
-                pTab1:SetBackdrop(BACKDROP_SPEC)
-                pTab1:SetBackdropColor(0.15, 0.13, 0.095, 1.0)
-                pTab1:SetBackdropBorderColor(0.86, 0.68, 0.24, 1.0)
+                pTab1:SetSize(58, 18)
+                pTab1:SetPoint("TOPLEFT", 8, -31)
+                pTab1:SetBackdrop(BLIZZ_TAB_BACKDROP)
+                pTab1:SetBackdropColor(0.16, 0.135, 0.095, 1.0)
+                pTab1:SetBackdropBorderColor(0.90, 0.72, 0.28, 1.0)
                 local pTab1Acc = pTab1:CreateTexture(nil, "OVERLAY")
                 pTab1Acc:SetHeight(2)
-                pTab1Acc:SetPoint("TOPLEFT", 1, -1)
-                pTab1Acc:SetPoint("TOPRIGHT", -1, -1)
+                pTab1Acc:SetPoint("TOPLEFT", 2, -1)
+                pTab1Acc:SetPoint("TOPRIGHT", -2, -1)
                 pTab1Acc:SetColorTexture(0.98, 0.80, 0.28, 1.0)
                 local pTab1Txt = pTab1:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
                 pTab1Txt:SetPoint("CENTER")
                 pTab1Txt:SetText(L["Social"])
 
                 local pTab2 = CreateFrame("Frame", nil, preview, "BackdropTemplate")
-                pTab2:SetSize(56, 16)
+                pTab2:SetSize(56, 18)
                 pTab2:SetPoint("LEFT", pTab1, "RIGHT", 4, 0)
-                pTab2:SetBackdrop(BACKDROP_SPEC)
+                pTab2:SetBackdrop(BLIZZ_TAB_BACKDROP)
                 pTab2:SetBackdropColor(0.075, 0.07, 0.075, 1.0)
-                pTab2:SetBackdropBorderColor(0.38, 0.31, 0.17, 1.0)
+                pTab2:SetBackdropBorderColor(0.48, 0.39, 0.22, 1.0)
                 local pTab2Txt = pTab2:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
                 pTab2Txt:SetPoint("CENTER")
                 pTab2Txt:SetText(L["Chat"])
                 pTab2Txt:SetTextColor(1.0, 0.82, 0.0)
 
                 local pWell = CreateFrame("Frame", nil, preview, "BackdropTemplate")
-                pWell:SetPoint("TOPLEFT", 8, -48)
+                pWell:SetPoint("TOPLEFT", 8, -50)
                 pWell:SetPoint("BOTTOMRIGHT", -8, 32)
-                pWell:SetBackdrop(BACKDROP_SPEC)
+                pWell:SetBackdrop(BLIZZ_INPUT_BACKDROP)
                 pWell:SetBackdropColor(0.048, 0.045, 0.042, 1.0)
-                pWell:SetBackdropBorderColor(0.36, 0.30, 0.19, 1.0)
+                pWell:SetBackdropBorderColor(0.44, 0.36, 0.22, 1.0)
 
                 local r1 = CreateFrame("Frame", nil, pWell, "BackdropTemplate")
                 r1:SetPoint("TOPLEFT", 5, -5)
@@ -8788,35 +9455,35 @@ function Theme:ShowThemeWelcomePicker()
                 local bPri = CreateFrame("Frame", nil, preview, "BackdropTemplate")
                 bPri:SetSize(66, 20)
                 bPri:SetPoint("BOTTOMLEFT", 8, 7)
-                bPri:SetBackdrop(BACKDROP_SPEC)
-                bPri:SetBackdropColor(0.48, 0.10, 0.08, 1.0)
+                bPri:SetBackdrop(BLIZZ_INPUT_BACKDROP)
+                bPri:SetBackdropColor(0.54, 0.11, 0.09, 1.0)
                 bPri:SetBackdropBorderColor(0.94, 0.78, 0.24, 1.0)
                 local bPriTxt = bPri:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
                 bPriTxt:SetPoint("CENTER")
                 bPriTxt:SetText(L["Add"])
-                bPriTxt:SetTextColor(1.0, 0.92, 0.70)
+                bPriTxt:SetTextColor(1.0, 0.84, 0.0)
 
                 local bChar1 = CreateFrame("Frame", nil, preview, "BackdropTemplate")
                 bChar1:SetSize(76, 20)
                 bChar1:SetPoint("LEFT", bPri, "RIGHT", 5, 0)
-                bChar1:SetBackdrop(BACKDROP_SPEC)
-                bChar1:SetBackdropColor(0.12, 0.11, 0.095, 1.0)
-                bChar1:SetBackdropBorderColor(0.40, 0.34, 0.21, 1.0)
+                bChar1:SetBackdrop(BLIZZ_INPUT_BACKDROP)
+                bChar1:SetBackdropColor(0.14, 0.125, 0.10, 1.0)
+                bChar1:SetBackdropBorderColor(0.64, 0.53, 0.30, 1.0)
                 local bChar1Txt = bChar1:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
                 bChar1Txt:SetPoint("CENTER")
                 bChar1Txt:SetText(L["Whisper"])
-                bChar1Txt:SetTextColor(0.94, 0.86, 0.64)
+                bChar1Txt:SetTextColor(0.96, 0.88, 0.66)
 
                 local bChar2 = CreateFrame("Frame", nil, preview, "BackdropTemplate")
                 bChar2:SetSize(68, 20)
                 bChar2:SetPoint("LEFT", bChar1, "RIGHT", 5, 0)
-                bChar2:SetBackdrop(BACKDROP_SPEC)
-                bChar2:SetBackdropColor(0.12, 0.11, 0.095, 1.0)
-                bChar2:SetBackdropBorderColor(0.40, 0.34, 0.21, 1.0)
+                bChar2:SetBackdrop(BLIZZ_INPUT_BACKDROP)
+                bChar2:SetBackdropColor(0.14, 0.125, 0.10, 1.0)
+                bChar2:SetBackdropBorderColor(0.64, 0.53, 0.30, 1.0)
                 local bChar2Txt = bChar2:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
                 bChar2Txt:SetPoint("CENTER")
                 bChar2Txt:SetText(L["Invite"])
-                bChar2Txt:SetTextColor(0.94, 0.86, 0.64)
+                bChar2Txt:SetTextColor(0.96, 0.88, 0.66)
             else
                 local winC = isNativeSample and { 0.11, 0.10, 0.09, 1.0 } or { 0.06, 0.07, 0.09, 1.0 }
                 local winBr = isNativeSample and { 0.56, 0.48, 0.31, 1.0 } or { 0.20, 0.24, 0.30, 1.0 }
@@ -8988,16 +9655,33 @@ function Theme:ShowThemeWelcomePicker()
             cta:SetHeight(28)
             cta:SetPoint("BOTTOMLEFT", 14, 12)
             cta:SetPoint("BOTTOMRIGHT", -14, 12)
-            cta:SetBackdrop(BACKDROP_SPEC)
-            if isBlizzSample then
-                cta:SetBackdropColor(0.48, 0.10, 0.08, 1.0)
-                cta:SetBackdropBorderColor(0.94, 0.78, 0.24, 1.0)
-            elseif isNativeSample then
-                cta:SetBackdropColor(0.44, 0.33, 0.11, 1.0)
-                cta:SetBackdropBorderColor(0.92, 0.76, 0.31, 1.0)
+            if isBlizzSample and HasAtlas("128-RedButton-Left") and HasAtlas("128-RedButton-Center") and HasAtlas("128-RedButton-Right") then
+                local cL = cta:CreateTexture(nil, "ARTWORK", nil, -1)
+                cL:SetPoint("TOPLEFT", 0, 0)
+                cL:SetPoint("BOTTOMLEFT", 0, 0)
+                cL:SetWidth(12)
+                cL:SetAtlas("128-RedButton-Left", false)
+                local cR = cta:CreateTexture(nil, "ARTWORK", nil, -1)
+                cR:SetPoint("TOPRIGHT", 0, 0)
+                cR:SetPoint("BOTTOMRIGHT", 0, 0)
+                cR:SetWidth(12)
+                cR:SetAtlas("128-RedButton-Right", false)
+                local cM = cta:CreateTexture(nil, "ARTWORK", nil, -1)
+                cM:SetPoint("TOPLEFT", cL, "TOPRIGHT", 0, 0)
+                cM:SetPoint("BOTTOMRIGHT", cR, "BOTTOMLEFT", 0, 0)
+                cM:SetAtlas("128-RedButton-Center", false)
             else
-                cta:SetBackdropColor(0.14, 0.38, 0.60, 1.0)
-                cta:SetBackdropBorderColor(0.32, 0.74, 1.0, 1.0)
+                cta:SetBackdrop(isBlizzSample and BLIZZ_INPUT_BACKDROP or BACKDROP_SPEC)
+                if isBlizzSample then
+                    cta:SetBackdropColor(0.48, 0.10, 0.08, 1.0)
+                    cta:SetBackdropBorderColor(0.94, 0.78, 0.24, 1.0)
+                elseif isNativeSample then
+                    cta:SetBackdropColor(0.44, 0.33, 0.11, 1.0)
+                    cta:SetBackdropBorderColor(0.92, 0.76, 0.31, 1.0)
+                else
+                    cta:SetBackdropColor(0.14, 0.38, 0.60, 1.0)
+                    cta:SetBackdropBorderColor(0.32, 0.74, 1.0, 1.0)
+                end
             end
             cta.lbl = cta:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             cta.lbl:SetPoint("LEFT", 8, 0)
@@ -9127,7 +9811,7 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
         scrollDownBtn = nil
     end
 
-    local thumb = CreateFrame("Button", nil, track)
+    local thumb = CreateFrame("Button", nil, track, "BackdropTemplate")
     thumb:SetWidth(6)
     thumb:SetHeight(32)
     thumb:SetPoint("TOP", 0, 0)
@@ -9164,28 +9848,52 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
     local function UpdateTrackColors(hovered)
         local p = Theme:GetPalette()
         local isBlizz = Theme:IsBlizzard(p)
-        local themeKey = tostring(p and p.key or "dark")
+        local isChatExclList = IsChatExcludedVisual(container)
+        local useBlizzScroll = isBlizz and (not isChatExclList)
+        local themeKey = tostring(p and p.key or "dark") .. (useBlizzScroll and ":B" or "")
         local hoverSig = themeKey .. (hovered and ":1" or ":0")
 
         -- Structural geometry, backdrop, empty rule, and row hairline separators only run on theme switch.
         if list._scTrackThemeSig ~= themeKey then
             list._scTrackThemeSig = themeKey
+            list._useBlizzScroll = useBlizzScroll
             viewport:ClearAllPoints()
             track:ClearAllPoints()
-            if scrollUpBtn then scrollUpBtn:Hide() end
-            if scrollDownBtn then scrollDownBtn:Hide() end
-            if isBlizz then
+            if useBlizzScroll and scrollUpBtn and scrollDownBtn then
+                scrollUpBtn:ClearAllPoints()
+                scrollUpBtn:SetSize(16, 16)
+                scrollUpBtn:SetPoint("TOPRIGHT", container, "TOPRIGHT", -3, -3)
+                scrollDownBtn:ClearAllPoints()
+                scrollDownBtn:SetSize(16, 16)
+                scrollDownBtn:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -3, 3)
+                if not container._scHideScrollArrows then
+                    scrollUpBtn:Show()
+                    scrollDownBtn:Show()
+                end
+                viewport:SetPoint("TOPLEFT", 3, -3)
+                viewport:SetPoint("BOTTOMRIGHT", -20, 3)
+                track:SetWidth(14)
+                track:SetPoint("TOP", scrollUpBtn, "BOTTOM", 0, -1)
+                track:SetPoint("BOTTOM", scrollDownBtn, "TOP", 0, 1)
+                thumb:SetWidth(13)
+            elseif isBlizz then
+                if scrollUpBtn then scrollUpBtn:Hide() end
+                if scrollDownBtn then scrollDownBtn:Hide() end
                 viewport:SetPoint("TOPLEFT", 3, -3)
                 viewport:SetPoint("BOTTOMRIGHT", -13, 3)
                 track:SetWidth(6)
                 track:SetPoint("TOPRIGHT", -4, -4)
                 track:SetPoint("BOTTOMRIGHT", -4, 4)
+                thumb:SetWidth(6)
             else
+                if scrollUpBtn then scrollUpBtn:Hide() end
+                if scrollDownBtn then scrollDownBtn:Hide() end
                 viewport:SetPoint("TOPLEFT", 2, -2)
                 viewport:SetPoint("BOTTOMRIGHT", -12, 2)
                 track:SetWidth(6)
                 track:SetPoint("TOPRIGHT", -3, -4)
                 track:SetPoint("BOTTOMRIGHT", -3, 4)
+                thumb:SetWidth(6)
             end
             if track.SetBackdrop then
                 if track._scAppliedBackdrop ~= BACKDROP_SPEC then
@@ -9215,16 +9923,55 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
                 track:SetBackdropBorderColor(br[1], br[2], br[3], hovered and 0.82 or 0.42)
             end
             local c = hovered and p.scrollThumbHover or p.scrollThumb
-            local cTopR, cTopG, cTopB = math.min(1, c[1] + 0.14), math.min(1, c[2] + 0.14), math.min(1, c[3] + 0.14)
-            ApplySafeGradient(thumb.tex, "VERTICAL", c[1], c[2], c[3], c[4] or 0.92, cTopR, cTopG, cTopB, c[4] or 0.96)
-            if not thumb._topGloss then
-                local tg = thumb:CreateTexture(nil, "OVERLAY", nil, 1)
-                tg:SetHeight(1)
-                tg:SetPoint("TOPLEFT", 0, 0)
-                tg:SetPoint("TOPRIGHT", 0, 0)
-                thumb._topGloss = tg
+            if useBlizzScroll and HasAtlas("minimal-scrollbar-thumb-top") and HasAtlas("minimal-scrollbar-thumb-middle") and HasAtlas("minimal-scrollbar-thumb-bottom") then
+                if not thumb._blizzTop then
+                    thumb._blizzTop = thumb:CreateTexture(nil, "ARTWORK", nil, 1)
+                    thumb._blizzTop:SetHeight(6)
+                    thumb._blizzTop:SetPoint("TOPLEFT", 1, 0)
+                    thumb._blizzTop:SetPoint("TOPRIGHT", -1, 0)
+                    thumb._blizzTop:SetAtlas("minimal-scrollbar-thumb-top", false)
+                    thumb._blizzBot = thumb:CreateTexture(nil, "ARTWORK", nil, 1)
+                    thumb._blizzBot:SetHeight(6)
+                    thumb._blizzBot:SetPoint("BOTTOMLEFT", 1, 0)
+                    thumb._blizzBot:SetPoint("BOTTOMRIGHT", -1, 0)
+                    thumb._blizzBot:SetAtlas("minimal-scrollbar-thumb-bottom", false)
+                    thumb._blizzMid = thumb:CreateTexture(nil, "ARTWORK", nil, 1)
+                    thumb._blizzMid:SetPoint("TOPLEFT", thumb._blizzTop, "BOTTOMLEFT", 0, 0)
+                    thumb._blizzMid:SetPoint("BOTTOMRIGHT", thumb._blizzBot, "TOPRIGHT", 0, 0)
+                    thumb._blizzMid:SetAtlas("minimal-scrollbar-thumb-middle", false)
+                end
+                local vr, vg, vb = hovered and 1.0 or 0.90, hovered and 0.90 or 0.78, hovered and 0.62 or 0.48
+                for _, part in ipairs({ thumb._blizzTop, thumb._blizzMid, thumb._blizzBot }) do
+                    part:SetVertexColor(vr, vg, vb, 1.0)
+                    part:Show()
+                end
+                thumb.tex:Hide()
+                if thumb.SetBackdrop then thumb:SetBackdrop(nil) end
+                if thumb._topGloss then thumb._topGloss:Hide() end
+            else
+                if thumb._blizzTop then thumb._blizzTop:Hide() end
+                if thumb._blizzMid then thumb._blizzMid:Hide() end
+                if thumb._blizzBot then thumb._blizzBot:Hide() end
+                if useBlizzScroll and thumb.SetBackdrop then
+                    thumb:SetBackdrop(BLIZZ_INPUT_BACKDROP)
+                    thumb:SetBackdropColor(c[1] * 0.45, c[2] * 0.45, c[3] * 0.45, 0.95)
+                    thumb:SetBackdropBorderColor(c[1], c[2], c[3], 1.0)
+                elseif thumb.SetBackdrop then
+                    thumb:SetBackdrop(nil)
+                end
+                thumb.tex:Show()
+                local cTopR, cTopG, cTopB = math.min(1, c[1] + 0.14), math.min(1, c[2] + 0.14), math.min(1, c[3] + 0.14)
+                ApplySafeGradient(thumb.tex, "VERTICAL", c[1], c[2], c[3], c[4] or 0.92, cTopR, cTopG, cTopB, c[4] or 0.96)
+                if not thumb._topGloss then
+                    local tg = thumb:CreateTexture(nil, "OVERLAY", nil, 1)
+                    tg:SetHeight(1)
+                    tg:SetPoint("TOPLEFT", 0, 0)
+                    tg:SetPoint("TOPRIGHT", 0, 0)
+                    thumb._topGloss = tg
+                end
+                thumb._topGloss:SetColorTexture(1, 0.96, 0.88, hovered and 0.48 or 0.26)
+                thumb._topGloss:Show()
             end
-            thumb._topGloss:SetColorTexture(1, 0.96, 0.88, hovered and 0.48 or 0.26)
         end
     end
 
@@ -9404,9 +10151,13 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
             if thumb:IsShown() then
                 thumb:Hide()
             end
+            if scrollUpBtn and scrollUpBtn.SetEnabled then scrollUpBtn:SetEnabled(false) end
+            if scrollDownBtn and scrollDownBtn.SetEnabled then scrollDownBtn:SetEnabled(false) end
             list._scThumbH = nil
             list._scThumbPos = nil
         else
+            if scrollUpBtn and scrollUpBtn.SetEnabled then scrollUpBtn:SetEnabled(self.offset > 0.5) end
+            if scrollDownBtn and scrollDownBtn.SetEnabled then scrollDownBtn:SetEnabled(self.offset < (maxOffset - 0.5)) end
             if not thumb:IsShown() then
                 thumb:Show()
             end
@@ -9518,10 +10269,11 @@ function Theme:StyleScrollFrame(sf)
     if not sf then return end
     local p = self:GetPalette()
     local isBlizz = self:IsBlizzard(p)
+    local useBlizzBar = isBlizz and (not IsChatExcludedVisual(sf))
     local sbName = sf.GetName and sf:GetName() or nil
     local sb = sf.ScrollBar or (sbName and _G[sbName .. "ScrollBar"]) or nil
     if not sb then return end
-    local sig = tostring(p and p.key or "dark")
+    local sig = tostring(p and p.key or "dark") .. (useBlizzBar and ":B" or "")
     if sb._scStyledSig == sig then
         return
     end
@@ -9536,21 +10288,33 @@ function Theme:StyleScrollFrame(sf)
     end
     local tr = p.scrollTrack or { 0.06, 0.07, 0.09, 0.78 }
     sb._scBgStrip:SetColorTexture(tr[1], tr[2], tr[3], tr[4] or 0.80)
+    sb._scBgStrip:SetShown(not useBlizzBar)
 
     local thumb = (sb.GetThumbTexture and sb:GetThumbTexture())
         or sb.ThumbTexture
         or (sbName and _G[sbName .. "ScrollBarThumbTexture"])
         or nil
     if thumb and thumb.SetTexture then
-        local tc = p.scrollThumb or { 0.35, 0.42, 0.55, 0.90 }
-        thumb:SetTexture(WHITE8X8)
-        thumb:SetVertexColor(tc[1], tc[2], tc[3], tc[4] or 0.92)
-        thumb:SetWidth(8)
+        if not thumb._scSavedOrig then
+            thumb._scSavedOrig = true
+            local oTex = thumb.GetTexture and thumb:GetTexture() or nil
+            thumb._scOrigTex = (type(oTex) == "string" and oTex ~= WHITE8X8) and oTex or "Interface\\Buttons\\UI-ScrollBar-Knob"
+        end
+        if useBlizzBar then
+            thumb:SetTexture(thumb._scOrigTex or "Interface\\Buttons\\UI-ScrollBar-Knob")
+            thumb:SetVertexColor(1, 1, 1, 1)
+            thumb:SetSize(16, 24)
+        else
+            local tc = p.scrollThumb or { 0.35, 0.42, 0.55, 0.90 }
+            thumb:SetTexture(WHITE8X8)
+            thumb:SetVertexColor(tc[1], tc[2], tc[3], tc[4] or 0.92)
+            thumb:SetWidth(8)
+        end
     end
 
     local upBtn = sb.ScrollUpButton or (sbName and _G[sbName .. "ScrollBarScrollUpButton"])
     local dnBtn = sb.ScrollDownButton or (sbName and _G[sbName .. "ScrollBarScrollDownButton"])
-    local tintA = isBlizz and 0.92 or 0.72
+    local tintA = useBlizzBar and 1.0 or (isBlizz and 0.92 or 0.72)
     if upBtn and upBtn.SetAlpha then upBtn:SetAlpha(tintA) end
     if dnBtn and dnBtn.SetAlpha then dnBtn:SetAlpha(tintA) end
 
@@ -9558,7 +10322,9 @@ function Theme:StyleScrollFrame(sf)
     for i = 1, nReg do
         local reg = select(i, sb:GetRegions())
         if reg and reg ~= sb._scBgStrip and reg ~= thumb and reg.GetObjectType and reg:GetObjectType() == "Texture" then
-            if isBlizz then
+            if useBlizzBar then
+                reg:SetAlpha(1.0)
+            elseif isBlizz then
                 reg:SetAlpha(0.75)
             else
                 reg:SetAlpha(0.18)
@@ -11332,11 +12098,23 @@ function Theme:ElevateOpenBlizzardMenus(owner)
     local elevatedCount = 0
     local detectedMenuStrata = nil
     local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
-    local rawOpenMenu = (mgr and mgr.GetOpenMenu and mgr:GetOpenMenu()) or nil
+    local rawOpenMenu = nil
+    if mgr and type(mgr.GetOpenMenu) == "function" then
+        local okG, resG = pcall(mgr.GetOpenMenu, mgr)
+        if okG then rawOpenMenu = resG end
+    end
     local openMenu = ExtractRealMenuFrame(rawOpenMenu)
-    local rawMgrField = mgr and mgr.openMenu or nil
+    local rawMgrField = nil
+    if mgr then
+        local okF, resF = pcall(function() return mgr.openMenu end)
+        if okF then rawMgrField = resF end
+    end
     local mgrFieldMenu = ExtractRealMenuFrame(rawMgrField)
-    local rawRootMenu = (mgr and mgr.GetOpenRootMenu and mgr:GetOpenRootMenu()) or nil
+    local rawRootMenu = nil
+    if mgr and type(mgr.GetOpenRootMenu) == "function" then
+        local okR, resR = pcall(mgr.GetOpenRootMenu, mgr)
+        if okR then rawRootMenu = resR end
+    end
     local rootMenu = ExtractRealMenuFrame(rawRootMenu)
 
     local function RecordStrataIfKnown(f)
@@ -11371,8 +12149,12 @@ function Theme:ElevateOpenBlizzardMenus(owner)
         end
     end
 
-    if mgr and type(mgr.openMenus) == "table" then
-        for idx, rawOm in ipairs(mgr.openMenus) do
+    local okList, mgrOpenMenus = false, nil
+    if mgr then
+        okList, mgrOpenMenus = pcall(function() return mgr.openMenus end)
+    end
+    if okList and type(mgrOpenMenus) == "table" then
+        for idx, rawOm in ipairs(mgrOpenMenus) do
             local om = ExtractRealMenuFrame(rawOm)
             if om and IsSafeFrameShown(om, false) and not seen[om] then
                 elevatedCount = elevatedCount + ElevateMenuSubtree(om, baseLevel, topOverlay, math.max(0, idx - 1), seen)
@@ -11415,6 +12197,7 @@ local function OnBlizzardMenuTriggered(owner)
     local isSC = IsSocialCentralMenuOwner(owner) or (Theme:GetHighestShownOverlayLevel(owner) > 0)
     Theme._lastMenuWasSocialCentral = isSC and true or false
     if not isSC then
+        Theme._menuElevationUntil = nil
         return
     end
     Theme._menuElevationUntil = ((_G.GetTime and _G.GetTime()) or 0) + 2.5
@@ -14153,8 +14936,8 @@ function Theme:CreateInlineNoticeOverlay(parentFrame, opts)
     ico:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -8)
     ico:SetTexture("Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew")
 
-    local closeBtn = self:CreateButton(card, 18, 18, "x", "default")
-    closeBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -6, -6)
+    local closeBtn = self:CreateCloseButton(card, { size = 18, hitInset = -2 })
+    closeBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -5, -5)
     closeBtn:HookScript("OnEnter", function(selfBtn)
         if GameTooltip then
             GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
@@ -14497,6 +15280,7 @@ function Theme:HideAllOverlaysForDisable()
         "SocialCentralGuildRecruitModal",
         "SocialCentralModal",
         "SocialCentralMyProfileModal",
+        "SocialCentralOfflineMailModal",
         "SocialCentralRosterHistoryModal",
     }) do
         local gf = _G[gName]
@@ -14545,6 +15329,12 @@ function Theme:HideAllOverlaysForDisable()
     end
     if ns.SpotterHUD and ns.SpotterHUD.Hide then
         pcall(ns.SpotterHUD.Hide, ns.SpotterHUD)
+    end
+    if ns.WorldChatBubbles and ns.WorldChatBubbles.RefreshAll then
+        pcall(ns.WorldChatBubbles.RefreshAll, ns.WorldChatBubbles, true)
+    end
+    if ns.SkillComboUI and ns.SkillComboUI.SyncAll then
+        pcall(ns.SkillComboUI.SyncAll, ns.SkillComboUI)
     end
 end
 

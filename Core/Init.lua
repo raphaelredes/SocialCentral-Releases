@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.51"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.51" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.52"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.52" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -583,6 +583,24 @@ local function SyncRuntimeProfileVisuals()
     if ns.MinimapBtn and ns.MinimapBtn.ApplyExclusiveChatMode then
         SafeCallModule(ns.MinimapBtn.ApplyExclusiveChatMode, ns.MinimapBtn)
     end
+    if ns.QuickReply and ns.QuickReply.SyncEnterBinding then
+        SafeCallModule(ns.QuickReply.SyncEnterBinding, ns.QuickReply)
+    end
+    if ns.QuickReply and ns.QuickReply.SyncQuickReplyHotkeys then
+        SafeCallModule(ns.QuickReply.SyncQuickReplyHotkeys, ns.QuickReply)
+    end
+    if ns.QuickReply and ns.QuickReply.SyncInstanceAutoMode then
+        SafeCallModule(ns.QuickReply.SyncInstanceAutoMode, ns.QuickReply, false)
+    end
+    if ns.WorldChatBubbles and ns.WorldChatBubbles.RefreshAll then
+        SafeCallModule(ns.WorldChatBubbles.RefreshAll, ns.WorldChatBubbles, true)
+    end
+    if ns.LFGFrameTab and ns.LFGFrameTab.RefreshOfficialChatQuickButton then
+        SafeCallModule(ns.LFGFrameTab.RefreshOfficialChatQuickButton, ns.LFGFrameTab)
+    end
+    if ns.RefreshOfficialChatConfigToggle then
+        SafeCallModule(ns.RefreshOfficialChatConfigToggle, ns)
+    end
     if ns.Theme and ns.Theme.SyncOfficialFontScale then
         SafeCallModule(ns.Theme.SyncOfficialFontScale, ns.Theme, true)
     end
@@ -738,7 +756,7 @@ ns.SLASH_COMMAND_CATALOG = {
     { cmd = "/sc mentions", sub = "mentions", aliases = { "keywords" }, descKey = "Mentions & Keywords Radar", takesArgs = true, mod = "chat", helpCmd = "/sc mentions [config|test]" },
     { cmd = "/sc rolls", sub = "rolls", aliases = { "rollresults", "lootresults" }, descKey = "Open Loot Roll Results", helpCmd = "/sc rolls" },
     { cmd = "/sc roll", sub = "roll", aliases = { "lootroll", "needroll" }, descKey = "Group Loot Roll", takesArgs = true, helpCmd = "/sc roll preview [winner|prompt|clear]", helpDescKey = "Test Group Loot Roll" },
-    { cmd = "/sc drops", sub = "drops", aliases = { "saques", "loottracker", "quempegou", "heldloot", "pecas", "keyitems" }, descKey = "Group Loot Tracker", takesArgs = true, mod = "loottracker", helpCmd = "/sc drops [toggle|clear|config]" },
+    { cmd = "/sc drops", sub = "drops", aliases = { "saques", "loottracker", "quempegou", "heldloot", "pecas", "keyitems" }, descKey = "Group Loot Tracker", takesArgs = true, mod = "loottracker", helpCmd = "/sc drops [on|off|clear|config]" },
     { cmd = "/sc copychat", sub = "copychat", aliases = { "copy" }, descKey = "Copy Official Chat", takesArgs = true, helpCmd = "/sc copychat [N]" },
     { cmd = "/sc spam", sub = "spam", aliases = { "filtered" }, descKey = "Filtered Chat Log", mod = "chat", helpCmd = "/sc spam" },
     { cmd = "/sc bar", sub = "bar", aliases = { "quickbar", "barra" }, descKey = "Quick Access Bar", takesArgs = true, helpCmd = "/sc bar [config|rotate]" },
@@ -752,14 +770,14 @@ ns.SLASH_COMMAND_CATALOG = {
     { cmd = "/sc diplomacy", sub = "diplomacy", aliases = {}, descKey = "Guild Diplomacy Registry", takesArgs = true, helpCmd = "/sc diplomacy [guild]" },
     { cmd = "/sc export", sub = "export", aliases = { "backup" }, descKey = "Export / Import Social Data", helpCmd = "/sc export | import" },
     { cmd = "/sc import", sub = "import", aliases = {}, descKey = "Export / Import Social Data" },
-    { cmd = "/sc text", sub = "text", aliases = { "texto", "font", "fontsize", "fonte" }, descKey = "Window Text Size", takesArgs = true, helpCmd = "/sc text [auto|+| -|12..22]" },
+    { cmd = "/sc text", sub = "text", aliases = { "texto", "font", "fontsize", "fonte" }, descKey = "Window Text Size", takesArgs = true, helpCmd = "/sc text [auto|+| -|11..22]" },
     { cmd = "/sc config", sub = "config", aliases = { "settings" }, descKey = "Settings", helpCmd = "/sc config" },
     { cmd = "/sc on", sub = "on", aliases = { "enable", "ativar" }, descKey = "Enable SocialCentral in-game", helpCmd = "/sc on" },
     { cmd = "/sc off", sub = "off", aliases = { "disable", "desativar" }, descKey = "Disable SocialCentral in-game", helpCmd = "/sc off" },
     { cmd = "/sc update", sub = "update", aliases = { "version" }, descKey = "Update", helpCmd = "/sc update" },
     { cmd = "/sc resetpos", sub = "resetpos", aliases = { "reset" }, descKey = "Reset Window Positions", helpCmd = "/sc resetpos" },
     { cmd = "/sc al", sub = "al", aliases = { "alliance" }, descKey = "Alliance / Clan Chat", takesArgs = true, mod = "clan", helpCmd = "/al <msg>" },
-    { cmd = "/sc toast", sub = "toast", aliases = { "test", "notify" }, descKey = "Test Notification Toast", takesArgs = true, lowPriority = true, helpCmd = "/sc toast [invite|friend|watchlist|buff|queue|clear]" },
+    { cmd = "/sc toast", sub = "toast", aliases = { "test", "notify" }, descKey = "Test Notification Toast", takesArgs = true, lowPriority = true, helpCmd = "/sc toast [invite|friend|watchlist|avoid|queue|clear]" },
     { cmd = "/sc preview", sub = "preview", aliases = { "msgpreview" }, descKey = "Test Minimap Preview", takesArgs = true, mod = "chat", lowPriority = true, helpCmd = "/sc preview [whisper|bnet|group|guild|room|queue|setup|clear]" },
     { cmd = "/sc demo", sub = "demo", aliases = { "showcase", "cleardemo" }, descKey = "Populate or clear hypothetical demo data across all windows", takesArgs = true, lowPriority = true, helpCmd = "/sc demo [clear]" },
     { cmd = "/sc commands", sub = "commands", aliases = { "comandos", "ajuda" }, descKey = "Commands & Addons Guide", helpCmd = "/sc commands" },
@@ -866,7 +884,11 @@ local function HandleSlash(raw)
         })
     elseif cmd == "al" or cmd == "alliance" then
         if ns.Compat and ns.Compat.IsModuleEnabled and (not ns.Compat.IsModuleEnabled("clan") or not ns.Compat.IsModuleEnabled("chat")) then
-            ns:PrintDisabledModuleNotice("overview", "windows")
+            if ns.Compat.IsModuleEnabled("clan") and ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode() then
+                ns:Print("%s %s", L["SocialCentral Chat is switched to Official WoW Chat mode in Settings -> General."], ns.BuildSettingsLink and ns:BuildSettingsLink("general", "theme") or "")
+            else
+                ns:PrintDisabledModuleNotice("overview", "windows")
+            end
             return
         end
         if rest and rest ~= "" then
@@ -934,7 +956,11 @@ local function HandleSlash(raw)
         end
     elseif cmd == "preview" or cmd == "msgpreview" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
-            ns:PrintDisabledModuleNotice("overview", "windows")
+            if ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode() then
+                ns:Print("%s %s", L["SocialCentral Chat is switched to Official WoW Chat mode in Settings -> General."], ns.BuildSettingsLink and ns:BuildSettingsLink("general", "theme") or "")
+            else
+                ns:PrintDisabledModuleNotice("overview", "windows")
+            end
             return
         end
         if ns.MinimapPreview and ns.MinimapPreview.ShowTestPreview then
@@ -942,7 +968,11 @@ local function HandleSlash(raw)
         end
     elseif cmd == "mentions" or cmd == "keywords" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
-            ns:PrintDisabledModuleNotice("overview", "windows")
+            if ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode() then
+                ns:Print("%s %s", L["SocialCentral Chat is switched to Official WoW Chat mode in Settings -> General."], ns.BuildSettingsLink and ns:BuildSettingsLink("general", "theme") or "")
+            else
+                ns:PrintDisabledModuleNotice("overview", "windows")
+            end
             return
         end
         if rest == "config" or rest == "edit" then
@@ -1109,7 +1139,11 @@ local function HandleSlash(raw)
         end
     elseif cmd == "quickreply" or cmd == "qr" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
-            ns:PrintDisabledModuleNotice("overview", "windows")
+            if ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode() then
+                ns:Print("%s %s", L["SocialCentral Chat is switched to Official WoW Chat mode in Settings -> General."], ns.BuildSettingsLink and ns:BuildSettingsLink("general", "theme") or "")
+            else
+                ns:PrintDisabledModuleNotice("overview", "windows")
+            end
             return
         end
         if ns.QuickReply and ns.QuickReply.OpenPreviewOrLatest then
@@ -1117,7 +1151,11 @@ local function HandleSlash(raw)
         end
     elseif cmd == "schedule" or cmd == "agendar" or cmd == "reminder" or cmd == "lembrete" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
-            ns:PrintDisabledModuleNotice("overview", "windows")
+            if ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode() then
+                ns:Print("%s %s", L["SocialCentral Chat is switched to Official WoW Chat mode in Settings -> General."], ns.BuildSettingsLink and ns:BuildSettingsLink("general", "theme") or "")
+            else
+                ns:PrintDisabledModuleNotice("overview", "windows")
+            end
             return
         end
         if ns.SocialPanels and ns.SocialPanels.OpenScheduleMessageModal then
@@ -1201,7 +1239,7 @@ local function HandleSlash(raw)
                 local curUi = Theme:GetUiFontSize()
                 local effUi = Theme:GetEffectiveUiBaseFontSize()
                 local summary = (curUi > 0) and (tostring(curUi) .. "pt") or (L["Auto (Chat)"] .. " · " .. tostring(effUi) .. "pt")
-                ns:Print("%s: |cffffd200%s|r  (/sc text auto | + | - | 12..22)", L["Window Text Size"], summary)
+                ns:Print("%s: |cffffd200%s|r  (/sc text auto | + | - | 11..22)", L["Window Text Size"], summary)
             end
         elseif Theme and Theme.SetUiFontSize and Theme.StepUiFontSize then
             local changedVal
@@ -1216,7 +1254,7 @@ local function HandleSlash(raw)
                 if num then
                     changedVal = Theme:SetUiFontSize(num)
                 else
-                    ns:Print("%s: /sc text [auto | + | - | 12..22]", L["Window Text Size"])
+                    ns:Print("%s: /sc text [auto | + | - | 11..22]", L["Window Text Size"])
                     return
                 end
             end
@@ -1298,6 +1336,7 @@ local ACCOUNT_TUTORIAL_KEYS = {
     "earlyLeaverPromptAnswered",
     "blizzardBNetToastPromptAnswered",
     "lootRollPromptAnswered",
+    "lootTrackerPromptAnswered",
     "tabPrompt_watchlist",
     "tabPrompt_social",
     "tabPrompt_chat",
