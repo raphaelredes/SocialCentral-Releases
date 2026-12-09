@@ -1,14 +1,14 @@
 ## Interface: 16001
-## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Chromie Encyclopedia (On-Demand)|r
-## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Enciclopédia da Crona (Sob Demanda)|r
-## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Enciclopedia de Cromi (Bajo Demanda)|r
-## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Enciclopedia de Cromi (Bajo Demanda)|r
-## Notes: Lightweight, Load-on-Demand conversational encyclopedia with Chromie (/sc ask). Zero login memory until opened.
-## Notes-ptBR: Enciclopédia leve em chat direto com a Crona (/sc ask), carregada apenas quando você abrir (0 de memória no login).
-## Notes-esES: Enciclopedia ligera con Cromi (/sc ask) cargada bajo demanda (0 de memoria al iniciar sesión).
-## Notes-esMX: Enciclopedia ligera con Cromi (/sc ask) cargada bajo demanda (0 de memoria al iniciar sesión).
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Chromie: Tips, Talents & Encyclopedia (On-Demand)|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Crona: Dicas, Talentos e Enciclopédia (Sob Demanda)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Cromi: Consejos, Talentos y Enciclopedia (Bajo Demanda)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Cromi: Consejos, Talentos y Enciclopedia (Bajo Demanda)|r
+## Notes: Enables Chromie interactive '?' speech guides, onboarding tips, Level 10+ Talent Guide, and the On-Demand Q&A Encyclopedia (/sc ask).
+## Notes-ptBR: Ativa os balões interativos '?' da Crona, dicas iniciais, Guia de Talentos (Nível 10+) e a Enciclopédia sob demanda (/sc ask).
+## Notes-esES: Activa los globos interactivos '?' de Cromi, consejos, Guía de Talentos (Nivel 10+) y la Enciclopedia bajo demanda (/sc ask).
+## Notes-esMX: Activa los globos interactivos '?' de Cromi, consejos, Guía de Talentos (Nivel 10+) y la Enciclopedia bajo demanda (/sc ask).
 ## Author: raphaelredes
-## Version: 0.2.52
+## Version: 0.2.53
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

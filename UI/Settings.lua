@@ -250,6 +250,7 @@ function Search.IsEntryModuleEnabled(entry)
     local s = ns.db and ns.db.settings
     if not s then return true end
     if modKey == "wb" then return s.embedWorldMap ~= false
+    elseif modKey == "mainwindow" then return s.moduleMainWindowEnabled ~= false
     elseif modKey == "radar" then return s.spotterEnabled ~= false
     elseif modKey == "gather" then return s.gatherHighlightEnabled == true
     elseif modKey == "keeptracking" then return s.keepTrackingEnabled ~= false
@@ -2244,6 +2245,7 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
         if not s then return end
         if mode == "full" then
             s.addonEnabled = true
+            s.moduleMainWindowEnabled = true
             s.embedSocialWindow = true
             s.embedLfgWindow = true
             s.embedGuildWindow = true
@@ -2278,6 +2280,7 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
             s.dndInstanceEntered = nil
         elseif mode == "social" then
             s.addonEnabled = true
+            s.moduleMainWindowEnabled = true
             s.embedSocialWindow = true
             s.embedLfgWindow = false
             s.embedGuildWindow = false
@@ -2457,7 +2460,7 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
             ns:Print("%s", L["Finish combat first before changing add-ons."])
             return
         end
-        local keys = { "social", "chat", "guild", "lfg", "alts", "group", "lootroll", "loottracker", "radar", "gather", "keeptracking", "flighttimes", "skillcombo", "quickbar", "chromie" }
+        local keys = { "mainwindow", "social", "bars", "chat", "guide", "group", "guild", "world", "alts", "radar", "loot" }
         if Compat and Compat.SetAddonModuleEnabledInList then
             for _, k in ipairs(keys) do
                 if Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded(k) then
@@ -2474,21 +2477,17 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
     syncFns[#syncFns + 1] = function()
         local disabledNames = {}
         local specs = {
+            { "mainwindow", L["Main Window (Hub)"] },
             { "social", L["Social & Friends (O)"] },
-            { "chat", L["Conversations (Chat)"] },
+            { "bars", L["Bars & Combat (Quick Bar & Combiner)"] },
+            { "chat", L["Chat (SC Chat & Official)"] },
+            { "guide", L["Chromie (Tips, Talents & Encyclopedia)"] },
+            { "group", L["Group & Finder (I)"] },
             { "guild", L["Guild & Diplomacy (J)"] },
-            { "lfg", L["Group Finder (I)"] },
+            { "world", L["World & Travel (Collectibles, Tracking & Flights)"] },
             { "alts", L["Character & Alts (C)"] },
-            { "group", L["Group & Companions"] },
-            { "lootroll", L["Group Loot Roll"] },
-            { "loottracker", L["Group Loot Tracker"] },
             { "radar", L["Screen Target Radar"] },
-            { "gather", L["Collectibles Highlight (Official)"] },
-            { "keeptracking", L["Keep Tracking"] },
-            { "flighttimes", L["Flight Map & Travel"] },
-            { "skillcombo", L["Skill Combiner"] },
-            { "quickbar", L["Quick Access Bar"] },
-            { "chromie", L["Chromie"] },
+            { "loot", L["Group Loot (Rolls & Who Has What)"] },
         }
         if Compat and Compat.IsAddonModuleLoaded then
             for _, sp in ipairs(specs) do
@@ -2533,8 +2532,22 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
 
     refs.winGrid, refs.winLeft, refs.winRight = winGrid, winLeft, winRight
 
+    local modMainWinCb = CreateGridCheckbox(
+        winLeft, nil, -2, L["Main Window (Hub)"],
+        function() return not ns.db or not ns.db.settings or ns.db.settings.moduleMainWindowEnabled ~= false end,
+        function(checked)
+            ns.db.settings.moduleMainWindowEnabled = checked
+            if not checked and ns.UI and ns.UI.Refresh then
+                ns.UI:Refresh(false)
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Main Window (Hub)"],
+        L["Master toggle for the standalone SocialCentral Main Window (/sc hub, Minimap shortcut)."],
+        L["Uncheck to hide only the standalone Main Window while keeping Settings (/sc), SC Chat, and Blizzard window integrations (O, I, J, C) active."]
+    )
     local embSocCb = CreateGridCheckbox(
-        winLeft, nil, -2, L["Social & Friends (O)"],
+        winLeft, modMainWinCb, -4, L["Social & Friends (O)"],
         function() return not ns.db or not ns.db.settings or ns.db.settings.embedSocialWindow ~= false end,
         function(checked) ns.db.settings.embedSocialWindow = checked; NotifySettingChanged() end,
         L["Help: Integrate Social (O)"],
@@ -6789,7 +6802,7 @@ local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySetting
         -14,
         L["Help: Group Loot & Key Item Tracker"],
         L["Tracks every drop, chest pickup, quest piece, dungeon key, and trade inside your group together with who currently holds each item — and alerts immediately when combinable pieces (such as Uldaman's Shaft of Tsol + Gni'kiv Medallion) split across two players."],
-        L["Enable below (or toggle SocialCentral_LootTracker in Esc -> AddOns), or open the live list anytime with /sc drops, the Quick Access Bar, or Minimap menu."]
+        L["Enable below (or toggle Group Loot in Esc -> AddOns), or open the live list anytime with /sc drops, the Quick Access Bar, or Minimap menu."]
     )
     if refs then
         refs.sectionTargets = refs.sectionTargets or {}
@@ -6836,7 +6849,7 @@ local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySetting
         end,
         L["Help: Enable Group Loot Tracker"],
         L["Records who picked up each dungeon/raid drop, chest item, quest item, or key (works even if teammates don't use SocialCentral, and works independently from Loot Roll cards)."],
-        L["Can be disabled anytime here, from Chromie's intro dialog, or by unchecking SocialCentral_LootTracker in WoW's Esc -> AddOns window."]
+        L["Can be disabled anytime here, from Chromie's intro dialog, or by unchecking Group Loot in WoW's Esc -> AddOns window."]
     )
 
     local trackerFixedHudCb = CreateCheckbox(
@@ -6985,7 +6998,7 @@ local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySetting
         local maxW = math.max(240, ((gn.GetWidth and gn:GetWidth()) or 590) - 36)
         trackerStatusLbl:SetWidth(maxW)
         if modDisabledInList then
-            trackerStatusLbl:SetText("|cffff9b3d" .. L["Disabled in WoW AddOns window (re-check SocialCentral_LootTracker or click the box above to enable & reload)."] .. "|r")
+            trackerStatusLbl:SetText("|cffff9b3d" .. L["Disabled in WoW AddOns window (re-check Group Loot or click the box above to enable & reload)."] .. "|r")
         elseif not (ns.db and ns.db.settings and ns.db.settings.lootTrackerEnabled == true) then
             trackerStatusLbl:SetText("|cff9da7b5" .. L["Currently off (optional) — check the box above or reply to Chromie on your first dungeon drop to enable."] .. "|r")
         else

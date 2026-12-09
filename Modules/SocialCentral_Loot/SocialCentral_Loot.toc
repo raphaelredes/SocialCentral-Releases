@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Group Loot: Roll Helper & Who Has What|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Saque em Grupo: Rolagem (Roll) e Quem Pegou|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Botín en Grupo: Tiradas (Roll) y Quién Tiene Qué|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Botín en Grupo: Tiradas (Roll) y Quién Tiene Qué|r
+## Notes: Enables Group Loot Roll helper cards, Roll Results, and the Who Has What drop & split-piece tracker.
+## Notes-ptBR: Ativa os cartões de Rolagem de Saque em Grupo, Resultados de Roll e o rastreador Quem Pegou (peças divididas e chaves).
+## Notes-esES: Activa las tarjetas de Tiradas de Botín en Grupo, Resultados y el rastreador Quién Tiene Qué (piezas divididas y llaves).
+## Notes-esMX: Activa las tarjetas de Tiradas de Botín en Grupo, Resultados y el rastreador Quién Tiene Qué (piezas divididas y llaves).
+## Author: raphaelredes
+## Version: 0.2.53
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+Module.lua

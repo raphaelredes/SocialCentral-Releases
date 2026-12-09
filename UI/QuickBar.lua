@@ -98,6 +98,10 @@ local ACTION_CATALOG = {
             if ns.Minimap and ns.Minimap.ClearPreviewCounts then
                 ns.Minimap:ClearPreviewCounts()
             end
+            if ns.Compat and ns.Compat.IsMainWindowEnabled and not ns.Compat.IsMainWindowEnabled() then
+                OpenSettingsSafe("overview", "windows")
+                return
+            end
             if ns.UI and ns.UI.Toggle then
                 ns.UI:Toggle()
             elseif ns.UI and ns.UI.ShowHub then
@@ -1095,6 +1099,12 @@ local function PopulateActionSpecificMenu(root, act)
         end)
 
     elseif id == "hub" then
+        if ns.Compat and ns.Compat.IsMainWindowEnabled and not ns.Compat.IsMainWindowEnabled() then
+            root:CreateButton(L["Open Settings"], function()
+                OpenSettingsSafe("overview", "windows")
+            end)
+            return
+        end
         for _, tabSpec in ipairs({
             { tid = "watchlist", label = L["Watchlist"] },
             { tid = "social", label = L["Social"] },

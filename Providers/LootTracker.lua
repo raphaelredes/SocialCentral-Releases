@@ -9,7 +9,7 @@ local Compat = ns.Compat
 --     that bypass Blizzard's Need/Greed roll bar, alongside rolled gear and dungeon keys.
 --   * Detects split combinable pieces held by different party members and emits local alerts
 --     + 1-click polite /p draft builders (never automated chat spam).
---   * Fully opt-in via Esc -> AddOns (SocialCentral_LootTracker), Chromie intro prompt,
+--   * Fully opt-in via Esc -> AddOns (SocialCentral_Loot), Chromie intro prompt,
 --     and Settings -> General & Tools -> Group Loot Tracker.
 local LootTracker = {
     initialized = false,

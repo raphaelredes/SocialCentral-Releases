@@ -3157,7 +3157,8 @@ local function SyncMailPickerBar(mailComposeFrame)
     local mailRoot = _G["MailFrame"]
     local mailAnchor = mailRoot or mailComposeFrame
     local s = ns.db and ns.db.settings
-    local addonOff = Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()
+    local addonOff = (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("alts"))
     local pendingOutbox = (ns.Chat and ns.Chat.GetPendingMailOutbox) and ns.Chat:GetPendingMailOutbox() or {}
     local outboxCount = type(pendingOutbox) == "table" and #pendingOutbox or 0
     local pickerDisabled = (s and (s.embedCharacterWindow == false or s.embedMailPicker == false)) == true
@@ -3353,8 +3354,9 @@ local function EnsureMailRecipientPicker()
     local recipientInput = _G["SendMailNameEditBox"]
     if not (mailComposeFrame and recipientInput) then return end
     local sCheck = ns.db and ns.db.settings
-    local pickerDisabled = (sCheck and (sCheck.embedCharacterWindow == false or sCheck.embedMailPicker == false)) == true
-    local pendingCheck = (ns.Chat and ns.Chat.GetPendingMailOutbox) and ns.Chat:GetPendingMailOutbox() or {}
+    local altsAddonOff = Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("alts")
+    local pickerDisabled = altsAddonOff or ((sCheck and (sCheck.embedCharacterWindow == false or sCheck.embedMailPicker == false)) == true)
+    local pendingCheck = (not altsAddonOff) and (ns.Chat and ns.Chat.GetPendingMailOutbox) and ns.Chat:GetPendingMailOutbox() or {}
     if pickerDisabled and #pendingCheck == 0 then
         if mailPickerBar then mailPickerBar:Hide() end
         if mailOutboxBtn then mailOutboxBtn:Hide() end
@@ -3759,15 +3761,19 @@ function Alts:RemoveAlt(altKey)
 end
 
 function Alts:Init()
-    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("alts") then
+    local altsModOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("alts")
+    local mainWinOn = (Compat and Compat.IsMainWindowEnabled) and Compat.IsMainWindowEnabled() or false
+    if (not altsModOn) and (not mainWinOn) then
         return
     end
-    RegisterItemTooltipIntegration()
+    if altsModOn then
+        RegisterItemTooltipIntegration()
+    end
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
         if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
             return
         end
-        if ns.db and ns.db.settings and ns.db.settings.embedCharacterWindow == false then
+        if altsModOn and ns.db and ns.db.settings and ns.db.settings.embedCharacterWindow == false then
             return
         end
         local curKey = CurrentAltKey()
@@ -3820,7 +3826,9 @@ function Alts:Init()
     end)
 
     ns.RegisterEvent(self, "MAIL_SHOW", function()
-        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+            or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("alts"))
+        then
             SyncMailPickerBar()
             return
         end
@@ -3917,10 +3925,12 @@ function Alts:Init()
                                 wantCraft = false
                             end
                         end
-                        Alts:ScanTradeSkillCooldowns()
-                        Alts:ScanLearnedRecipes(wantCraft)
-                        if ns.LFGFrameTab and ns.LFGFrameTab.AttachProfessionButton then
-                            ns.LFGFrameTab:AttachProfessionButton()
+                        if altsModOn then
+                            Alts:ScanTradeSkillCooldowns()
+                            Alts:ScanLearnedRecipes(wantCraft)
+                            if ns.LFGFrameTab and ns.LFGFrameTab.AttachProfessionButton then
+                                ns.LFGFrameTab:AttachProfessionButton()
+                            end
                         end
                     end)
                 end

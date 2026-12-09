@@ -562,7 +562,9 @@ function SocialMemory:IsEnabled()
     if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
         return false
     end
-    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social") then
+    local socialOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("social")
+    local mainWinOn = (Compat and Compat.IsMainWindowEnabled) and Compat.IsMainWindowEnabled() or false
+    if (not socialOn) and (not mainWinOn) then
         return false
     end
     local s = ns.db and ns.db.settings
@@ -573,7 +575,9 @@ function SocialMemory:IsTradeHistoryEnabled()
     if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
         return false
     end
-    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social") then
+    local socialOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("social")
+    local mainWinOn = (Compat and Compat.IsMainWindowEnabled) and Compat.IsMainWindowEnabled() or false
+    if (not socialOn) and (not mainWinOn) then
         return false
     end
     local s = ns.db and ns.db.settings

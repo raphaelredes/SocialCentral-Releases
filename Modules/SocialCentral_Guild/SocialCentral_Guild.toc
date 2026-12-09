@@ -1,14 +1,14 @@
 ## Interface: 16001
-## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Guild, Events & Diplomacy (J)|r
-## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Guilda, Eventos e Diplomacia (J)|r
-## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Hermandad, Eventos y Diplomacia (J)|r
-## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Hermandad, Eventos y Diplomacia (J)|r
-## Notes: Enables Guild Hub (J) side-tab, Calendar & Event signups, Diplomacy registry, and Guild Recipes sync.
-## Notes-ptBR: Ativa o Hub de Guilda (J), Calendário e Eventos, Registro de Diplomacia e receitas compartilhadas.
-## Notes-esES: Activa el Hub de Hermandad (J), Calendario y Eventos, Registro de Diplomacia y recetas compartidas.
-## Notes-esMX: Activa el Hub de Hermandad (J), Calendario y Eventos, Registro de Diplomacia y recetas compartidas.
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Guild (J): Events, Professions & Diplomacy|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Guilda (J): Eventos, Profissões e Diplomacia|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Hermandad (J): Eventos, Profesiones y Diplomacia|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Hermandad (J): Eventos, Profesiones y Diplomacia|r
+## Notes: Enables Guild (J) side-tab, Guild Calendar & Events, Alliance Green-Wall bridge, Guild Professions, and Alliance/Enemy Diplomacy.
+## Notes-ptBR: Ativa a aba lateral Guilda (J), Calendário e Eventos, chat da Aliança, Profissões da Guilda e Diplomacia (Aliados/Inimigos).
+## Notes-esES: Activa la pestaña Hermandad (J), Calendario y Eventos, chat de Alianza, Profesiones de Hermandad y Diplomacia.
+## Notes-esMX: Activa la pestaña Hermandad (J), Calendario y Eventos, chat de Alianza, Profesiones de Hermandad y Diplomacia.
 ## Author: raphaelredes
-## Version: 0.2.52
+## Version: 0.2.53
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

@@ -1,14 +1,14 @@
 ## Interface: 16001
-## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Group & Dungeon Run Log|r
-## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Grupo e Histórico de Masmorras|r
-## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Grupo y Registro de Mazmorras|r
-## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Grupo y Registro de Mazmorras|r
-## Notes: Enables Group tab, Recent Companions tracker, Dungeon/Raid Run Log, and Early Leaver alerts.
-## Notes-ptBR: Ativa a aba Grupo, registro de Companheiros Recentes, Histórico de Masmorras e avisos de saída.
-## Notes-esES: Activa la pestaña Grupo, Compañeros Recientes, Historial de Mazmorras y avisos de abandono.
-## Notes-esMX: Activa la pestaña Grupo, Compañeros Recientes, Historial de Mazmorras y avisos de abandono.
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Group & Finder (I): Queue, Party & Run Log|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Grupo e Localizador (I): Fila, Grupo e Histórico|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Grupo y Buscador (I): Cola, Grupo y Registro|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Grupo y Buscador (I): Cola, Grupo y Registro|r
+## Notes: Enables Group Finder (I) side-tabs, LFG chat scanner, Current Group, Dungeon/Raid Run Log, Ready Check audit, and Early Leaver alerts.
+## Notes-ptBR: Ativa as abas do Localizador (I), busca de LFG no chat, Grupo Atual, Histórico de Masmorras, auditoria de Pronto e alerta de desistência.
+## Notes-esES: Activa las pestañas del Buscador (I), escáner LFG en chat, Grupo Actual, Registro de Mazmorras, auditoría de Listos y avisos de abandono.
+## Notes-esMX: Activa las pestañas del Buscador (I), escáner LFG en chat, Grupo Actual, Registro de Mazmorras, auditoría de Listos y avisos de abandono.
 ## Author: raphaelredes
-## Version: 0.2.52
+## Version: 0.2.53
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

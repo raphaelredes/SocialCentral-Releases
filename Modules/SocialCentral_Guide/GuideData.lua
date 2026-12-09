@@ -320,11 +320,22 @@ G.TOPICS = {
         },
         quirk = { "No spoilers, but you're going to save a LOT of window-juggling time!", "Sem spoilers, mas você vai economizar um tempão sem abrir dez janelas!", "¡Sin rodeos: te vas a ahorrar muchísimo tiempo saltando entre ventanas!" },
         related = { "quickstart", "windows", "commands", "chromie" },
-        openAction = function() OpenHub("social") end,
+        openAction = function()
+            local scNs = G.GetMainNs()
+            if scNs and scNs.Compat and scNs.Compat.IsMainWindowEnabled and not scNs.Compat.IsMainWindowEnabled() then
+                OpenSettings("overview", "windows")
+                return
+            end
+            OpenHub("social")
+        end,
         settingsTab = "overview",
         settingsSec = "windows",
         tourFn = function()
             local scNs = G.GetMainNs()
+            if scNs and scNs.Compat and scNs.Compat.IsMainWindowEnabled and not scNs.Compat.IsMainWindowEnabled() then
+                OpenSettings("overview", "windows")
+                return
+            end
             if scNs and scNs.UI and scNs.UI.ShowHub then
                 scNs.UI:ShowHub()
             end

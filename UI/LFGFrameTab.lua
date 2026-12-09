@@ -13296,7 +13296,9 @@ end
 function LFGFrameTab:OpenOfficialModule(moduleId, forceKeepOpen)
     local mod = (moduleId or ""):lower()
 
-    if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled(mod) then
+    local modAllowed = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled(mod))
+        or (ns.Compat and ns.Compat.IsHubTabEnabled and ns.Compat.IsHubTabEnabled(mod))
+    if not modAllowed then
         if mod == "clan" or mod == "diplomacy" then
             if ns.Compat.ShouldShowGuildFeatures and not ns.Compat.ShouldShowGuildFeatures() then
                 ns:Print("%s", L["Your character is not currently in a guild."])
@@ -13330,7 +13332,7 @@ function LFGFrameTab:OpenOfficialModule(moduleId, forceKeepOpen)
                 ns:Print("%s", L["Group Finder (I) integration is disabled in Settings."])
             end
             return
-        elseif mod == "alts" or mod == "buffs" then
+        elseif mod == "buffs" or (mod == "alts" and not (ns.Compat.IsHubTabEnabled and ns.Compat.IsHubTabEnabled("alts"))) then
             if ns.PrintDisabledModuleNotice then
                 ns:PrintDisabledModuleNotice("overview", "windows")
             else
@@ -13372,6 +13374,12 @@ function LFGFrameTab:OpenOfficialModule(moduleId, forceKeepOpen)
             end
         end
         if ns.UI and ns.UI.ShowHub then
+            if ns.Compat and ns.Compat.IsMainWindowEnabled and not ns.Compat.IsMainWindowEnabled() then
+                if ns.PrintDisabledModuleNotice then
+                    ns:PrintDisabledModuleNotice("overview", "windows")
+                end
+                return
+            end
             ns.UI:ShowHub("group")
         end
         return
@@ -13396,6 +13404,12 @@ function LFGFrameTab:OpenOfficialModule(moduleId, forceKeepOpen)
             end
         end
         if ns.UI and ns.UI.ShowHub then
+            if ns.Compat and ns.Compat.IsMainWindowEnabled and not ns.Compat.IsMainWindowEnabled() then
+                if ns.PrintDisabledModuleNotice then
+                    ns:PrintDisabledModuleNotice("overview", "windows")
+                end
+                return
+            end
             ns.UI:ShowHub("clan")
         end
         return
@@ -13411,18 +13425,38 @@ function LFGFrameTab:OpenOfficialModule(moduleId, forceKeepOpen)
             end
         end
         if ns.UI and ns.UI.ShowHub then
+            if ns.Compat and ns.Compat.IsMainWindowEnabled and not ns.Compat.IsMainWindowEnabled() then
+                if ns.PrintDisabledModuleNotice then
+                    ns:PrintDisabledModuleNotice("overview", "windows")
+                end
+                return
+            end
             ns.UI:ShowHub("alts")
         end
         return
     end
 
     if mod == "chat" or mod == "rooms" then
+        if ns.Compat and ns.Compat.IsMainWindowEnabled and not ns.Compat.IsMainWindowEnabled() then
+            if ns.QuickReply and ns.QuickReply.OpenLatest and not (ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode()) then
+                ns.QuickReply:OpenLatest(false, true, false)
+            elseif ns.PrintDisabledModuleNotice then
+                ns:PrintDisabledModuleNotice("overview", "windows")
+            end
+            return
+        end
         if ns.UI and ns.UI.ShowHub then
             ns.UI:ShowHub("chat")
         end
         return
     end
 
+    if ns.Compat and ns.Compat.IsMainWindowEnabled and not ns.Compat.IsMainWindowEnabled() then
+        if ns.PrintDisabledModuleNotice then
+            ns:PrintDisabledModuleNotice("overview", "windows")
+        end
+        return
+    end
     if ns.UI and ns.UI.ShowHub then
         ns.UI:ShowHub(moduleId)
     end

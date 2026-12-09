@@ -1800,7 +1800,7 @@ function SocialPanels:PopulatePlayerQuickMenu(root, opts)
         end)
     end
 
-    if opts.includeWatchlist and friendly and ns.Watchlist and ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("watchlist")) then
+    if opts.includeWatchlist and friendly and ns.Watchlist and ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("watchlist") or (Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("watchlist"))) then
         local isWatched = ns.Watchlist.IsWatched and ns.Watchlist:IsWatched(lk) == true
         if isWatched then
             root:CreateButton(L["Remove from Watchlist"], function()
@@ -1973,8 +1973,8 @@ local function OpenGroupMemberMenu(anchor, panel, item)
                 end)
             end
         end
-        local chatModOn = (not Compat.IsOfficialChatMode or not Compat.IsOfficialChatMode())
-            and ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat"))
+        local chatModOn = ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat"))
+            or (Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("chat"))
         local scConfirmed = chatModOn and (not item.isMe) and ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(rKey, bnetId)
         if scConfirmed then
             root:CreateButton(L["Whisper in SocialCentral"], function()
@@ -4999,8 +4999,8 @@ function SocialPanels:CreateGroupPanel(parent)
                 local isCrossFac = (row._item.sameFaction == false) or (bInfo and bInfo.sameFaction == false)
                 local bnetName = row._item.bnetName or (bInfo and bInfo.bnetName)
                 local bnetAccId = row._item.bnetAccountID or (bInfo and bInfo.bnetAccountID)
-                local chatModOn = (not Compat.IsOfficialChatMode or not Compat.IsOfficialChatMode())
-                    and ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat"))
+                local chatModOn = ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat"))
+                    or (Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("chat"))
                 local scConfirmed = chatModOn and ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(rKey, bnetAccId)
                 if scConfirmed and ns.Chat and ns.Chat.OpenPreferredConversation then
                     ns.Chat:OpenPreferredConversation({
@@ -5064,7 +5064,8 @@ function SocialPanels:CreateGroupPanel(parent)
         elseif panel._view == "recent" and recentOn then
             readyTag = " |cff3fb950[" .. L["Online"] .. "]|r"
         end
-        local chatModOnGrp = (not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat")
+        local chatModOnGrp = ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat"))
+            or (Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("chat"))
         local scTag = (chatModOnGrp and not item.isMe and ns.Chat and ns.Chat.IsLookupKeyVerified and ns.Chat:IsLookupKeyVerified(item.lookupKey or item.displayName))
             and (" " .. (Compat.AddonIconMarkup and Compat.AddonIconMarkup(true, 13) or "|cff3fb950[SC]|r")) or ""
         local meta = Store and (Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(item.lookupKey or item.displayName) or Store:GetSocialMeta(item.lookupKey or item.displayName))
@@ -5651,7 +5652,8 @@ local function OpenNewDirectChatModal(opts)
                 or (Compat.ResolveCharacterFaction and Compat.ResolveCharacterFaction(item.lookupKey or item.displayName, item.guid, item.bnetAccountID))
                 or (ns.Chat and ns.Chat.GetKnownCharacterFaction and ns.Chat:GetKnownCharacterFaction(item.lookupKey or item.displayName, item.guid, item.bnetAccountID))
             local facIco = (Compat.FactionIconMarkup and Compat.FactionIconMarkup(fac, 12)) or ""
-            local chatModOn = (not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat")
+            local chatModOn = ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat"))
+                or (Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("chat"))
             local scConfirmed = chatModOn and ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(item.lookupKey or item.displayName, item.bnetAccountID)
             local scTag = scConfirmed and (" " .. (Compat.AddonIconMarkup and Compat.AddonIconMarkup(true, 13) or "|cff3fb950[SC]|r")) or ""
             local isFavModal = Store and Store.IsSocialFavorite and (item.lookupKey or item.displayName) and Store:IsSocialFavorite(item.lookupKey or item.displayName)
@@ -9134,6 +9136,7 @@ function SocialPanels:CreateChatPanel(parent)
                     root:CreateDivider()
                 end
                 local showGuildChatFilt = (not Compat or not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("clan")
+                    or (Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("clan"))
                 for _, def in ipairs(filterDefs) do
                     if (def.id ~= "guild" and def.id ~= "alliance") or showGuildChatFilt then
                         local uCnt = byFilter[def.id] or 0
@@ -11669,8 +11672,8 @@ function SocialPanels:CreateChatPanel(parent)
                 local bInfo = ns.Social and ns.Social.GetBNetLinkInfo and lookup and ns.Social:GetBNetLinkInfo(lookup)
                 local bnetAccId = bInfo and bInfo.bnetAccountID or nil
                 local bnetName = bInfo and bInfo.bnetName or nil
-                local chatModOn = (not Compat.IsOfficialChatMode or not Compat.IsOfficialChatMode())
-                    and ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat"))
+                local chatModOn = ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat"))
+                    or (Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("chat"))
                 local scConfirmed = chatModOn and ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(who, bnetAccId)
                 local myFac = Compat.PlayerFaction and Compat.PlayerFaction() or nil
                 local tgtFac = Compat.ResolveCharacterFaction and Compat.ResolveCharacterFaction(who, nil, bnetAccId) or nil
@@ -12532,7 +12535,7 @@ function SocialPanels:CreateChatPanel(parent)
 
     local function ShowGroupUnavailableNotice()
         local opts = nil
-        if (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("group")) and ns.UI and ns.UI.ShowHub then
+        if ((not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("group")) or (Compat and Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("group"))) and ns.UI and ns.UI.ShowHub then
             opts = {
                 actionLabel = L["Open Group Tab"],
                 onAction = function()

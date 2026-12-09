@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Bars & Combat: Quick Bar & Skill Combiner|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Barras e Combate: Barra Rápida e Combinador|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Barras y Combate: Barra Rápida y Combinador|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Barras y Combate: Barra Rápida y Combinador|r
+## Notes: Enables the floating Quick Access Bar (5-10 1-click shortcuts), Skill Combiner, Combo Bar, and Action Bar badges.
+## Notes-ptBR: Ativa a Barra de Acesso Rápido (5-10 atalhos), o Combinador de Habilidades, a Barra de Combos e os avisos nas barras.
+## Notes-esES: Activa la Barra de Acceso Rápido (5-10 atajos), el Combinador de Habilidades, la Barra de Combos y las insignias de acción.
+## Notes-esMX: Activa la Barra de Acceso Rápido (5-10 atajos), el Combinador de Habilidades, la Barra de Combos y las insignias de acción.
+## Author: raphaelredes
+## Version: 0.2.53
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+Module.lua

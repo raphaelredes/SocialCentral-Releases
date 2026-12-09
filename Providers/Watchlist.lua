@@ -3558,13 +3558,17 @@ function Watchlist:NormalizeStoredEntries()
 end
 
 function Watchlist:Init()
-    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social") then
+    local socialModOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("social")
+    local mainWinOn = (Compat and Compat.IsMainWindowEnabled) and Compat.IsMainWindowEnabled() or false
+    if (not socialModOn) and (not mainWinOn) then
         return
     end
     self:NormalizeStoredEntries()
 
-    RegisterPlayerTooltipIntegration()
-    RegisterUnitContextMenus()
+    if socialModOn then
+        RegisterPlayerTooltipIntegration()
+        RegisterUnitContextMenus()
+    end
 
     ns.RegisterEvent(self, "WHO_LIST_UPDATE", OnWhoListUpdate)
     ns.RegisterEvent(self, "PLAYER_REGEN_DISABLED", function()
@@ -3577,6 +3581,7 @@ function Watchlist:Init()
 
     ns.RegisterEvent(self, "PARTY_INVITE_REQUEST", function(_, _, inviterName)
         if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+        if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social") then return end
         local cleanInviter = Safe.String(inviterName)
         CheckOfficialPopupAlert(cleanInviter, "INVITE")
         if Store and Store.RecordCharacterInteraction and cleanInviter then
@@ -3589,11 +3594,13 @@ function Watchlist:Init()
     ns.RegisterEvent(self, "PARTY_INVITE_CANCEL", HideOfficialPopupAlertBanner)
     ns.RegisterEvent(self, "DUEL_REQUESTED", function(_, _, challengerName)
         if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+        if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social") then return end
         CheckOfficialPopupAlert(challengerName, "DUEL")
     end)
     ns.RegisterEvent(self, "DUEL_FINISHED", HideOfficialPopupAlertBanner)
     ns.RegisterEvent(self, "TRADE_SHOW", function()
         if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+        if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social") then return end
         local npcResolved = Compat.ResolveUnitFullName and Compat.ResolveUnitFullName("NPC")
         local trader = (npcResolved and npcResolved.fullName) or (UnitName and Safe.String(Safe.Call(UnitName, "NPC")))
         CheckOfficialPopupAlert(trader, "TRADE")

@@ -494,8 +494,17 @@ local function PopulateTooltip(tt)
     tt:AddDoubleLine(L["Exclusive Chat Mode"], activeModeLbl, 0.78, 0.84, 0.92, 0.98, 0.82, 0.35)
 
     local clickMode, isOfficialMode, chatModOn, qrEnabled = GetEffectiveMinimapClickMode()
+    local mainWinOn = (not ns.Compat or not ns.Compat.IsMainWindowEnabled) or ns.Compat.IsMainWindowEnabled()
     local leftHint, shiftHint
-    if isOfficialMode then
+    if not mainWinOn then
+        if (not isOfficialMode) and clickMode == "quick_reply" and chatModOn and qrEnabled then
+            leftHint = L["Left-click: toggle Quick Reply"]
+            shiftHint = L["Shift+Click: open Settings"]
+        else
+            leftHint = L["Left-click: open Settings"]
+            shiftHint = L["Shift+Click: toggle Quick Reply"]
+        end
+    elseif isOfficialMode then
         leftHint = L["Left-click: toggle Main Window"]
         shiftHint = L["Shift+Click: toggle Quick Reply"]
     elseif clickMode == "menu" then
@@ -512,8 +521,9 @@ local function PopulateTooltip(tt)
         leftHint,
         shiftHint,
     }
+    local chatTipOn = chatOnMod or (ns.Compat and ns.Compat.IsHubTabEnabled and ns.Compat.IsHubTabEnabled("chat"))
     if radarOnMod then extraLines[#extraLines + 1] = L["Alt+Click: toggle Target Radar"] end
-    if chatOnMod then extraLines[#extraLines + 1] = L["Ctrl+Click: open Conversations"] end
+    if chatTipOn then extraLines[#extraLines + 1] = L["Ctrl+Click: open Conversations"] end
     extraLines[#extraLines + 1] = L["Right-click: quick menu"]
     extraLines[#extraLines + 1] = L["Drag: move button"]
     tt:AddLine(table.concat(extraLines, "\n"), 0.75, 0.80, 0.88, true)
@@ -739,13 +749,15 @@ local function OpenContextMenu(anchor)
                     end)
                 end
             end
-            root:CreateButton(L["Open Main Window"], function()
-                if ns.UI and ns.UI.ShowHub then
-                    ns.UI:ShowHub()
-                elseif ns.UI then
-                    ns.UI:Toggle()
-                end
-            end)
+            if not ns.Compat or not ns.Compat.IsMainWindowEnabled or ns.Compat.IsMainWindowEnabled() then
+                root:CreateButton(L["Open Main Window"], function()
+                    if ns.UI and ns.UI.ShowHub then
+                        ns.UI:ShowHub()
+                    elseif ns.UI then
+                        ns.UI:Toggle()
+                    end
+                end)
+            end
             root:CreateDivider()
             if not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("radar") then
                 local radarLabel = L["Target Radar"]
@@ -2030,7 +2042,19 @@ local function ResolvePendingUnreadThreadForHub(lastPreviewKey)
     return nil
 end
 
+local function OpenSettingsFromMinimap()
+    if ns.Settings and ns.Settings.Toggle then
+        ns.Settings:Toggle()
+    elseif ns.Settings and ns.Settings.Open then
+        ns.Settings:Open()
+    end
+end
+
 local function OpenMainWindowFromMinimap()
+    if ns.Compat and ns.Compat.IsMainWindowEnabled and not ns.Compat.IsMainWindowEnabled() then
+        OpenSettingsFromMinimap()
+        return
+    end
     local lastPreviewKey = BadgeCluster.lastPreviewThreadKey
     MinimapBtn:ClearPreviewCounts()
     local unreadKey = ResolvePendingUnreadThreadForHub(lastPreviewKey)
@@ -2048,15 +2072,11 @@ local function OpenMainWindowFromMinimap()
     end
 end
 
-local function OpenSettingsFromMinimap()
-    if ns.Settings and ns.Settings.Toggle then
-        ns.Settings:Toggle()
-    elseif ns.Settings and ns.Settings.Open then
-        ns.Settings:Open()
-    end
-end
-
 local function OpenLeftClickMenu(anchor)
+    if ns.Compat and ns.Compat.IsMainWindowEnabled and not ns.Compat.IsMainWindowEnabled() then
+        OpenSettingsFromMinimap()
+        return
+    end
     if MenuUtil and MenuUtil.CreateContextMenu then
         MenuUtil.CreateContextMenu(anchor, function(_, root)
             root:CreateTitle("SocialCentral")
@@ -2149,6 +2169,10 @@ local function OpenLeftClickMenu(anchor)
 end
 
 local function ToggleMainWindowFromMinimap()
+    if ns.Compat and ns.Compat.IsMainWindowEnabled and not ns.Compat.IsMainWindowEnabled() then
+        OpenSettingsFromMinimap()
+        return
+    end
     local lastPreviewKey = BadgeCluster.lastPreviewThreadKey
     if BadgeCluster:ClearSessionPreviewCounts() then
         BadgeCluster.testCounts = nil
@@ -2268,7 +2292,9 @@ local function HandleMinimapClick(anchor, mouseButton)
             ns.SpotterHUD:Toggle()
         end
     elseif IsControlKeyDown and IsControlKeyDown() then
-        if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
+        local chatAllowed = (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("chat"))
+            or (ns.Compat and ns.Compat.IsHubTabEnabled and ns.Compat.IsHubTabEnabled("chat"))
+        if not chatAllowed then
             if ns.PrintDisabledModuleNotice then
                 ns:PrintDisabledModuleNotice("overview", "windows")
             else
@@ -2276,7 +2302,11 @@ local function HandleMinimapClick(anchor, mouseButton)
             end
             return
         end
-        OpenViaOfficialOrHub("chat")
+        if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") and ns.UI and ns.UI.ShowHub then
+            ns.UI:ShowHub("chat")
+        else
+            OpenViaOfficialOrHub("chat")
+        end
     elseif IsShiftKeyDown and IsShiftKeyDown() then
         if GameTooltip then GameTooltip:Hide() end
         local clickMode, isOfficial, chatModOn, qrEnabled = GetEffectiveMinimapClickMode()
@@ -16543,7 +16573,8 @@ end
 
 function QuickReply:ShowGroupUnavailableNotice()
     local opts = nil
-    if (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("group")) and ns.UI and ns.UI.ShowHub then
+    local mainWinOn = (not ns.Compat or not ns.Compat.IsMainWindowEnabled) or ns.Compat.IsMainWindowEnabled()
+    if mainWinOn and (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("group")) and ns.UI and ns.UI.ShowHub then
         opts = {
             actionLabel = L["Open Group Tab"],
             onAction = function()
@@ -24196,7 +24227,8 @@ function QuickReply:TriggerHotkeyIndex(idx)
             self:ShowGroupUnavailableNotice()
         else
             local gOpts = nil
-            if (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("group")) and ns.UI and ns.UI.ShowHub then
+            local mainWinOn = (not ns.Compat or not ns.Compat.IsMainWindowEnabled) or ns.Compat.IsMainWindowEnabled()
+            if mainWinOn and (not ns.Compat or not ns.Compat.IsModuleEnabled or ns.Compat.IsModuleEnabled("group")) and ns.UI and ns.UI.ShowHub then
                 gOpts = {
                     actionLabel = L["Open Group Tab"],
                     onAction = function()

@@ -1086,7 +1086,9 @@ function Nearby:SyncEventRegistration()
 end
 
 function Nearby:Init()
-    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social") then
+    local socialModOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("social")
+    local mainWinOn = (Compat and Compat.IsMainWindowEnabled) and Compat.IsMainWindowEnabled() or false
+    if (not socialModOn) and (not mainWinOn) then
         return
     end
     self:SyncEventRegistration()

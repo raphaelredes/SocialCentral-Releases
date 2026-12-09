@@ -971,7 +971,8 @@ local function CheckFriendOnlineTransitions(dirMap)
                     lookupKey = nextInfo.lookupKey,
                 })
             end
-            local shouldNotify = (not isMuted) and (nextInfo.isOptedGuild or alertMode == "all" or (alertMode == "favorites" and nextInfo.isFav))
+            local socialAlertsOn = (not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("social")
+            local shouldNotify = socialAlertsOn and (not isMuted) and (nextInfo.isOptedGuild or alertMode == "all" or (alertMode == "favorites" and nextInfo.isFav))
             if shouldNotify then
                 local lastAlert = friendAlertLastAt[aKey]
                 if not lastAlert or (now - lastAlert) >= FRIEND_ALERT_DEBOUNCE then
@@ -1066,7 +1067,8 @@ local function CheckFriendOnlineTransitions(dirMap)
                 end
             end
             local isMuted = Store.IsPlayerNotifyMuted and Store:IsPlayerNotifyMuted(lookupKey, wlEntry, bnetAccId)
-            local shouldNotify = (not isMuted) and (isOptedGuild or alertMode == "all" or (alertMode == "favorites" and isFav))
+            local socialAlertsOn = (not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("social")
+            local shouldNotify = socialAlertsOn and (not isMuted) and (isOptedGuild or alertMode == "all" or (alertMode == "favorites" and isFav))
             if shouldNotify then
                 local lastAlert = friendAlertLastAt[oldKey]
                 if not lastAlert or (now - lastAlert) >= FRIEND_ALERT_DEBOUNCE then
@@ -2190,7 +2192,8 @@ end
 function Social:SyncBlizzardToastSuppression()
     local s = ns.db and ns.db.settings
     if not s then return end
-    local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
+    local addonOn = ((not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled())
+        and ((not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("social"))
     if addonOn and s.hideBlizzardBNetToasts == true then
         ApplyBlizzardToastSuppressionToFrame(true)
         if IsSocialInCombatNow() then
@@ -2260,7 +2263,9 @@ function Social:SetHideBlizzardBNetToasts(enabled, markPromptAnswered)
 end
 
 function Social:MaybePromptBlizzardToastSuppression()
-    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social"))
+    then
         return false
     end
     local s = ns.db and ns.db.settings

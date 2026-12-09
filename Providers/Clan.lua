@@ -5874,7 +5874,8 @@ function Clan:GetAllLockouts()
 end
 
 function Clan:RefreshGameCalendar(force)
-    if Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan") then return false end
+    local clanOn = (not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("clan") or (Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("clan"))
+    if not clanOn then return false end
     if not C_Calendar then return false end
     if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
         return false
@@ -11602,7 +11603,8 @@ local function CapturePassiveGuildProfession(rawMsg, cleanMsg, parsed)
 end
 
 local function OnGuildChatPassive(_, _, text, sender)
-    if Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan") then return end
+    local clanOn = (not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("clan") or (Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("clan"))
+    if not clanOn then return end
     if Safe.IsSecret(text) or Safe.IsSecret(sender) then return end
     local rawText = Safe.String(text)
     local cleanSender = Safe.String(sender)
@@ -12514,7 +12516,8 @@ local function OnExternalChatPassive(_, eventName, text, sender, ...)
 end
 
 function Clan:ApplyAutoInstanceStatus()
-    if Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan") then return end
+    local clanOn = (not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("clan") or (Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("clan"))
+    if not clanOn then return end
     if not (ns.db and ns.db.settings and ns.db.settings.autoStatusInstance) then return end
     if self:IsMessagingLocked() then return end
     local inInst, instType = Safe.Call(IsInInstance)
@@ -13036,10 +13039,11 @@ end
 function Clan:Init()
     local guildModOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("guild")
     local lfgModOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("lfg")
-    if (not guildModOn) and (not lfgModOn) then
+    local mainWinOn = (Compat and Compat.IsMainWindowEnabled) and Compat.IsMainWindowEnabled() or false
+    if (not guildModOn) and (not lfgModOn) and (not mainWinOn) then
         return
     end
-    if guildModOn then
+    if guildModOn or mainWinOn then
         if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
             pcall(C_ChatInfo.RegisterAddonMessagePrefix, self.PREFIX)
         elseif RegisterAddonMessagePrefix then
@@ -13052,7 +13056,7 @@ function Clan:Init()
     ns:On("SETTINGS_UPDATED", function()
         Clan:SyncExternalChatEvents()
     end)
-    if guildModOn then
+    if guildModOn or mainWinOn then
         ns.RegisterEvent(self, "CALENDAR_UPDATE_EVENT_LIST", function()
             if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             Clan:RefreshGameCalendar(false)
@@ -13099,8 +13103,9 @@ function Clan:Init()
         QueueClanEmit(0.5)
     end)
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
+        local clanOn = (not Compat or not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("clan") or (Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("clan"))
         if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
-            or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan"))
+            or (not clanOn)
         then
             Clan._intelDrainPendingCombat = false
             return
@@ -13117,8 +13122,9 @@ function Clan:Init()
         end
     end)
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
+        local clanOn = (not Compat or not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("clan") or (Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("clan"))
         if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
-            or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan"))
+            or (not clanOn)
         then
             return
         end

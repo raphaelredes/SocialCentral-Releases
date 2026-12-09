@@ -1,14 +1,14 @@
 ## Interface: 16001
-## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Friends (O), Watchlist & Memory|r
-## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Amigos (O), Watchlist e Notas|r
-## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Amigos (O), Seguimiento y Notas|r
-## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Amigos (O), Seguimiento y Notas|r
-## Notes: Enables Friends (O) side-tab, /who Watchlist, Nearby Players, and Social Memory notes/ratings.
-## Notes-ptBR: Ativa a aba lateral Amigos (O), Watchlist (/who), Jogadores Próximos e Memória Social (notas e alertas).
-## Notes-esES: Activa la pestaña Amigos (O), Seguimiento (/who), Jugadores Cercanos y Memoria Social (notas y avisos).
-## Notes-esMX: Activa la pestaña Amigos (O), Seguimiento (/who), Jugadores Cercanos y Memoria Social (notas y avisos).
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Friends (O): Watchlist, Notes & Alerts|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Amigos (O): Watchlist, Notas e Alertas|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Amigos (O): Seguimiento, Notas y Avisos|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Amigos (O): Seguimiento, Notas y Avisos|r
+## Notes: Enables Friends (O) side-tab, player tooltips, unit right-click menus, invite/trade/duel alerts, and /who Watchlist alerts.
+## Notes-ptBR: Ativa a aba lateral Amigos (O), dicas ao passar o mouse, menus em retratos, alertas de convite/troca/duelo e avisos da Watchlist (/who).
+## Notes-esES: Activa la pestaña Amigos (O), tooltips de jugadores, menús de unidad, avisos de invitación/comercio/duelo y seguimiento (/who).
+## Notes-esMX: Activa la pestaña Amigos (O), tooltips de jugadores, menús de unidad, avisos de invitación/comercio/duelo y seguimiento (/who).
 ## Author: raphaelredes
-## Version: 0.2.52
+## Version: 0.2.53
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

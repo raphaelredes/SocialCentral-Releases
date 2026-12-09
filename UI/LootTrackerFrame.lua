@@ -1997,7 +1997,7 @@ function LootTrackerUI:Refresh(forceResetScroll)
         local addonOff = Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("loottracker")
         if f.disabledLbl then
             f.disabledLbl:SetText(addonOff
-                and L["Disabled in WoW AddOns window (re-check SocialCentral_LootTracker or click the box above to enable & reload)."]
+                and L["Disabled in WoW AddOns window (re-check Group Loot or click the box above to enable & reload)."]
                 or L["Group Loot Tracker is paused. Click Enable to track who picks up every drop, quest piece, and key."])
         end
         if f.enableNowBtn then

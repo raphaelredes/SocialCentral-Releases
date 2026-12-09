@@ -2840,52 +2840,60 @@ local ADDON_MODULE_MAP = {
     tradeskill = "SocialCentral_Alts",
     profession = "SocialCentral_Alts",
     professions = "SocialCentral_Alts",
+    bars = "SocialCentral_Bars",
+    quickbar = "SocialCentral_Bars",
+    skillcombo = "SocialCentral_Bars",
+    combo = "SocialCentral_Bars",
     chat = "SocialCentral_Chat",
     rooms = "SocialCentral_Chat",
     chatframe = "SocialCentral_Chat",
     officialchat = "SocialCentral_Chat",
     worldbubbles = "SocialCentral_Chat",
     mentions = "SocialCentral_Chat",
-    chromie = "SocialCentral_Chromie",
-    guides = "SocialCentral_Chromie",
-    flighttimes = "SocialCentral_FlightTimes",
-    flight = "SocialCentral_FlightTimes",
-    gather = "SocialCentral_Gather",
-    gatherhighlight = "SocialCentral_Gather",
+    chromie = "SocialCentral_Guide",
+    guides = "SocialCentral_Guide",
     guide = "SocialCentral_Guide",
     encyclopedia = "SocialCentral_Guide",
     ask = "SocialCentral_Guide",
     chromieguide = "SocialCentral_Guide",
+    talentguide = "SocialCentral_Guide",
+    talents = "SocialCentral_Guide",
     group = "SocialCentral_Group",
     runs = "SocialCentral_Group",
+    lfg = "SocialCentral_Group",
+    i = "SocialCentral_Group",
     clan = "SocialCentral_Guild",
     guild = "SocialCentral_Guild",
     diplomacy = "SocialCentral_Guild",
     j = "SocialCentral_Guild",
-    keeptracking = "SocialCentral_KeepTracking",
-    tracking = "SocialCentral_KeepTracking",
-    lfg = "SocialCentral_LFG",
-    i = "SocialCentral_LFG",
-    lootroll = "SocialCentral_LootRoll",
-    roll = "SocialCentral_LootRoll",
-    loottracker = "SocialCentral_LootTracker",
-    drops = "SocialCentral_LootTracker",
-    saques = "SocialCentral_LootTracker",
-    quempegou = "SocialCentral_LootTracker",
-    heldloot = "SocialCentral_LootTracker",
-    keyitems = "SocialCentral_LootTracker",
-    quickbar = "SocialCentral_QuickBar",
+    loot = "SocialCentral_Loot",
+    lootroll = "SocialCentral_Loot",
+    roll = "SocialCentral_Loot",
+    loottracker = "SocialCentral_Loot",
+    drops = "SocialCentral_Loot",
+    saques = "SocialCentral_Loot",
+    quempegou = "SocialCentral_Loot",
+    heldloot = "SocialCentral_Loot",
+    keyitems = "SocialCentral_Loot",
+    mainwindow = "SocialCentral_MainWindow",
+    hub = "SocialCentral_MainWindow",
+    window = "SocialCentral_MainWindow",
     radar = "SocialCentral_Radar",
     spotter = "SocialCentral_Radar",
     targets = "SocialCentral_Radar",
-    skillcombo = "SocialCentral_SkillCombo",
-    combo = "SocialCentral_SkillCombo",
     social = "SocialCentral_Social",
     o = "SocialCentral_Social",
     watchlist = "SocialCentral_Social",
     watch = "SocialCentral_Social",
     nearby = "SocialCentral_Social",
     socialmemory = "SocialCentral_Social",
+    world = "SocialCentral_World",
+    gather = "SocialCentral_World",
+    gatherhighlight = "SocialCentral_World",
+    keeptracking = "SocialCentral_World",
+    tracking = "SocialCentral_World",
+    flighttimes = "SocialCentral_World",
+    flight = "SocialCentral_World",
 }
 
 local LOD_ADDON_MODULES = {
@@ -3142,6 +3150,51 @@ function Compat.IsModuleEnabled(modKey)
         return Compat.ShouldShowGuildFeatures()
     elseif m == "social" or m == "o" then
         return not s or s.embedSocialWindow ~= false
+    elseif m == "mainwindow" or m == "hub" or m == "window" then
+        return not s or s.moduleMainWindowEnabled ~= false
+    end
+    return true
+end
+
+function Compat.IsMainWindowEnabled()
+    return Compat.IsModuleEnabled("mainwindow")
+end
+
+function Compat.IsHubTabEnabled(tabId)
+    if not Compat.IsAddonEnabled() or not Compat.IsMainWindowEnabled() then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    local m = type(tabId) == "string" and tabId:lower() or ""
+    if m == "watchlist" or m == "watch" then
+        return not s or s.moduleWatchlistEnabled ~= false
+    elseif m == "nearby" then
+        return not s or s.moduleNearbyEnabled ~= false
+    elseif m == "chat" or m == "rooms" then
+        if s and s.moduleChatEnabled == false then
+            return false
+        end
+        if Compat.IsAddonModuleLoaded("chat") then
+            return Compat.IsAddonChatMode()
+        end
+        return true
+    elseif m == "group" or m == "runs" then
+        return not s or s.moduleGroupEnabled ~= false
+    elseif m == "clan" or m == "guild" or m == "diplomacy" or m == "j" then
+        if Compat.IsAddonModuleLoaded("guild") and s and s.embedGuildWindow == false then
+            return false
+        end
+        return Compat.ShouldShowGuildFeatures()
+    elseif m == "alts" or m == "c" then
+        if Compat.IsAddonModuleLoaded("alts") and s and s.embedCharacterWindow == false then
+            return false
+        end
+        return true
+    elseif m == "social" or m == "o" then
+        if Compat.IsAddonModuleLoaded("social") and s and s.embedSocialWindow == false then
+            return false
+        end
+        return true
     end
     return true
 end

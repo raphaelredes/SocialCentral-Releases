@@ -4471,7 +4471,12 @@ function Chat:_WasRecentlyRecordedInGeneral(rawText, senderKey)
 end
 
 function Chat:IsChatHistoryCaptureEnabled()
-    if Compat and Compat.IsModuleEnabled and Compat.IsModuleEnabled("chat") == false then
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    local modOn = (not Compat or not Compat.IsModuleEnabled) or (Compat.IsModuleEnabled("chat") ~= false)
+    local hubOn = (Compat and Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("chat")) == true
+    if (not modOn) and (not hubOn) then
         return false
     end
     return not ns.db or not ns.db.settings or ns.db.settings.moduleChatEnabled ~= false
@@ -16969,7 +16974,8 @@ function Chat:CheckScheduledMessages(triggerEvent)
                             self._sessionReNotified[rec.id] = true
                         end
                         local sCfg = ns.db and ns.db.settings
-                        if sCfg and sCfg.chatScheduledSound ~= false then
+                        if sCfg and sCfg.chatScheduledSound ~= false
+                            and (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("chat")) then
                             PlayIncomingChime(rec.isReminder and "NOTES" or "WHISPER", rec.threadKey, true, rec.id, true)
                         end
                         if rec.isReminder then
@@ -21586,8 +21592,10 @@ function Chat:OpenPreferredConversation(opts)
     end
     local isCrossFaction = opts.isCrossFaction == true
     local preferBNetOfficial = opts.preferBNetOfficial == true
-    local chatModOn = (not Compat or not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat")
-    local isOfficialMode = (Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode()) == true
+    local chatAddonOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("chat")
+    local chatModOn = ((not Compat or not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("chat"))
+        or (Compat and Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("chat"))
+    local isOfficialMode = chatAddonOn and (Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode()) == true
 
     if isOfficialMode or not chatModOn then
         if (isCrossFaction or preferBNetOfficial or not targetName or targetName == "") and bnetName and Compat and Compat.BNetWhisper then
@@ -21614,7 +21622,7 @@ function Chat:OpenPreferredConversation(opts)
             draftText = draftText,
         })
         if threadKey then
-            if qrEnabled and not opts.forceMainWindow and ns.QuickReply and ns.QuickReply.OpenThread then
+            if chatAddonOn and qrEnabled and not opts.forceMainWindow and ns.QuickReply and ns.QuickReply.OpenThread then
                 local qrDraft = self.pendingDraftText or draftText
                 if self.pendingDraftThreadKey == nil or self.pendingDraftThreadKey == threadKey then
                     self.pendingDraftText = nil
@@ -28888,7 +28896,9 @@ function Chat:GetAtMentionSuggestions(rawText, threadKey, maxResults)
 end
 
 function Chat:Init()
-    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("chat") then
+    local chatAddonOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("chat")
+    local mainWinOn = (Compat and Compat.IsMainWindowEnabled) and Compat.IsMainWindowEnabled() or false
+    if (not chatAddonOn) and (not mainWinOn) then
         return
     end
     if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
@@ -28911,7 +28921,9 @@ function Chat:Init()
             end
         end
     end
-    self:InstallErrorOriginTracker()
+    if chatAddonOn then
+        self:InstallErrorOriginTracker()
+    end
     self:LoadSavedHistory()
     self:EnsurePersonalNotesThread()
     self:EnsureMentionsThread()
@@ -28939,9 +28951,11 @@ function Chat:Init()
     if self:IsAddonTabSeparated() then
         self:EnsureAddonsThread()
     end
-    InstallChatShieldFilters()
-    InstallOfficialChatCaptureHooks()
-    InstallOfficialEditBoxHistoryHooks()
+    if chatAddonOn then
+        InstallChatShieldFilters()
+        InstallOfficialChatCaptureHooks()
+        InstallOfficialEditBoxHistoryHooks()
+    end
 
     ns:On("SETTINGS_UPDATED", function()
         self:InvalidateOfficialChatCache()
@@ -29027,7 +29041,9 @@ function Chat:Init()
     if C_Timer and C_Timer.After then
         C_Timer.After(0.4, function()
             if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
-            self:BackfillGeneralFromChatFrame1()
+            if chatAddonOn then
+                self:BackfillGeneralFromChatFrame1()
+            end
             self:RefreshOfficialChannelThreads()
         end)
     end

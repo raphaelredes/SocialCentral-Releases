@@ -202,7 +202,7 @@ function Group:Scan()
 
                 if not isMe and ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("group")) then
                     local s = ns.db and ns.db.settings
-                    if (not s) or (s.groupAvoidAlert ~= false) then
+                    if ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("group")) and ((not s) or (s.groupAvoidAlert ~= false)) then
                         self._avoidNotified = self._avoidNotified or {}
                         local alertKey = guid or parsed.lookupKey
                         if not self._avoidNotified[alertKey] then
@@ -3943,7 +3943,9 @@ function Group:SyncDungeonRunEvents()
 end
 
 function Group:Init()
-    if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("group") then
+    local groupModOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("group")
+    local mainWinOn = (Compat and Compat.IsMainWindowEnabled) and Compat.IsMainWindowEnabled() or false
+    if (not groupModOn) and (not mainWinOn) then
         return
     end
     for _, ev in ipairs({

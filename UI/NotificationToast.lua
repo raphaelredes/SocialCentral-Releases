@@ -2633,19 +2633,19 @@ function Toast:PushNotification(item)
     end
     if not item.isTest then
         if item.kind == "FRIEND_ONLINE" then
-            if s and s.friendOnlineAlertToast == false then
+            if (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social")) or (s and s.friendOnlineAlertToast == false) then
                 return
             end
         elseif item.kind == "FRIEND_OFFLINE" then
-            if s and s.friendOfflineAlertToast == false then
+            if (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social")) or (s and s.friendOfflineAlertToast == false) then
                 return
             end
         elseif item.kind == "AVOID_ALERT" then
-            if s and s.groupAvoidAlert == false then
+            if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group")) or (s and s.groupAvoidAlert == false) then
                 return
             end
         elseif item.kind == "EARLY_LEAVER" then
-            if s and s.groupLeaverAlert == false then
+            if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group")) or (s and s.groupLeaverAlert == false) then
                 return
             end
         elseif item.kind == "LOOT_TRACKER" then
@@ -2653,7 +2653,7 @@ function Toast:PushNotification(item)
                 return
             end
         elseif item.kind == "WATCHLIST_ONLINE" then
-            if s and (s.moduleWatchlistEnabled == false or (s.alerts and s.alerts.toast == false)) then
+            if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("watchlist")) or (s and (s.moduleWatchlistEnabled == false or (s.alerts and s.alerts.toast == false))) then
                 return
             end
         elseif item.kind == "WORLDBUFF" then
@@ -2681,7 +2681,7 @@ function Toast:PushNotification(item)
             end
         elseif item.kind == "CLAN_EVENT" then
             if itemId:sub(1, 6) == "evrem:" then
-                if s and s.clanEventReminders == false then return end
+                if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan")) or (s and s.clanEventReminders == false) then return end
             else
                 if Compat and Compat.IsWindowIntegrationEnabled and not Compat.IsWindowIntegrationEnabled("J") then return end
                 if s and s.clanEventAlertEnabled == false then return end
@@ -2692,7 +2692,7 @@ function Toast:PushNotification(item)
                 return
             end
         elseif item.kind == "SCOUT" then
-            if Compat and Compat.IsWindowIntegrationEnabled and not Compat.IsWindowIntegrationEnabled("J") then return end
+            if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("radar")) or (Compat and Compat.IsWindowIntegrationEnabled and not Compat.IsWindowIntegrationEnabled("J")) then return end
             if s and s.spotterScoutAlert == false then
                 return
             end
@@ -3060,16 +3060,16 @@ function Toast:Init()
                     return true
                 end
             end
-            if it.kind == "FRIEND_ONLINE" and (s.friendOnlineAlertToast == false or (s.friendOnlineAlertMode == "off" and it.sourceTag ~= L["Guild"])) then return true end
-            if it.kind == "FRIEND_OFFLINE" and (s.friendOfflineAlertToast == false or (s.friendOnlineAlertMode == "off" and it.sourceTag ~= L["Guild"])) then return true end
-            if it.kind == "WATCHLIST_ONLINE" and (s.moduleWatchlistEnabled == false or (s.alerts and s.alerts.toast == false)) then return true end
-            if it.kind == "MENTION" and (s.moduleChatEnabled == false or s.mentionAlertsEnabled == false) then return true end
-            if (it.kind == "REMINDER" or it.kind == "SCHEDULED_DUE") and (s.moduleChatEnabled == false or s.chatScheduledToast == false) then return true end
-            if it.kind == "AVOID_ALERT" and s.groupAvoidAlert == false then return true end
+            if it.kind == "FRIEND_ONLINE" and ((Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social")) or s.friendOnlineAlertToast == false or (s.friendOnlineAlertMode == "off" and it.sourceTag ~= L["Guild"])) then return true end
+            if it.kind == "FRIEND_OFFLINE" and ((Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social")) or s.friendOfflineAlertToast == false or (s.friendOnlineAlertMode == "off" and it.sourceTag ~= L["Guild"])) then return true end
+            if it.kind == "WATCHLIST_ONLINE" and ((Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("watchlist")) or s.moduleWatchlistEnabled == false or (s.alerts and s.alerts.toast == false)) then return true end
+            if it.kind == "MENTION" and ((Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat")) or s.moduleChatEnabled == false or s.mentionAlertsEnabled == false) then return true end
+            if (it.kind == "REMINDER" or it.kind == "SCHEDULED_DUE") and ((Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat")) or s.moduleChatEnabled == false or s.chatScheduledToast == false) then return true end
+            if it.kind == "AVOID_ALERT" and ((Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group")) or s.groupAvoidAlert == false) then return true end
             if it.kind == "EARLY_LEAVER" and (s.groupLeaverAlert == false or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group"))) then return true end
             if it.kind == "LOOT_TRACKER" and (s.lootTrackerAlertSplitToast == false or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("loottracker"))) then return true end
             if it.kind == "VERSION_UPDATE" and s.versionCheck == false then return true end
-            if (it.kind == "DIRECT" or it.kind == "ROOM" or it.kind == "RMI" or it.kind == "ALLIANCE" or it.kind == "WHISPER" or it.kind == "BN_WHISPER" or it.kind == "PARTY" or it.kind == "GROUP" or it.kind == "RAID" or it.kind == "GUILD" or it.kind == "OFFICER") and s.moduleChatEnabled == false then return true end
+            if (it.kind == "DIRECT" or it.kind == "ROOM" or it.kind == "RMI" or it.kind == "ALLIANCE" or it.kind == "WHISPER" or it.kind == "BN_WHISPER" or it.kind == "PARTY" or it.kind == "GROUP" or it.kind == "RAID" or it.kind == "GUILD" or it.kind == "OFFICER") and ((Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("chat")) or s.moduleChatEnabled == false) then return true end
             local isLfgWatcher = (it.kind == "CLAN_LFG" and tostring(it.id or ""):sub(1, 9) == "lfgwatch:")
             if isLfgWatcher then
                 if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("lfg")) or s.lfgWatchersEnabled == false then
@@ -3083,10 +3083,10 @@ function Toast:Init()
                 if it.kind == "CLAN_LFG" and s.clanLfgAlertEnabled == false then return true end
             end
             if it.kind == "CLAN_SIGNUP" and s.clanSignupAlertEnabled == false then return true end
-            if it.kind == "SCOUT" and s.spotterScoutAlert == false then return true end
+            if it.kind == "SCOUT" and ((Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("radar")) or s.spotterScoutAlert == false) then return true end
             if it.kind == "CLAN_EVENT" then
                 if tostring(it.id or ""):sub(1, 6) == "evrem:" then
-                    if s.clanEventReminders == false then return true end
+                    if (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("clan")) or s.clanEventReminders == false then return true end
                 elseif s.clanEventAlertEnabled == false then
                     return true
                 end

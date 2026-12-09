@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.52"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.52" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.53"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.53" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -396,6 +396,7 @@ local DEFAULTS = {
             C = false,
         },
         hideGuildFeaturesWhenNoGuild = true, -- automatically hide guild tabs/options when current character has no guild
+        moduleMainWindowEnabled = true, -- master toggle for standalone Main Window (/sc hub, Minimap)
         moduleWatchlistEnabled = true, -- master toggle for Watchlist module
         moduleNearbyEnabled = true,    -- master toggle for Friendly Nearby passive module
         moduleChatEnabled = true,      -- master toggle for Conversations & Addon Chat module
@@ -704,7 +705,7 @@ function ns:OpenChromieGuide(topicOrQuery)
         if self.UI and self.UI.OpenConfirmModal then
             self.UI:OpenConfirmModal({
                 title = L["Enable Chromie's Encyclopedia"],
-                message = L["The optional Chromie's Encyclopedia module (SocialCentral_Guide) is currently disabled in your AddOns list. Enable it now?"],
+                message = L["The optional Chromie module is currently disabled in your AddOns list. Enable it now?"],
                 confirmText = L["Enable"],
                 onConfirm = EnableAndTryLoad,
             })
@@ -727,7 +728,7 @@ function ns:OpenChromieGuide(topicOrQuery)
         bridge.pendingTopic = nil
         return bridge.ui:Open(argStr)
     end
-    self:Print("|cffffb833%s|r", L["Could not load Chromie's Encyclopedia. Check 'SocialCentral: Chromie Encyclopedia' in Esc -> AddOns."])
+    self:Print("|cffffb833%s|r", L["Could not load Chromie's Encyclopedia. Check 'SocialCentral: Chromie' in Esc -> AddOns."])
     return nil
 end
 
@@ -735,7 +736,7 @@ end
 -- Keep this list updated whenever a new /sc command is added in HandleSlash (enforced by verify-compliance.py).
 ns.SLASH_COMMAND_CATALOG = {
     { cmd = "/sc", sub = "", aliases = { "/socialcentral" }, descKey = "SocialCentral menu & commands", tag = "Addon", takesArgs = true, hideInScSub = true, helpCmd = "/sc", helpDescKey = "Settings" },
-    { cmd = "/sc hub", sub = "hub", aliases = { "window" }, descKey = "Unified Hub (/sc hub)", helpCmd = "/sc hub" },
+    { cmd = "/sc hub", sub = "hub", aliases = { "window" }, descKey = "Unified Hub (/sc hub)", mod = "mainwindow", helpCmd = "/sc hub" },
     { cmd = "/sc history", sub = "history", aliases = { "memory", "memoria" }, descKey = "Shared History & Trades", takesArgs = true, playerArgs = true, helpCmd = "/sc history [name]" },
     { cmd = "/sc trades", sub = "trades", aliases = { "trade", "trocas", "troca" }, descKey = "Trade History", takesArgs = true, playerArgs = true, helpCmd = "/sc trades [query]" },
     { cmd = "/sc chat", sub = "chat", aliases = {}, descKey = "Open Conversations", mod = "chat", helpCmd = "/sc chat" },
@@ -929,6 +930,13 @@ local function HandleSlash(raw)
             ns.UI:OpenTab("clan")
         end
     elseif cmd == "hub" or cmd == "window" then
+        if ns.Compat and ns.Compat.IsMainWindowEnabled and not ns.Compat.IsMainWindowEnabled() then
+            ns:PrintDisabledModuleNotice("overview", "windows")
+            if ns.Settings and ns.Settings.Open then
+                ns.Settings:Open("overview", "windows")
+            end
+            return
+        end
         if ns.UI and ns.UI.ShowHub then
             ns.UI:ShowHub()
         elseif ns.UI and ns.UI.Toggle then
@@ -2151,7 +2159,7 @@ function SocialCentral_OnAddonCompartmentClick(_, mouseInput)
     end
     if ns.Minimap and ns.Minimap.PerformSmartLeftClick then
         ns.Minimap:PerformSmartLeftClick()
-    elseif ns.UI and ns.UI.ShowHub then
+    elseif (not ns.Compat or not ns.Compat.IsMainWindowEnabled or ns.Compat.IsMainWindowEnabled()) and ns.UI and ns.UI.ShowHub then
         ns.UI:ShowHub()
     elseif ns.Settings and ns.Settings.Toggle then
         ns.Settings:Toggle()

@@ -1,0 +1,22 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0World & Travel: Collectibles, Tracking & Flights|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Mundo e Viagem: Coletáveis, Rastreamento e Voos|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Mundo y Viaje: Recolectables, Rastreo y Vuelos|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Mundo y Viaje: Recolectables, Rastreo y Vuelos|r
+## Notes: Enables Collectibles Highlight (herbs/ore/chests), Keep Tracking spell persistence, and Flight Map durations & arrival countdown bar.
+## Notes-ptBR: Ativa Brilho nos Coletáveis (ervas/minérios/baús), Manter Rastreamento (Keep Tracking) e Tempos de Voo com barra de chegada.
+## Notes-esES: Activa Resaltado de Recolectables (hierbas/menas/cofres), Mantener Rastreo (Keep Tracking) y Tiempos de Vuelo con barra de llegada.
+## Notes-esMX: Activa Resaltado de Recolectables (hierbas/menas/cofres), Mantener Rastreo (Keep Tracking) y Tiempos de Vuelo con barra de llegada.
+## Author: raphaelredes
+## Version: 0.2.53
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+Module.lua

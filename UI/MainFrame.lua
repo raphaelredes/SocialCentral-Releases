@@ -303,11 +303,17 @@ local function SafeTextMatches(query, ...)
 end
 
 local function IsTabAllowed(tabId)
+    if not (embeddedState.active and embeddedState.allowedSet) then
+        if Compat and Compat.IsHubTabEnabled then
+            return Compat.IsHubTabEnabled(tabId)
+        end
+        if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled(tabId) then
+            return false
+        end
+        return true
+    end
     if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled(tabId) then
         return false
-    end
-    if not (embeddedState.active and embeddedState.allowedSet) then
-        return true
     end
     return embeddedState.allowedSet[tabId] == true
 end
@@ -421,6 +427,10 @@ end
 
 local function UpdateWhoButtons()
     if not frame or not frame:IsShown() then
+        return
+    end
+    if (not embeddedState.active) and Compat and Compat.IsMainWindowEnabled and not Compat.IsMainWindowEnabled() then
+        frame:Hide()
         return
     end
     local vBtn = frame.verifyBtn
@@ -3730,8 +3740,8 @@ local function OpenRowMenu(row, item, tabOverride)
             local bnetInfo = bnetInfoPre
             local bnetAccId = item.bnetAccountID or (bnetInfo and bnetInfo.bnetAccountID)
             local bnetName = item.bnetName or (bnetInfo and bnetInfo.bnetName)
-            local chatModOn = (not Compat.IsOfficialChatMode or not Compat.IsOfficialChatMode())
-                and (not Compat.IsModuleEnabled or Compat.IsModuleEnabled("chat"))
+            local chatModOn = (Compat.IsModuleEnabled and Compat.IsModuleEnabled("chat"))
+                or ((not embeddedState.active) and Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("chat"))
             local scConfirmed = chatModOn and ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(charKey or targetName, bnetAccId)
             if scConfirmed and (charKey or (item.sources and item.sources.bnet and bnetAccId)) then
                 root:CreateButton(L["Open in SocialCentral Chat"], function()
@@ -5395,8 +5405,8 @@ local function UpdateListRow(row, item, idx, palette)
     local leftMostAnchor
     local itemKey = item.lookupKey or item.id
     local scBadge = (itemKey and ns.Chat and ((ns.Chat.GetLookupKeyAddonBadge and ns.Chat:GetLookupKeyAddonBadge(itemKey)) or (ns.Chat.IsLookupKeyVerified and ns.Chat:IsLookupKeyVerified(itemKey) and (" " .. (Compat.AddonIconMarkup and Compat.AddonIconMarkup(true, 13) or "|cff3fb950[SC]|r"))))) or ""
-    local chatModAllowed = (not Compat.IsOfficialChatMode or not Compat.IsOfficialChatMode())
-        and (not Compat.IsModuleEnabled or Compat.IsModuleEnabled("chat"))
+    local chatModAllowed = (Compat.IsModuleEnabled and Compat.IsModuleEnabled("chat"))
+        or ((not embeddedState.active) and Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("chat"))
     local scConfirmed = chatModAllowed and (itemKey or item.bnetAccountID) and ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(itemKey or item.displayName, item.bnetAccountID)
     if tab == "watchlist" then
         Theme:ApplyStatusColor(row.dot, item.status or "unknown")
@@ -6816,8 +6826,8 @@ local function CreatePeerRow(parent, _, rowHeight)
                             root:CreateButton(L["Request Craft (/w)"], function()
                                 Compat.Whisper(entry.displayName, draftMsg)
                             end)
-                            local chatModOn = (not Compat.IsOfficialChatMode or not Compat.IsOfficialChatMode())
-                                and (not Compat.IsModuleEnabled or Compat.IsModuleEnabled("chat"))
+                            local chatModOn = (Compat.IsModuleEnabled and Compat.IsModuleEnabled("chat"))
+                                or ((not embeddedState.active) and Compat.IsHubTabEnabled and Compat.IsHubTabEnabled("chat"))
                             local profConfirmed = chatModOn and ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(entry.lookupKey or entry.displayName, entry.bnetAccountID)
                             if profConfirmed then
                                 root:CreateButton(L["Open in SocialCentral Chat"], function()
@@ -14550,6 +14560,10 @@ function UI:Refresh(resetScroll)
     if not frame or not frame:IsShown() then
         return
     end
+    if (not embeddedState.active) and Compat and Compat.IsMainWindowEnabled and not Compat.IsMainWindowEnabled() then
+        frame:Hide()
+        return
+    end
     if not IsTabAllowed(activeTab) then
         activeTab = PickFirstAllowedTab() or "social"
         if TriggerTabRefresh then
@@ -17553,8 +17567,9 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
 end
 
 function UI:ShowHub(defaultTab)
-    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
-        if frame and frame:IsShown() then
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsMainWindowEnabled and not Compat.IsMainWindowEnabled()) then
+        if frame and frame:IsShown() and not embeddedState.active then
             frame:Hide()
         end
         return false
@@ -17646,13 +17661,19 @@ function UI:ShowHub(defaultTab)
 end
 
 function UI:OpenGroupBrowseView()
-    if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group") then
+    if Compat and Compat.IsMainWindowEnabled and not Compat.IsMainWindowEnabled() then
+        if ns.PrintDisabledModuleNotice then
+            ns:PrintDisabledModuleNotice("overview", "windows")
+        end
+        return false
+    end
+    if Compat and Compat.IsHubTabEnabled and not Compat.IsHubTabEnabled("group") then
         if ns.PrintDisabledModuleNotice then
             ns:PrintDisabledModuleNotice("overview", "windows")
         else
             ns:Print("%s", L["This module is disabled in Settings."])
         end
-        return
+        return false
     end
     self:ShowHub("group")
     if groupPanel then
@@ -17665,13 +17686,19 @@ function UI:OpenGroupBrowseView()
 end
 
 function UI:OpenGroupRunsView()
-    if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group") then
+    if Compat and Compat.IsMainWindowEnabled and not Compat.IsMainWindowEnabled() then
+        if ns.PrintDisabledModuleNotice then
+            ns:PrintDisabledModuleNotice("overview", "windows")
+        end
+        return false
+    end
+    if Compat and Compat.IsHubTabEnabled and not Compat.IsHubTabEnabled("group") then
         if ns.PrintDisabledModuleNotice then
             ns:PrintDisabledModuleNotice("overview", "windows")
         else
             ns:Print("%s", L["This module is disabled in Settings."])
         end
-        return
+        return false
     end
     self:ShowHub("group")
     if groupPanel then
@@ -17684,13 +17711,19 @@ function UI:OpenGroupRunsView()
 end
 
 function UI:OpenGroupRecentView()
-    if Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group") then
+    if Compat and Compat.IsMainWindowEnabled and not Compat.IsMainWindowEnabled() then
+        if ns.PrintDisabledModuleNotice then
+            ns:PrintDisabledModuleNotice("overview", "windows")
+        end
+        return false
+    end
+    if Compat and Compat.IsHubTabEnabled and not Compat.IsHubTabEnabled("group") then
         if ns.PrintDisabledModuleNotice then
             ns:PrintDisabledModuleNotice("overview", "windows")
         else
             ns:Print("%s", L["This module is disabled in Settings."])
         end
-        return
+        return false
     end
     self:ShowHub("group")
     if groupPanel then
@@ -17719,7 +17752,10 @@ function UI:OpenTab(tabId)
         end
         return
     end
-    if tabId and Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled(tabId) then
+    local tabAllowedNow = (not tabId)
+        or (Compat and Compat.IsModuleEnabled and Compat.IsModuleEnabled(tabId))
+        or (Compat and Compat.IsHubTabEnabled and Compat.IsHubTabEnabled(tabId))
+    if not tabAllowedNow then
         if ns.PrintDisabledModuleNotice then
             ns:PrintDisabledModuleNotice("overview", "windows")
         else
@@ -17747,8 +17783,17 @@ function UI:OpenTab(tabId)
             return
         end
     elseif tabId == "chat" then
+        if Compat and Compat.IsMainWindowEnabled and not Compat.IsMainWindowEnabled() then
+            if ns.QuickReply and ns.QuickReply.OpenLatest and not (Compat.IsOfficialChatMode and Compat.IsOfficialChatMode()) then
+                ns.QuickReply:OpenLatest(false, true, false)
+            elseif ns.PrintDisabledModuleNotice then
+                ns:PrintDisabledModuleNotice("overview", "windows")
+            end
+            return
+        end
         return self:ShowHub("chat")
-    elseif tabId == "watchlist" or tabId == "social" or tabId == "nearby" then
+    elseif (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled(tabId))
+        and (tabId == "watchlist" or tabId == "social" or tabId == "nearby") then
         local inEmbeddedHost = embeddedState.active and IsTabAllowed(tabId) and embeddedState.host and embeddedState.host.IsShown and embeddedState.host:IsShown()
         if not inEmbeddedHost and ns.LFGFrameTab and ns.LFGFrameTab.OpenOfficialModule then
             local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
@@ -17777,6 +17822,15 @@ function UI:OpenTab(tabId)
             frame:Raise()
         end
     elseif not embeddedState.active then
+        if Compat and Compat.IsMainWindowEnabled and not Compat.IsMainWindowEnabled() then
+            if frame and frame:IsShown() then
+                frame:Hide()
+            end
+            if ns.PrintDisabledModuleNotice then
+                ns:PrintDisabledModuleNotice("overview", "windows")
+            end
+            return
+        end
         if not frame:IsShown() or frame:GetParent() ~= UIParent or frame._scLocked then
             RestoreStandalonePlacement()
         else
@@ -18473,6 +18527,17 @@ function UI:OpenCommandsModal(tabKey, addonFilter)
 end
 
 function UI:Toggle()
+    if Compat and Compat.IsMainWindowEnabled and not Compat.IsMainWindowEnabled() then
+        if frame and frame:IsShown() and not embeddedState.active then
+            frame:Hide()
+        end
+        if ns.Settings and ns.Settings.Toggle then
+            ns.Settings:Toggle()
+        elseif ns.Settings and ns.Settings.Open then
+            ns.Settings:Open("overview")
+        end
+        return
+    end
     if not (frame and frame._scBuiltOk) then
         self:ShowHub()
         return
