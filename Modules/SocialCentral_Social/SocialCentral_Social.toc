@@ -8,7 +8,7 @@
 ## Notes-esES: Activa la pestaña Amigos (O), tooltips de jugadores, menús de unidad, avisos de invitación/comercio/duelo y seguimiento (/who).
 ## Notes-esMX: Activa la pestaña Amigos (O), tooltips de jugadores, menús de unidad, avisos de invitación/comercio/duelo y seguimiento (/who).
 ## Author: raphaelredes
-## Version: 0.2.55
+## Version: 0.2.56
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

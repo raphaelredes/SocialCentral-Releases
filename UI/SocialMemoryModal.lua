@@ -1103,6 +1103,7 @@ local function EnsureModal()
     end
     local m = CreateFrame("Frame", "SocialCentralHistoryModal", UIParent, "BackdropTemplate")
     m:Hide()
+    m._scBlizzHeaderH = 35
     m:SetSize(660, 500)
     m:SetPoint("CENTER")
     m:EnableMouse(true)
@@ -1659,8 +1660,14 @@ function SocialMemoryUI:ApplyTheme()
         m.title:SetTextColor(titleCol[1], titleCol[2], titleCol[3])
     end
     if m._headerRule then
-        local rc = p.surfaceBorder or p.windowBorder or { 0.45, 0.40, 0.30 }
-        m._headerRule:SetColorTexture(rc[1], rc[2], rc[3], 0.45)
+        local isBlizz = Theme:IsBlizzard(p)
+        if isBlizz then
+            m._headerRule:Hide()
+        else
+            local rc = p.surfaceBorder or p.windowBorder or { 0.45, 0.40, 0.30 }
+            m._headerRule:SetColorTexture(rc[1], rc[2], rc[3], 0.45)
+            m._headerRule:Show()
+        end
     end
     Theme:StyleButton(m.topCloseBtn, "default")
     if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
@@ -1678,8 +1685,8 @@ function SocialMemoryUI:ApplyTheme()
     end
     if m.tabBtns then
         for _, tb in ipairs(m.tabBtns) do
-            Theme:StyleButton(tb, "default")
-            Theme:SetButtonActive(tb, (not self._playerKey) and (self._tab == tb._tabId), "default")
+            Theme:StyleButton(tb, "tab")
+            Theme:SetButtonActive(tb, (not self._playerKey) and (self._tab == tb._tabId), "tab")
         end
     end
     if m.scroll then

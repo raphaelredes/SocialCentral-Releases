@@ -2873,6 +2873,7 @@ local function AppendPlayerTooltipLines(tooltip, isLegacyHook)
         and ns.SocialMemory:GetTooltipSummaryLine(fullName) or nil
 
     if not meta and not noteMain and not acctIgn and not blockInfo and not wl and not comp and not isPeer and not savedPeer and not guildStance and not linkedAlts and not nativeNote and not activeLfg and not socProf and not socialMemLine then
+        tooltip._scPlayerKey = lookupKey
         return
     end
 
@@ -3277,7 +3278,7 @@ local function EnsureOfficialPopupAlertBanner()
     f._solidOpaqueBg = solidBg
     if ns.Theme and ns.Theme.ApplyBackdrop then
         ns.Theme:ApplyBackdrop(f, "window")
-        if f.SetBackdropBorderColor then
+        if f.SetBackdropBorderColor and not (ns.Theme.IsBlizzard and ns.Theme:IsBlizzard()) then
             f:SetBackdropBorderColor(0.92, 0.28, 0.24, 1.0)
         end
     elseif f.SetBackdrop then
@@ -3294,9 +3295,10 @@ local function EnsureOfficialPopupAlertBanner()
         f:SetBackdropBorderColor(0.92, 0.28, 0.24, 1.0)
     end
     local warnBar = f:CreateTexture(nil, "ARTWORK", nil, 2)
-    warnBar:SetWidth(3)
-    warnBar:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -4)
-    warnBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 3, 4)
+    local isBlizzWarn = ns.Theme and ns.Theme.IsBlizzard and ns.Theme:IsBlizzard()
+    warnBar:SetWidth(isBlizzWarn and 2 or 3)
+    warnBar:SetPoint("TOPLEFT", f, "TOPLEFT", isBlizzWarn and 5 or 3, isBlizzWarn and -5 or -4)
+    warnBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", isBlizzWarn and 5 or 3, isBlizzWarn and 5 or 4)
     warnBar:SetColorTexture(0.96, 0.26, 0.24, 0.96)
     f._warnBar = warnBar
     if type(UISpecialFrames) == "table" then
@@ -3464,7 +3466,7 @@ local function CheckOfficialPopupAlert(rawName, contextKind)
     local banner = EnsureOfficialPopupAlertBanner()
     if ns.Theme and ns.Theme.ApplyBackdrop then
         ns.Theme:ApplyBackdrop(banner, "window")
-        if banner.SetBackdropBorderColor then
+        if banner.SetBackdropBorderColor and not (ns.Theme.IsBlizzard and ns.Theme:IsBlizzard()) then
             banner:SetBackdropBorderColor(0.92, 0.28, 0.24, 1.0)
         end
     end

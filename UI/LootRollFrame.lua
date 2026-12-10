@@ -1342,6 +1342,7 @@ function LootRollUI:EnsureFrame()
     if not Theme then return nil end
 
     local f = CreateFrame("Frame", "SocialCentralLootRollFrame", UIParent, "BackdropTemplate")
+    f._scNoBlizzHeader = true
     f:Hide()
     f:SetSize(CARD_WIDTH, 200)
     ApplyDefaultLootRollPlacement(f)
@@ -2014,6 +2015,13 @@ function LootRollUI:ApplyTheme(force)
     f._lastLootThemeKey = pKey
     ApplySolidOpaqueBg(f, p)
     Theme:ApplyBackdrop(f, "window", p)
+    local isBlizz = Theme.IsBlizzard and Theme:IsBlizzard(p)
+    if f.topAccentBar then
+        f.topAccentBar:SetShown(not isBlizz)
+    end
+    if Theme.ApplyBlizzStatusBarLook then
+        Theme:ApplyBlizzStatusBarLook(f.timerFill, f.timerSpark, f, 4)
+    end
     local hBg = (p and p.headerBg) or { 0.11, 0.10, 0.09, 1.0 }
     local iBg = (p and p.insetBg) or { 0.04, 0.045, 0.055, 1.0 }
     local divC = (p and (p.surfaceBorder or p.windowBorder)) or { 0.35, 0.32, 0.24, 1.0 }
@@ -2065,6 +2073,9 @@ function LootRollUI:ApplyTheme(force)
             end
             if sr._botDiv then
                 sr._botDiv:SetVertexColor(divC[1], divC[2], divC[3], 0.35)
+            end
+            if Theme.ApplyBlizzStatusBarLook then
+                Theme:ApplyBlizzStatusBarLook(sr.timerFill, nil, sr, 3)
             end
             Theme:StyleButton(sr.btnNeed, "default")
             Theme:StyleButton(sr.btnGreed, "default")
@@ -4931,9 +4942,11 @@ function LootRollUI:ApplyResultsWindowTheme()
     local Theme = ns.Theme
     if not (win and Theme) then return end
     local p = Theme:GetPalette()
+    win._scBlizzHeaderH = 34
     Theme:ApplyBackdrop(win, "window", p)
     ApplySolidOpaqueBg(win, p)
-    Theme:ApplyBackdrop(win.header, "header", p)
+    local isBlizz = Theme.IsBlizzard and Theme:IsBlizzard(p)
+    Theme:ApplyBackdrop(win.header, isBlizz and "none" or "header", p)
     Theme:StyleButton(win.closeBtn, "default")
     if win.configBtn then Theme:StyleButton(win.configBtn, "default") end
 
@@ -6159,6 +6172,9 @@ function LootRollUI:Refresh(eventArgId, eventReason)
     f.iconBtn._itemName = selectedRec.name
     f.iconBtn._tex:SetTexture(selectedRec.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
     f.iconBtn._border:SetVertexColor(topQr, topQg, topQb, 0.96)
+    if ns.Theme and ns.Theme.ApplyBlizzSlotBevel then
+        ns.Theme:ApplyBlizzSlotBevel(f.iconBtn, topQr, topQg, topQb)
+    end
     if f.heroGlow then
         f.heroGlow:SetVertexColor(topQr, topQg, topQb, 0.14)
     end

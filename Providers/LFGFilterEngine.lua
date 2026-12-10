@@ -84,7 +84,12 @@ function LFG:GetCharState()
     if type(st.roleStates) ~= "table" then
         st.roleStates = { TANK = 0, HEALER = 0, DPS = 0 }
     end
-    for _, r in ipairs({ "TANK", "HEALER", "DPS" }) do
+    local roles = LFG._ROLE_ORDER
+    if not roles then
+        roles = { "TANK", "HEALER", "DPS" }
+        LFG._ROLE_ORDER = roles
+    end
+    for _, r in ipairs(roles) do
         local v = tonumber(st.roleStates[r]) or 0
         if v ~= 0 and v ~= 1 and v ~= 2 then v = 0 end
         st.roleStates[r] = v
@@ -93,7 +98,7 @@ function LFG:GetCharState()
     if type(st.soloRoles) ~= "table" then
         st.soloRoles = { TANK = true, HEALER = true, DPS = true }
     else
-        for _, r in ipairs({ "TANK", "HEALER", "DPS" }) do
+        for _, r in ipairs(roles) do
             st.soloRoles[r] = (st.soloRoles[r] ~= false)
         end
     end
@@ -934,7 +939,12 @@ function LFG:CountActiveAdvancedFilters()
     local st = self:GetCharState()
     local n = 0
     if st.listingType ~= "ALL" then n = n + 1 end
-    for _, rk in ipairs({ "TANK", "HEALER", "DPS" }) do
+    local roles = LFG._ROLE_ORDER
+    if not roles then
+        roles = { "TANK", "HEALER", "DPS" }
+        LFG._ROLE_ORDER = roles
+    end
+    for _, rk in ipairs(roles) do
         if (st.roleStates[rk] or 0) > 0 then n = n + 1 end
     end
     if (st._smartQuickMode == "MY_FIT" or st._smartQuickMode == "FILL_PARTY")

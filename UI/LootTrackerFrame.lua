@@ -547,14 +547,26 @@ local function UpdateWindowThemeAndFonts(f)
     if f._solidOpaqueBg then
         f._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
     end
+    f._scBlizzHeaderH = 29
     Theme:ApplyBackdrop(f, "window", p)
+    local isBlizz = Theme.IsBlizzard and Theme:IsBlizzard(p)
     local hdrBg = (p and p.headerBg) or { 0.11, 0.10, 0.09, 1.0 }
     if f.header and f.header._bg then
-        f.header._bg:SetVertexColor(hdrBg[1], hdrBg[2], hdrBg[3], 0.94)
+        if isBlizz then
+            f.header._bg:Hide()
+        else
+            f.header._bg:SetVertexColor(hdrBg[1], hdrBg[2], hdrBg[3], 0.94)
+            f.header._bg:Show()
+        end
     end
     local divC = (p and (p.surfaceBorder or p.windowBorder)) or { 0.35, 0.32, 0.24, 1.0 }
     if f.header and f.header._div then
-        f.header._div:SetVertexColor(divC[1], divC[2], divC[3], 0.55)
+        if isBlizz then
+            f.header._div:Hide()
+        else
+            f.header._div:SetVertexColor(divC[1], divC[2], divC[3], 0.55)
+            f.header._div:Show()
+        end
     end
     if f.alertCard then
         Theme:ApplyBackdrop(f.alertCard, "surface", p)

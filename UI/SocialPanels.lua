@@ -1053,12 +1053,14 @@ local function OpenCreateRoomModal()
         title:SetText(L["Create Private Chat Room"])
         m.title = title
 
-        local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function()
-            if m.input then m.input:ClearFocus() end
-            m:Hide()
-        end)
+        local topCloseBtn = Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function()
+                if m.input then m.input:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -7)
         m.topCloseBtn = topCloseBtn
 
         m.helpBtn = AddHelp(
@@ -1185,12 +1187,14 @@ local function OpenRoomInviteModal(roomId)
         title:SetText(L["Invite to Private Room"])
         m.title = title
 
-        local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function()
-            if m.input then m.input:ClearFocus() end
-            m:Hide()
-        end)
+        local topCloseBtn = Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function()
+                if m.input then m.input:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -7)
         m.topCloseBtn = topCloseBtn
 
         m.helpBtn = AddHelp(
@@ -4356,8 +4360,8 @@ function SocialPanels:CreateGroupPanel(parent)
             title:SetWordWrap(false)
 
             local raidBox = CreateFrame("Frame", nil, m, "BackdropTemplate")
-            raidBox:SetPoint("TOPLEFT", 12, -38)
-            raidBox:SetPoint("TOPRIGHT", -12, -38)
+            raidBox:SetPoint("TOPLEFT", 12, -42)
+            raidBox:SetPoint("TOPRIGHT", -12, -42)
             raidBox:SetHeight(74)
             m.raidBox = raidBox
 
@@ -5494,12 +5498,14 @@ local function OpenNewDirectChatModal(opts)
             Theme:DecorateSectionHeader(m, title, 360)
         end
 
-        local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function()
-            if m.input then m.input:ClearFocus() end
-            m:Hide()
-        end)
+        local topCloseBtn = Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function()
+                if m.input then m.input:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -7)
         m.topCloseBtn = topCloseBtn
 
         m.helpBtn = AddHelp(
@@ -6537,13 +6543,15 @@ function SocialPanels:OpenMentionKeywordsModal()
         title:SetText(L["Mentions & Keywords Radar"])
         m.title = title
 
-        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
-        topClose:SetPoint("TOPRIGHT", -10, -10)
-        topClose:SetScript("OnClick", function()
-            if m.nickIn then m.nickIn:ClearFocus() end
-            if m.kwIn then m.kwIn:ClearFocus() end
-            m:Hide()
-        end)
+        local topClose = Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function()
+                if m.nickIn then m.nickIn:ClearFocus() end
+                if m.kwIn then m.kwIn:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topClose:SetPoint("TOPRIGHT", -8, -7)
         m.topClose = topClose
 
         m.helpBtn = AddHelp(
@@ -6748,9 +6756,11 @@ function SocialPanels:OpenFilteredChatModal()
         title:SetText(L["Filtered Chat Log"])
         m.title = title
 
-        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
-        topClose:SetPoint("TOPRIGHT", -10, -10)
-        topClose:SetScript("OnClick", function() m:Hide() end)
+        local topClose = Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function() m:Hide() end,
+        })
+        topClose:SetPoint("TOPRIGHT", -8, -7)
         m.topClose = topClose
 
         m.helpBtn = AddHelp(
@@ -6782,7 +6792,12 @@ function SocialPanels:OpenFilteredChatModal()
                 return ns.Chat:FormatCompactPreview(it.text or "", maxLen or 240, it)
             end
             local txt = tostring(it.text or "")
-            for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+            local tags = (ns.Chat and ns.Chat._RICH_LINK_TAGS) or SocialPanels._RICH_LINK_TAGS
+            if not tags then
+                tags = { "item", "spell", "ach", "quest", "enchant" }
+                SocialPanels._RICH_LINK_TAGS = tags
+            end
+            for _, tag in ipairs(tags) do
                 txt = txt:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
             end
             return txt:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("[\r\n]+", " ")
@@ -7140,13 +7155,15 @@ function SocialPanels:OpenScheduleMessageModal(threadKey, initialText, editRecOr
         title:SetText(L["Schedule Message / Reminder"])
         m.title = title
 
-        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
-        topClose:SetPoint("TOPRIGHT", -10, -10)
-        topClose:SetScript("OnClick", function()
-            if m.msgIn then m.msgIn:ClearFocus() end
-            if m.customMinIn then m.customMinIn:ClearFocus() end
-            m:Hide()
-        end)
+        local topClose = Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function()
+                if m.msgIn then m.msgIn:ClearFocus() end
+                if m.customMinIn then m.customMinIn:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topClose:SetPoint("TOPRIGHT", -8, -7)
         m.topClose = topClose
 
         m.helpBtn = AddHelp(
@@ -7996,12 +8013,14 @@ function SocialPanels:OpenForwardMessageModal(srcThreadKey, msgIdx)
         title:SetText(L["Forward Message"])
         m.title = title
 
-        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
-        topClose:SetPoint("TOPRIGHT", -10, -10)
-        topClose:SetScript("OnClick", function()
-            if m.searchIn then m.searchIn:ClearFocus() end
-            m:Hide()
-        end)
+        local topClose = Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function()
+                if m.searchIn then m.searchIn:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topClose:SetPoint("TOPRIGHT", -8, -7)
         m.topClose = topClose
 
         m.helpBtn = AddHelp(
@@ -8153,12 +8172,14 @@ function SocialPanels:OpenStarredMessagesModal(threadKeyFilter)
         title:SetText(L["Starred Messages"])
         m.title = title
 
-        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
-        topClose:SetPoint("TOPRIGHT", -10, -10)
-        topClose:SetScript("OnClick", function()
-            if m.searchIn then m.searchIn:ClearFocus() end
-            m:Hide()
-        end)
+        local topClose = Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function()
+                if m.searchIn then m.searchIn:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topClose:SetPoint("TOPRIGHT", -8, -7)
         m.topClose = topClose
 
         m.helpBtn = AddHelp(
@@ -8198,7 +8219,12 @@ function SocialPanels:OpenStarredMessagesModal(threadKeyFilter)
                 return ns.Chat:FormatCompactPreview(it.text or "", maxLen or 240, it)
             end
             local txt = tostring(it.text or "")
-            for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+            local tags = (ns.Chat and ns.Chat._RICH_LINK_TAGS) or SocialPanels._RICH_LINK_TAGS
+            if not tags then
+                tags = { "item", "spell", "ach", "quest", "enchant" }
+                SocialPanels._RICH_LINK_TAGS = tags
+            end
+            for _, tag in ipairs(tags) do
                 txt = txt:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
             end
             return txt:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("[\r\n]+", " ")
@@ -8335,9 +8361,11 @@ function SocialPanels:OpenCreateChecklistModal(threadKey)
         title:SetText(L["Create Interactive Checklist"])
         m.title = title
 
-        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
-        topClose:SetPoint("TOPRIGHT", -10, -10)
-        topClose:SetScript("OnClick", function() m:Hide() end)
+        local topClose = Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function() m:Hide() end,
+        })
+        topClose:SetPoint("TOPRIGHT", -8, -7)
         m.topClose = topClose
 
         m.helpBtn = AddHelp(
@@ -8446,9 +8474,11 @@ function SocialPanels:OpenCreatePollModal(threadKey)
         title:SetText(L["Create Room Poll"])
         m.title = title
 
-        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
-        topClose:SetPoint("TOPRIGHT", -10, -10)
-        topClose:SetScript("OnClick", function() m:Hide() end)
+        local topClose = Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function() m:Hide() end,
+        })
+        topClose:SetPoint("TOPRIGHT", -8, -7)
         m.topClose = topClose
 
         m.helpBtn = AddHelp(
@@ -8563,9 +8593,11 @@ function SocialPanels:OpenChatFolderModal(folderObj, initialThreadKey)
         title:SetText(L["Chat Folder"])
         m.title = title
 
-        local topClose = Theme:CreateButton(m, 22, 20, "X", "default")
-        topClose:SetPoint("TOPRIGHT", -10, -10)
-        topClose:SetScript("OnClick", function() m:Hide() end)
+        local topClose = Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function() m:Hide() end,
+        })
+        topClose:SetPoint("TOPRIGHT", -8, -7)
         m.topClose = topClose
 
         m.helpBtn = AddHelp(
@@ -9752,12 +9784,14 @@ function SocialPanels:CreateChatPanel(parent)
             title:SetWordWrap(false)
             title:SetText("|cfff54747" .. L["Delete Conversation"] .. "|r")
 
-            local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-            topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-            topCloseBtn:SetScript("OnClick", function()
-                if m.input then m.input:ClearFocus() end
-                m:Hide()
-            end)
+            local topCloseBtn = Theme:CreateCloseButton(m, {
+                size = 20,
+                onClick = function()
+                    if m.input then m.input:ClearFocus() end
+                    m:Hide()
+                end,
+            })
+            topCloseBtn:SetPoint("TOPRIGHT", -8, -7)
             m.topCloseBtn = topCloseBtn
 
             local confirmWord = (L["DELETE"] or "DELETE"):upper()
@@ -11835,7 +11869,12 @@ function SocialPanels:CreateChatPanel(parent)
                     rawPlain = ns.Chat:ExtractPlainTextForCompose(entry, true)
                 else
                     rawPlain = tostring(entry.text or "")
-                    for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+                    local tags = (ns.Chat and ns.Chat._RICH_LINK_TAGS) or SocialPanels._RICH_LINK_TAGS
+                    if not tags then
+                        tags = { "item", "spell", "ach", "quest", "enchant" }
+                        SocialPanels._RICH_LINK_TAGS = tags
+                    end
+                    for _, tag in ipairs(tags) do
                         rawPlain = rawPlain:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
                     end
                     rawPlain = rawPlain:gsub("|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_(%d):[^|]*|t", "{rt%1}")
@@ -18829,6 +18868,9 @@ function SocialPanels:CreateAltsPanel(parent)
                 if cell.SetBackdropBorderColor then
                     pcall(cell.SetBackdropBorderColor, cell, r, g, b, 1.0)
                 end
+                if Theme and Theme.ApplyBlizzSlotBevel then
+                    Theme:ApplyBlizzSlotBevel(cell, r, g, b)
+                end
                 if item._isEquip then
                     cell.eqLbl:Show()
                 else
@@ -18952,6 +18994,9 @@ function SocialPanels:CreateAltsPanel(parent)
         row.icon:SetTexture(item.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
         local r, g, b = GetQualityRGB(item.quality)
         row.iconBox:SetBackdropBorderColor(r, g, b, 1.0)
+        if Theme and Theme.ApplyBlizzSlotBevel then
+            Theme:ApplyBlizzSlotBevel(row.iconBox, r, g, b)
+        end
         local qtyStr = (item.count and item.count > 1) and (" |cffffffffx" .. item.count .. "|r") or ""
         local iName = ResolveItemDisplayName(item)
         row.nameLbl:SetText(iName .. qtyStr)
@@ -19084,6 +19129,9 @@ function SocialPanels:CreateAltsPanel(parent)
                     cell.icon:SetAlpha(1.0)
                     local r, g, b = GetQualityRGB(slotData.item.quality)
                     cell.iconBox:SetBackdropBorderColor(r, g, b, 1.0)
+                    if Theme and Theme.ApplyBlizzSlotBevel then
+                        Theme:ApplyBlizzSlotBevel(cell.iconBox, r, g, b)
+                    end
                     cell.itemLbl:SetText(ResolveItemDisplayName(slotData.item))
                     cell.itemLbl:SetTextColor(r, g, b)
                     Theme:ApplyBackdrop(cell, "surface", pal)
@@ -19091,6 +19139,9 @@ function SocialPanels:CreateAltsPanel(parent)
                     cell.icon:SetTexture("Interface\\PaperDoll\\UI-Backpack-EmptySlot")
                     cell.icon:SetAlpha(0.35)
                     cell.iconBox:SetBackdropBorderColor(0.35, 0.32, 0.28, 0.7)
+                    if Theme and Theme.ApplyBlizzSlotBevel then
+                        Theme:ApplyBlizzSlotBevel(cell.iconBox)
+                    end
                     cell.itemLbl:SetText(L["Empty Slot"])
                     cell.itemLbl:SetTextColor(0.50, 0.52, 0.56)
                     Theme:ApplyBackdrop(cell, "inset", pal)
@@ -19769,8 +19820,8 @@ function SocialPanels:CreateAltsPanel(parent)
 
         ApplyAltsHeaderBarPalette(p)
 
-        Theme:ApplyBackdrop(rosterPane, "surface", p)
-        Theme:ApplyBackdrop(inspectorPane, "surface", p)
+        Theme:ApplyBackdrop(rosterPane, (Theme.IsBlizzard and Theme:IsBlizzard(p)) and "inset" or "surface", p)
+        Theme:ApplyBackdrop(inspectorPane, (Theme.IsBlizzard and Theme:IsBlizzard(p)) and "inset" or "surface", p)
         Theme:ApplyBackdrop(itemsCard, "none", p)
 
         charTitleLbl:ClearAllPoints()
@@ -19982,8 +20033,8 @@ function SocialPanels:CreateAltsPanel(parent)
         end
         accountMatrix.RefreshTheme()
         refreshOverviewThumb()
-        Theme:ApplyBackdrop(rosterPane, "surface", p)
-        Theme:ApplyBackdrop(inspectorPane, "surface", p)
+        Theme:ApplyBackdrop(rosterPane, (Theme.IsBlizzard and Theme:IsBlizzard(p)) and "inset" or "surface", p)
+        Theme:ApplyBackdrop(inspectorPane, (Theme.IsBlizzard and Theme:IsBlizzard(p)) and "inset" or "surface", p)
         Theme:ApplyBackdrop(itemsCard, "none", p)
         for _, sc in ipairs({ rosterScroll, bagGridScroll, bagListScroll, gearScroll }) do
             if sc and sc.RefreshTheme then
@@ -20940,14 +20991,16 @@ function SocialPanels:OpenFolderBatchModal(initialFolder)
         title:SetText(L["Organize Social Folders"])
         m.title = title
 
-        local topCloseBtn = Theme:CreateButton(m, 22, 20, "X", "default")
-        topCloseBtn:SetPoint("TOPRIGHT", -10, -10)
-        topCloseBtn:SetScript("OnClick", function()
-            if m.folderInput then m.folderInput:ClearFocus() end
-            if m.searchInput then m.searchInput:ClearFocus() end
-            if m.renameInput then m.renameInput:ClearFocus() end
-            m:Hide()
-        end)
+        local topCloseBtn = Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function()
+                if m.folderInput then m.folderInput:ClearFocus() end
+                if m.searchInput then m.searchInput:ClearFocus() end
+                if m.renameInput then m.renameInput:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topCloseBtn:SetPoint("TOPRIGHT", -8, -7)
         m.topCloseBtn = topCloseBtn
 
         m.helpBtn = AddHelp(

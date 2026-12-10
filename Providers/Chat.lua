@@ -2690,7 +2690,12 @@ do
 
     function ext.SanitizeQuoteSingleLine(raw, maxLen)
         local s = tostring(raw or ""):gsub("[\r\n]+", " ")
-        for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+        local tags = Chat._RICH_LINK_TAGS
+        if not tags then
+            tags = { "item", "spell", "ach", "quest", "enchant" }
+            Chat._RICH_LINK_TAGS = tags
+        end
+        for _, tag in ipairs(tags) do
             s = s:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
         end
         if s:find("||", 1, true) then
@@ -7464,7 +7469,19 @@ function Chat:IsSelfLootLine(rawMsg, normPlain)
     if type(normPlain) ~= "string" or normPlain == "" then
         return false
     end
-    for _, gKey in ipairs({ "LOOT_ITEM_SELF", "LOOT_ITEM_SELF_MULTIPLE", "LOOT_ITEM_PUSHED_SELF", "LOOT_ITEM_PUSHED_SELF_MULTIPLE", "LOOT_ITEM_CREATED_SELF", "LOOT_ITEM_CREATED_SELF_MULTIPLE" }) do
+    local selfLootGlobals = self._SELF_LOOT_GLOBALS
+    if not selfLootGlobals then
+        selfLootGlobals = {
+            "LOOT_ITEM_SELF",
+            "LOOT_ITEM_SELF_MULTIPLE",
+            "LOOT_ITEM_PUSHED_SELF",
+            "LOOT_ITEM_PUSHED_SELF_MULTIPLE",
+            "LOOT_ITEM_CREATED_SELF",
+            "LOOT_ITEM_CREATED_SELF_MULTIPLE",
+        }
+        self._SELF_LOOT_GLOBALS = selfLootGlobals
+    end
+    for _, gKey in ipairs(selfLootGlobals) do
         if self:_MatchPlainBlizzGlobal(normPlain, gKey) then
             return true
         end
@@ -8001,14 +8018,19 @@ function Chat:IsPlayerAfkSystemLine(msgRaw)
         return true, false, nil
     end
 
-    for _, prefixPat in ipairs({
-        "^agora voc[eê] est[aá] ausente",
-        "^voc[eê] est[aá] ausente",
-        "^you are now afk",
-        "^ahora est[aá]s ausente",
-        "^est[aá]s ausente",
-        "^tu estado es ausente",
-    }) do
+    local afkEnterPats = self._AFK_ENTER_PATTERNS
+    if not afkEnterPats then
+        afkEnterPats = {
+            "^agora voc[eê] est[aá] ausente",
+            "^voc[eê] est[aá] ausente",
+            "^you are now afk",
+            "^ahora est[aá]s ausente",
+            "^est[aá]s ausente",
+            "^tu estado es ausente",
+        }
+        self._AFK_ENTER_PATTERNS = afkEnterPats
+    end
+    for _, prefixPat in ipairs(afkEnterPats) do
         if low:find(prefixPat) then
             local _, colonPos = trim:find(":", 1, true)
             local reason = colonPos and trim:sub(colonPos + 1) or nil
@@ -14576,7 +14598,12 @@ function Chat:BuildThreadCopyText(threadKey, includePairHeaders)
                 rawTxt = L["[Message deleted]"]
             else
                 rawTxt = tostring(entry.text or "")
-                for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
+                local tags = Chat._RICH_LINK_TAGS
+                if not tags then
+                    tags = { "item", "spell", "ach", "quest", "enchant" }
+                    Chat._RICH_LINK_TAGS = tags
+                end
+                for _, tag in ipairs(tags) do
                     rawTxt = rawTxt:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
                 end
                 rawTxt = rawTxt

@@ -1179,6 +1179,7 @@ local function ApplyTimerBarTheme()
     end
     local Theme = ns.Theme
     local p, gold, text, muted, accent = GetFlightClockColors()
+    local isBlizz = Theme and Theme.IsBlizzard and Theme:IsBlizzard(p)
     if Theme and Theme.ApplyBackdrop then
         Theme:ApplyBackdrop(f, "window", p)
     end
@@ -1188,7 +1189,12 @@ local function ApplyTimerBarTheme()
         f._solidOpaqueBg:Show()
     end
     if f.topRule then
-        f.topRule:SetColorTexture(gold[1], gold[2], gold[3], 0.88)
+        if isBlizz then
+            f.topRule:Hide()
+        else
+            f.topRule:SetColorTexture(gold[1], gold[2], gold[3], 0.88)
+            f.topRule:Show()
+        end
     end
     if f.crestBox and Theme and Theme.ApplyBackdrop then
         Theme:ApplyBackdrop(f.crestBox, "inset", p)
@@ -1200,6 +1206,11 @@ local function ApplyTimerBarTheme()
         f.routeFs:SetTextColor(muted[1], muted[2], muted[3], 1.0)
     end
     if f.statusBar then
+        if isBlizz and f.statusBar.SetStatusBarTexture then
+            f.statusBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+        elseif f.statusBar.SetStatusBarTexture then
+            f.statusBar:SetStatusBarTexture(WHITE8X8_TEX)
+        end
         if demoFlightActive or not (activeFlightInfo and activeFlightInfo.quality == "estimate") then
             f.statusBar:SetStatusBarColor(gold[1], gold[2], gold[3], 0.95)
         else

@@ -231,13 +231,21 @@ local function ApplyToastThemeToFrame(f, forceTheme)
         if Theme and Theme.ApplyBackdrop then
             Theme:ApplyBackdrop(f, "window")
         end
+        if Theme and Theme.ApplyBlizzStatusBarLook then
+            Theme:ApplyBlizzStatusBarLook(f.progressFill, f.progressTip, f, 3)
+        end
         if p then
+            local isBlizz = Theme and Theme.IsBlizzard and Theme:IsBlizzard(p)
             local isWarm = (p.key == "blizzard" or p.key == "native")
             if f.topBevel then
-                if isWarm then
+                if isBlizz then
+                    f.topBevel:Hide()
+                elseif isWarm then
                     f.topBevel:SetColorTexture(1, 0.90, 0.68, 0.18)
+                    f.topBevel:Show()
                 else
                     f.topBevel:SetColorTexture(0.65, 0.85, 1.0, 0.16)
+                    f.topBevel:Show()
                 end
             end
             if f.progressTrack then
@@ -929,9 +937,9 @@ function Toast:EnsureFrame(index)
 
     -- Left 3px vertical category accent strip matching the compact Target HUD pill
     local leftBar = f:CreateTexture(nil, "OVERLAY", nil, 2)
-    leftBar:SetWidth(3)
-    leftBar:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -3)
-    leftBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 3, 3)
+    leftBar:SetWidth(2.5)
+    leftBar:SetPoint("TOPLEFT", f, "TOPLEFT", 5, -5)
+    leftBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 5, 5)
     leftBar:SetColorTexture(0.28, 0.85, 0.62, 1.0)
     f.leftBar = leftBar
 
@@ -2340,6 +2348,7 @@ function Toast:ShowConfirmDisablePopup(anchorToast, item)
 
     if not self.confirmPopup then
         local pop = CreateFrame("Frame", "SocialCentralToastConfirmPopup", UIParent, "BackdropTemplate")
+        pop._scNoBlizzHeader = true
         pop:Hide()
         pop:SetSize(288, 134)
         pop:SetFrameStrata("DIALOG")

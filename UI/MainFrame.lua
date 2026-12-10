@@ -804,6 +804,7 @@ function UI:OpenConfirmModal(opts)
     local m = UI._confirmModal
     if not m then
         m = CreateFrame("Frame", "SocialCentralConfirmModal", UIParent, "BackdropTemplate")
+        m._scNoBlizzHeader = true
         m:SetSize(400, 168)
         m:SetPoint("CENTER")
         m:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -4017,10 +4018,17 @@ local function CreateListRow(parent, _, rowHeight)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
     row.statusBar = row:CreateTexture(nil, "ARTWORK", nil, 1)
-    row.statusBar:SetWidth(3)
-    row.statusBar:SetPoint("TOPLEFT", row, "TOPLEFT", 2, -4)
-    row.statusBar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 2, 4)
+    local isBlizzRow = Theme and Theme.IsBlizzard and Theme:IsBlizzard()
+    row.statusBar:SetWidth(isBlizzRow and 2 or 3)
+    row.statusBar:SetPoint("TOPLEFT", row, "TOPLEFT", isBlizzRow and 3 or 2, isBlizzRow and -6 or -4)
+    row.statusBar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", isBlizzRow and 3 or 2, isBlizzRow and 6 or 4)
     row.statusBar:SetColorTexture(0.35, 0.75, 1.0, 0.75)
+
+    row._rowSep = row:CreateTexture(nil, "BACKGROUND", nil, -1)
+    row._rowSep:SetHeight(1)
+    row._rowSep:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 8, 0)
+    row._rowSep:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -8, 0)
+    row._rowSep:SetColorTexture(0.45, 0.38, 0.25, isBlizzRow and 0.22 or 0.08)
 
     row.dotBg = row:CreateTexture(nil, "OVERLAY", nil, 2)
     row.dotBg:SetSize(11, 11)
@@ -6655,10 +6663,17 @@ local function CreatePeerRow(parent, _, rowHeight)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
     row.statusBar = row:CreateTexture(nil, "ARTWORK", nil, 1)
-    row.statusBar:SetWidth(3)
-    row.statusBar:SetPoint("TOPLEFT", row, "TOPLEFT", 2, -4)
-    row.statusBar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 2, 4)
+    local isBlizzPeer = Theme and Theme.IsBlizzard and Theme:IsBlizzard()
+    row.statusBar:SetWidth(isBlizzPeer and 2 or 3)
+    row.statusBar:SetPoint("TOPLEFT", row, "TOPLEFT", isBlizzPeer and 3 or 2, isBlizzPeer and -6 or -4)
+    row.statusBar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", isBlizzPeer and 3 or 2, isBlizzPeer and 6 or 4)
     row.statusBar:SetColorTexture(0.35, 0.75, 1.0, 0.80)
+
+    row._rowSep = row:CreateTexture(nil, "BACKGROUND", nil, -1)
+    row._rowSep:SetHeight(1)
+    row._rowSep:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 8, 0)
+    row._rowSep:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -8, 0)
+    row._rowSep:SetColorTexture(0.45, 0.38, 0.25, isBlizzPeer and 0.22 or 0.08)
 
     row.dotBg = row:CreateTexture(nil, "OVERLAY", nil, 2)
     row.dotBg:SetSize(11, 11)
@@ -9924,9 +9939,17 @@ local function ReflowTabStrip()
         for _, info in ipairs(visibleTabs) do
             info.btn:ClearAllPoints()
             if not prev then
-                info.btn:SetPoint("LEFT", frame.tabBar, "LEFT", 0, 0)
+                if isBlizz then
+                    info.btn:SetPoint("BOTTOMLEFT", frame.tabBar, "BOTTOMLEFT", 0, 0)
+                else
+                    info.btn:SetPoint("LEFT", frame.tabBar, "LEFT", 0, 0)
+                end
             else
-                info.btn:SetPoint("LEFT", prev, "RIGHT", gap, 0)
+                if isBlizz then
+                    info.btn:SetPoint("BOTTOMLEFT", prev, "BOTTOMRIGHT", gap, 0)
+                else
+                    info.btn:SetPoint("LEFT", prev, "RIGHT", gap, 0)
+                end
                 usedTabW = usedTabW + gap
             end
             usedTabW = usedTabW + (info.btn:GetWidth() or info.btn._scAutoFitW or 64)
@@ -12467,11 +12490,17 @@ function UI._BuildMainFrameUnsafe()
     frame._embeddedHeaderStone = embeddedHeaderStone
 
     local embeddedHeaderSep = frame:CreateTexture(nil, "ARTWORK", nil, 2)
-    embeddedHeaderSep:SetHeight(1)
     embeddedHeaderSep:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -34)
     embeddedHeaderSep:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -34)
-    embeddedHeaderSep:SetTexture(WHITE8X8)
-    embeddedHeaderSep:SetVertexColor(0.68, 0.54, 0.24, 0.72)
+    if Theme:HasAtlas("Options_HorizontalDivider") then
+        embeddedHeaderSep:SetAtlas("Options_HorizontalDivider", false)
+        embeddedHeaderSep:SetHeight(4)
+        embeddedHeaderSep:SetVertexColor(0.90, 0.78, 0.48, 0.85)
+    else
+        embeddedHeaderSep:SetHeight(1)
+        embeddedHeaderSep:SetTexture(WHITE8X8)
+        embeddedHeaderSep:SetVertexColor(0.68, 0.54, 0.24, 0.72)
+    end
     embeddedHeaderSep:Hide()
     frame._embeddedHeaderSep = embeddedHeaderSep
 
@@ -14381,7 +14410,7 @@ function UI._BuildMainFrameUnsafe()
                         elseif tickCount % 15 == 0 then
                             scrollList:Render()
                         end
-                    else
+                    elseif tickCount % 15 == 0 and ns.Store and ns.Store.nearby and next(ns.Store.nearby) ~= nil then
                         scrollList:Render()
                     end
                 end
@@ -16586,53 +16615,64 @@ end
 function UI:_AttachCombatOverlayTracker(targetFrame, hostFrame, leftPad, rightPad, topPad, bottomPad)
     if not (targetFrame and hostFrame) then return end
     targetFrame._scCombatOverlayHost = hostFrame
+    targetFrame._scOverlayPadL = leftPad
+    targetFrame._scOverlayPadR = rightPad
+    targetFrame._scOverlayPadT = topPad
+    targetFrame._scOverlayPadB = bottomPad
     if not targetFrame._scCombatOverlayWatch then
         local w = CreateFrame("Frame", nil, UIParent)
         w:SetSize(1, 1)
         w:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0)
         w:Hide()
+        w._targetFrame = targetFrame
+        w._acc = 0
+        w._onUpdateFn = function(selfW, dt)
+            local tf = selfW._targetFrame
+            local h = tf and tf._scCombatOverlayHost
+            if not (h and tf and tf:IsShown()) then
+                UI:_StopCombatOverlayTracker(tf)
+                return
+            end
+            if not (h.IsShown and h:IsShown()) then
+                UI:_StopCombatOverlayTracker(tf)
+                UI:CloseEmbeddedIfHost(h)
+                return
+            end
+            selfW._acc = (selfW._acc or 0) + (dt or 0)
+            if selfW._acc < 0.08 then
+                return
+            end
+            selfW._acc = 0
+            if tf:GetParent() == UIParent then
+                local mc = UI._mapCoex
+                local isMapSuppressed = (mc and mc.suppressed and mc.suppressed[h] ~= nil)
+                    or (h.GetAlpha and (h:GetAlpha() or 1) < 0.05)
+                if isMapSuppressed then
+                    if tf.GetAlpha and tf.SetAlpha and (tf:GetAlpha() or 1) > 0 then
+                        pcall(tf.SetAlpha, tf, 0)
+                    end
+                else
+                    local recSup = mc and mc.suppressed and mc.suppressed[h]
+                    if (not recSup) and tf.GetAlpha and tf.SetAlpha and (tf:GetAlpha() or 1) < 0.99 then
+                        pcall(tf.SetAlpha, tf, 1)
+                    end
+                    local wantStrata = (mc and mc.elevated and mc.elevated[h] and "DIALOG") or tf._scCombatOverlayStrata
+                    if wantStrata and tf.GetFrameStrata and tf:GetFrameStrata() ~= wantStrata then
+                        tf:SetFrameStrata(wantStrata)
+                    end
+                    UI:_SyncCombatOverlayRect(tf, h, tf._scOverlayPadL, tf._scOverlayPadR, tf._scOverlayPadT, tf._scOverlayPadB)
+                end
+            end
+        end
         targetFrame._scCombatOverlayWatch = w
     end
     local watch = targetFrame._scCombatOverlayWatch
-    local elapsed = 0
+    watch._targetFrame = targetFrame
+    watch._acc = 0
     watch:Show()
-    watch:SetScript("OnUpdate", function(_, dt)
-        local h = targetFrame._scCombatOverlayHost
-        if not (h and targetFrame:IsShown()) then
-            UI:_StopCombatOverlayTracker(targetFrame)
-            return
-        end
-        if not (h.IsShown and h:IsShown()) then
-            UI:_StopCombatOverlayTracker(targetFrame)
-            UI:CloseEmbeddedIfHost(h)
-            return
-        end
-        elapsed = elapsed + (dt or 0)
-        if elapsed < 0.04 then
-            return
-        end
-        elapsed = 0
-        if targetFrame:GetParent() == UIParent then
-            local mc = UI._mapCoex
-            local isMapSuppressed = (mc and mc.suppressed and mc.suppressed[h] ~= nil)
-                or (h.GetAlpha and (h:GetAlpha() or 1) < 0.05)
-            if isMapSuppressed then
-                if targetFrame.GetAlpha and targetFrame.SetAlpha and (targetFrame:GetAlpha() or 1) > 0 then
-                    pcall(targetFrame.SetAlpha, targetFrame, 0)
-                end
-            else
-                local recSup = mc and mc.suppressed and mc.suppressed[h]
-                if (not recSup) and targetFrame.GetAlpha and targetFrame.SetAlpha and (targetFrame:GetAlpha() or 1) < 0.99 then
-                    pcall(targetFrame.SetAlpha, targetFrame, 1)
-                end
-                local wantStrata = (mc and mc.elevated and mc.elevated[h] and "DIALOG") or targetFrame._scCombatOverlayStrata
-                if wantStrata and targetFrame.GetFrameStrata and targetFrame:GetFrameStrata() ~= wantStrata then
-                    targetFrame:SetFrameStrata(wantStrata)
-                end
-                UI:_SyncCombatOverlayRect(targetFrame, h, leftPad, rightPad, topPad, bottomPad)
-            end
-        end
-    end)
+    if watch:GetScript("OnUpdate") ~= watch._onUpdateFn then
+        watch:SetScript("OnUpdate", watch._onUpdateFn)
+    end
 end
 
 local MapCoex = {
@@ -18334,11 +18374,11 @@ function UI._PopulateCommandsModal(m)
         handles = { hdr, m },
     })
 
-    local tabOfficial = Theme:CreateButton(m, 168, 24, L["Official Commands"], "primary")
+    local tabOfficial = Theme:CreateButton(m, 168, 24, L["Official Commands"], "tab")
     Theme:AutoFitButton(tabOfficial, 138, 16, 260)
     tabOfficial:SetPoint("TOPLEFT", m, "TOPLEFT", 14, -42)
 
-    local tabAddons = Theme:CreateButton(m, 168, 24, L["Addon Commands"], "default")
+    local tabAddons = Theme:CreateButton(m, 168, 24, L["Addon Commands"], "tab")
     Theme:AutoFitButton(tabAddons, 138, 16, 260)
     tabAddons:SetPoint("LEFT", tabOfficial, "RIGHT", 6, 0)
 
@@ -18508,8 +18548,10 @@ function UI._PopulateCommandsModal(m)
         local catalog = (ns.Chat and ns.Chat.GetCommandsCatalog) and ns.Chat:GetCommandsCatalog() or { official = {}, addons = {}, addonNames = {} }
         RefreshFilterBar(catalog.addonNames)
 
-        Theme:StyleButton(tabOfficial, (m._activeTab == "official") and "primary" or "default")
-        Theme:StyleButton(tabAddons, (m._activeTab == "addons") and "primary" or "default")
+        Theme:StyleButton(tabOfficial, "tab")
+        Theme:SetButtonActive(tabOfficial, m._activeTab == "official", "tab")
+        Theme:StyleButton(tabAddons, "tab")
+        Theme:SetButtonActive(tabAddons, m._activeTab == "addons", "tab")
 
         local rawQ = Compat and Compat.Trim and Compat.Trim(searchIn:GetText() or "") or (searchIn:GetText() or "")
         local qFold = (ns.Chat and ns.Chat.FoldSearchText) and ns.Chat:FoldSearchText(rawQ) or rawQ:lower()
@@ -18673,7 +18715,11 @@ function UI._PopulateCommandsModal(m)
         end
         Theme:ApplyBackdrop(filterBar, "surface", p)
         Theme:ApplyBackdrop(listWrap, "inset", p)
+        Theme:StyleButton(tabOfficial, "tab")
+        Theme:SetButtonActive(tabOfficial, m._activeTab == "official", "tab")
         Theme:AutoFitButton(tabOfficial, 138, 16, 260)
+        Theme:StyleButton(tabAddons, "tab")
+        Theme:SetButtonActive(tabAddons, m._activeTab == "addons", "tab")
         Theme:AutoFitButton(tabAddons, 138, 16, 260)
         Theme:StyleButton(closeX, "default")
         if m.textSizeBtn then

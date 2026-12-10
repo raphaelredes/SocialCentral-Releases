@@ -8,7 +8,7 @@
 ## Notes-esES: Activa las tarjetas de Tiradas de Botín en Grupo, Resultados y el rastreador Quién Tiene Qué (piezas divididas y llaves).
 ## Notes-esMX: Activa las tarjetas de Tiradas de Botín en Grupo, Resultados y el rastreador Quién Tiene Qué (piezas divididas y llaves).
 ## Author: raphaelredes
-## Version: 0.2.55
+## Version: 0.2.56
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

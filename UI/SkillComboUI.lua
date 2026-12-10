@@ -564,6 +564,7 @@ function SkillComboUI:StartKeybindCapture(labelText, currentKey, onResult)
         dim:SetVertexColor(0.02, 0.03, 0.05, 0.58)
 
         local box = CreateFrame("Frame", nil, cap, "BackdropTemplate")
+        box._scNoBlizzHeader = true
         box:SetSize(410, 168)
         box:SetPoint("CENTER")
         box:EnableMouse(true)
@@ -1792,10 +1793,22 @@ function SkillComboUI:RefreshComboBar()
             if not isDisabled then
                 br, bg, bb, ba = mr * 0.72, mg * 0.72, mb * 0.72, 0.95
             end
-            btn.bTop:SetVertexColor(br, bg, bb, ba)
-            btn.bBot:SetVertexColor(br, bg, bb, ba)
-            btn.bLeft:SetVertexColor(br, bg, bb, ba)
-            btn.bRight:SetVertexColor(br, bg, bb, ba)
+            local isBlizzBar = Theme and Theme.IsBlizzard and Theme:IsBlizzard()
+            if isBlizzBar and Theme.ApplyBlizzSlotBevel then
+                btn.bTop:Hide(); btn.bBot:Hide(); btn.bLeft:Hide(); btn.bRight:Hide()
+                if not isDisabled then
+                    Theme:ApplyBlizzSlotBevel(btn, math.min(1, mr * 0.85 + 0.15), math.min(1, mg * 0.85 + 0.15), math.min(1, mb * 0.85 + 0.15))
+                else
+                    Theme:ApplyBlizzSlotBevel(btn, 0.45, 0.42, 0.38)
+                end
+            else
+                if btn._scSlotRing then btn._scSlotRing:Hide() end
+                btn.bTop:Show(); btn.bBot:Show(); btn.bLeft:Show(); btn.bRight:Show()
+                btn.bTop:SetVertexColor(br, bg, bb, ba)
+                btn.bBot:SetVertexColor(br, bg, bb, ba)
+                btn.bLeft:SetVertexColor(br, bg, bb, ba)
+                btn.bRight:SetVertexColor(br, bg, bb, ba)
+            end
 
             btn:ClearAllPoints()
             if isVert then
@@ -3346,15 +3359,15 @@ local function BuildManagerModalUnsafe(m)
         handles = { hdr, m },
     })
 
-    local tabCombine = Theme:CreateButton(m, 148, 24, L["Combine / Edit"], "primary")
+    local tabCombine = Theme:CreateButton(m, 148, 24, L["Combine / Edit"], "tab")
     Theme:AutoFitButton(tabCombine, 126, 16, 200)
     tabCombine:SetPoint("TOPLEFT", m, "TOPLEFT", 14, -40)
 
-    local tabSuggest = Theme:CreateButton(m, 168, 24, L["Class Suggestions"], "default")
+    local tabSuggest = Theme:CreateButton(m, 168, 24, L["Class Suggestions"], "tab")
     Theme:AutoFitButton(tabSuggest, 140, 16, 224)
     tabSuggest:SetPoint("LEFT", tabCombine, "RIGHT", 6, 0)
 
-    local tabList = Theme:CreateButton(m, 134, 24, L["My Combos"], "default")
+    local tabList = Theme:CreateButton(m, 134, 24, L["My Combos"], "tab")
     Theme:AutoFitButton(tabList, 112, 16, 215)
     tabList:SetPoint("LEFT", tabSuggest, "RIGHT", 6, 0)
 
@@ -3798,9 +3811,12 @@ local function BuildManagerModalUnsafe(m)
         pCombine:SetShown(m._activeTab == "combine")
         pSuggest:SetShown(m._activeTab == "suggest")
         pList:SetShown(m._activeTab == "list")
-        Theme:StyleButton(tabCombine, (m._activeTab == "combine") and "primary" or "default")
-        Theme:StyleButton(tabSuggest, (m._activeTab == "suggest") and "primary" or "default")
-        Theme:StyleButton(tabList, (m._activeTab == "list") and "primary" or "default")
+        Theme:StyleButton(tabCombine, "tab")
+        Theme:SetButtonActive(tabCombine, m._activeTab == "combine", "tab")
+        Theme:StyleButton(tabSuggest, "tab")
+        Theme:SetButtonActive(tabSuggest, m._activeTab == "suggest", "tab")
+        Theme:StyleButton(tabList, "tab")
+        Theme:SetButtonActive(tabList, m._activeTab == "list", "tab")
         if m._activeTab == "combine" then
             m:RefreshCombineState()
         elseif m._activeTab == "suggest" then
@@ -3844,9 +3860,12 @@ local function BuildManagerModalUnsafe(m)
             m._textSizeBtn:SetHeight(22)
         end
         Theme:StyleButton(chromieBtn, "default")
-        Theme:StyleButton(tabCombine, (m._activeTab == "combine") and "primary" or "default")
-        Theme:StyleButton(tabSuggest, (m._activeTab == "suggest") and "primary" or "default")
-        Theme:StyleButton(tabList, (m._activeTab == "list") and "primary" or "default")
+        Theme:StyleButton(tabCombine, "tab")
+        Theme:SetButtonActive(tabCombine, m._activeTab == "combine", "tab")
+        Theme:StyleButton(tabSuggest, "tab")
+        Theme:SetButtonActive(tabSuggest, m._activeTab == "suggest", "tab")
+        Theme:StyleButton(tabList, "tab")
+        Theme:SetButtonActive(tabList, m._activeTab == "list", "tab")
         if m._keyBtn then
             local hasKb = (m._state and m._state.keybind and m._state.keybind ~= "")
             Theme:StyleButton(m._keyBtn, hasKb and "primary" or "default")

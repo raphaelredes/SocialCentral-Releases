@@ -8,7 +8,7 @@
 ## Notes-esES: Activa SC Chat flotante, vistas previas, mejoras en el Chat Oficial, Burbujas, aviso de huida y Escudo Anti-Spam.
 ## Notes-esMX: Activa SC Chat flotante, vistas previas, mejoras en el Chat Oficial, Burbujas, aviso de huida y Escudo Anti-Spam.
 ## Author: raphaelredes
-## Version: 0.2.55
+## Version: 0.2.56
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

@@ -1338,12 +1338,12 @@ function LootTracker:ScanOwnBags(silent)
                 local okI, rId = pcall(GetContItemID, bag, slot)
                 if okI then itemID = Safe.Number(rId) end
             end
-            if GetContItemLink then
+            if not itemID and GetContItemLink then
                 local okL, rL = pcall(GetContItemLink, bag, slot)
                 if okL then link = Safe.String(rL) end
-            end
-            if not itemID and link then
-                itemID = ExtractItemIdFromLink(link)
+                if link then
+                    itemID = ExtractItemIdFromLink(link)
+                end
             end
             if itemID then
                 local partInfo, resultSet, keyInfo = MatchCatalogInfo(itemID, nil, nil)
@@ -1353,6 +1353,12 @@ function LootTracker:ScanOwnBags(silent)
                 local setId = (partInfo and partInfo.set.id) or (resultSet and resultSet.id) or nil
                 local matchesActiveInst = inInstNow and targetZoneKey and DoesZoneKeyMatch(targetZoneKey, curZone, curInstName)
                 local matchesLiveRun = (setId and liveSets[setId]) or liveItems[itemID]
+                if (resultSet and (matchesActiveInst or matchesLiveRun)) or (allowBagRecord and (partInfo or keyInfo or resultSet) and (matchesActiveInst or matchesLiveRun)) then
+                    if not link and GetContItemLink then
+                        local okL, rL = pcall(GetContItemLink, bag, slot)
+                        if okL then link = Safe.String(rL) end
+                    end
+                end
                 if resultSet and (matchesActiveInst or matchesLiveRun) then
                     foundResults[resultSet.id] = { itemID = itemID, itemLink = link, holderName = myName, holderClass = myCls, holderLk = myLk }
                 end
@@ -1374,13 +1380,17 @@ function LootTracker:ScanOwnBags(silent)
         end
     end
 
-    PruneIrrelevantBagItems(sess, liveSets, liveItems, inInstNow, curZone, curInstName)
+    local hadTrackedBefore = (self._bagHeldMap and next(self._bagHeldMap) ~= nil) or (self._bagResultsMap and next(self._bagResultsMap) ~= nil)
+    local hasTrackedNow = (next(foundParts) ~= nil) or (next(foundResults) ~= nil)
+    if hadTrackedBefore or hasTrackedNow or allowBagRecord or (sess and sess.items and #sess.items > 0) then
+        PruneIrrelevantBagItems(sess, liveSets, liveItems, inInstNow, curZone, curInstName)
+    end
     self._bagHeldMap = foundParts
     self._bagResultsMap = foundResults
     if inInstNow and inGroup and not silent then
         FindSplitStatusesAndMaybeAlert(self, true)
     end
-    if ns.Emit then
+    if ns.Emit and (allowBagRecord or hadTrackedBefore or hasTrackedNow or (self.frame and self.frame.IsShown and self.frame:IsShown())) then
         ns:Emit("LOOT_TRACKER_UPDATED", "BAG")
     end
 end

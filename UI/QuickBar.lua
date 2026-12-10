@@ -1523,13 +1523,17 @@ local function ApplySlotButtonVisualState(btn, p, isActive, isToggleBtn, badgeCn
         if btn.SetBackdropBorderColor then
             btn:SetBackdropBorderColor(r, g, b, 1.0)
         end
+        if ns.Theme and ns.Theme.ApplyBlizzSlotBevel then
+            ns.Theme:ApplyBlizzSlotBevel(btn, r, g, b)
+        end
     else
         if btn.activeWash then btn.activeWash:Hide() end
+        local isBlizzSlot = ns.Theme and ns.Theme.IsBlizzard and ns.Theme:IsBlizzard(p)
         if pulseWhenOff then
             local offCol = COL_CHROMIE_OFF
             for _, edge in ipairs(btn._activeRings or {}) do
                 edge:SetVertexColor(offCol[1], offCol[2], offCol[3], 0.85)
-                edge:Show()
+                edge:SetShown(not isBlizzSlot)
             end
             btn.aura:SetVertexColor(offCol[1], offCol[2], offCol[3], 0.55)
             btn.aura:Show()
@@ -1539,6 +1543,9 @@ local function ApplySlotButtonVisualState(btn, p, isActive, isToggleBtn, badgeCn
             btn._scRestBorder = offCol
             if btn.SetBackdropBorderColor then
                 btn:SetBackdropBorderColor(offCol[1], offCol[2], offCol[3], 0.95)
+            end
+            if ns.Theme and ns.Theme.ApplyBlizzSlotBevel then
+                ns.Theme:ApplyBlizzSlotBevel(btn, offCol[1], offCol[2], offCol[3])
             end
         else
             if btn._auraPulseAg and btn._auraPulseAg:IsPlaying() then
@@ -1552,6 +1559,9 @@ local function ApplySlotButtonVisualState(btn, p, isActive, isToggleBtn, badgeCn
             btn._scRestBorder = bc
             if btn.SetBackdropBorderColor then
                 btn:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4] or 1.0)
+            end
+            if ns.Theme and ns.Theme.ApplyBlizzSlotBevel then
+                ns.Theme:ApplyBlizzSlotBevel(btn, 0.78, 0.68, 0.46)
             end
         end
         if isToggleBtn then
@@ -2337,9 +2347,11 @@ function QuickBar:OpenCustomizeModal()
     if not (m and Theme) then return end
     local p = Theme:GetPalette()
     Theme:PrepareTopOverlayModal(m, 855)
+    m._scBlizzHeaderH = 35
     Theme:ApplyBackdrop(m, "window", p)
     ApplySolidOpaqueBg(m, p)
-    Theme:ApplyBackdrop(m.hdr, "header", p)
+    local isBlizz = Theme.IsBlizzard and Theme:IsBlizzard(p)
+    Theme:ApplyBackdrop(m.hdr, isBlizz and "none" or "header", p)
     Theme:ApplyBackdrop(m.ctrlBar, "surface", p)
     Theme:ApplyBackdrop(m.listBox, "inset", p)
     Theme:StyleButton(m.closeBtn, "default")

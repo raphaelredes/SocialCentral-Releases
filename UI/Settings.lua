@@ -662,8 +662,16 @@ function Search.RefreshCardStates()
             local e = card._entry
             local modOn = Search.IsEntryModuleEnabled(e)
             ns.Theme:ApplyBackdrop(card, "surface", p)
+            local isBlizz = ns.Theme and ns.Theme.IsBlizzard and ns.Theme:IsBlizzard()
             local rgb = Search.tabColors[e.tabId] or { 0.45, 0.72, 1.0 }
-            card.accentBar:SetColorTexture(rgb[1], rgb[2], rgb[3], modOn and 1.0 or 0.45)
+            if card.accentBar then
+                if isBlizz then
+                    card.accentBar:Hide()
+                else
+                    card.accentBar:SetColorTexture(rgb[1], rgb[2], rgb[3], modOn and 1.0 or 0.45)
+                    card.accentBar:Show()
+                end
+            end
 
             local tabHex = string.format("|cff%02x%02x%02x", math.floor(rgb[1] * 255), math.floor(rgb[2] * 255), math.floor(rgb[3] * 255))
             local secPart = (e.sectionTitle ~= "" and e.sectionTitle ~= e.tabLabel) and ("  ›  " .. e.sectionTitle) or ""
@@ -1267,8 +1275,9 @@ local function ReflowPageSectionBar(pageFrame)
         return
     end
     local p = ns.Theme and ns.Theme.GetPalette and ns.Theme:GetPalette()
+    local isBlizz = ns.Theme and ns.Theme.IsBlizzard and ns.Theme:IsBlizzard(p)
     if ns.Theme and ns.Theme.ApplyBackdrop then
-        ns.Theme:ApplyBackdrop(bar, "surface", p)
+        ns.Theme:ApplyBackdrop(bar, isBlizz and "inset" or "surface", p)
     end
     local maxW = math.max(360, ((pageFrame.GetWidth and pageFrame:GetWidth()) or 590) - 24)
     bar:SetWidth(maxW)
@@ -1336,9 +1345,6 @@ local function AddSectionHeader(parent, text, anchorTo, yOffset, helpTitle, help
         secStrip:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, yOffset or -8)
     end
     secStrip:SetPoint("RIGHT", parent, "RIGHT", -12, 0)
-    if ns.Theme and ns.Theme.ApplyBackdrop then
-        ns.Theme:ApplyBackdrop(secStrip, "surface")
-    end
 
     local fs = secStrip:CreateFontString(nil, "ARTWORK", ns.Theme:GetFontObject("heading"))
     fs:SetPoint("LEFT", secStrip, "LEFT", 8, 0)
@@ -1347,6 +1353,24 @@ local function AddSectionHeader(parent, text, anchorTo, yOffset, helpTitle, help
     local secIdx = (parent and parent._scSections) and (#parent._scSections + 1) or nil
     local displayHeading = secIdx and string.format("%d. %s", secIdx, text or "") or (text or "")
     fs:SetText(displayHeading)
+
+    local function RefreshSectionStripTheme()
+        local isBlizz = ns.Theme and ns.Theme.IsBlizzard and ns.Theme:IsBlizzard()
+        if ns.Theme and ns.Theme.ApplyBackdrop then
+            ns.Theme:ApplyBackdrop(secStrip, isBlizz and "none" or "surface")
+        end
+        if isBlizz then
+            fs:SetTextColor(1.0, 0.84, 0.0)
+        else
+            local p = ns.Theme and ns.Theme.GetPalette and ns.Theme:GetPalette()
+            local gc = (p and (p.textGold or p.accent)) or { 1.0, 0.85, 0.30 }
+            fs:SetTextColor(gc[1], gc[2], gc[3])
+        end
+    end
+    RefreshSectionStripTheme()
+    if ns.Theme and ns.Theme.RegisterListener then
+        ns.Theme:RegisterListener(RefreshSectionStripTheme)
+    end
     if ns.Theme and ns.Theme.DecorateSectionHeader then
         ns.Theme:DecorateSectionHeader(parent, secStrip, math.min(540, math.max(320, (parent:GetWidth() or 590) - 24)))
     end
@@ -1389,8 +1413,9 @@ local function AddSectionHeader(parent, text, anchorTo, yOffset, helpTitle, help
     end
 
     local function SyncSectionHeaderLayout()
+        local isBlizz = ns.Theme and ns.Theme.IsBlizzard and ns.Theme:IsBlizzard()
         if ns.Theme and ns.Theme.ApplyBackdrop then
-            ns.Theme:ApplyBackdrop(secStrip, "surface")
+            ns.Theme:ApplyBackdrop(secStrip, isBlizz and "none" or "surface")
         end
         local fontSz = GetActiveBodyFontSize()
         if topBtn then
@@ -1475,7 +1500,12 @@ local function CreateCheckbox(parent, labelText, anchorTo, yOffset, getter, sett
     local rowHighlight = cb:CreateTexture(nil, "HIGHLIGHT")
     rowHighlight:SetPoint("TOPLEFT", cb, "TOPLEFT", -2, 2)
     rowHighlight:SetPoint("BOTTOMRIGHT", label, "BOTTOMRIGHT", 8, -2)
-    rowHighlight:SetColorTexture(1, 0.94, 0.78, 0.06)
+    if ns.Theme and ns.Theme.IsBlizzard and ns.Theme:IsBlizzard() and ns.Theme.HasAtlas and ns.Theme:HasAtlas("groupfinder-highlightbar") then
+        rowHighlight:SetAtlas("groupfinder-highlightbar", false)
+        rowHighlight:SetVertexColor(0.95, 0.86, 0.58, 0.24)
+    else
+        rowHighlight:SetColorTexture(1, 0.94, 0.78, 0.06)
+    end
 
     cb._scLabel = label
     label._scGuideGroup = { cb, label }
@@ -9086,9 +9116,23 @@ local function BuildPanelUnsafe()
     end
     subtitle:SetPoint("RIGHT", headerArea, "RIGHT", -10, 0)
 
-    local scrollFrame = CreateFrame("ScrollFrame", "SocialCentralSettingsScroll", rootContainer, "UIPanelScrollFrameTemplate")
-    scrollFrame:SetPoint("TOPLEFT", headerArea, "BOTTOMLEFT", -4, -4)
-    scrollFrame:SetPoint("BOTTOMRIGHT", rootContainer, "BOTTOMRIGHT", -26, 6)
+    local scrollWell = CreateFrame("Frame", nil, rootContainer, "BackdropTemplate")
+    scrollWell:SetPoint("TOPLEFT", headerArea, "BOTTOMLEFT", 0, -6)
+    scrollWell:SetPoint("BOTTOMRIGHT", rootContainer, "BOTTOMRIGHT", -6, 6)
+    if ns.Theme and ns.Theme.ApplyBackdrop then
+        ns.Theme:ApplyBackdrop(scrollWell, "inset")
+    end
+    if ns.Theme and ns.Theme.RegisterListener then
+        ns.Theme:RegisterListener(function()
+            if ns.Theme and ns.Theme.ApplyBackdrop then
+                ns.Theme:ApplyBackdrop(scrollWell, "inset")
+            end
+        end)
+    end
+
+    local scrollFrame = CreateFrame("ScrollFrame", "SocialCentralSettingsScroll", scrollWell, "UIPanelScrollFrameTemplate")
+    scrollFrame:SetPoint("TOPLEFT", scrollWell, "TOPLEFT", 4, -4)
+    scrollFrame:SetPoint("BOTTOMRIGHT", scrollWell, "BOTTOMRIGHT", -24, 4)
     if ns.Theme and ns.Theme.StyleScrollFrame then
         ns.Theme:StyleScrollFrame(scrollFrame)
     end

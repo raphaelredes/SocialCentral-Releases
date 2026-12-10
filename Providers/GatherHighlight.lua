@@ -1382,10 +1382,20 @@ function Gather:Init()
             return
         end
         if event == "UNIT_AURA" then
-            local sCfg = ns.db and ns.db.settings
-            if sCfg and sCfg.gatherHighlightEnabled ~= true and sCfg.gatherHighlightPromptAnswered ~= true and not Gather.sessionPromptSnoozed then
-                Gather:ScanProfessionTracking("new_only")
+            if InCombatLockdown and InCombatLockdown() then
+                return
             end
+            local sCfg = ns.db and ns.db.settings
+            if not sCfg or sCfg.gatherHighlightEnabled == true or sCfg.gatherHighlightPromptAnswered == true or Gather.sessionPromptSnoozed then
+                Gather:SyncUnitAndNodeEvents()
+                return
+            end
+            local nowMono = (GetTime and GetTime()) or 0
+            if (nowMono - (Gather._lastAuraTrackScanAt or 0)) < 1.5 then
+                return
+            end
+            Gather._lastAuraTrackScanAt = nowMono
+            Gather:ScanProfessionTracking("new_only")
         elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
             local spellNum = Safe and Safe.Number and Safe.Number(arg3) or nil
             if spellNum then

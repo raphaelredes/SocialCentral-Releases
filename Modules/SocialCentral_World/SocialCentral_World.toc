@@ -8,7 +8,7 @@
 ## Notes-esES: Activa Resaltado de Recolectables (hierbas/menas/cofres), Mantener Rastreo (Keep Tracking) y Tiempos de Vuelo con barra de llegada.
 ## Notes-esMX: Activa Resaltado de Recolectables (hierbas/menas/cofres), Mantener Rastreo (Keep Tracking) y Tiempos de Vuelo con barra de llegada.
 ## Author: raphaelredes
-## Version: 0.2.55
+## Version: 0.2.56
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

@@ -953,8 +953,10 @@ local function ApplyGuideTheme()
     if frame._solidOpaqueBg and p.windowBg then
         frame._solidOpaqueBg:SetVertexColor(p.windowBg[1], p.windowBg[2], p.windowBg[3], 1.0)
     end
+    local isBlizz = Theme.IsBlizzard and Theme:IsBlizzard(p)
+    frame._scBlizzHeaderH = 40
     Theme:ApplyBackdrop(frame, "window", p)
-    Theme:ApplyBackdrop(frame.hdr, "surface", p)
+    Theme:ApplyBackdrop(frame.hdr, isBlizz and "none" or "surface", p)
     Theme:ApplyBackdrop(frame.leftCol, "inset", p)
     Theme:ApplyBackdrop(frame.chatCard, "inset", p)
     Theme:ApplyBackdrop(frame.historyBar, "surface", p)

@@ -8,7 +8,7 @@
 ## Notes-esES: Activa la pestaña Hermandad (J), Calendario y Eventos, chat de Alianza, Profesiones de Hermandad y Diplomacia.
 ## Notes-esMX: Activa la pestaña Hermandad (J), Calendario y Eventos, chat de Alianza, Profesiones de Hermandad y Diplomacia.
 ## Author: raphaelredes
-## Version: 0.2.55
+## Version: 0.2.56
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

@@ -1789,7 +1789,10 @@ function TalentGuide:Init()
     self.initialized = true
     self._lastKnownLevel = self:GetPlayerLevel()
 
-    local function OnTraitOrTalentStateChanged(checkWelcome)
+    local function FlushTraitOrTalentStateChanged()
+        TalentGuide._traitUpdateQueued = false
+        local checkWelcome = TalentGuide._traitUpdateCheckWelcome == true
+        TalentGuide._traitUpdateCheckWelcome = false
         if not TalentGuide:IsEnabled() then
             TalentGuide._pendingWelcome = false
             return
@@ -1804,6 +1807,24 @@ function TalentGuide:Init()
                     end
                 end)
             end
+        end
+    end
+
+    local function OnTraitOrTalentStateChanged(checkWelcome)
+        if not TalentGuide:IsEnabled() then
+            TalentGuide._pendingWelcome = false
+            return
+        end
+        if checkWelcome then
+            TalentGuide._traitUpdateCheckWelcome = true
+        end
+        if C_Timer and C_Timer.After then
+            if not TalentGuide._traitUpdateQueued then
+                TalentGuide._traitUpdateQueued = true
+                C_Timer.After(0, FlushTraitOrTalentStateChanged)
+            end
+        else
+            FlushTraitOrTalentStateChanged()
         end
     end
 

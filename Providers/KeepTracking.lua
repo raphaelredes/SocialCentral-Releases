@@ -243,8 +243,17 @@ local function ApplyRecoveryButtonTheme(btn)
         Theme:ApplyBackdrop(btn, "surface")
     end
     local p = Theme and Theme.GetPalette and Theme:GetPalette()
-    if btn._accentRing and p and p.accent then
-        btn._accentRing:SetColorTexture(p.accent[1], p.accent[2], p.accent[3], 0.85)
+    local isBlizz = Theme and Theme.IsBlizzard and Theme:IsBlizzard(p)
+    if Theme and Theme.ApplyBlizzSlotBevel then
+        Theme:ApplyBlizzSlotBevel(btn)
+    end
+    if btn._accentRing then
+        if isBlizz then
+            btn._accentRing:Hide()
+        elseif p and p.accent then
+            btn._accentRing:SetColorTexture(p.accent[1], p.accent[2], p.accent[3], 0.85)
+            btn._accentRing:Show()
+        end
     end
 end
 
@@ -571,17 +580,18 @@ local function ApplyPickerThemeAndScale(win)
     if not win then return end
     local Theme = ns.Theme
     local p = Theme and Theme.GetPalette and Theme:GetPalette()
+    local isBlizz = Theme and Theme.IsBlizzard and Theme:IsBlizzard(p)
     if Theme and Theme.ApplyBackdrop then
         Theme:ApplyBackdrop(win, "window", p)
     end
     if win._headerFrame and Theme and Theme.ApplyBackdrop then
-        Theme:ApplyBackdrop(win._headerFrame, "header", p)
+        Theme:ApplyBackdrop(win._headerFrame, isBlizz and "none" or "header", p)
     end
     if win._conflictBox and Theme and Theme.ApplyBackdrop then
-        Theme:ApplyBackdrop(win._conflictBox, "surface", p)
+        Theme:ApplyBackdrop(win._conflictBox, isBlizz and "inset" or "surface", p)
     end
     if win._optionsBar and Theme and Theme.ApplyBackdrop then
-        Theme:ApplyBackdrop(win._optionsBar, "surface", p)
+        Theme:ApplyBackdrop(win._optionsBar, isBlizz and "inset" or "surface", p)
     end
     if win._settingsBtn and Theme and Theme.StyleButton then
         Theme:StyleButton(win._settingsBtn, "default")
@@ -751,6 +761,7 @@ local function EnsurePickerWindow()
     win:SetSize(380, 270)
     win:SetPoint("CENTER", UIParent, "CENTER", 0, 50)
     win:SetClampedToScreen(true)
+    win._scBlizzHeaderH = 34
     win:Hide()
     tinsert(UISpecialFrames, "SocialCentralKeepTrackingPicker")
 

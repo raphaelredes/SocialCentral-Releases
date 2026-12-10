@@ -825,12 +825,24 @@ local function CreateTargetCrestBox(parentFrame, leftOffset)
     badgeBox:SetPoint("LEFT", leftOffset or 8, 0)
     badgeBox:EnableMouse(false)
 
-    local outerRing = badgeBox:CreateTexture(nil, "ARTWORK", nil, 0)
-    outerRing:SetSize(26, 26)
-    outerRing:SetPoint("CENTER")
-    outerRing:SetTexture(WHITE8X8)
-    outerRing:SetVertexColor(0.98, 0.80, 0.24, 0.90)
-    ApplyCircleMask(badgeBox, outerRing, 26)
+    local outerRing = badgeBox:CreateTexture(nil, "OVERLAY", nil, 3)
+    if Theme and Theme.HasAtlas and Theme:HasAtlas("Artifacts-PerkRing-Final") then
+        outerRing:SetSize(32, 32)
+        outerRing:SetPoint("CENTER")
+        outerRing:SetAtlas("Artifacts-PerkRing-Final", false)
+        outerRing:SetVertexColor(0.95, 0.84, 0.56, 1.0)
+    elseif Theme and Theme.HasAtlas and Theme:HasAtlas("common-ring-gold") then
+        outerRing:SetSize(30, 30)
+        outerRing:SetPoint("CENTER")
+        outerRing:SetAtlas("common-ring-gold", false)
+        outerRing:SetVertexColor(0.95, 0.84, 0.56, 1.0)
+    else
+        outerRing:SetSize(26, 26)
+        outerRing:SetPoint("CENTER")
+        outerRing:SetTexture(WHITE8X8)
+        outerRing:SetVertexColor(0.98, 0.80, 0.24, 0.90)
+        ApplyCircleMask(badgeBox, outerRing, 26)
+    end
     badgeBox.outerRing = outerRing
 
     local aura = badgeBox:CreateTexture(nil, "ARTWORK", nil, 1)
@@ -1325,9 +1337,9 @@ function SpotterHUD:BuildFrame()
     f:EnableMouse(true)
 
     local stanceBar = f:CreateTexture(nil, "OVERLAY", nil, 3)
-    stanceBar:SetWidth(3)
-    stanceBar:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -3)
-    stanceBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 3, 3)
+    stanceBar:SetWidth(2.5)
+    stanceBar:SetPoint("TOPLEFT", f, "TOPLEFT", 5, -5)
+    stanceBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 5, 5)
     stanceBar:SetColorTexture(0.98, 0.80, 0.24, 1)
     f.stanceBar = stanceBar
 
@@ -1777,6 +1789,7 @@ end
 function SpotterHUD:BuildCombatArrowFrame()
     if self.combatArrowFrame then return self.combatArrowFrame end
     local cf = CreateFrame("Frame", "SocialCentralSpotterCombatArrow", UIParent, "BackdropTemplate")
+    cf._scNoBlizzHeader = true
     cf:SetSize(HUD_WIDTH, PILL_H)
     if self.frame then
         cf:SetPoint("TOP", self.frame, "TOP", 0, 0)
@@ -2002,9 +2015,15 @@ function SpotterHUD:UpdateAppearance()
         f._dirtyTheme = nil
     end
     Theme:ApplyBackdrop(f, "window", p)
+    local isBlizz = Theme.IsBlizzard and Theme:IsBlizzard(p)
     local isWarm = (p and (p.key == "blizzard" or p.key == "native"))
     if f._topBevel then
-        f._topBevel:SetColorTexture(isWarm and 1 or 0.65, isWarm and 0.90 or 0.85, isWarm and 0.65 or 1.0, isWarm and 0.16 or 0.14)
+        if isBlizz then
+            f._topBevel:Hide()
+        else
+            f._topBevel:SetColorTexture(isWarm and 1 or 0.65, isWarm and 0.90 or 0.85, isWarm and 0.65 or 1.0, isWarm and 0.16 or 0.14)
+            f._topBevel:Show()
+        end
     end
     if f.drawerSep then
         if isWarm then
@@ -2014,7 +2033,12 @@ function SpotterHUD:UpdateAppearance()
         end
     end
     if self.combatArrowFrame and self.combatArrowFrame._topBevel then
-        self.combatArrowFrame._topBevel:SetColorTexture(isWarm and 1 or 0.65, isWarm and 0.90 or 0.85, isWarm and 0.65 or 1.0, isWarm and 0.16 or 0.14)
+        if isBlizz then
+            self.combatArrowFrame._topBevel:Hide()
+        else
+            self.combatArrowFrame._topBevel:SetColorTexture(isWarm and 1 or 0.65, isWarm and 0.90 or 0.85, isWarm and 0.65 or 1.0, isWarm and 0.16 or 0.14)
+            self.combatArrowFrame._topBevel:Show()
+        end
     end
     f._scHLForce = true
     if f.compassBar then

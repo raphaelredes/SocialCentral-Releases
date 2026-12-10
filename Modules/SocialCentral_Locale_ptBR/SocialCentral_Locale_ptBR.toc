@@ -8,7 +8,7 @@
 ## Notes-esES: Carga traducciones al portugués solo cuando el portugués está activo (ahorra memoria en otros idiomas).
 ## Notes-esMX: Carga traducciones al portugués solo cuando el portugués está activo (ahorra memoria en otros idiomas).
 ## Author: raphaelredes
-## Version: 0.2.55
+## Version: 0.2.56
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

@@ -3545,7 +3545,7 @@ L["Lets you pick between Blizzard Official (dark charcoal & bronze-gold), Classi
 L["Lets you turn off just this alert category, mute the individual sender, or pause all SocialCentral alerts briefly with Do Not Disturb."] = "Te permite desactivar solo esta categoría de alerta, silenciar al remitente concreto o pausar brevemente todas las alertas de SocialCentral con No Molestar."
 L["Notification Toasts appear beside your Minimap or chat window showing 1 alert at a time so your screen stays clean. Each notification disappears automatically after %ds (configurable in Settings -> Notifications)."] = "Los Avisos Flotantes aparecen junto a tu Minimapa o ventana de chat mostrando 1 alerta a la vez para mantener la pantalla despejada. Cada aviso desaparece automáticamente tras %ds (configurable en Ajustes -> Notificaciones)."
 L["Optional - Warm Obsidian & Gold"] = "Opcional - Obsidiana y Oro"
-L["Portrait, dark inset well & matte charcoal-bronze buttons"] = "Retrato, interior oscuro y botones carbón-bronce mate"
+L["Metal frame, folder tabs, stone panels & bronze game buttons"] = "Marco de metal, pestañas de carpeta, paneles de piedra y botones bronce del juego"
 L["Re-enable any silenced alert anytime in Settings -> Notifications."] = "Vuelve a activar cualquier alerta silenciada en cualquier momento desde Ajustes -> Notificaciones."
 L["Return to the top of this settings tab."] = "Volver al principio de esta pestaña de ajustes."
 L["Select any of the three themes below as your visual style. You can switch anytime in Settings -> General & Tools."] = "Elige cualquiera de los tres temas de abajo como tu estilo visual. Puedes cambiar en cualquier momento en Ajustes -> General y Herramientas."

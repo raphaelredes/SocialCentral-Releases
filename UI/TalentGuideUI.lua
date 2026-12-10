@@ -602,8 +602,13 @@ local function StyleTalentGuideBar(bar, force)
         bar._solidOpaqueBg:SetVertexColor(bg[1] or 0.08, bg[2] or 0.09, bg[3] or 0.12, 1.0)
     end
     if bar.borderTop then
-        local ac = p.accentBorder or p.accent or { 0.72, 0.56, 0.28, 0.95 }
-        bar.borderTop:SetVertexColor(ac[1] or 0.72, ac[2] or 0.56, ac[3] or 0.28, 0.95)
+        if Theme and Theme.IsBlizzard and Theme:IsBlizzard() then
+            bar.borderTop:Hide()
+        else
+            local ac = p.accentBorder or p.accent or { 0.72, 0.56, 0.28, 0.95 }
+            bar.borderTop:SetVertexColor(ac[1] or 0.72, ac[2] or 0.56, ac[3] or 0.28, 0.95)
+            bar.borderTop:Show()
+        end
     end
     local fontSz = 13
     if bar.statusFs and bar.statusFs.GetFont then
@@ -1071,17 +1076,24 @@ end
 
 local function ApplyRoleModalTheme(m)
     if not m then return end
+    m._scBlizzHeaderH = 34
     if Theme and Theme.ApplyBackdrop then
         Theme:ApplyBackdrop(m, "window")
     end
     local p = Theme and Theme.GetPalette and Theme:GetPalette() or {}
+    local isBlizz = Theme and Theme.IsBlizzard and Theme:IsBlizzard(p) or false
     local hdr = p.headerBg or p.surfaceBg or { 0.12, 0.14, 0.18 }
     local gold = p.textGold or p.accent or { 0.96, 0.78, 0.34 }
     local txt = p.text or { 0.94, 0.95, 0.97 }
     local muted = p.textMuted or { 0.68, 0.72, 0.78 }
 
     if m.headerBg then
-        m.headerBg:SetVertexColor(hdr[1] or 0.12, hdr[2] or 0.14, hdr[3] or 0.18, 1.0)
+        if isBlizz then
+            m.headerBg:Hide()
+        else
+            m.headerBg:SetVertexColor(hdr[1] or 0.12, hdr[2] or 0.14, hdr[3] or 0.18, 1.0)
+            m.headerBg:Show()
+        end
     end
     if m.titleFs then
         m.titleFs:SetTextColor(gold[1] or 0.96, gold[2] or 0.78, gold[3] or 0.34, 1.0)

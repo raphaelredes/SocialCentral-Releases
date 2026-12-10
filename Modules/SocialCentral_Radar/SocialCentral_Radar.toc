@@ -8,7 +8,7 @@
 ## Notes-esES: Activa el Radar de Objetivos en pantalla, etiquetas de postura y flecha animada sobre placas visibles.
 ## Notes-esMX: Activa el Radar de Objetivos en pantalla, etiquetas de postura y flecha animada sobre placas visibles.
 ## Author: raphaelredes
-## Version: 0.2.55
+## Version: 0.2.56
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

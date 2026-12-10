@@ -2089,25 +2089,41 @@ local function OpenLeftClickMenu(anchor)
     if not leftChooserFrame then
         local f = CreateFrame("Frame", "SocialCentralMinimapLeftChooser", UIParent, "BackdropTemplate")
         f:Hide()
-        f:SetSize(204, 86)
+        f:SetSize(214, 102)
         f:SetFrameStrata("DIALOG")
         f:SetFrameLevel(160)
         f:EnableMouse(true)
         f:SetClampedToScreen(true)
+        f._scBlizzHeaderH = 32
         table.insert(UISpecialFrames, "SocialCentralMinimapLeftChooser")
         if ns.Theme and ns.Theme.MakeMovable then
             ns.Theme:MakeMovable(f, { key = "minimap_left_chooser" })
         end
 
+        local bg = f:CreateTexture(nil, "BACKGROUND", nil, -8)
+        bg:SetAllPoints(f)
+        bg:SetColorTexture(0.08, 0.08, 0.09, 1.0)
+        f._solidOpaqueBg = bg
+
+        local closeBtn = ns.Theme and ns.Theme.CreateCloseButton and ns.Theme:CreateCloseButton(f, {
+            size = 20,
+            onClick = function() f:Hide() end,
+        })
+        if closeBtn then
+            closeBtn:SetPoint("TOPRIGHT", -7, -6)
+            f.closeBtn = closeBtn
+        end
+
         local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         title:SetPoint("TOPLEFT", 12, -10)
-        title:SetPoint("TOPRIGHT", -12, -10)
-        title:SetJustifyH("CENTER")
+        title:SetPoint("TOPRIGHT", -46, -10)
+        title:SetJustifyH("LEFT")
+        title:SetWordWrap(false)
         title:SetText("SocialCentral")
         f.title = title
 
         local btnMain = ns.Theme and ns.Theme:CreateButton(f, 180, 24, L["Open Main Window"], "primary")
-        btnMain:SetPoint("TOP", title, "BOTTOM", 0, -6)
+        btnMain:SetPoint("TOP", f, "TOP", 0, -40)
         btnMain:SetScript("OnClick", function()
             f:Hide()
             OpenMainWindowFromMinimap()
@@ -2115,7 +2131,7 @@ local function OpenLeftClickMenu(anchor)
         f.btnMain = btnMain
 
         local btnSettings = ns.Theme and ns.Theme:CreateButton(f, 180, 24, L["Open Settings"], "default")
-        btnSettings:SetPoint("TOP", btnMain, "BOTTOM", 0, -4)
+        btnSettings:SetPoint("TOP", btnMain, "BOTTOM", 0, -5)
         btnSettings:SetScript("OnClick", function()
             f:Hide()
             OpenSettingsFromMinimap()
@@ -2127,7 +2143,7 @@ local function OpenLeftClickMenu(anchor)
             local maxBw = math.max(w1 or 180, w2 or 180)
             btnMain:SetWidth(maxBw)
             btnSettings:SetWidth(maxBw)
-            f:SetWidth(math.max(204, maxBw + 24))
+            f:SetWidth(math.max(214, maxBw + 28))
         end
 
         if ns.Theme and ns.Theme.CreateHelpButton then
@@ -2139,7 +2155,11 @@ local function OpenLeftClickMenu(anchor)
                 16,
                 { target = f }
             )
-            chooserHelp:SetPoint("TOPRIGHT", -6, -7)
+            if closeBtn then
+                chooserHelp:SetPoint("RIGHT", closeBtn, "LEFT", -3, 0)
+            else
+                chooserHelp:SetPoint("TOPRIGHT", -6, -7)
+            end
             f.helpBtn = chooserHelp
         end
 
@@ -2151,10 +2171,18 @@ local function OpenLeftClickMenu(anchor)
         return
     end
 
+    if ns.Theme and ns.Theme.PrepareTopOverlayModal then
+        ns.Theme:PrepareTopOverlayModal(leftChooserFrame, 835)
+    end
     if ns.Theme and ns.Theme.ApplyBackdrop then
-        ns.Theme:ApplyBackdrop(leftChooserFrame, "window")
+        local p = ns.Theme:GetPalette()
+        ns.Theme:ApplyBackdrop(leftChooserFrame, "window", p)
+        if leftChooserFrame._solidOpaqueBg and p and p.windowBg then
+            leftChooserFrame._solidOpaqueBg:SetVertexColor(p.windowBg[1], p.windowBg[2], p.windowBg[3], 1.0)
+        end
         ns.Theme:StyleButton(leftChooserFrame.btnMain, "primary")
         ns.Theme:StyleButton(leftChooserFrame.btnSettings, "default")
+        if leftChooserFrame.closeBtn then ns.Theme:StyleButton(leftChooserFrame.closeBtn, "default") end
         if leftChooserFrame.helpBtn and leftChooserFrame.helpBtn.RefreshTheme then
             leftChooserFrame.helpBtn:RefreshTheme()
         end
@@ -6123,12 +6151,13 @@ function MsgPreview:ShowFirstTimePrompt(sampleItem, fromManualTrigger)
     if not m then
         m = CreateFrame("Frame", "SocialCentralMsgPreviewSetupModal", UIParent, "BackdropTemplate")
         m:Hide()
-        m:SetSize(486, 344)
+        m:SetSize(486, 352)
         m:SetPoint("CENTER")
         m:SetFrameStrata("FULLSCREEN_DIALOG")
         m:SetFrameLevel(865)
         m:SetToplevel(true)
         m:EnableMouse(true)
+        m._scBlizzHeaderH = 33
         if m.SetClipsChildren then m:SetClipsChildren(false) end
         if Theme and Theme.MakeMovable then
             Theme:MakeMovable(m, { key = "modal_msg_preview_setup" })
@@ -6145,21 +6174,23 @@ function MsgPreview:ShowFirstTimePrompt(sampleItem, fromManualTrigger)
 
         local ico = m:CreateTexture(nil, "OVERLAY")
         ico:SetSize(18, 18)
-        ico:SetPoint("TOPLEFT", 14, -12)
+        ico:SetPoint("TOPLEFT", 14, -9)
         ico:SetTexture(ICON_TEX)
 
-        local closeBtn = Theme and Theme:CreateButton(m, 22, 20, "X", "default")
-        closeBtn:SetPoint("TOPRIGHT", -10, -10)
-        closeBtn:SetScript("OnClick", function()
-            MsgPreview.sessionPromptDismissed = true
-            m:Hide()
-            local holdDur = MpGetHoldDuration()
-            for _, slot in ipairs(MsgPreview.activeSlots) do
-                if slot.phase == "HOLD" then
-                    slot.holdElapsed = math.max(0, holdDur - 2.0)
+        local closeBtn = Theme and Theme.CreateCloseButton and Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function()
+                MsgPreview.sessionPromptDismissed = true
+                m:Hide()
+                local holdDur = MpGetHoldDuration()
+                for _, slot in ipairs(MsgPreview.activeSlots) do
+                    if slot.phase == "HOLD" then
+                        slot.holdElapsed = math.max(0, holdDur - 2.0)
+                    end
                 end
-            end
-        end)
+            end,
+        }) or Theme:CreateButton(m, 22, 20, "X", "default")
+        closeBtn:SetPoint("TOPRIGHT", -8, -7)
         m.closeBtn = closeBtn
 
         local helpBtn = Theme and Theme:CreateHelpButton(
@@ -6182,16 +6213,16 @@ function MsgPreview:ShowFirstTimePrompt(sampleItem, fromManualTrigger)
         m.titleFs = titleFs
 
         local bodyFs = m:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        bodyFs:SetPoint("TOPLEFT", 16, -40)
-        bodyFs:SetPoint("TOPRIGHT", -16, -40)
+        bodyFs:SetPoint("TOPLEFT", 16, -44)
+        bodyFs:SetPoint("TOPRIGHT", -16, -44)
         bodyFs:SetJustifyH("LEFT")
         bodyFs:SetWordWrap(true)
         bodyFs:SetText(L["You received a message! Would you like SocialCentral to briefly expand a message preview with the sender's icon beside the Minimap? Choose which channels to show:"])
         m.bodyFs = bodyFs
 
         local chanBox = CreateFrame("Frame", nil, m, "BackdropTemplate")
-        chanBox:SetPoint("TOPLEFT", 16, -96)
-        chanBox:SetPoint("TOPRIGHT", -16, -96)
+        chanBox:SetPoint("TOPLEFT", 16, -100)
+        chanBox:SetPoint("TOPRIGHT", -16, -100)
         chanBox:SetHeight(82)
         m.chanBox = chanBox
 
@@ -6367,9 +6398,10 @@ function MsgPreview:ShowFirstTimePrompt(sampleItem, fromManualTrigger)
         m._solidOpaqueBg:SetVertexColor(bg[1], bg[2], bg[3], 1.0)
     end
     if Theme and Theme.ApplyBackdrop then
+        local wellKind = (Theme.IsBlizzard and Theme:IsBlizzard(p)) and "inset" or "surface"
         Theme:ApplyBackdrop(m, "window", p)
-        Theme:ApplyBackdrop(m.chanBox, "surface", p)
-        Theme:ApplyBackdrop(m.ctxBox, "surface", p)
+        Theme:ApplyBackdrop(m.chanBox, wellKind, p)
+        Theme:ApplyBackdrop(m.ctxBox, wellKind, p)
     end
     local baseLvl = (m.GetFrameLevel and m:GetFrameLevel()) or 865
     if m.chanBox then m.chanBox:SetFrameLevel(baseLvl + 2) end
@@ -12682,18 +12714,26 @@ function QuickReply:SyncDockGeometry()
 end
 
 function QuickReply:IsFocusObjectVisibleSafe(kbFocus)
-    if not kbFocus then
-        return false, false
+    if not kbFocus or (ns.Safe and ns.Safe.IsSecret and ns.Safe.IsSecret(kbFocus)) then
+        return false, kbFocus ~= nil
     end
-    local okForb, isForb = pcall(function()
-        return (kbFocus.IsForbidden and kbFocus:IsForbidden()) == true
-    end)
-    if (not okForb) or isForb then
+    local okForb, isForb = true, false
+    if kbFocus.IsForbidden then
+        okForb, isForb = pcall(kbFocus.IsForbidden, kbFocus)
+        if okForb and ns.Safe and ns.Safe.Bool then
+            isForb = ns.Safe.Bool(isForb) == true
+        end
+    end
+    if (not okForb) or (isForb == true) then
         return true, true
     end
-    local okVis, vis = pcall(function()
-        return (not kbFocus.IsVisible) or (kbFocus:IsVisible() == true)
-    end)
+    if not kbFocus.IsVisible then
+        return true, false
+    end
+    local okVis, vis = pcall(kbFocus.IsVisible, kbFocus)
+    if okVis and ns.Safe and ns.Safe.Bool then
+        vis = ns.Safe.Bool(vis)
+    end
     return ((okVis and vis == true) or (not okVis)), false
 end
 

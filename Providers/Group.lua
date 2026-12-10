@@ -4133,10 +4133,20 @@ local function ApplyMaraudonWipeHistoryRepair()
         end
 
         local durDiv = math.max(1, recNew.cdur or recNew.dur or 1)
+        local dmTotalFields = Group._DM_TOTAL_FIELDS
+        if not dmTotalFields then
+            dmTotalFields = { "dmg", "heal", "tkn", "intr", "disp", "myDmg", "myHeal", "myTkn", "myIntr", "myDisp" }
+            Group._DM_TOTAL_FIELDS = dmTotalFields
+        end
+        local dmMemberFields = Group._DM_MEMBER_FIELDS
+        if not dmMemberFields then
+            dmMemberFields = { "dmg", "heal", "tkn", "intr", "disp" }
+            Group._DM_MEMBER_FIELDS = dmMemberFields
+        end
         if type(recOld.dm) == "table" then
             recNew.dm = recNew.dm or {}
             local dmNew, dmOld = recNew.dm, recOld.dm
-            for _, fld in ipairs({ "dmg", "heal", "tkn", "intr", "disp", "myDmg", "myHeal", "myTkn", "myIntr", "myDisp" }) do
+            for _, fld in ipairs(dmTotalFields) do
                 dmNew[fld] = (dmNew[fld] or 0) + (dmOld[fld] or 0)
             end
             dmNew.dps = math.floor(((dmNew.dmg or 0) / durDiv) + 0.5)
@@ -4155,7 +4165,7 @@ local function ApplyMaraudonWipeHistoryRepair()
             for _, nm in ipairs(recNew.m) do
                 local om = type(nm) == "table" and nm.k and oldByKey[nm.k] or nil
                 if om then
-                    for _, fld in ipairs({ "dmg", "heal", "tkn", "intr", "disp" }) do
+                    for _, fld in ipairs(dmMemberFields) do
                         if (om[fld] or 0) > 0 then
                             nm[fld] = (nm[fld] or 0) + om[fld]
                         end

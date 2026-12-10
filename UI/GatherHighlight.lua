@@ -385,9 +385,9 @@ local function EnsureBeaconFrame()
     f._solidOpaqueBg = solid
 
     local accent = f:CreateTexture(nil, "BORDER")
-    accent:SetWidth(4)
-    accent:SetPoint("TOPLEFT", 1, -1)
-    accent:SetPoint("BOTTOMLEFT", 1, 1)
+    accent:SetWidth(2.5)
+    accent:SetPoint("TOPLEFT", 5, -5)
+    accent:SetPoint("BOTTOMLEFT", 5, 5)
     accent:SetTexture(WHITE8X8)
     accent:SetVertexColor(0.24, 0.98, 0.48, 1.0)
     f.accent = accent
@@ -907,6 +907,7 @@ function GatherUI:SyncToggleButton()
     end
 
     local sparklesOn = (s.gatherHighlightEnhanceRange ~= false)
+    local isBlizzBtn = T and T.IsBlizzard and T:IsBlizzard(p)
     if btn.ico then
         if btn.ico.SetDesaturated then
             btn.ico:SetDesaturated(not sparklesOn)
@@ -921,7 +922,14 @@ function GatherUI:SyncToggleButton()
     end
     for _, edge in ipairs(btn._activeRings or {}) do
         edge:SetVertexColor(0.28, 0.96, 0.48, 0.98)
-        edge:SetShown(sparklesOn)
+        edge:SetShown(sparklesOn and (not isBlizzBtn))
+    end
+    if T and T.ApplyBlizzSlotBevel then
+        if sparklesOn then
+            T:ApplyBlizzSlotBevel(btn, 0.30, 0.92, 0.48)
+        else
+            T:ApplyBlizzSlotBevel(btn, 0.72, 0.64, 0.44)
+        end
     end
     if btn.aura then
         btn.aura:SetShown(sparklesOn)
@@ -940,7 +948,7 @@ function GatherUI:SyncToggleButton()
             btn.statusDot:SetVertexColor(0.42, 0.45, 0.50, 0.80)
         end
     end
-    if btn.SetBackdropBorderColor and sparklesOn then
+    if btn.SetBackdropBorderColor and sparklesOn and (not isBlizzBtn) then
         btn:SetBackdropBorderColor(0.30, 0.92, 0.48, 1.0)
     end
     if not btn:IsShown() then
@@ -1011,6 +1019,7 @@ local function EnsurePromptFrame()
     end
 
     local m = CreateFrame("Frame", "SocialCentralGatherPromptModal", UIParent, "BackdropTemplate")
+    m._scBlizzHeaderH = 33
     m:Hide()
     m:SetSize(468, 250)
     m:SetPoint("CENTER", UIParent, "CENTER", 0, 110)

@@ -963,13 +963,23 @@ function Alts:Snapshot(includeBank, force)
     end
 
     local dirtyEquip = self._dirtyEquipSlots
-    self._dirtyEquipSlots = {}
+    if dirtyEquip and next(dirtyEquip) ~= nil then
+        self._dirtyEquipSlots = {}
+    else
+        dirtyEquip = self._emptyScratchMap or {}
+        self._emptyScratchMap = dirtyEquip
+    end
     local fullEquip = force or (not isOwnerMatch) or (self._dirtyEquipAll == true)
     self._dirtyEquipAll = false
     local equipment, equipChanged = SnapshotEquipmentDelta(type(prev) == "table" and prev.equipment or nil, dirtyEquip, fullEquip, key)
 
     local dirtyBags = self._dirtyBags
-    self._dirtyBags = {}
+    if dirtyBags and next(dirtyBags) ~= nil then
+        self._dirtyBags = {}
+    else
+        dirtyBags = self._emptyScratchMap or {}
+        self._emptyScratchMap = dirtyBags
+    end
     local fullBags = force or (not isOwnerMatch) or (self._dirtyBagsAll == true)
     self._dirtyBagsAll = false
     local bags, bagFree, bagTotal, bagsChanged = SnapshotBagsIncremental(prev, dirtyBags, fullBags, key)
@@ -1020,7 +1030,9 @@ function Alts:Snapshot(includeBank, force)
     local fullReps = force or (not isOwnerMatch) or (self._dirtyReps ~= false) or type(prev) ~= "table" or type(prev.reputations) ~= "table"
     local reputations = fullReps and SnapshotReputations(prev and prev.reputations) or prev.reputations
     self._dirtyReps = false
-    local marks = SnapshotMarksFromStorage(bags, bank)
+    local marks = (bagsChanged or bankChanged or type(prev) ~= "table" or type(prev.marks) ~= "table")
+        and SnapshotMarksFromStorage(bags, bank)
+        or prev.marks
     local hasNewMail = (HasNewMail and Safe.Value(Safe.Call(HasNewMail)) == true) or false
     local mailSenders = nil
     local mailSince = nil
@@ -1029,12 +1041,9 @@ function Alts:Snapshot(includeBank, force)
             local okM, s1, s2, s3 = pcall(GetLatestThreeSenders)
             if okM then
                 local list = {}
-                for _, rawS in ipairs({ s1, s2, s3 }) do
-                    local cleanS = Safe.String(rawS)
-                    if cleanS and cleanS ~= "" then
-                        list[#list + 1] = cleanS
-                    end
-                end
+                local c1 = Safe.String(s1); if c1 and c1 ~= "" then list[#list + 1] = c1 end
+                local c2 = Safe.String(s2); if c2 and c2 ~= "" then list[#list + 1] = c2 end
+                local c3 = Safe.String(s3); if c3 and c3 ~= "" then list[#list + 1] = c3 end
                 if #list > 0 then
                     mailSenders = list
                 end
@@ -1052,20 +1061,22 @@ function Alts:Snapshot(includeBank, force)
         nextItemSeq = nextItemSeq + 1
     end
     local wasResting = (IsResting and Safe.Value(Safe.Call(IsResting)) == true) or false
-    local durPct = nil
-    if GetInventoryItemDurability then
-        local dCur, dMax = 0, 0
-        for slotId = 1, EQUIP_SLOT_COUNT do
-            local okD, cVal, mVal = pcall(GetInventoryItemDurability, slotId)
-            cVal = okD and Safe.Number(cVal) or nil
-            mVal = okD and Safe.Number(mVal) or nil
-            if cVal and mVal and mVal > 0 then
-                dCur = dCur + cVal
-                dMax = dMax + mVal
+    local needDurability = force or (not isOwnerMatch) or equipChanged or (self._dirtyDurability ~= false) or type(prev) ~= "table" or prev.durabilityPct == nil
+    local durPct = (type(prev) == "table") and prev.durabilityPct or nil
+    if needDurability then
+        self._dirtyDurability = false
+        if GetInventoryItemDurability then
+            local dCur, dMax = 0, 0
+            for slotId = 1, EQUIP_SLOT_COUNT do
+                local okD, cVal, mVal = pcall(GetInventoryItemDurability, slotId)
+                cVal = okD and Safe.Number(cVal) or nil
+                mVal = okD and Safe.Number(mVal) or nil
+                if cVal and mVal and mVal > 0 then
+                    dCur = dCur + cVal
+                    dMax = dMax + mVal
+                end
             end
-        end
-        if dMax > 0 then
-            durPct = math.floor((dCur / dMax) * 100 + 0.5)
+            durPct = (dMax > 0) and math.floor((dCur / dMax) * 100 + 0.5) or nil
         end
     end
     local prevValidRealm = type(prev) == "table" and prev.realmName and (not Compat.LooksLikeServerRealm or Compat.LooksLikeServerRealm(prev.realmName))
@@ -1228,12 +1239,9 @@ function Alts:UpdateScalars()
                 local okM, s1, s2, s3 = pcall(GetLatestThreeSenders)
                 if okM then
                     local list = {}
-                    for _, rawS in ipairs({ s1, s2, s3 }) do
-                        local cleanS = Safe.String(rawS)
-                        if cleanS and cleanS ~= "" then
-                            list[#list + 1] = cleanS
-                        end
-                    end
+                    local c1 = Safe.String(s1); if c1 and c1 ~= "" then list[#list + 1] = c1 end
+                    local c2 = Safe.String(s2); if c2 and c2 ~= "" then list[#list + 1] = c2 end
+                    local c3 = Safe.String(s3); if c3 and c3 ~= "" then list[#list + 1] = c3 end
                     if #list > 0 then
                         rec.mailSenders = list
                     end
@@ -2928,6 +2936,9 @@ local function AppendAltItemTooltip(tooltip, data, isLegacyHook)
     if not showOwnCounts and not showRecipesTip then return end
 
     local itemID = (type(data) == "table" and Safe and Safe.Number) and Safe.Number(data.id) or nil
+    if itemID and itemID > 0 and tooltip._scAltItemId == itemID then
+        return
+    end
     local tipItemName, tipLink = nil, nil
     if tooltip.GetItem then
         local ok, gName, gLink = pcall(tooltip.GetItem, tooltip)
@@ -3318,7 +3329,7 @@ local function SyncMailPickerBar(mailComposeFrame)
         local cbg = (pal and (pal.cardBg or pal.windowBg)) or { 0.08, 0.075, 0.07 }
         mailPickerBar._solidOpaqueBg:SetVertexColor(cbg[1] or 0.08, cbg[2] or 0.075, cbg[3] or 0.07, 1.0)
     end
-    if mailPickerBar.SetBackdropBorderColor and pal then
+    if mailPickerBar.SetBackdropBorderColor and pal and not (ns.Theme and ns.Theme.IsBlizzard and ns.Theme:IsBlizzard(pal)) then
         local bc = pal.accentBorder or pal.border or { 0.55, 0.45, 0.25 }
         mailPickerBar:SetBackdropBorderColor(bc[1], bc[2], bc[3], 0.95)
     end
@@ -3998,6 +4009,14 @@ function Alts:Init()
         self._instanceInfoReady = true
         self._dirtyLocks = true
         self:QueueSnapshot(false, 0.8)
+    end)
+
+    ns.RegisterEvent(self, "UPDATE_INVENTORY_DURABILITY", function()
+        self._dirtyDurability = true
+    end)
+
+    ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
+        self._dirtyDurability = true
     end)
 
     ns.RegisterEvent(self, "BANKFRAME_OPENED", function()
