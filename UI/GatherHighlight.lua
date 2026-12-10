@@ -1349,14 +1349,13 @@ function GatherUI:MaybePromptGatherTutorial()
 end
 
 local function IsSafeBlizzSettingsFrameShown(frame)
-    if not frame or not frame.IsForbidden then
+    if type(frame) ~= "table" or not frame.IsForbidden or not (ns.Safe and ns.Safe.MethodBool) then
         return false
     end
-    local okF, forb = pcall(frame.IsForbidden, frame)
-    if not okF or forb then
+    if ns.Safe.MethodBool(frame, "IsForbidden") ~= false then
         return false
     end
-    return (frame.IsShown and frame:IsShown()) == true
+    return ns.Safe.MethodBool(frame, "IsShown") == true
 end
 
 function GatherUI:ShowInteractKeySearchGuide()

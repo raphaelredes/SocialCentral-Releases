@@ -937,12 +937,19 @@ local function SyncHelpButtonVisual(btn, pal, hovered)
     if not btn then return end
     local p = pal or Theme:GetPalette()
     local isBlizz = Theme:IsBlizzard(p)
-    local isHov = (hovered ~= nil) and (hovered == true) or (btn._scHelpHovered == true)
+    local isHov
+    if hovered ~= nil then
+        isHov = (hovered == true)
+    else
+        isHov = (btn._scHelpHovered == true)
+    end
     local useBlizzCoin = isBlizz and (not IsChatExcludedVisual(btn))
     if useBlizzCoin then
         if btn._scGradBg then btn._scGradBg:Hide() end
         if btn._scBtnShadow then btn._scBtnShadow:Hide() end
         if btn._scBtnGloss then btn._scBtnGloss:Hide() end
+        if btn._scHelpLiteBg then btn._scHelpLiteBg:Hide() end
+        if btn._scHelpLiteBorder then btn._scHelpLiteBorder:Hide() end
         if btn._scAppliedBackdrop ~= nil and btn.SetBackdrop then
             btn:SetBackdrop(nil)
             btn._scAppliedBackdrop = nil
@@ -991,6 +998,33 @@ local function SyncHelpButtonVisual(btn, pal, hovered)
     end
     if btn._scHelpBlizzRing then
         btn._scHelpBlizzRing:Hide()
+    end
+    if btn._scLiteHelpBtn then
+        if not btn._scHelpLiteBorder then
+            local lbr = btn:CreateTexture(nil, "BACKGROUND", nil, -3)
+            lbr:SetAllPoints(btn)
+            btn._scHelpLiteBorder = lbr
+        end
+        if not btn._scHelpLiteBg then
+            local lbg = btn:CreateTexture(nil, "BACKGROUND", nil, -2)
+            lbg:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
+            lbg:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
+            btn._scHelpLiteBg = lbg
+        end
+        local bgCol = isHov and (p.btnHoverBg or { 0.20, 0.24, 0.30, 0.95 }) or (p.btnBg or { 0.13, 0.16, 0.21, 0.92 })
+        local brCol = isHov and (p.accentBorder or { 0.88, 0.72, 0.30, 1.0 }) or (p.btnBorder or { 0.32, 0.38, 0.48, 0.90 })
+        btn._scHelpLiteBg:SetColorTexture(bgCol[1], bgCol[2], bgCol[3], bgCol[4] or 0.95)
+        btn._scHelpLiteBorder:SetColorTexture(brCol[1], brCol[2], brCol[3], brCol[4] or 0.90)
+        btn._scHelpLiteBg:Show()
+        btn._scHelpLiteBorder:Show()
+        if btn.ico then
+            if isHov then
+                btn.ico:SetVertexColor(1.0, 1.0, 1.0, 1)
+            else
+                btn.ico:SetVertexColor(0.94, 0.90, 0.80, 1)
+            end
+        end
+        btn._scThemeKey = p and p.key or "dark"
     end
 end
 
@@ -1219,7 +1253,61 @@ end
 
 --- Apply a flat, bordered, or Blizzard-official backdrop to a frame created with BackdropTemplate.
 function Theme:ApplyBackdrop(frame, kind, palette)
-    if not frame or not frame.SetBackdrop then
+    if not frame then
+        return
+    end
+    if not frame.SetBackdrop then
+        if not (frame._scIsListRow or frame._scLiteFlatBg) then
+            return
+        end
+        local p = palette or self:GetPalette()
+        local resolvedKind = kind or "surface"
+        local sig = resolvedKind .. ":" .. tostring(p and p.key or "dark") .. ":lite"
+        if frame._scBackdropSig == sig then
+            return
+        end
+        frame._scBackdropSig = sig
+        if resolvedKind == "none" then
+            if frame._scFlatBg then
+                frame._scFlatBg:Hide()
+            end
+            return
+        end
+        if not frame._scFlatBg and frame.CreateTexture then
+            local bgTex = frame:CreateTexture(nil, "BACKGROUND", nil, -6)
+            bgTex:SetAllPoints(frame)
+            frame._scFlatBg = bgTex
+        end
+        local sc = Theme._SC
+        local br, bgC, bb, ba = 0.08, 0.09, 0.11, 0.72
+        if self:IsBlizzard(p) then
+            if resolvedKind == "row" then
+                local c = sc.blizzRow
+                br, bgC, bb, ba = c[1], c[2], c[3], 0.42
+            elseif resolvedKind == "rowAlt" then
+                local c = sc.blizzRowAlt
+                br, bgC, bb, ba = c[1], c[2], c[3], 0.25
+            else
+                br, bgC, bb, ba = 0.22, 0.17, 0.08, 0.55
+            end
+            if frame.GetObjectType and frame:GetObjectType() == "Button" and not frame._foreverRowHl then
+                local hl = frame:CreateTexture(nil, "HIGHLIGHT")
+                hl:SetAllPoints(frame)
+                hl:SetColorTexture(0.95, 0.78, 0.28, 0.10)
+                frame._foreverRowHl = hl
+            end
+        else
+            local col = (resolvedKind == "row" and p.rowBg)
+                or (resolvedKind == "rowAlt" and p.rowAltBg)
+                or p.surfaceBg
+            if col then
+                br, bgC, bb, ba = col[1], col[2], col[3], col[4] or 0.90
+            end
+        end
+        if frame._scFlatBg then
+            frame._scFlatBg:SetColorTexture(br, bgC, bb, ba)
+            frame._scFlatBg:Show()
+        end
         return
     end
     local p = palette or self:GetPalette()
@@ -1863,7 +1951,7 @@ local function ApplyButtonColors(btn, hovered)
     end
     if btn._scIsHelpBtn then
         SyncHelpButtonVisual(btn, p, hovered)
-        if Theme:IsBlizzard(p) and (not IsChatExcludedVisual(btn)) then
+        if btn._scLiteHelpBtn or (Theme:IsBlizzard(p) and (not IsChatExcludedVisual(btn))) then
             return
         end
     end
@@ -2939,7 +3027,7 @@ function Theme:StyleButton(btn, variant)
     end
     if btn._scIsHelpBtn then
         SyncHelpButtonVisual(btn)
-        if self:IsBlizzard() and (not IsChatExcludedVisual(btn)) then
+        if btn._scLiteHelpBtn or (self:IsBlizzard() and (not IsChatExcludedVisual(btn))) then
             return
         end
     end
@@ -3209,20 +3297,18 @@ function Theme:GetLastActiveWindow()
 end
 
 function Theme:IsFrameMouseOverSafe(frm)
-    if not frm then
+    if type(frm) ~= "table" or (ns.Safe and ns.Safe.IsSecret and ns.Safe.IsSecret(frm)) then
         return false
     end
-    local okForb, isForb = pcall(frm.IsForbidden, frm)
-    if not okForb or isForb then
-        return false
-    end
-    local okVis, isVis = pcall(frm.IsVisible, frm)
-    if not okVis or not isVis then
-        return false
-    end
-    if frm.IsMouseOver then
-        local okHov, isHov = pcall(frm.IsMouseOver, frm)
-        return okHov and isHov == true
+    local safeMethodBool = ns.Safe and ns.Safe.MethodBool
+    if safeMethodBool then
+        if frm.IsForbidden and safeMethodBool(frm, "IsForbidden") ~= false then
+            return false
+        end
+        if safeMethodBool(frm, "IsVisible") ~= true then
+            return false
+        end
+        return safeMethodBool(frm, "IsMouseOver") == true
     end
     return false
 end
@@ -8171,6 +8257,9 @@ end
 
 local function HelpBtn_OnEnter(selfBtn)
     selfBtn._scHelpHovered = true
+    if selfBtn._scLiteHelpBtn then
+        SyncHelpButtonVisual(selfBtn, nil, true)
+    end
     RefreshHelpButtonPulseState(selfBtn)
     if selfBtn.ico then
         selfBtn.ico:SetVertexColor(1.0, 1.0, 1.0, 1)
@@ -8195,6 +8284,9 @@ end
 
 local function HelpBtn_OnLeave(selfBtn)
     selfBtn._scHelpHovered = false
+    if selfBtn._scLiteHelpBtn then
+        SyncHelpButtonVisual(selfBtn, nil, false)
+    end
     if selfBtn.ico then
         selfBtn.ico:SetVertexColor(0.94, 0.90, 0.80, 1)
     end
@@ -8234,11 +8326,14 @@ end
 --- Create a standardized native-icon '?' help button beside an option or feature bar.
 function Theme:CreateHelpButton(parent, title, whatText, howText, size, opts)
     local sz = size or 16
-    local btn = self:CreateButton(parent, sz, sz, "", "default")
+    local btn = CreateFrame("Button", nil, parent)
+    btn:SetSize(sz, sz)
+    btn._scVariant = "default"
     btn._scIsHelpBtn = true
+    btn._scLiteHelpBtn = true
     btn:SetHitRectInsets(-2, -2, -2, -2)
 
-    local aura = btn:CreateTexture(nil, "BACKGROUND", nil, -1)
+    local aura = btn:CreateTexture(nil, "BACKGROUND", nil, -4)
     aura:SetSize(sz + 6, sz + 6)
     aura:SetPoint("CENTER", btn, "CENTER", 0, 0)
     aura:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\toast-glow")
@@ -10104,12 +10199,24 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
         local total = #self.items
         if total == 0 then
             local hasEmpty = (self.emptyText ~= nil and self.emptyText ~= "")
-            emptyLabel:SetText(self.emptyText or "")
-            emptyLabel:SetShown(hasEmpty)
-            emptyRule:Hide()
+            local emptyTxt = self.emptyText or ""
+            if list._scEmptyTxt ~= emptyTxt then
+                list._scEmptyTxt = emptyTxt
+                emptyLabel:SetText(emptyTxt)
+            end
+            if emptyLabel:IsShown() ~= hasEmpty then
+                emptyLabel:SetShown(hasEmpty)
+            end
+            if emptyRule:IsShown() then
+                emptyRule:Hide()
+            end
         else
-            emptyLabel:Hide()
-            emptyRule:Hide()
+            if emptyLabel:IsShown() then
+                emptyLabel:Hide()
+            end
+            if emptyRule:IsShown() then
+                emptyRule:Hide()
+            end
         end
 
         local firstIndex = math.floor(self.offset / self.rowHeight) + 1
@@ -10151,13 +10258,27 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
             if thumb:IsShown() then
                 thumb:Hide()
             end
-            if scrollUpBtn and scrollUpBtn.SetEnabled then scrollUpBtn:SetEnabled(false) end
-            if scrollDownBtn and scrollDownBtn.SetEnabled then scrollDownBtn:SetEnabled(false) end
+            if scrollUpBtn and scrollUpBtn.SetEnabled and scrollUpBtn._scEnabledState ~= false then
+                scrollUpBtn._scEnabledState = false
+                scrollUpBtn:SetEnabled(false)
+            end
+            if scrollDownBtn and scrollDownBtn.SetEnabled and scrollDownBtn._scEnabledState ~= false then
+                scrollDownBtn._scEnabledState = false
+                scrollDownBtn:SetEnabled(false)
+            end
             list._scThumbH = nil
             list._scThumbPos = nil
         else
-            if scrollUpBtn and scrollUpBtn.SetEnabled then scrollUpBtn:SetEnabled(self.offset > 0.5) end
-            if scrollDownBtn and scrollDownBtn.SetEnabled then scrollDownBtn:SetEnabled(self.offset < (maxOffset - 0.5)) end
+            local upEn = (self.offset > 0.5)
+            local dnEn = (self.offset < (maxOffset - 0.5))
+            if scrollUpBtn and scrollUpBtn.SetEnabled and scrollUpBtn._scEnabledState ~= upEn then
+                scrollUpBtn._scEnabledState = upEn
+                scrollUpBtn:SetEnabled(upEn)
+            end
+            if scrollDownBtn and scrollDownBtn.SetEnabled and scrollDownBtn._scEnabledState ~= dnEn then
+                scrollDownBtn._scEnabledState = dnEn
+                scrollDownBtn:SetEnabled(dnEn)
+            end
             if not thumb:IsShown() then
                 thumb:Show()
             end
@@ -11504,20 +11625,15 @@ local function IsSocialCentralMenuOwner(owner)
 end
 
 local function IsSafeAccessibleMenuFrame(frame, allowProtected)
-    if not frame then
+    if type(frame) ~= "table" or (ns.Safe and ns.Safe.IsSecret and ns.Safe.IsSecret(frame)) then
         return false
     end
-    if frame.IsForbidden then
-        local okF, forb = pcall(frame.IsForbidden, frame)
-        if not okF or forb then
-            return false
-        end
+    local safeMethodBool = ns.Safe and ns.Safe.MethodBool
+    if frame.IsForbidden and safeMethodBool and safeMethodBool(frame, "IsForbidden") ~= false then
+        return false
     end
-    if (not allowProtected) and frame.IsProtected then
-        local okP, prot = pcall(frame.IsProtected, frame)
-        if not okP or prot then
-            return false
-        end
+    if (not allowProtected) and frame.IsProtected and safeMethodBool and safeMethodBool(frame, "IsProtected") ~= false then
+        return false
     end
     return true
 end
@@ -11526,11 +11642,7 @@ local function IsSafeFrameShown(frame, allowProtected)
     if not IsSafeAccessibleMenuFrame(frame, allowProtected) then
         return false
     end
-    if frame.IsShown then
-        local okS, shown = pcall(frame.IsShown, frame)
-        return okS and shown == true
-    end
-    return false
+    return ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(frame, "IsShown") == true or false
 end
 
 local function IsRealUiFrame(obj)
@@ -11586,10 +11698,13 @@ local function GetOwnerOverlayLevel(owner)
         if cur.IsShown and cur.GetFrameStrata and cur.GetFrameLevel then
             local okSh, sh = pcall(cur.IsShown, cur)
             local okSt, st = pcall(cur.GetFrameStrata, cur)
-            if okSh and sh and okSt and st == "FULLSCREEN_DIALOG" then
+            local safeSh = okSh and ((ns.Safe and ns.Safe.Bool and ns.Safe.Bool(sh)) == true)
+            local safeSt = okSt and ((ns.Safe and ns.Safe.String and ns.Safe.String(st)) == "FULLSCREEN_DIALOG")
+            if safeSh and safeSt then
                 local okLvl, lvl = pcall(cur.GetFrameLevel, cur)
-                if okLvl and type(lvl) == "number" and lvl > best then
-                    best = lvl
+                local safeLvl = okLvl and (ns.Safe and ns.Safe.Number and ns.Safe.Number(lvl)) or nil
+                if safeLvl and safeLvl > best then
+                    best = safeLvl
                 end
             end
         end
@@ -11622,11 +11737,8 @@ end
 local function IsAnyBlizzardMenuOpenNow()
     local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
     if mgr then
-        if mgr.IsAnyMenuOpen then
-            local okA, anyOpen = pcall(mgr.IsAnyMenuOpen, mgr)
-            if okA and anyOpen == true then
-                return true
-            end
+        if ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(mgr, "IsAnyMenuOpen") == true then
+            return true
         end
         if mgr.GetOpenMenu then
             local okG, om = pcall(mgr.GetOpenMenu, mgr)
@@ -11891,7 +12003,7 @@ local function ElevateSingleMenuFrame(mf, minLevel, topOverlay, depth)
         mf:HookScript("OnShow", function(selfMf)
             local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
             local anyOverlay = Theme:GetHighestShownOverlayLevel() > 0
-            if Theme._lastMenuWasSocialCentral or anyOverlay or (mgr and mgr.IsAnyMenuOpen and mgr:IsAnyMenuOpen() and (Theme._menuElevationUntil or 0) >= ((_G.GetTime and _G.GetTime()) or 0)) then
+            if Theme._lastMenuWasSocialCentral or anyOverlay or ((ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(mgr, "IsAnyMenuOpen") == true) and (Theme._menuElevationUntil or 0) >= ((_G.GetTime and _G.GetTime()) or 0)) then
                 Theme:ElevateOpenBlizzardMenus()
             end
         end)
@@ -12335,29 +12447,70 @@ do
         end
     end
 
-    local function ComputeStreamLineMetrics(fs, rawText, maxInnerWidth, fontSize)
+    local function ComputeStreamLineMetrics(fs, rawText, maxInnerWidth, fontSize, cacheTbl, cacheBucketKey)
+        local txt = rawText or ""
         local maxW = math.max(80, math.floor(maxInnerWidth or 80))
-        if fs.SetWordWrap then
+        if cacheTbl and cacheBucketKey then
+            local bucket = cacheTbl[cacheBucketKey]
+            local hit = bucket and bucket[txt]
+            if hit then
+                return hit[1], hit[2], hit[3]
+            end
+        end
+        if fs._scLastWordWrap ~= false and fs.SetWordWrap then
+            fs._scLastWordWrap = false
             fs:SetWordWrap(false)
         end
-        if fs.SetHeight then
+        if fs.SetHeight and fs._scLastHZero ~= true then
+            fs._scLastHZero = true
             fs:SetHeight(0)
         end
-        fs:SetWidth(2048)
-        fs:SetText(rawText or "")
+        if fs._scLastSetW ~= 2048 then
+            fs._scLastSetW = 2048
+            fs:SetWidth(2048)
+        end
+        fs:SetText(txt)
         local naturalW = math.ceil((fs.GetStringWidth and fs:GetStringWidth()) or 0)
         local effW = math.max(24, math.min(maxW, naturalW + 4))
-        if fs.SetWordWrap then
-            fs:SetWordWrap(true)
-        end
-        -- Measure 1px narrower when wrapping at max width so subpixel UI scaling cannot add an extra uncounted line.
-        local wrapMeasW = (effW >= maxW) and math.max(24, effW - 1) or effW
-        fs:SetWidth(wrapMeasW)
-        fs:SetText(rawText or "")
-        local measuredH = (fs.GetStringHeight and fs:GetStringHeight()) or fontSize or 12
+        local measuredH
         local linePx = math.max(10, math.ceil(fontSize or 12))
+        if (naturalW + 4) < maxW and not txt:find("\n", 1, true) then
+            measuredH = (fs.GetStringHeight and fs:GetStringHeight()) or fontSize or 12
+        else
+            if fs._scLastWordWrap ~= true and fs.SetWordWrap then
+                fs._scLastWordWrap = true
+                fs:SetWordWrap(true)
+            end
+            -- Measure 1px narrower when wrapping at max width so subpixel UI scaling cannot add an extra uncounted line.
+            local wrapMeasW = (effW >= maxW) and math.max(24, effW - 1) or effW
+            if fs._scLastSetW ~= wrapMeasW then
+                fs._scLastSetW = wrapMeasW
+                fs:SetWidth(wrapMeasW)
+            end
+            fs:SetText(txt)
+            measuredH = (fs.GetStringHeight and fs:GetStringHeight()) or fontSize or 12
+        end
         local totalPx = math.max(linePx, math.ceil(measuredH))
         local wrappedRows = math.max(1, math.floor((totalPx / math.max(1, linePx)) + 0.35))
+        if cacheTbl and cacheBucketKey then
+            local bucket = cacheTbl[cacheBucketKey]
+            if not bucket then
+                bucket = {}
+                cacheTbl[cacheBucketKey] = bucket
+                cacheTbl._counts = cacheTbl._counts or {}
+                cacheTbl._counts[cacheBucketKey] = 0
+            end
+            local cnt = cacheTbl._counts[cacheBucketKey] or 0
+            if cnt >= 500 then
+                wipe(bucket)
+                cnt = 0
+            end
+            if not bucket[txt] then
+                cnt = cnt + 1
+                cacheTbl._counts[cacheBucketKey] = cnt
+            end
+            bucket[txt] = { totalPx, wrappedRows, effW }
+        end
         return totalPx, wrappedRows, effW
     end
 
@@ -12623,8 +12776,12 @@ do
         local sBg = (pal and pal.surfaceBg) or { 0.08, 0.10, 0.14 }
         local sBd = (pal and (pal.surfaceBorder or pal.windowBorder)) or { 0.30, 0.38, 0.50 }
         local mutedCol = (pal and pal.textMuted) or { 0.76, 0.84, 0.94 }
-        pill:SetBackdropColor(sBg[1], sBg[2], sBg[3], 0.95)
-        pill:SetBackdropBorderColor(sBd[1] or 0.30, sBd[2] or 0.38, sBd[3] or 0.50, 0.85)
+        if pill._bg then
+            pill._bg:SetColorTexture(sBg[1], sBg[2], sBg[3], 0.95)
+        end
+        if pill._border then
+            pill._border:SetColorTexture(sBd[1] or 0.30, sBd[2] or 0.38, sBd[3] or 0.50, 0.85)
+        end
         pill.fs:SetTextColor(mutedCol[1] or 0.76, mutedCol[2] or 0.84, mutedCol[3] or 0.94, 1.0)
         pill.fs:SetWidth(0)
         pill.fs:SetText(lineFrame._hoverTimeStr)
@@ -12692,6 +12849,8 @@ do
         vp._fontPath = initPath or "Fonts\\FRIZQT__.TTF"
         vp._fontSize = initSize or 14
         vp._fontFlags = initFlags or ""
+        vp._fontSig = tostring(vp._fontPath) .. ":" .. tostring(vp._fontSize) .. ":" .. tostring(vp._fontFlags)
+        vp._measureCache = {}
 
         local measureFs = vp:CreateFontString(nil, "ARTWORK")
         measureFs:SetAlpha(0)
@@ -12751,15 +12910,25 @@ do
             local maxLineW = 24
             local bodyFontSize = vp._fontSize or 12
             local hdrFontSize = math.max(10, bodyFontSize - 1)
+            local fontSig = vp._fontSig or ""
+            local maxW = math.max(80, math.floor(headTextW or 80))
             for li = 1, lineCount do
                 local ln = item.lines[li]
                 local useSize = ln.isHeader and hdrFontSize or bodyFontSize
-                if ln.isHeader and vp._measureFs and hdrFontSize ~= bodyFontSize then
-                    vp._measureFs:SetFont(vp._fontPath, hdrFontSize, vp._fontFlags)
-                end
-                local lh, wrappedRows, effW = ComputeStreamLineMetrics(vp._measureFs, ln.text, headTextW, useSize)
-                if ln.isHeader and vp._measureFs and hdrFontSize ~= bodyFontSize then
-                    vp._measureFs:SetFont(vp._fontPath, bodyFontSize, vp._fontFlags)
+                local mBucketKey = fontSig .. ":" .. tostring(useSize) .. ":" .. tostring(maxW)
+                local bucket = vp._measureCache and vp._measureCache[mBucketKey]
+                local hit = bucket and bucket[ln.text or ""]
+                local lh, wrappedRows, effW
+                if hit then
+                    lh, wrappedRows, effW = hit[1], hit[2], hit[3]
+                else
+                    if ln.isHeader and vp._measureFs and hdrFontSize ~= bodyFontSize then
+                        vp._measureFs:SetFont(vp._fontPath, hdrFontSize, vp._fontFlags)
+                    end
+                    lh, wrappedRows, effW = ComputeStreamLineMetrics(vp._measureFs, ln.text, headTextW, useSize, vp._measureCache, mBucketKey)
+                    if ln.isHeader and vp._measureFs and hdrFontSize ~= bodyFontSize then
+                        vp._measureFs:SetFont(vp._fontPath, bodyFontSize, vp._fontFlags)
+                    end
                 end
                 if effW > maxLineW then
                     maxLineW = effW
@@ -12787,7 +12956,8 @@ do
         local function MeasureDividerItem(item, divTextW)
             -- AcquireDividerRow insets row.fs by -2 top and +2 bottom (4px total).
             local padY = 4
-            local lh = ComputeStreamLineMetrics(vp._measureFs, item.text, divTextW, vp._fontSize)
+            local mBucketKey = (vp._fontSig or "") .. ":D:" .. tostring(math.max(80, math.floor(divTextW or 80)))
+            local lh = ComputeStreamLineMetrics(vp._measureFs, item.text, divTextW, vp._fontSize, vp._measureCache, mBucketKey)
             item.textHeight = lh
             item.height = math.max(item.isNotice and 17 or 15, lh + padY)
         end
@@ -13020,7 +13190,7 @@ do
             block.bubbleChrome = CreateChatBubbleChrome(bubbleBox)
             block.bubbleBox = bubbleBox
 
-            local pill = CreateFrame("Frame", nil, block, "BackdropTemplate")
+            local pill = CreateFrame("Frame", nil, block)
             pill:SetHeight(14)
             pill:SetWidth(42)
             pill:SetFrameLevel((block:GetFrameLevel() or 3) + 4)
@@ -13028,12 +13198,11 @@ do
             if pill.EnableMouseWheel then
                 pcall(pill.EnableMouseWheel, pill, false)
             end
-            pill:SetBackdrop({
-                bgFile = WHITE8X8,
-                edgeFile = WHITE8X8,
-                edgeSize = 1,
-                insets = { left = 1, right = 1, top = 1, bottom = 1 },
-            })
+            pill._border = pill:CreateTexture(nil, "BACKGROUND", nil, 0)
+            pill._border:SetAllPoints(pill)
+            pill._bg = pill:CreateTexture(nil, "BACKGROUND", nil, 1)
+            pill._bg:SetPoint("TOPLEFT", pill, "TOPLEFT", 1, -1)
+            pill._bg:SetPoint("BOTTOMRIGHT", pill, "BOTTOMRIGHT", -1, 1)
             local pFs = pill:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             pFs:SetPoint("CENTER", pill, "CENTER", 0, 0)
             if pFs.SetShadowColor then pFs:SetShadowColor(0, 0, 0, 0.95) end
@@ -13185,11 +13354,30 @@ do
             local needHeightRepair = false
             local canRepair = (not self._inHeightRepair)
             local linePx = math.max(10, math.ceil(self._fontSize or 12))
-            for idx = 1, #items do
+            local totalItems = #items
+            local firstVisIdx = 1
+            if totalItems > 8 then
+                local lo, hi = 1, totalItems
+                firstVisIdx = totalItems + 1
+                local targetTop = viewTop - 2
+                while lo <= hi do
+                    local mid = math.floor((lo + hi) * 0.5)
+                    if (items[mid].yBottom or 0) >= targetTop then
+                        firstVisIdx = mid
+                        hi = mid - 1
+                    else
+                        lo = mid + 1
+                    end
+                end
+            end
+            for idx = firstVisIdx, totalItems do
                 local it = items[idx]
                 local iTop = it.yTop or 0
+                if iTop > (viewBot + 2) then
+                    break
+                end
                 local iBot = it.yBottom or 0
-                if iBot >= (viewTop - 2) and iTop <= (viewBot + 2) then
+                if iBot >= (viewTop - 2) then
                     local relY = -(iTop - viewTop)
                     if it.kind == "TURN" then
                         usedTurns = usedTurns + 1
@@ -13208,10 +13396,17 @@ do
                         if block.hoverTimePill and (block.hoverTimePill:GetFrameLevel() or 0) ~= (baseLvl + 5) then
                             block.hoverTimePill:SetFrameLevel(baseLvl + 5)
                         end
-                        block:ClearAllPoints()
-                        block:SetPoint("TOPLEFT", self, "TOPLEFT", 1, relY)
-                        block:SetPoint("TOPRIGHT", self, "TOPRIGHT", -1, relY)
-                        block:SetHeight(it.height or 18)
+                        local wantBlockH = it.height or 18
+                        if block._scRelY ~= relY then
+                            block._scRelY = relY
+                            block:ClearAllPoints()
+                            block:SetPoint("TOPLEFT", self, "TOPLEFT", 1, relY)
+                            block:SetPoint("TOPRIGHT", self, "TOPRIGHT", -1, relY)
+                        end
+                        if block._scBlockH ~= wantBlockH then
+                            block._scBlockH = wantBlockH
+                            block:SetHeight(wantBlockH)
+                        end
                         block._item = it
 
                         local isSelfTurn = (it.isSelf == true)
@@ -13219,17 +13414,21 @@ do
                         local bubbleW = math.max(44, math.min(blockW - (STREAM_BUBBLE_MARGIN_X * 2), it.bubbleW or blockW))
                         local bubbleAnchorTarget = block.bubbleBox or block
                         if block.bubbleBox then
-                            block.bubbleBox:ClearAllPoints()
-                            if isSelfTurn then
-                                block.bubbleBox:SetPoint("TOPRIGHT", block, "TOPRIGHT", -STREAM_BUBBLE_MARGIN_X, 0)
-                                block.bubbleBox:SetPoint("BOTTOMRIGHT", block, "BOTTOMRIGHT", -STREAM_BUBBLE_MARGIN_X, 0)
-                            else
-                                block.bubbleBox:SetPoint("TOPLEFT", block, "TOPLEFT", STREAM_BUBBLE_MARGIN_X, 0)
-                                block.bubbleBox:SetPoint("BOTTOMLEFT", block, "BOTTOMLEFT", STREAM_BUBBLE_MARGIN_X, 0)
-                            end
-                            block.bubbleBox:SetWidth(bubbleW)
-                            if block.bubbleChrome then
-                                LayoutChatBubbleChrome(block.bubbleChrome, block.bubbleBox, bubbleW, bubbleH, isSelfTurn)
+                            local bubbleSig = (isSelfTurn and "R:" or "L:") .. tostring(bubbleW) .. ":" .. tostring(bubbleH)
+                            if block._scBubbleSig ~= bubbleSig then
+                                block._scBubbleSig = bubbleSig
+                                block.bubbleBox:ClearAllPoints()
+                                if isSelfTurn then
+                                    block.bubbleBox:SetPoint("TOPRIGHT", block, "TOPRIGHT", -STREAM_BUBBLE_MARGIN_X, 0)
+                                    block.bubbleBox:SetPoint("BOTTOMRIGHT", block, "BOTTOMRIGHT", -STREAM_BUBBLE_MARGIN_X, 0)
+                                else
+                                    block.bubbleBox:SetPoint("TOPLEFT", block, "TOPLEFT", STREAM_BUBBLE_MARGIN_X, 0)
+                                    block.bubbleBox:SetPoint("BOTTOMLEFT", block, "BOTTOMLEFT", STREAM_BUBBLE_MARGIN_X, 0)
+                                end
+                                block.bubbleBox:SetWidth(bubbleW)
+                                if block.bubbleChrome then
+                                    LayoutChatBubbleChrome(block.bubbleChrome, block.bubbleBox, bubbleW, bubbleH, isSelfTurn)
+                                end
                             end
                         end
 
@@ -13252,10 +13451,19 @@ do
                             lf._threadKey = ln.threadKey
                             lf._wrappedRows = ln.wrappedRows or 1
                             lf._hoverTimeStr = (not ln.isHeader and ln.ts and ln.ts > 0) and date("%H:%M:%S", ln.ts) or nil
-                            lf:ClearAllPoints()
-                            lf:SetPoint("TOPLEFT", bubbleAnchorTarget, "TOPLEFT", STREAM_TEXT_X_HEAD, -(ln.yOffset or STREAM_TURN_PAD_TOP))
-                            lf:SetPoint("TOPRIGHT", bubbleAnchorTarget, "TOPRIGHT", -STREAM_TEXT_PAD_RIGHT, -(ln.yOffset or STREAM_TURN_PAD_TOP))
-                            lf:SetHeight(ln.height or 14)
+                            local lineYOff = ln.yOffset or STREAM_TURN_PAD_TOP
+                            local lineH = ln.height or 14
+                            if lf._scYOff ~= lineYOff or lf._scAnchorTarget ~= bubbleAnchorTarget then
+                                lf._scYOff = lineYOff
+                                lf._scAnchorTarget = bubbleAnchorTarget
+                                lf:ClearAllPoints()
+                                lf:SetPoint("TOPLEFT", bubbleAnchorTarget, "TOPLEFT", STREAM_TEXT_X_HEAD, -lineYOff)
+                                lf:SetPoint("TOPRIGHT", bubbleAnchorTarget, "TOPRIGHT", -STREAM_TEXT_PAD_RIGHT, -lineYOff)
+                            end
+                            if lf._scLineH ~= lineH then
+                                lf._scLineH = lineH
+                                lf:SetHeight(lineH)
+                            end
                             if lf.fs then
                                 local lineFontSize = ln.isHeader and math.max(10, (self._fontSize or 12) - 1) or (self._fontSize or 12)
                                 local wantFontSig = tostring(self._fontSig or "") .. (ln.isHeader and ":H" or ":B")
@@ -13263,35 +13471,52 @@ do
                                     lf.fs._scFontSig = wantFontSig
                                     lf.fs:SetFont(self._fontPath, lineFontSize, self._fontFlags)
                                 end
-                                lf.fs:SetWidth(expTextW)
-                                lf.fs:SetText(ln.text or "")
+                                if lf.fs._scLastSetW ~= expTextW then
+                                    lf.fs._scLastSetW = expTextW
+                                    lf.fs:SetWidth(expTextW)
+                                end
+                                local wantTxt = ln.text or ""
+                                if lf.fs._scLastText ~= wantTxt then
+                                    lf.fs._scLastText = wantTxt
+                                    lf.fs:SetText(wantTxt)
+                                end
                                 if canRepair and lf.fs.GetStringHeight then
-                                    local lfW = (lf.GetWidth and lf:GetWidth()) or 0
-                                    if lfW >= 24 and math.abs(lfW - expTextW) <= 4 then
-                                        local renderedH = math.ceil(lf.fs:GetStringHeight() or 0)
-                                        if renderedH > (ln.height or 0) then
-                                            ln.height = renderedH
-                                            ln.wrappedRows = math.max(1, math.floor((renderedH / linePx) + 0.35))
-                                            it._needsTurnRelayout = true
-                                            needHeightRepair = true
+                                    local verifySig = wantFontSig .. ":" .. tostring(expTextW)
+                                    if ln._scHeightVerifiedSig ~= verifySig then
+                                        local lfW = (lf.GetWidth and lf:GetWidth()) or 0
+                                        if lfW >= 24 and math.abs(lfW - expTextW) <= 4 then
+                                            ln._scHeightVerifiedSig = verifySig
+                                            local renderedH = math.ceil(lf.fs:GetStringHeight() or 0)
+                                            if renderedH > (ln.height or 0) then
+                                                ln.height = renderedH
+                                                ln.wrappedRows = math.max(1, math.floor((renderedH / linePx) + 0.35))
+                                                it._needsTurnRelayout = true
+                                                needHeightRepair = true
+                                            end
                                         end
                                     end
                                 end
                             end
-                            lf:Show()
+                            if not lf:IsShown() then
+                                lf:Show()
+                            end
                             local lineHovered = checkHover and (lf.IsMouseOver and lf:IsMouseOver() == true)
                             if lineHovered then
                                 hoveredLine = lf
                             end
                         end
                         for li = #lines + 1, #block.linePool do
-                            block.linePool[li]:Hide()
+                            if block.linePool[li]:IsShown() then
+                                block.linePool[li]:Hide()
+                            end
                         end
                         local bubbleHovered = checkHover and block.bubbleBox and block.bubbleBox.IsMouseOver and (block.bubbleBox:IsMouseOver() == true)
                         block._isHovering = (hoveredLine ~= nil) or (bubbleHovered == true)
                         SyncDarkHoverTimePill(self, block, hoveredLine, hoveredLine ~= nil, pal)
                         ApplyDarkTurnBlockFade(block, it, self._backdropAlpha, self._contentAlpha, pal, block._isHovering)
-                        block:Show()
+                        if not block:IsShown() then
+                            block:Show()
+                        end
                     else
                         usedDividers = usedDividers + 1
                         local row = AcquireDividerRow(usedDividers)
@@ -13303,10 +13528,17 @@ do
                         if (row:GetFrameLevel() or 0) ~= (baseLvl + 1) then
                             row:SetFrameLevel(baseLvl + 1)
                         end
-                        row:ClearAllPoints()
-                        row:SetPoint("TOPLEFT", self, "TOPLEFT", 1, relY)
-                        row:SetPoint("TOPRIGHT", self, "TOPRIGHT", -1, relY)
-                        row:SetHeight(it.height or 18)
+                        local wantDivH = it.height or 18
+                        if row._scRelY ~= relY then
+                            row._scRelY = relY
+                            row:ClearAllPoints()
+                            row:SetPoint("TOPLEFT", self, "TOPLEFT", 1, relY)
+                            row:SetPoint("TOPRIGHT", self, "TOPRIGHT", -1, relY)
+                        end
+                        if row._scDivH ~= wantDivH then
+                            row._scDivH = wantDivH
+                            row:SetHeight(wantDivH)
+                        end
                         row._item = it
                         if row.fs then
                             if row.fs._scFontSig ~= self._fontSig then
@@ -13316,49 +13548,70 @@ do
                             local tr = it.r or (pal and pal.text and pal.text[1]) or 0.85
                             local tg = it.g or (pal and pal.text and pal.text[2]) or 0.90
                             local tb = it.b or (pal and pal.text and pal.text[3]) or 0.96
-                            row.fs:SetTextColor(tr, tg, tb, 1.0)
-                            row.fs:SetText(it.text or "")
+                            local colSig = tostring(tr) .. ":" .. tostring(tg) .. ":" .. tostring(tb)
+                            if row.fs._scTextColSig ~= colSig then
+                                row.fs._scTextColSig = colSig
+                                row.fs:SetTextColor(tr, tg, tb, 1.0)
+                            end
+                            local divTxt = it.text or ""
+                            if row.fs._scLastText ~= divTxt then
+                                row.fs._scLastText = divTxt
+                                row.fs:SetText(divTxt)
+                            end
                             if canRepair and row.fs.GetStringHeight then
-                                local rowW = (row.GetWidth and row:GetWidth()) or 0
-                                if rowW >= 60 and math.abs(rowW - blockW) <= 4 then
-                                    local renderedDivH = math.max(it.isNotice and 17 or 15, math.ceil(row.fs:GetStringHeight() or 0) + 4)
-                                    if renderedDivH > (it.height or 0) then
-                                        it.textHeight = renderedDivH - 4
-                                        it.height = renderedDivH
-                                        needHeightRepair = true
+                                local dVerifySig = tostring(self._fontSig or "") .. ":" .. tostring(blockW)
+                                if it._scDivHeightVerifiedSig ~= dVerifySig then
+                                    local rowW = (row.GetWidth and row:GetWidth()) or 0
+                                    if rowW >= 60 and math.abs(rowW - blockW) <= 4 then
+                                        it._scDivHeightVerifiedSig = dVerifySig
+                                        local renderedDivH = math.max(it.isNotice and 17 or 15, math.ceil(row.fs:GetStringHeight() or 0) + 4)
+                                        if renderedDivH > (it.height or 0) then
+                                            it.textHeight = renderedDivH - 4
+                                            it.height = renderedDivH
+                                            needHeightRepair = true
+                                        end
                                     end
                                 end
                             end
                         end
-                        if it.isNotice then
-                            local sBg = (pal and pal.surfaceBg) or { 0.08, 0.10, 0.14 }
-                            row.noticeBg:SetVertexColor(sBg[1], sBg[2], sBg[3], 1.0)
-                            row.noticeBg:Show()
-                            local ac = it.accentRgb or { 0.82, 0.62, 0.24 }
-                            row.accentBar:SetVertexColor(ac[1], ac[2], ac[3], 1.0)
-                            row.accentBar:Show()
-                            row.ruleTex:Hide()
-                        else
-                            row.noticeBg:Hide()
-                            row.accentBar:Hide()
-                            if it.isGroup or it.isUnread then
-                                local ac = it.accentRgb or (it.isUnread and { 1.0, 0.78, 0.24 } or { 0.48, 0.68, 1.0 })
-                                row.accentBar:SetVertexColor(ac[1], ac[2], ac[3], 1.0)
+                        local ac = it.accentRgb
+                        local styleSig = tostring(pal and pal.key or "")
+                            .. ":" .. (it.isNotice and "N" or (it.isGroup and "G" or (it.isUnread and "U" or (it.hideRule and "H" or "R"))))
+                            .. ":" .. (ac and (tostring(ac[1]) .. "," .. tostring(ac[2]) .. "," .. tostring(ac[3])) or "")
+                        if row._scDivStyleSig ~= styleSig then
+                            row._scDivStyleSig = styleSig
+                            if it.isNotice then
+                                local sBg = (pal and pal.surfaceBg) or { 0.08, 0.10, 0.14 }
+                                row.noticeBg:SetVertexColor(sBg[1], sBg[2], sBg[3], 1.0)
+                                row.noticeBg:Show()
+                                local nac = ac or { 0.82, 0.62, 0.24 }
+                                row.accentBar:SetVertexColor(nac[1], nac[2], nac[3], 1.0)
                                 row.accentBar:Show()
                                 row.ruleTex:Hide()
-                            elseif it.hideRule then
-                                row.ruleTex:Hide()
                             else
-                                local borderCol = (pal and (pal.surfaceBorder or pal.border)) or { 0.42, 0.50, 0.62 }
-                                row.ruleTex:ClearAllPoints()
-                                row.ruleTex:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 6, 1)
-                                row.ruleTex:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -6, 1)
-                                row.ruleTex:SetVertexColor(borderCol[1] or 0.42, borderCol[2] or 0.50, borderCol[3] or 0.62, 1.0)
-                                row.ruleTex:Show()
+                                row.noticeBg:Hide()
+                                row.accentBar:Hide()
+                                if it.isGroup or it.isUnread then
+                                    local gac = ac or (it.isUnread and { 1.0, 0.78, 0.24 } or { 0.48, 0.68, 1.0 })
+                                    row.accentBar:SetVertexColor(gac[1], gac[2], gac[3], 1.0)
+                                    row.accentBar:Show()
+                                    row.ruleTex:Hide()
+                                elseif it.hideRule then
+                                    row.ruleTex:Hide()
+                                else
+                                    local borderCol = (pal and (pal.surfaceBorder or pal.border)) or { 0.42, 0.50, 0.62 }
+                                    row.ruleTex:ClearAllPoints()
+                                    row.ruleTex:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 6, 1)
+                                    row.ruleTex:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -6, 1)
+                                    row.ruleTex:SetVertexColor(borderCol[1] or 0.42, borderCol[2] or 0.50, borderCol[3] or 0.62, 1.0)
+                                    row.ruleTex:Show()
+                                end
                             end
                         end
                         ApplyDarkDividerFade(row, self._backdropAlpha, self._contentAlpha)
-                        row:Show()
+                        if not row:IsShown() then
+                            row:Show()
+                        end
                     end
                 end
             end
@@ -13543,7 +13796,9 @@ do
                 local prevLine = lastItem.lines[#lastItem.lines]
                 local gap = (prevLine and prevLine.isHeader) and STREAM_HEADER_GAP or STREAM_LINE_GAP
                 local newY = prevLine and ((prevLine.yOffset or STREAM_TURN_PAD_TOP) + (prevLine.height or 14) + gap) or STREAM_TURN_PAD_TOP
-                local lh, wrappedRows, effW = ComputeStreamLineMetrics(self._measureFs, rawTxt, headTextW, self._fontSize)
+                local maxW = math.max(80, math.floor(headTextW or 80))
+                local mBucketKey = (self._fontSig or "") .. ":" .. tostring(self._fontSize or 12) .. ":" .. tostring(maxW)
+                local lh, wrappedRows, effW = ComputeStreamLineMetrics(self._measureFs, rawTxt, headTextW, self._fontSize, self._measureCache, mBucketKey)
                 local maxLineW = math.max(lastItem.bubbleTextW or 24, effW or 24)
                 local bubbleTextW = math.min(headTextW, maxLineW)
                 lineEntry.isContinuation = true
@@ -13758,6 +14013,9 @@ do
             self._fontSize = nsSize
             self._fontFlags = nf
             self._measureFs:SetFont(np, nsSize, nf)
+            if self._measureCache then
+                wipe(self._measureCache)
+            end
             if #(self._items or {}) > 0 then
                 self:ReflowAllWidths()
             end
@@ -14528,14 +14786,16 @@ function Theme:UpdateSlashAutocomplete(editBox, threadKey, opts)
 end
 
 local function IsSafeBlizzFrameShown(frm)
-    if not frm or not frm.IsForbidden then
+    if type(frm) ~= "table" or not frm.IsForbidden then
         return false
     end
-    local okF, forb = pcall(frm.IsForbidden, frm)
-    if not okF or forb then
+    if not (ns.Safe and ns.Safe.MethodBool) then
         return false
     end
-    return (frm.IsShown and frm:IsShown()) == true
+    if ns.Safe.MethodBool(frm, "IsForbidden") ~= false then
+        return false
+    end
+    return ns.Safe.MethodBool(frm, "IsShown") == true
 end
 
 function Theme:ShowBlizzardSocialFilterGuide()

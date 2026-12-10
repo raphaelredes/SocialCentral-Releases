@@ -5291,14 +5291,22 @@ function SocialPanels:CreateGroupPanel(parent)
         LayoutGroupTopBar()
 
         local showRecentSearch = (self._view == "recent")
-        recentSearch:SetShown(showRecentSearch)
-        recentFilterBtn:SetShown(showRecentSearch)
+        if recentSearch:IsShown() ~= showRecentSearch then
+            recentSearch:SetShown(showRecentSearch)
+        end
+        if recentFilterBtn:IsShown() ~= showRecentSearch then
+            recentFilterBtn:SetShown(showRecentSearch)
+        end
         if showRecentSearch then
             Theme:SetIconToggle(recentFilterBtn, panel._recentFilter ~= "ALL", { 0.96, 0.76, 0.22 })
         end
-        scroll.container:ClearAllPoints()
-        scroll.container:SetPoint("TOPLEFT", 0, showRecentSearch and -28 or -2)
-        scroll.container:SetPoint("BOTTOMRIGHT", 0, 0)
+        local recentTopY = showRecentSearch and -28 or -2
+        if panel._lastScrollTopY ~= recentTopY then
+            panel._lastScrollTopY = recentTopY
+            scroll.container:ClearAllPoints()
+            scroll.container:SetPoint("TOPLEFT", 0, recentTopY)
+            scroll.container:SetPoint("BOTTOMRIGHT", 0, 0)
+        end
 
         local instStat = (ns.Group and ns.Group.GetHourlyInstanceStatus and ns.Group:GetHourlyInstanceStatus()) or { used = 0, max = 5 }
         local comp = (ns.Group and ns.Group.GetCompositionAnalysis) and ns.Group:GetCompositionAnalysis() or nil
@@ -5307,13 +5315,17 @@ function SocialPanels:CreateGroupPanel(parent)
         else
             UpdateGroupCompCard(panel, comp, instStat)
         end
-        listCard:ClearAllPoints()
-        if panel.compCard and panel.compCard:IsShown() then
-            listCard:SetPoint("TOPLEFT", panel.compCard, "BOTTOMLEFT", 0, -4)
-        else
-            listCard:SetPoint("TOPLEFT", topCard, "BOTTOMLEFT", 0, -4)
+        local useCompTop = (panel.compCard and panel.compCard:IsShown()) and true or false
+        if panel._lastListCardComp ~= useCompTop then
+            panel._lastListCardComp = useCompTop
+            listCard:ClearAllPoints()
+            if useCompTop then
+                listCard:SetPoint("TOPLEFT", panel.compCard, "BOTTOMLEFT", 0, -4)
+            else
+                listCard:SetPoint("TOPLEFT", topCard, "BOTTOMLEFT", 0, -4)
+            end
+            listCard:SetPoint("BOTTOMRIGHT", 0, 0)
         end
-        listCard:SetPoint("BOTTOMRIGHT", 0, 0)
 
         local useRaidGrid = (self._view == "current") and (comp and comp.inRaid) and (self._raidLayout ~= "list")
         if panel.raidGrid then
@@ -8749,6 +8761,9 @@ local function FilterChatThreadsByType(filterId, forceIncludeOffline, precompute
         and (not (type(fId) == "string" and fId:sub(1, 7) == "folder:"))
         and (not forceIncludeOffline)
         and (ns.db and ns.db.settings and ns.db.settings.chatShowOffline == false)
+    if fId == "all" and not hideOff then
+        return raw
+    end
     local out = {}
     for i = 1, #raw do
         local th = raw[i]
@@ -9853,7 +9868,8 @@ function SocialPanels:CreateChatPanel(parent)
     end
 
     local threadsScroll = Theme:CreateScrollList(leftCard, 38, function(rowParent, _, rowHeight)
-        local r = CreateFrame("Button", nil, rowParent, "BackdropTemplate")
+        local r = CreateFrame("Button", nil, rowParent)
+        r._scLiteFlatBg = true
         r:SetHeight(rowHeight)
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
@@ -10351,12 +10367,15 @@ function SocialPanels:CreateChatPanel(parent)
             if r.unreadBadge then
                 if r.unreadBadge.SetCount then r.unreadBadge:SetCount(0) else r.unreadBadge:Hide() end
             end
-            r.title:ClearAllPoints()
-            r.title:SetPoint("LEFT", r, "LEFT", 12, 0)
-            r.title:SetPoint("RIGHT", r, "RIGHT", -8, 0)
-            r.sub:ClearAllPoints()
-            r.sub:SetPoint("BOTTOMLEFT", 12, 4)
-            r.sub:SetPoint("RIGHT", r, "RIGHT", -8, 0)
+            if r._scRowLayoutSig ~= "HDR" then
+                r._scRowLayoutSig = "HDR"
+                r.title:ClearAllPoints()
+                r.title:SetPoint("LEFT", r, "LEFT", 12, 0)
+                r.title:SetPoint("RIGHT", r, "RIGHT", -8, 0)
+                r.sub:ClearAllPoints()
+                r.sub:SetPoint("BOTTOMLEFT", 12, 4)
+                r.sub:SetPoint("RIGHT", r, "RIGHT", -8, 0)
+            end
             local arrow = item.isCollapsed and "|cffffd24d[+]|r " or "|cffffd24d[-]|r "
             local cntStr = (item.isPinnedGroup or item.sectionKey == "__online" or item.sectionKey == "__offline")
                 and string.format(" |cff9da7b5(%d)|r", item.totalCount or 0)
@@ -10417,34 +10436,44 @@ function SocialPanels:CreateChatPanel(parent)
         end
 
         if r.kindIcon then
-            r.kindIcon:ClearAllPoints()
-            r.kindIcon:SetPoint("TOPLEFT", r, "TOPLEFT", hasUnread and 18 or 8, -4)
-            if Theme and Theme.ResolveThreadIcon then
-                local kTex, kTc, kr, kg, kb = Theme:ResolveThreadIcon(item.kind, item.classFile)
-                r.kindIcon:SetTexture(kTex)
-                if kTc then
-                    r.kindIcon:SetTexCoord(kTc[1], kTc[2], kTc[3], kTc[4])
+            local kSig = tostring(item.kind or "") .. ":" .. tostring(item.classFile or "")
+            if r._scKindIconSig ~= kSig then
+                r._scKindIconSig = kSig
+                if Theme and Theme.ResolveThreadIcon then
+                    local kTex, kTc, kr, kg, kb = Theme:ResolveThreadIcon(item.kind, item.classFile)
+                    r.kindIcon:SetTexture(kTex)
+                    if kTc then
+                        r.kindIcon:SetTexCoord(kTc[1], kTc[2], kTc[3], kTc[4])
+                    else
+                        r.kindIcon:SetTexCoord(0, 1, 0, 1)
+                    end
+                    r.kindIcon:SetVertexColor(kr or 1, kg or 1, kb or 1, 1)
                 else
-                    r.kindIcon:SetTexCoord(0, 1, 0, 1)
+                    r.kindIcon:SetTexCoord(0.15, 0.85, 0.15, 0.85)
+                    r.kindIcon:SetVertexColor(0.84, 0.92, 1.0, 1)
+                    r.kindIcon:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-Chat-Up")
                 end
-                r.kindIcon:SetVertexColor(kr or 1, kg or 1, kb or 1, 1)
-            else
-                r.kindIcon:SetTexCoord(0.15, 0.85, 0.15, 0.85)
-                r.kindIcon:SetVertexColor(0.84, 0.92, 1.0, 1)
-                r.kindIcon:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-Chat-Up")
             end
         end
 
-        r.title:ClearAllPoints()
-        r.title:SetPoint("TOPLEFT", r.kindIcon or r, r.kindIcon and "TOPRIGHT" or "TOPLEFT", r.kindIcon and 6 or (hasUnread and 18 or 10), r.kindIcon and 0 or -5)
-        r.sub:ClearAllPoints()
-        r.sub:SetPoint("BOTTOMLEFT", 10, 4)
-        if hasUnread and r.unreadBadge then
-            r.title:SetPoint("RIGHT", r.unreadBadge, "LEFT", -6, 0)
-            r.sub:SetPoint("RIGHT", r.unreadBadge, "LEFT", -6, 0)
-        else
-            r.title:SetPoint("RIGHT", r, "RIGHT", -8, 0)
-            r.sub:SetPoint("RIGHT", r, "RIGHT", -8, 0)
+        local layoutSig = (hasUnread and "U1:" or "U0:") .. (r.kindIcon and "K1:" or "K0:") .. (r.unreadBadge and "B1" or "B0")
+        if r._scRowLayoutSig ~= layoutSig then
+            r._scRowLayoutSig = layoutSig
+            if r.kindIcon then
+                r.kindIcon:ClearAllPoints()
+                r.kindIcon:SetPoint("TOPLEFT", r, "TOPLEFT", hasUnread and 18 or 8, -4)
+            end
+            r.title:ClearAllPoints()
+            r.title:SetPoint("TOPLEFT", r.kindIcon or r, r.kindIcon and "TOPRIGHT" or "TOPLEFT", r.kindIcon and 6 or (hasUnread and 18 or 10), r.kindIcon and 0 or -5)
+            r.sub:ClearAllPoints()
+            r.sub:SetPoint("BOTTOMLEFT", 10, 4)
+            if hasUnread and r.unreadBadge then
+                r.title:SetPoint("RIGHT", r.unreadBadge, "LEFT", -6, 0)
+                r.sub:SetPoint("RIGHT", r.unreadBadge, "LEFT", -6, 0)
+            else
+                r.title:SetPoint("RIGHT", r, "RIGHT", -8, 0)
+                r.sub:SetPoint("RIGHT", r, "RIGHT", -8, 0)
+            end
         end
 
         local st = (ns.Chat and ns.Chat.GetPeerAddonState) and ns.Chat:GetPeerAddonState(item.key) or nil
@@ -12186,6 +12215,11 @@ function SocialPanels:CreateChatPanel(parent)
         local targetSize = (sz >= 10 and sz <= 24) and sz or (offSize or 14)
         local fontPath = offPath or ((msgFrame.GetFont and msgFrame:GetFont()) or "Fonts\\FRIZQT__.TTF")
         local fontFlags = offFlags or ""
+        local fontSig = tostring(fontPath) .. ":" .. tostring(targetSize) .. ":" .. tostring(fontFlags)
+        if panel._lastHubFontSig == fontSig then
+            return
+        end
+        panel._lastHubFontSig = fontSig
         if msgFrame.SetFont then
             pcall(msgFrame.SetFont, msgFrame, fontPath, targetSize, fontFlags)
         end
@@ -13383,6 +13417,7 @@ function SocialPanels:CreateChatPanel(parent)
     end)
 
     function panel:RefreshTheme()
+        panel._lastHubFontSig = nil
         local p = Theme:GetPalette()
         Theme:ApplyBackdrop(topBar, "none", p)
         if topBar._bottomRule then
@@ -13754,14 +13789,20 @@ function SocialPanels:CreateChatPanel(parent)
                 th._searchPreview = nil
                 th._searchMatchCount = nil
                 local rawThread = ns.Chat and ns.Chat.threads and ns.Chat.threads[th.key]
-                if rawThread and rawThread._hydrated == false and ns.Chat and ns.Chat.EnsureThreadHydrated then
-                    ns.Chat:EnsureThreadHydrated(rawThread)
+                if rawThread and ns.Chat then
+                    if rawThread._unhydratedPrefixCount and rawThread._unhydratedPrefixCount > 0 and ns.Chat.EnsureFullHistoryHydrated then
+                        ns.Chat:EnsureFullHistoryHydrated(rawThread)
+                    elseif rawThread._hydrated == false and ns.Chat.EnsureThreadHydrated then
+                        ns.Chat:EnsureThreadHydrated(rawThread)
+                    end
                 end
                 local msgs = rawThread and rawThread.messages
                 local msgLen = (type(msgs) == "table") and #msgs or 0
                 local lastMsgRef = (msgLen > 0) and msgs[msgLen] or nil
                 local titlePrevSig = (th.title or "") .. "\1" .. (th.preview or "")
-                local contentRev = (ns.Chat and ns.Chat._contentRevision) or 0
+                local contentRev = (ns.Chat and ns.Chat.GetThreadContentRevision)
+                    and ns.Chat:GetThreadContentRevision(rawThread or th.key)
+                    or ((ns.Chat and ns.Chat._contentRevision) or 0)
                 local cachedHit = rawThread
                     and rawThread._scSearchQ == qFold
                     and rawThread._scSearchCnt == msgLen
@@ -13926,8 +13967,17 @@ function SocialPanels:CreateChatPanel(parent)
 
         local activeKey = ns.Chat and ns.Chat.activeThreadKey
         local active = activeKey and ns.Chat.threads[activeKey]
-        if active and active._hydrated == false and ns.Chat and ns.Chat.EnsureThreadHydrated then
-            ns.Chat:EnsureThreadHydrated(active)
+        if active and ns.Chat then
+            if active._hydrated == false and ns.Chat.EnsureThreadHydrated then
+                ns.Chat:EnsureThreadHydrated(active)
+            end
+            if active._unhydratedPrefixCount and active._unhydratedPrefixCount > 0 and ns.Chat.EnsureFullHistoryHydrated then
+                local needFull = (qFold ~= "")
+                    or (ns.Chat.IsCharScopedThread and ns.Chat:IsCharScopedThread(active) and ns.Chat.GetThreadCharHistoryFilter and ns.Chat:GetThreadCharHistoryFilter(activeKey) ~= "current")
+                if needFull then
+                    ns.Chat:EnsureFullHistoryHydrated(active)
+                end
+            end
         end
         local lines = active and active.messages or nil
         local lineCount = lines and #lines or 0
@@ -13953,7 +14003,10 @@ function SocialPanels:CreateChatPanel(parent)
             or ""
         local genFilterSig = baseGenFilterSig .. "|" .. charHistSig
         local notesFilterSig = isNotesAct and (tostring(panel._notesFilter or "all") .. ":" .. tostring(panel._notesTagFilter or "")) or ""
-        local delivSig = streamerFlag .. urlsFlag .. tostring((ns.Chat and ns.Chat._guildActionRev) or 0) .. "|CR:" .. tostring((ns.Chat and ns.Chat._contentRevision) or 0) .. "|GF:" .. genFilterSig .. "|NF:" .. notesFilterSig .. "|"
+        local actContentRev = (ns.Chat and ns.Chat.GetThreadContentRevision)
+            and ns.Chat:GetThreadContentRevision(active or activeKey)
+            or ((ns.Chat and ns.Chat._contentRevision) or 0)
+        local delivSig = streamerFlag .. urlsFlag .. tostring((ns.Chat and ns.Chat._guildActionRev) or 0) .. "|CR:" .. tostring(actContentRev) .. "|GF:" .. genFilterSig .. "|NF:" .. notesFilterSig .. "|"
         if active and lines and lineCount > 0 then
             local startScan = math.max(1, lineCount - 149)
             for i = startScan, lineCount do
@@ -13963,7 +14016,9 @@ function SocialPanels:CreateChatPanel(parent)
                 end
             end
         end
-        local prevSameThread = (panel._renderedMsgActiveKey == activeKey) and (not resetScroll)
+        local sameRenderedThread = (panel._renderedMsgActiveKey == activeKey) and (panel._renderedMsgNil == (active == nil))
+        local needBannerReset = resetScroll and (panel._renderedUnreadBannerShown == true)
+        local prevSameThread = sameRenderedThread and (not needBannerReset)
         local filterChangedNow = (isGeneralAct or isWorldAct or isLootAct or isCharScopedAct) and (panel._renderedGeneralFilterSig ~= genFilterSig)
         local prevMsgCount = panel._renderedMsgCount or 0
         local wasAtBottom = (not cw.msgFrame.AtBottom) or (cw.msgFrame:AtBottom() ~= false)
@@ -13971,7 +14026,7 @@ function SocialPanels:CreateChatPanel(parent)
         local prevRenderedLines = (prevSameThread and cw.msgFrame.GetNumMessages) and (cw.msgFrame:GetNumMessages() or 0) or 0
         local incStartMsgIdx = nil
         if (not themeChanged)
-            and (not resetScroll)
+            and (not needBannerReset)
             and (not panel._showingEmptyGeneralHint)
             and active ~= nil
             and prevSameThread
@@ -13999,13 +14054,16 @@ function SocialPanels:CreateChatPanel(parent)
         end
         local canIncrementalAppend = (incStartMsgIdx ~= nil and incStartMsgIdx <= lineCount)
         local needMsgRebuild = canIncrementalAppend
-            or themeChanged or resetScroll
-            or panel._renderedMsgActiveKey ~= activeKey
-            or panel._renderedMsgNil ~= (active == nil)
+            or themeChanged or (not sameRenderedThread) or needBannerReset
             or panel._renderedMsgCount ~= lineCount
             or (lines and (panel._renderedMsgFirst ~= lines[1] or panel._renderedMsgLast ~= lines[lineCount]))
             or panel._renderedMsgDelivSig ~= delivSig
             or panel._renderedSearchFold ~= qFold
+        if (not needMsgRebuild) and resetScroll and not panel._scExplicitHistoryBrowse then
+            if cw.msgFrame.ScrollToBottom then
+                cw.msgFrame:ScrollToBottom()
+            end
+        end
         local prevTotalH = (canIncrementalAppend and cw.msgFrame.GetTotalHeight) and (cw.msgFrame:GetTotalHeight() or 0) or 0
         local visDeltaAdded = 0
         local hasOutgoingAdded = false
@@ -15542,18 +15600,25 @@ function SocialPanels:CreateChatPanel(parent)
             act.lastReadBannerTs = nil
             act.lastReadBannerEntry = nil
         end
-        panel._renderedMsgActiveKey = nil
-        panel._msgTrackState = nil
-        panel._renderedLastDayKey = nil
-        panel._renderedLastDateLabel = nil
-        panel._renderedLastPairKey = nil
-        panel._renderedLastGroupKey = nil
-        panel._renderedLastMsgTs = nil
-        panel._renderedUnreadBannerShown = nil
-        panel._renderedLastSenderKey = nil
-        panel._renderedLastSenderTs = nil
-        panel._renderedLastTurnStartTs = nil
-        panel._renderedLastSenderTextX = nil
+        local cw = panel._cw
+        local hugeViewport = cw and cw.msgFrame and cw.msgFrame._items and #cw.msgFrame._items > 450
+        if hugeViewport and cw.msgFrame.Clear then
+            cw.msgFrame:Clear()
+        end
+        if panel._renderedUnreadBannerShown or hugeViewport then
+            panel._renderedMsgActiveKey = nil
+            panel._msgTrackState = nil
+            panel._renderedLastDayKey = nil
+            panel._renderedLastDateLabel = nil
+            panel._renderedLastPairKey = nil
+            panel._renderedLastGroupKey = nil
+            panel._renderedLastMsgTs = nil
+            panel._renderedUnreadBannerShown = nil
+            panel._renderedLastSenderKey = nil
+            panel._renderedLastSenderTs = nil
+            panel._renderedLastTurnStartTs = nil
+            panel._renderedLastSenderTextX = nil
+        end
     end)
 
     panel:RefreshTheme()

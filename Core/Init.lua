@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.53"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.53" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.54"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.54" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -2010,6 +2010,10 @@ function ns:RunMemoryMaintenance(stepBudget)
     if type(collectgarbage) == "function" then
         lastIdleGcAt = (GetTime and GetTime()) or 0
         pcall(collectgarbage, "step", math.max(80, math.min(420, tonumber(stepBudget) or 220)))
+        local okK, memK = pcall(collectgarbage, "count")
+        if okK and type(memK) == "number" then
+            ns._lastIdleGcKB = memK
+        end
     end
     return true
 end
@@ -2054,7 +2058,19 @@ ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
     if not idleMaintTimerStarted and C_Timer and C_Timer.NewTicker then
         idleMaintTimerStarted = true
         ns._idleMaintTicker = C_Timer.NewTicker(20.0, function()
-            ns:RequestIdleGcStep(240, 0.5)
+            local budget = 220
+            if type(collectgarbage) == "function" and ns._lastIdleGcKB then
+                local okK, memK = pcall(collectgarbage, "count")
+                if okK and type(memK) == "number" then
+                    local deltaK = memK - ns._lastIdleGcKB
+                    if deltaK < 128 then
+                        budget = 90
+                    elseif deltaK >= 1024 then
+                        budget = 340
+                    end
+                end
+            end
+            ns:RequestIdleGcStep(budget, 0.5)
         end)
     end
     if ns.Compat and ns.Compat.InvalidateRealmCache then

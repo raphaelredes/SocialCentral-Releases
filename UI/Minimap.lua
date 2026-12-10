@@ -9830,9 +9830,16 @@ function QuickReply:IsAnyChatNpcGuideShown()
         or th:IsNpcGuideShown("quick_reply_fade_prompt")
 end
 
+function QuickReply._SafeBool(obj, methodName)
+    if ns.Safe and ns.Safe.MethodBool then
+        return ns.Safe.MethodBool(obj, methodName)
+    end
+    return nil
+end
+
 local function ShouldQuickReplyBeFullyOpaque(selfObj, f)
     local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
-    if (selfObj._ownMenuOpen and mgr and mgr.IsAnyMenuOpen and mgr:IsAnyMenuOpen() == true)
+    if (selfObj._ownMenuOpen and QuickReply._SafeBool(mgr, "IsAnyMenuOpen") == true)
         or selfObj:IsWhispersDropdownShown()
         or (selfObj._closeConfirmModal and selfObj._closeConfirmModal:IsShown())
         or (selfObj.tutorialDialog and selfObj.tutorialDialog:IsShown())
@@ -10701,48 +10708,43 @@ local QUICK_REPLY_GAME_PANEL_NAMES = {
 }
 
 local function IsSafeMenuFrameShown(frame)
-    if type(frame) ~= "table" or not frame.GetObjectType then
+    if type(frame) ~= "table" or (ns.Safe and ns.Safe.IsSecret and ns.Safe.IsSecret(frame)) or not frame.GetObjectType then
         return false
     end
-    local okType, objType = pcall(frame.GetObjectType, frame)
-    if not okType or type(objType) ~= "string" or objType == "" then
+    local okType, rawType = pcall(frame.GetObjectType, frame)
+    local objType = okType and ((ns.Safe and ns.Safe.String and ns.Safe.String(rawType)) or nil)
+    if not objType then
         return false
     end
-    if frame.IsForbidden then
-        local okF, forb = pcall(frame.IsForbidden, frame)
-        if not okF or forb then
-            return false
-        end
+    if frame.IsForbidden and QuickReply._SafeBool(frame, "IsForbidden") ~= false then
+        return false
     end
-    if frame.IsShown then
-        local okS, shown = pcall(frame.IsShown, frame)
-        return okS and shown == true
-    end
-    return false
+    return QuickReply._SafeBool(frame, "IsShown") == true
 end
 
 local function IsSafeMenuFrameMouseOver(frame)
     if not IsSafeMenuFrameShown(frame) then
         return false
     end
-    if frame.IsMouseOver then
-        local okM, over = pcall(frame.IsMouseOver, frame)
-        return okM and over == true
-    end
-    return false
+    return QuickReply._SafeBool(frame, "IsMouseOver") == true
 end
 
 local function ScanUiParentMenusMouseOver(openMenu, ...)
     local n = select("#", ...)
     for i = 1, n do
         local child = select(i, ...)
-        if child and IsSafeMenuFrameMouseOver(child) then
-            if (openMenu and child == openMenu)
-                or type(child.GetMenuDescription) == "function"
-                or child.menuDescription ~= nil
-                or type(child.SetMenuDescription) == "function"
-            then
-                return true
+        if child and IsSafeMenuFrameShown(child) then
+            local isOpenRef = openMenu and child == openMenu
+            if isOpenRef or not (child.IsProtected and QuickReply._SafeBool(child, "IsProtected") ~= false) then
+                if isOpenRef
+                    or type(child.GetMenuDescription) == "function"
+                    or child.menuDescription ~= nil
+                    or type(child.SetMenuDescription) == "function"
+                then
+                    if QuickReply._SafeBool(child, "IsMouseOver") == true then
+                        return true
+                    end
+                end
             end
         end
     end
@@ -10751,13 +10753,8 @@ end
 
 function QuickReply:IsAnyBlizzardMenuOpen()
     local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
-    if mgr then
-        if mgr.IsAnyMenuOpen then
-            local okM, isOpen = pcall(mgr.IsAnyMenuOpen, mgr)
-            if okM and isOpen == true then
-                return true
-            end
-        end
+    if QuickReply._SafeBool(mgr, "IsAnyMenuOpen") == true then
+        return true
     end
     for i = 1, 3 do
         if IsSafeMenuFrameShown(_G["DropDownList" .. i]) then
@@ -10853,11 +10850,7 @@ function QuickReply:IsMouseOverHigherBlizzardBlocker()
         end
     end
     if topFocus and type(topFocus) == "table" then
-        local isForbiddenTop = false
-        if topFocus.IsForbidden then
-            local okForb, forb = pcall(topFocus.IsForbidden, topFocus)
-            isForbiddenTop = (not okForb) or (forb == true)
-        end
+        local isForbiddenTop = topFocus.IsForbidden and QuickReply._SafeBool(topFocus, "IsForbidden") ~= false or false
         if isForbiddenTop then
             return true
         end
@@ -10874,11 +10867,8 @@ function QuickReply:IsMouseOverHigherBlizzardBlocker()
     end
     for i = 1, #QUICK_REPLY_GAME_PANEL_NAMES do
         local gf = _G[QUICK_REPLY_GAME_PANEL_NAMES[i]]
-        if gf and gf.IsShown and gf:IsShown() and gf.IsMouseOver then
-            local okH, isH = pcall(gf.IsMouseOver, gf)
-            if okH and isH == true then
-                return true
-            end
+        if IsSafeMenuFrameMouseOver(gf) then
+            return true
         end
     end
     return false
@@ -11410,7 +11400,7 @@ function QuickReply:CheckExternalMouseButtons()
         overFrame = true
     end
     local mgr = Menu and Menu.GetManager and Menu.GetManager() or nil
-    local menuOpen = ((self._ownMenuOpen and mgr and mgr.IsAnyMenuOpen and mgr:IsAnyMenuOpen()) == true)
+    local menuOpen = (self._ownMenuOpen and QuickReply._SafeBool(mgr, "IsAnyMenuOpen") == true)
         or (self.IsWhispersDropdownShown and self:IsWhispersDropdownShown() == true)
         or ((self._closeConfirmModal and self._closeConfirmModal:IsShown()) == true)
     local shiftLinkHeld = ((IsShiftKeyDown and IsShiftKeyDown() == true) or (IsModifiedClick and IsModifiedClick("CHATLINK") == true)) == true
@@ -21700,7 +21690,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
         local dockedTypingNow = blizzFocusedNow and QuickReply._dockedOfficialInputActive == true
         local autoCloseOn, delaySec = QuickReply:GetAutoCloseSettings()
         local mgr = Menu and Menu.GetManager and Menu.GetManager() or nil
-        local mgrAnyOpen = (mgr and mgr.IsAnyMenuOpen and mgr:IsAnyMenuOpen() == true)
+        local mgrAnyOpen = (QuickReply._SafeBool(mgr, "IsAnyMenuOpen") == true)
         if QuickReply._ownMenuOpen and not mgrAnyOpen then
             QuickReply._ownMenuOpen = false
         end
@@ -23420,7 +23410,17 @@ function QuickReply:Refresh()
     local genFilterSig = baseGenFilterSig .. "|" .. charHistSig
     local rawSearchQ = self._searchQuery or ""
     local qFold = (rawSearchQ ~= "") and ((ns.Chat and ns.Chat.FoldSearchText) and ns.Chat:FoldSearchText(rawSearchQ) or rawSearchQ:lower()) or ""
-    local delivSig = tostring(level or 0) .. ":" .. tostring(classFile or "") .. "|CR:" .. tostring((ns.Chat and ns.Chat._contentRevision) or 0) .. ":"
+    if t._unhydratedPrefixCount and t._unhydratedPrefixCount > 0 and ns.Chat and ns.Chat.EnsureFullHistoryHydrated then
+        if qFold ~= "" or (isCharScopedThread and ns.Chat.GetThreadCharHistoryFilter and ns.Chat:GetThreadCharHistoryFilter(self.activeKey) ~= "current") then
+            ns.Chat:EnsureFullHistoryHydrated(t)
+            msgs = ns.Chat.GetThreadMessages and ns.Chat:GetThreadMessages(self.activeKey) or t.messages or {}
+            msgCount = #msgs
+        end
+    end
+    local qrContentRev = (ns.Chat and ns.Chat.GetThreadContentRevision)
+        and ns.Chat:GetThreadContentRevision(t or self.activeKey)
+        or ((ns.Chat and ns.Chat._contentRevision) or 0)
+    local delivSig = tostring(level or 0) .. ":" .. tostring(classFile or "") .. "|CR:" .. tostring(qrContentRev) .. ":"
     local canCarryAddonDeliv = (t.kind ~= "GENERAL" and t.kind ~= "WORLD" and t.kind ~= "LOOT_LOG" and t.kind ~= "SC_LOG" and t.kind ~= "ADDONS" and t.kind ~= "NOTES" and t.kind ~= "MENTIONS")
     if msgCount > 0 and canCarryAddonDeliv then
         local scanStart = math.max(1, msgCount - 149)
@@ -25686,7 +25686,7 @@ function QuickReply:Init()
             QuickReply:HideWhispersDropdown()
         end
         local mgr = Menu and Menu.GetManager and Menu.GetManager() or nil
-        local anyMenuOpenNow = (mgr and mgr.IsAnyMenuOpen and mgr:IsAnyMenuOpen() == true)
+        local anyMenuOpenNow = (QuickReply._SafeBool(mgr, "IsAnyMenuOpen") == true)
             or (QuickReply.IsAnyBlizzardMenuOpen and QuickReply:IsAnyBlizzardMenuOpen() == true)
         if (QuickReply._ownMenuOpen and anyMenuOpenNow) or (overOpenMenu and anyMenuOpenNow) then
             QuickReply.interactedOutside = false
@@ -25698,7 +25698,7 @@ function QuickReply:Init()
                         return
                     end
                     local mNow = Menu and Menu.GetManager and Menu.GetManager() or nil
-                    local stillOpen = (mNow and mNow.IsAnyMenuOpen and mNow:IsAnyMenuOpen() == true)
+                    local stillOpen = (QuickReply._SafeBool(mNow, "IsAnyMenuOpen") == true)
                         or (QuickReply.IsAnyBlizzardMenuOpen and QuickReply:IsAnyBlizzardMenuOpen() == true)
                     if stillOpen then
                         return

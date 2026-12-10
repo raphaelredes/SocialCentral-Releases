@@ -4011,7 +4011,8 @@ function UI._ApplyRowTextAnchors(row, textLeftX, rightReservePx, isCompactMode, 
 end
 
 local function CreateListRow(parent, _, rowHeight)
-    local row = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    local row = CreateFrame("Button", nil, parent)
+    row._scLiteFlatBg = true
     row:SetHeight(rowHeight)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
@@ -6648,7 +6649,8 @@ local function ShortClassLabel(locClass)
 end
 
 local function CreatePeerRow(parent, _, rowHeight)
-    local row = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    local row = CreateFrame("Button", nil, parent)
+    row._scLiteFlatBg = true
     row:SetHeight(rowHeight)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
@@ -7375,25 +7377,31 @@ do
     end
 
     local p = Theme:GetPalette()
-    Theme:ApplyBackdrop(clanPanel.sidebar, "none", p)
+    local curThemeKey = (p and p.key) or "blizzard"
     if clanPanel.peersScroll and clanPanel.peersScroll.SetRowHeight then
         local wantPeerH = ((ns.db and ns.db.settings and ns.db.settings.compactListRows == true) and clanRightView == "peers") and 28 or 42
-        clanPanel.peersScroll:SetRowHeight(wantPeerH)
+        if clanPanel.peersScroll.rowHeight ~= wantPeerH then
+            clanPanel.peersScroll:SetRowHeight(wantPeerH)
+        end
     end
-    Theme:ApplyBackdrop(clanPanel.mainCard, "none", p)
-    Theme:ApplyBackdrop(clanPanel.bottomBar, "none", p)
-    if clanPanel.guildHeroBar then
-        Theme:ApplyBackdrop(clanPanel.guildHeroBar, "none", p)
-    end
-    local ruleCol = p.surfaceBorder or p.windowBorder or { 0.40, 0.36, 0.28 }
-    if clanPanel._sidebarEdge then
-        clanPanel._sidebarEdge:SetColorTexture(ruleCol[1], ruleCol[2], ruleCol[3], 0.45)
-    end
-    if clanPanel._bottomRule then
-        clanPanel._bottomRule:SetColorTexture(ruleCol[1], ruleCol[2], ruleCol[3], 0.45)
-    end
-    if clanPanel._heroBottomSep then
-        clanPanel._heroBottomSep:SetColorTexture(ruleCol[1], ruleCol[2], ruleCol[3], 0.40)
+    if clanPanel._lastPanelFrameTheme ~= curThemeKey then
+        clanPanel._lastPanelFrameTheme = curThemeKey
+        Theme:ApplyBackdrop(clanPanel.sidebar, "none", p)
+        Theme:ApplyBackdrop(clanPanel.mainCard, "none", p)
+        Theme:ApplyBackdrop(clanPanel.bottomBar, "none", p)
+        if clanPanel.guildHeroBar then
+            Theme:ApplyBackdrop(clanPanel.guildHeroBar, "none", p)
+        end
+        local ruleCol = p.surfaceBorder or p.windowBorder or { 0.40, 0.36, 0.28 }
+        if clanPanel._sidebarEdge then
+            clanPanel._sidebarEdge:SetColorTexture(ruleCol[1], ruleCol[2], ruleCol[3], 0.45)
+        end
+        if clanPanel._bottomRule then
+            clanPanel._bottomRule:SetColorTexture(ruleCol[1], ruleCol[2], ruleCol[3], 0.45)
+        end
+        if clanPanel._heroBottomSep then
+            clanPanel._heroBottomSep:SetColorTexture(ruleCol[1], ruleCol[2], ruleCol[3], 0.40)
+        end
     end
 
     local info = ns.Store and ns.Store.guildInfo or {}
@@ -7421,16 +7429,20 @@ do
     end
 
     local canEditMotd = inGuild and gameSum.canEditMOTD == true
-    if clanPanel.motdEditBtn then
+    if clanPanel.motdEditBtn and clanPanel.motdEditBtn:IsShown() ~= canEditMotd then
         clanPanel.motdEditBtn:SetShown(canEditMotd)
     end
     if clanPanel.guildName and clanPanel.guildHead then
-        clanPanel.guildName:ClearAllPoints()
-        clanPanel.guildName:SetPoint("LEFT", clanPanel.guildHead, "LEFT", 2, 0)
-        if canEditMotd and clanPanel.motdEditBtn then
-            clanPanel.guildName:SetPoint("RIGHT", clanPanel.motdEditBtn, "LEFT", -4, 0)
-        else
-            clanPanel.guildName:SetPoint("RIGHT", clanPanel.guildHead, "RIGHT", -2, 0)
+        local motdAncSig = (canEditMotd and clanPanel.motdEditBtn) and "1" or "0"
+        if clanPanel._lastMotdAncSig ~= motdAncSig then
+            clanPanel._lastMotdAncSig = motdAncSig
+            clanPanel.guildName:ClearAllPoints()
+            clanPanel.guildName:SetPoint("LEFT", clanPanel.guildHead, "LEFT", 2, 0)
+            if canEditMotd and clanPanel.motdEditBtn then
+                clanPanel.guildName:SetPoint("RIGHT", clanPanel.motdEditBtn, "LEFT", -4, 0)
+            else
+                clanPanel.guildName:SetPoint("RIGHT", clanPanel.guildHead, "RIGHT", -2, 0)
+            end
         end
     end
 
@@ -7438,8 +7450,12 @@ do
 
     local bucket = ns.Store and ns.Store:GetClanScopeData() or { myTag = "NONE", myNote = "" }
     local tagName = TAG_LABELS[bucket.myTag or "NONE"] or L["No Status"]
-    Theme:SetButtonText(clanPanel.statusBtn, L["My Status: %s"]:format(tagName) .. "  v")
-    Theme:AutoFitButton(clanPanel.statusBtn, 124, 16, 220)
+    local statusBtnSig = curThemeKey .. ":" .. tostring(tagName)
+    if clanPanel._lastStatusBtnSig ~= statusBtnSig then
+        clanPanel._lastStatusBtnSig = statusBtnSig
+        Theme:SetButtonText(clanPanel.statusBtn, L["My Status: %s"]:format(tagName) .. "  v")
+        Theme:AutoFitButton(clanPanel.statusBtn, 124, 16, 220)
+    end
 
     local activeNav = clanRightView
     if activeNav == "locks" then activeNav = "prof" end
@@ -7451,7 +7467,6 @@ do
     local isGM = inGuild and ns.Clan and ns.Clan.IsGuildLeader and ns.Clan:IsGuildLeader()
     local canAlly = inGuild and ns.Clan and ns.Clan.CanManageAlliance and ns.Clan:CanManageAlliance()
 
-    local curThemeKey = (Theme:GetPalette() or {}).key or "blizzard"
     local isLocksMode = (clanRightView == "locks")
     local clanCtrlSig = table.concat({
         curThemeKey,
@@ -7586,28 +7601,44 @@ do
     end
     if clanPanel.dipToolBar then
         clanPanel.dipToolBar:SetShown(clanRightView == "diplomacy")
-        if clanPanel.dipFilterBtn then
-            local dipCol = clanRightViewFilterDip == "ENEMY" and { 0.96, 0.35, 0.35 } or { 0.28, 0.88, 0.45 }
-            Theme:SetIconToggle(clanPanel.dipFilterBtn, clanRightViewFilterDip ~= "all", dipCol)
-        end
-        if clanPanel.dipAuthBtn then
-            Theme:SetButtonText(clanPanel.dipAuthBtn, L["Diplomacy: %s"]:format(dipAuthSummary))
-            Theme:SetButtonActive(clanPanel.dipAuthBtn, isGM == true, "default")
-            Theme:AutoFitButton(clanPanel.dipAuthBtn, 120, 14, 235)
+        if clanRightView == "diplomacy" then
+            if clanPanel.dipFilterBtn then
+                local dfSig = curThemeKey .. ":" .. tostring(clanRightViewFilterDip)
+                if clanPanel._lastDipFilterSig ~= dfSig then
+                    clanPanel._lastDipFilterSig = dfSig
+                    local dipCol = clanRightViewFilterDip == "ENEMY" and { 0.96, 0.35, 0.35 } or { 0.28, 0.88, 0.45 }
+                    Theme:SetIconToggle(clanPanel.dipFilterBtn, clanRightViewFilterDip ~= "all", dipCol)
+                end
+            end
+            if clanPanel.dipAuthBtn then
+                local daSig = curThemeKey .. ":" .. (isGM and "1:" or "0:") .. tostring(dipAuthSummary)
+                if clanPanel._lastDipAuthSig ~= daSig then
+                    clanPanel._lastDipAuthSig = daSig
+                    Theme:SetButtonText(clanPanel.dipAuthBtn, L["Diplomacy: %s"]:format(dipAuthSummary))
+                    Theme:SetButtonActive(clanPanel.dipAuthBtn, isGM == true, "default")
+                    Theme:AutoFitButton(clanPanel.dipAuthBtn, 120, 14, 235)
+                end
+            end
         end
     end
     if clanPanel.hierToolBar then
         clanPanel.hierToolBar:SetShown(clanRightView == "hierarchy")
-        if clanPanel.hierDipBtn then
-            Theme:SetButtonText(clanPanel.hierDipBtn, L["Diplomacy: %s"]:format(dipAuthSummary) .. "  v")
-            Theme:AutoFitButton(clanPanel.hierDipBtn, 130, 14, 240)
-        end
-        if clanPanel.hierRulesBtn then
-            Theme:SetButtonText(clanPanel.hierRulesBtn, L["Hierarchy Rules"] .. "  v")
-            Theme:AutoFitButton(clanPanel.hierRulesBtn, 110, 14, 190)
-        end
-        if clanPanel.hierAllyBtn then
-            Theme:AutoFitButton(clanPanel.hierAllyBtn, 72, 12, 130)
+        if clanRightView == "hierarchy" then
+            local hierSig = curThemeKey .. ":" .. tostring(dipAuthSummary)
+            if clanPanel._lastHierToolbarSig ~= hierSig then
+                clanPanel._lastHierToolbarSig = hierSig
+                if clanPanel.hierDipBtn then
+                    Theme:SetButtonText(clanPanel.hierDipBtn, L["Diplomacy: %s"]:format(dipAuthSummary) .. "  v")
+                    Theme:AutoFitButton(clanPanel.hierDipBtn, 130, 14, 240)
+                end
+                if clanPanel.hierRulesBtn then
+                    Theme:SetButtonText(clanPanel.hierRulesBtn, L["Hierarchy Rules"] .. "  v")
+                    Theme:AutoFitButton(clanPanel.hierRulesBtn, 110, 14, 190)
+                end
+                if clanPanel.hierAllyBtn then
+                    Theme:AutoFitButton(clanPanel.hierAllyBtn, 72, 12, 130)
+                end
+            end
         end
     end
 
@@ -10828,6 +10859,23 @@ function UI._LayoutHeaderRightControls(f, isCompactHdr, hasUpdate, remoteVer, is
     if not settingsAnchor then
         return
     end
+    local curThemeKey = (Theme and Theme.GetThemeName and Theme:GetThemeName()) or "dark"
+    local singleEmbNow = IsSingleTabEmbedded and IsSingleTabEmbedded() or false
+    local showAskNow = (not singleEmbNow) and ((not Theme.IsChromieAddonEnabled) or Theme:IsChromieAddonEnabled())
+    local fwSig = hasUpdate and math.floor((f:GetWidth() or 760) + 0.5) or 0
+    local hdrSig = (isCompactHdr and "1" or "0")
+        .. ":" .. (hasUpdate and "1" or "0")
+        .. ":" .. tostring(remoteVer or "")
+        .. ":" .. (isEmbeddedMode and "1" or "0")
+        .. ":" .. (singleEmbNow and "1" or "0")
+        .. ":" .. (showAskNow and "1" or "0")
+        .. ":" .. ((f.settingsBtn and f.settingsBtn:IsShown()) and "S1" or "S0")
+        .. ":" .. tostring(fwSig)
+        .. ":" .. tostring(curThemeKey)
+    if f._scLastRightHdrSig == hdrSig then
+        return
+    end
+    f._scLastRightHdrSig = hdrSig
     local gap = isCompactHdr and -4 or -6
     local leftRef = settingsAnchor
     if f.textSizeBtn then
@@ -11324,6 +11372,14 @@ local function ApplyTheme()
     end
     local skipRefresh = (frame._scSkipNextThemeRefresh == true)
     frame._scSkipNextThemeRefresh = nil
+    frame._scLastRightHdrSig = nil
+    if tabButtons then
+        for _, info in pairs(tabButtons) do
+            if info and info.btn then
+                info.btn._scLastTabActive = nil
+            end
+        end
+    end
     local isEmbedded = embeddedState.active == true
     local p = Theme:GetPalette()
     local isBlizz = Theme:IsBlizzard(p)
@@ -14456,8 +14512,200 @@ local function BuildMainFrame()
     return nil
 end
 
+UI._EVENT_DOMAINS = {
+    WATCHLIST_UPDATED = { "watchlist" },
+    SOCIAL_UPDATED = { "social", "watchlist", "clan", "nearby" },
+    NEARBY_UPDATED = { "nearby" },
+    ALTS_UPDATED = { "alts" },
+    CLAN_UPDATED = { "clan", "social" },
+    CLAN_DIPLOMACY_UPDATED = { "clan" },
+    CLAN_HIERARCHY_UPDATED = { "clan" },
+    CLAN_LFG_ALERT = { "clan" },
+    SPOTTER_UPDATED = { "nearby", "clan" },
+    GROUP_UPDATED = { "group", "nearby", "clan" },
+    CHAT_UPDATED = { "chat" },
+    VERSION_UPDATE_FOUND = { "clan", "header" },
+    SETTINGS_UPDATED = { "all" },
+}
+
+function UI:_MergeRefreshDomains(domains)
+    if not self._pendingDomains then
+        self._pendingDomains = {}
+    end
+    if domains == nil or domains == "all" then
+        self._pendingDirtyAll = true
+        return
+    end
+    if type(domains) == "string" then
+        self._pendingDomains[domains] = true
+    elseif type(domains) == "table" then
+        for i = 1, #domains do
+            local d = domains[i]
+            if d == "all" then
+                self._pendingDirtyAll = true
+            elseif d then
+                self._pendingDomains[d] = true
+            end
+        end
+        for k, v in pairs(domains) do
+            if type(k) == "string" and v then
+                if k == "all" then
+                    self._pendingDirtyAll = true
+                else
+                    self._pendingDomains[k] = true
+                end
+            end
+        end
+    else
+        self._pendingDirtyAll = true
+    end
+end
+
+function UI:_DoesDomainSetTouchVisible(dirtyAll, domainSet)
+    if dirtyAll then
+        return true
+    end
+    if type(domainSet) ~= "table" then
+        return true
+    end
+    if frame and frame:IsShown() then
+        if domainSet[activeTab] or domainSet["header"] then
+            return true
+        end
+    end
+    for tabKey, container in pairs(embedContainers) do
+        if container and container:IsShown() and container._active and domainSet[tabKey] then
+            return true
+        end
+    end
+    return false
+end
+
+function UI:_ComputeTabBadgeEntry(tabId, entry, altScope)
+    entry = entry or {}
+    if tabId == "watchlist" then
+        local on, off, unk = 0, 0, 0
+        if ns.Watchlist and ns.Watchlist.GetStats then
+            on, off, unk = ns.Watchlist:GetStats()
+        end
+        entry.on = on
+        entry.off = off
+        entry.unk = unk
+        entry.total = on + off + unk
+        entry.count = nil
+        entry.summary = string.format("%d %s · %d %s · %d %s", on, L["Online"], off, L["Offline"], unk, L["Unchecked"])
+    elseif tabId == "social" then
+        local stSoc = (ns.Social and ns.Social.GetDirectoryStats) and ns.Social:GetDirectoryStats() or nil
+        local socialCount = stSoc and (stSoc.dirTotal or stSoc.onlineTotal or 0)
+            or (ns.Social and (ns.Social.GetCount and ns.Social:GetCount("all") or #ns.Social:GetList("all")) or 0)
+        entry.stSoc = stSoc
+        entry.total = socialCount
+        entry.count = nil
+        entry.summary = stSoc
+            and string.format("%d %s · %s: %d/%d · BNet: %d/%d", stSoc.onlineTotal or 0, L["Online"], L["Friends"], stSoc.friendOnline or 0, stSoc.friendTotal or 0, (stSoc.bnetOnlineWoW or 0) + (stSoc.bnetOnlineApp or 0), stSoc.bnetTotal or 0)
+            or tostring(socialCount)
+    elseif tabId == "nearby" then
+        local nearbyCount = ns.Nearby and (ns.Nearby.GetCount and ns.Nearby:GetCount() or #ns.Nearby:GetList()) or 0
+        entry.total = nearbyCount
+        entry.count = nil
+        entry.summary = string.format("%d %s", nearbyCount, L["Nearby"])
+    elseif tabId == "alts" then
+        local altsCount = ns.Store and (ns.Store.GetAltsCount and ns.Store:GetAltsCount(altScope) or #ns.Store:GetAltsList(altScope)) or 0
+        entry.total = altsCount
+        entry.count = nil
+        entry.summary = string.format("%d %s · %s", altsCount, L["Alts"], (ns.Store and Compat.FormatMoney(ns.Store:GetTotalAltsGold(altScope, true))) or "0g")
+    elseif tabId == "group" then
+        local groupCount = ns.Group and ((ns.Group.members and #ns.Group.members) or #ns.Group:GetMembers()) or 0
+        entry.total = groupCount
+        entry.count = (groupCount > 0) and groupCount or nil
+        entry.summary = (groupCount > 0) and string.format("%s: %d", L["Group"], groupCount) or L["You are not in a group."]
+    elseif tabId == "chat" then
+        local chatUnread = ns.Chat and (ns.Chat.GetUnreadDirectCount and ns.Chat:GetUnreadDirectCount() or ns.Chat:GetTotalUnread()) or 0
+        entry.total = chatUnread
+        entry.count = (chatUnread > 0) and chatUnread or nil
+        entry.summary = (chatUnread > 0) and string.format("%s: %d", L["Unread"], chatUnread) or nil
+    elseif tabId == "clan" then
+        local clanEvents = ns.Clan and (ns.Clan.GetOpenEventsCount and ns.Clan:GetOpenEventsCount() or #ns.Clan:GetEventsList("open")) or 0
+        local clanLfg = ns.Clan and (ns.Clan.GetClanBadgeLFGCount and ns.Clan:GetClanBadgeLFGCount() or #ns.Clan:GetClanLFGList()) or 0
+        local clanTotal = (clanEvents + clanLfg) > 0 and (clanEvents + clanLfg) or nil
+        local gInfoTab = ns.Store and ns.Store.guildInfo
+        entry.clanEvents = clanEvents
+        entry.clanLfg = clanLfg
+        entry.count = clanTotal
+        entry.summary = (gInfoTab and gInfoTab.inGuild)
+            and string.format("%d/%d %s · %s: %d", gInfoTab.onlineCount or 0, gInfoTab.totalCount or 0, L["Online"], L["Events"], clanEvents)
+            or L["No guild"]
+    end
+    return entry
+end
+
+function UI:_RefreshTabBadgesAndSummaries(dirtyDomains, isFullRefresh, badgeOnlyMode)
+    self._tabBadgeCache = self._tabBadgeCache or {}
+    local cache = self._tabBadgeCache
+    local altScope = (ns.db and ns.db.settings and ns.db.settings.altsWorldScope) or "pool"
+    local anyLabelChanged = false
+    local prevTab = self._lastRefreshActiveTab
+
+    for id, info in pairs(tabButtons) do
+        local needCalc = isFullRefresh
+            or (not cache[id])
+            or (type(dirtyDomains) == "table" and dirtyDomains[id] == true)
+        local entry = cache[id]
+        if needCalc then
+            entry = self:_ComputeTabBadgeEntry(id, entry, altScope)
+            cache[id] = entry
+        end
+        info._tipSummary = entry.summary
+        local cnt = entry.count
+        local label
+        if cnt then
+            if id == "chat" then
+                label = string.format("%s |cffff5555(%d)|r", info.baseLabel, cnt)
+            else
+                label = string.format("%s (%d)", info.baseLabel, cnt)
+            end
+        else
+            label = info.baseLabel
+        end
+        if info.btn._scFullText ~= label then
+            info.btn._scFullText = label
+            Theme:SetButtonText(info.btn, label)
+            anyLabelChanged = true
+        end
+        if not badgeOnlyMode then
+            local isAct = (activeTab == id)
+            if isFullRefresh or prevTab ~= activeTab or info.btn._scLastTabActive ~= isAct then
+                info.btn._scLastTabActive = isAct
+                Theme:SetButtonActive(info.btn, isAct, "tab")
+            end
+        end
+    end
+    return anyLabelChanged, cache
+end
+
+function UI:_RefreshDirtyTabBadgesOnly(dirtyDomains)
+    if not frame or not frame:IsShown() then
+        return
+    end
+    if type(dirtyDomains) == "table" and dirtyDomains["header"] then
+        local fw = frame:GetWidth() or 760
+        local isCompactHdr = embeddedState.active and fw < 540
+        local remoteVer = ns.Clan and ns.Clan.latestRemoteVersion
+        local hasUpdate = remoteVer and Compat.CompareSemVer(remoteVer, ns.version or "0.0.0") > 0
+        UI._LayoutHeaderRightControls(frame, isCompactHdr, hasUpdate, remoteVer, embeddedState.active)
+    end
+    local anyLabelChanged = self:_RefreshTabBadgesAndSummaries(dirtyDomains, false, true)
+    if anyLabelChanged then
+        if not (embeddedState.active and frame.tabBar and frame.tabBar:IsShown()) then
+            ReflowTabStrip()
+        elseif frame._embedSummaryText and not frame.tabBar._scLastRightTab then
+            ReflowTabStrip()
+        end
+    end
+end
+
 --- Queue a coalesced refresh on the next short tick for burst background events.
-function UI:QueueRefresh(resetScroll)
+function UI:QueueRefresh(resetScroll, domains)
     local anyVisible = (frame and frame:IsShown()) and true or false
     if not anyVisible then
         for _, container in pairs(embedContainers) do
@@ -14473,22 +14721,55 @@ function UI:QueueRefresh(resetScroll)
     if resetScroll then
         self._pendingResetScroll = true
     end
-    if self._refreshQueued then
+    self:_MergeRefreshDomains(domains)
+    local touchesVisibleNow = self:_DoesDomainSetTouchVisible(self._pendingDirtyAll, self._pendingDomains)
+    local wantMode = touchesVisibleNow and "active" or "badge"
+    if self._refreshQueued and not (wantMode == "active" and self._refreshMode == "badge") then
         return
     end
     self._refreshQueued = true
-    if C_Timer and C_Timer.After then
-        C_Timer.After(0.10, function()
-            self._refreshQueued = false
-            local doReset = self._pendingResetScroll
-            self._pendingResetScroll = false
-            self:Refresh(doReset)
-        end)
-    else
+    self._refreshMode = wantMode
+    self._refreshTimerSeq = (self._refreshTimerSeq or 0) + 1
+    local mySeq = self._refreshTimerSeq
+    local delay = 0.25
+    if touchesVisibleNow then
+        delay = 0.10
+        if (not self._pendingDirtyAll) and self._pendingDomains and self._pendingDomains["chat"] and activeTab == "chat" then
+            local nowMono = (GetTime and GetTime()) or 0
+            if self._lastChatBurstFlushAt and (nowMono - self._lastChatBurstFlushAt) < 0.20 then
+                delay = 0.15
+            end
+            self._lastChatBurstFlushAt = nowMono
+        end
+    end
+    local function RunQueuedRefresh()
+        if self._refreshTimerSeq ~= mySeq then
+            return
+        end
         self._refreshQueued = false
+        self._refreshMode = nil
         local doReset = self._pendingResetScroll
+        local dirtyAll = self._pendingDirtyAll
+        local doms = self._pendingDomains
         self._pendingResetScroll = false
-        self:Refresh(doReset)
+        self._pendingDirtyAll = false
+        self._pendingDomains = self._pendingDomainsSwap or {}
+        if self._pendingDomains == doms then
+            self._pendingDomains = {}
+        else
+            wipe(self._pendingDomains)
+        end
+        self._pendingDomainsSwap = doms
+        if self:_DoesDomainSetTouchVisible(dirtyAll, doms) then
+            self:Refresh(doReset, dirtyAll and "all" or doms)
+        else
+            self:_RefreshDirtyTabBadgesOnly(doms)
+        end
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(delay, RunQueuedRefresh)
+    else
+        RunQueuedRefresh()
     end
 end
 
@@ -14537,9 +14818,12 @@ end
 UI._TriggerTabRefresh = TriggerTabRefresh
 
 --- Refresh active tab state, badges, and visible list items.
-function UI:Refresh(resetScroll)
+function UI:Refresh(resetScroll, dirtyDomains)
+    local isFullRefresh = (dirtyDomains == nil)
+        or (dirtyDomains == "all")
+        or (type(dirtyDomains) == "table" and dirtyDomains.all == true)
     for tabKey, container in pairs(embedContainers) do
-        if container:IsShown() and container._active then
+        if container:IsShown() and container._active and (isFullRefresh or (type(dirtyDomains) == "table" and dirtyDomains[tabKey])) then
             ApplySingleEmbedTheme(tabKey)
             local spec = EMBED_HOST_SPECS[tabKey]
             local panel = spec and spec.getPanel and spec.getPanel()
@@ -14571,87 +14855,48 @@ function UI:Refresh(resetScroll)
         end
     end
 
-    local on, off, unk = 0, 0, 0
-    if ns.Watchlist and ns.Watchlist.GetStats then
-        on, off, unk = ns.Watchlist:GetStats()
-    end
-    local watchCount = on + off + unk
-    local socialCount = ns.Social and (ns.Social.GetCount and ns.Social:GetCount("all") or #ns.Social:GetList("all")) or 0
-    local nearbyCount = ns.Nearby and (ns.Nearby.GetCount and ns.Nearby:GetCount() or #ns.Nearby:GetList()) or 0
-    local altScope = (ns.db and ns.db.settings and ns.db.settings.altsWorldScope) or "pool"
-    local altsCount = ns.Store and (ns.Store.GetAltsCount and ns.Store:GetAltsCount(altScope) or #ns.Store:GetAltsList(altScope)) or 0
-    local groupCount = ns.Group and ((ns.Group.members and #ns.Group.members) or #ns.Group:GetMembers()) or 0
-    local chatUnread = ns.Chat and (ns.Chat.GetUnreadDirectCount and ns.Chat:GetUnreadDirectCount() or ns.Chat:GetTotalUnread()) or 0
-    local clanEvents = ns.Clan and (ns.Clan.GetOpenEventsCount and ns.Clan:GetOpenEventsCount() or #ns.Clan:GetEventsList("open")) or 0
-    local clanLfg = ns.Clan and (ns.Clan.GetClanBadgeLFGCount and ns.Clan:GetClanBadgeLFGCount() or #ns.Clan:GetClanLFGList()) or 0
-    local clanTotal = (clanEvents + clanLfg) > 0 and (clanEvents + clanLfg) or nil
+    local anyLabelChanged, cache = self:_RefreshTabBadgesAndSummaries(dirtyDomains, isFullRefresh, false)
+    local watchEntry = cache.watchlist or self:_ComputeTabBadgeEntry("watchlist")
+    local socialEntry = cache.social or self:_ComputeTabBadgeEntry("social")
+    local nearbyEntry = cache.nearby or self:_ComputeTabBadgeEntry("nearby")
+    local on = watchEntry.on or 0
+    local watchCount = watchEntry.total or 0
+    local off = watchEntry.off or 0
+    local unk = watchEntry.unk or 0
+    local stSoc = socialEntry.stSoc
+    local nearbyCount = nearbyEntry.total or 0
 
-    local counts = {
-        clan = clanTotal,
-        group = groupCount > 0 and groupCount or nil,
-        chat = chatUnread > 0 and chatUnread or nil,
-    }
-
-    local stSoc = (ns.Social and ns.Social.GetDirectoryStats) and ns.Social:GetDirectoryStats() or nil
-    local gInfoTab = ns.Store and ns.Store.guildInfo
-    local tabSummaries = {
-        watchlist = string.format("%d %s · %d %s · %d %s", on, L["Online"], off, L["Offline"], unk, L["Unchecked"]),
-        social = stSoc
-            and string.format("%d %s · %s: %d/%d · BNet: %d/%d", stSoc.onlineTotal or 0, L["Online"], L["Friends"], stSoc.friendOnline or 0, stSoc.friendTotal or 0, (stSoc.bnetOnlineWoW or 0) + (stSoc.bnetOnlineApp or 0), stSoc.bnetTotal or 0)
-            or tostring(socialCount),
-        chat = (chatUnread > 0) and string.format("%s: %d", L["Unread"], chatUnread) or nil,
-        clan = (gInfoTab and gInfoTab.inGuild)
-            and string.format("%d/%d %s · %s: %d", gInfoTab.onlineCount or 0, gInfoTab.totalCount or 0, L["Online"], L["Events"], clanEvents)
-            or L["No guild"],
-        group = (groupCount > 0) and string.format("%s: %d", L["Group"], groupCount) or L["You are not in a group."],
-        nearby = string.format("%d %s", nearbyCount, L["Nearby"]),
-        alts = string.format("%d %s · %s", altsCount, L["Alts"], (ns.Store and Compat.FormatMoney(ns.Store:GetTotalAltsGold(altScope, true))) or "0g"),
-    }
-
-    for id, info in pairs(tabButtons) do
-        info._tipSummary = tabSummaries[id]
-        local label
-        if counts[id] then
-            if id == "chat" then
-                label = string.format("%s |cffff5555(%d)|r", info.baseLabel, counts[id])
-            else
-                label = string.format("%s (%d)", info.baseLabel, counts[id])
-            end
-        else
-            label = info.baseLabel
+    local tabSwitched = (self._lastRefreshActiveTab ~= activeTab)
+    if anyLabelChanged or isFullRefresh or tabSwitched or (embeddedState.active and frame._embedSummaryText and not frame.tabBar._scLastRightTab) then
+        if not (embeddedState.active and frame.tabBar and frame.tabBar:IsShown()) then
+            ReflowTabStrip()
+        elseif frame._embedSummaryText and not frame.tabBar._scLastRightTab then
+            ReflowTabStrip()
         end
-        if info.btn._scFullText ~= label then
-            info.btn._scFullText = label
-            Theme:SetButtonText(info.btn, label)
-        end
-        Theme:SetButtonActive(info.btn, activeTab == id, "tab")
-    end
-    if not (embeddedState.active and frame.tabBar and frame.tabBar:IsShown()) then
-        ReflowTabStrip()
-    elseif frame._embedSummaryText and not frame.tabBar._scLastRightTab then
-        ReflowTabStrip()
     end
 
+    local wantSumText = ""
+    local wantEmbedSumText = nil
     if activeTab == "social" and stSoc then
-        frame.summaryText:SetText("")
-        if frame._embedSummaryText then
-            frame._embedSummaryText:SetText(string.format("|cff3fb950%d|r / %d %s", stSoc.onlineTotal or 0, stSoc.dirTotal or 0, L["Online"]))
-        end
+        wantSumText = ""
+        wantEmbedSumText = string.format("|cff3fb950%d|r / %d %s", stSoc.onlineTotal or 0, stSoc.dirTotal or 0, L["Online"])
     elseif activeTab == "nearby" and ns.Nearby then
-        frame.summaryText:SetText(string.format("%d %s", nearbyCount, L["Nearby"]))
-        if frame._embedSummaryText then
-            frame._embedSummaryText:SetText(string.format("|cff6ec1e4%d|r %s", nearbyCount, L["Nearby"]))
-        end
+        wantSumText = string.format("%d %s", nearbyCount, L["Nearby"])
+        wantEmbedSumText = string.format("|cff6ec1e4%d|r %s", nearbyCount, L["Nearby"])
     elseif activeTab == "alts" or activeTab == "chat" or activeTab == "clan" or activeTab == "group" then
-        frame.summaryText:SetText("")
-        if frame._embedSummaryText then
-            frame._embedSummaryText:SetText("")
-        end
+        wantSumText = ""
+        wantEmbedSumText = ""
     elseif ns.Watchlist then
-        frame.summaryText:SetText(string.format("%d/%d %s", on, watchCount, L["Online"]:lower()))
-        if frame._embedSummaryText then
-            frame._embedSummaryText:SetText(string.format("|cff3fb950%d|r · |cff9da7b5%d|r · |cffffb833%d|r", on, off, unk))
-        end
+        wantSumText = string.format("%d/%d %s", on, watchCount, L["Online"]:lower())
+        wantEmbedSumText = string.format("|cff3fb950%d|r · |cff9da7b5%d|r · |cffffb833%d|r", on, off, unk)
+    end
+    if frame._scLastSummaryText ~= wantSumText then
+        frame._scLastSummaryText = wantSumText
+        frame.summaryText:SetText(wantSumText)
+    end
+    if frame._embedSummaryText and wantEmbedSumText ~= nil and frame._scLastEmbedSummaryText ~= wantEmbedSumText then
+        frame._scLastEmbedSummaryText = wantEmbedSumText
+        frame._embedSummaryText:SetText(wantEmbedSumText)
     end
 
     local fw = frame:GetWidth() or 760
@@ -14661,10 +14906,12 @@ function UI:Refresh(resetScroll)
     UI._LayoutHeaderRightControls(frame, isCompactHdr, hasUpdate, remoteVer, embeddedState.active)
     if embeddedState.active and frame.tabBar and frame.tabBar:IsShown() then
         AnchorEmbeddedTabBar(isCompactHdr)
-        ReflowTabStrip()
+        if anyLabelChanged or isFullRefresh or tabSwitched then
+            ReflowTabStrip()
+        end
     end
 
-    if ns.Watchlist and watchlistGroupFilter ~= "all" and watchlistGroupFilter ~= "__fav" and watchlistGroupFilter ~= "__friends" then
+    if activeTab == "watchlist" and ns.Watchlist and watchlistGroupFilter ~= "all" and watchlistGroupFilter ~= "__fav" and watchlistGroupFilter ~= "__friends" then
         local validGroup = false
         for _, grp in ipairs(ns.Watchlist:GetGroups()) do
             if grp == watchlistGroupFilter then
@@ -14677,7 +14924,7 @@ function UI:Refresh(resetScroll)
         end
     end
 
-    if ns.Store and socialFolderFilter ~= "all" and socialFolderFilter ~= "__none" then
+    if activeTab == "social" and ns.Store and socialFolderFilter ~= "all" and socialFolderFilter ~= "__none" then
         local validFolder = false
         for _, fn in ipairs(ns.Store:GetSocialFolders()) do
             if fn == socialFolderFilter then
@@ -14699,13 +14946,10 @@ function UI:Refresh(resetScroll)
     if frame.socialChipsBar then
         frame.socialChipsBar:SetShown(activeTab == "social")
         if activeTab == "social" and frame.socialChipsBar.chips then
-            frame.socialChipsBar._stats = (ns.Social and ns.Social.GetDirectoryStats) and ns.Social:GetDirectoryStats() or nil
+            frame.socialChipsBar._stats = stSoc
             for _, chipBtn in ipairs(frame.socialChipsBar.chips) do
                 local isAct = (socialFolderFilter == "all" and socialFilter == chipBtn._chipId)
                 Theme:SetIconToggle(chipBtn, isAct)
-            end
-            if UI._ReflowSocialChipsBar then
-                UI._ReflowSocialChipsBar()
             end
         end
     end
@@ -15011,6 +15255,7 @@ function UI:Refresh(resetScroll)
         frame._scLastDragEmbed = isEmbedded
         UI:EnsureMainFrameDraggable()
     end
+    self._lastRefreshActiveTab = activeTab
 end
 
 function UI._MaybePromptThemePicker()
@@ -18549,9 +18794,9 @@ function UI:Toggle()
     end
 end
 
-for _, ev in ipairs({ "WATCHLIST_UPDATED", "SOCIAL_UPDATED", "NEARBY_UPDATED", "ALTS_UPDATED", "CLAN_UPDATED", "CLAN_DIPLOMACY_UPDATED", "CLAN_HIERARCHY_UPDATED", "CLAN_LFG_ALERT", "SPOTTER_UPDATED", "GROUP_UPDATED", "CHAT_UPDATED", "VERSION_UPDATE_FOUND", "SETTINGS_UPDATED" }) do
+for ev, domains in pairs(UI._EVENT_DOMAINS) do
     ns:On(ev, function()
-        UI:QueueRefresh(false)
+        UI:QueueRefresh(false, domains)
     end)
 end
 
@@ -18567,7 +18812,7 @@ ns:On("OFFICIAL_CHAT_FONT_CHANGED", function()
             end
         end
     end
-    UI:QueueRefresh(false)
+    UI:QueueRefresh(false, "all")
 end)
 
 ns:On("WATCHLIST_DISAMBIGUATE", function(entryId)

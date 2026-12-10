@@ -47,6 +47,20 @@ function Safe.Bool(value)
     return value
 end
 
+local function SafeIndexMethod(tbl, key)
+    return tbl[key]
+end
+
+--- Invoke a method on a UI frame or Blizzard manager returning a boolean, failing safely on secret values.
+function Safe.MethodBool(obj, methodName, ...)
+    if type(obj) ~= "table" or Safe.IsSecret(obj) or type(methodName) ~= "string" then return nil end
+    local okFn, fn = pcall(SafeIndexMethod, obj, methodName)
+    if not okFn or type(fn) ~= "function" then return nil end
+    local ok, val = pcall(fn, obj, ...)
+    if not ok then return nil end
+    return Safe.Bool(val)
+end
+
 function Safe.XY(pos)
     if not Safe.CanAccess(pos) or type(pos) ~= "table" then return nil, nil end
     local x, y = Safe.Number(pos.x), Safe.Number(pos.y)

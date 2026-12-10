@@ -821,6 +821,7 @@ function Group:ResetDungeonInstances()
     if self._activeRun and self._activeRun.started and self.FinalizeActiveDungeonRun then
         self:FinalizeActiveDungeonRun("instance_reset", false)
     end
+    self._recentExitedResume = nil
     if ns.db then
         ns.db._lastInstanceActiveSig = nil
     end
@@ -837,7 +838,8 @@ end
 local MAX_DUNGEON_HISTORY = 500
 local MAX_RUN_MEMBERS = 40
 local MAX_RUN_BOSSES = 15
-local EXIT_GRACE_SECONDS = 45
+local EXIT_GRACE_SECONDS = 120
+local EXITED_RESUME_WINDOW_SECONDS = 600
 local LEAVE_GRACE_SECONDS = 12
 local MIN_VALID_RUN_SECONDS = 15
 
@@ -1635,10 +1637,15 @@ local function ReadDamageMeterSessionByKey(run, sessionType)
                 for _, src in ipairs(session.combatSources) do
                     local key, dispName, cls, guid = ResolveDamageMeterSourceKey(run, src)
                     if key then
-                        local amt = math.max(0, math.floor((Safe.Number(src.totalAmount) or 0) + 0.5))
+                        local rawAmt = Safe.Number(src.totalAmount)
+                        local deathSec = (def.field == "d") and Safe.Number(src.deathTimeSeconds) or nil
+                        local isPerDeathRow = (def.field == "d") and (rawAmt == nil or rawAmt == 0) and (deathSec ~= nil and deathSec > 0)
+                        local amt = isPerDeathRow and 1 or math.max(0, math.floor((rawAmt or 0) + 0.5))
                         local ps = math.max(0, math.floor((Safe.Number(src.amountPerSecond) or 0) + 0.5))
-                        if not seenInMetric[key] then
-                            seenInMetric[key] = true
+                        if isPerDeathRow or not seenInMetric[key] then
+                            if not isPerDeathRow then
+                                seenInMetric[key] = true
+                            end
                             local rec = out[key]
                             if not rec then
                                 rec = { name = dispName, classFile = cls, guid = (guid and guid ~= "") and guid or nil }
@@ -1646,7 +1653,11 @@ local function ReadDamageMeterSessionByKey(run, sessionType)
                             elseif (not rec.guid) and guid and guid ~= "" then
                                 rec.guid = guid
                             end
-                            rec[def.field] = math.max(rec[def.field] or 0, amt)
+                            if isPerDeathRow then
+                                rec[def.field] = (rec[def.field] or 0) + 1
+                            else
+                                rec[def.field] = math.max(rec[def.field] or 0, amt)
+                            end
                             if def.psField and ps > 0 then
                                 rec[def.psField] = math.max(rec[def.psField] or 0, ps)
                             end
@@ -2002,11 +2013,66 @@ function Group:FormatCopperCompact(copper)
     return string.format("%dc", c)
 end
 
+local function IsPlaceholderUnitName(raw)
+    if type(raw) ~= "string" or raw == "" then
+        return true
+    end
+    local low = raw:lower()
+    if low == "unknown" or low == "desconhecido" or low == "desconocido" then
+        return true
+    end
+    local unkObj = Safe.String(_G.UNKNOWNOBJECT)
+    if unkObj and low == unkObj:lower() then
+        return true
+    end
+    return false
+end
+
+local function ResolveDeathMemberKey(run, u)
+    if not run then return nil end
+    if u == "player" then
+        if not run.myKey and Compat.ResolvePlayerFullName then
+            local resolvedSelf = Compat.ResolvePlayerFullName()
+            local parsedSelf = resolvedSelf and resolvedSelf.fullName and Compat.ParseCharacterName and Compat.ParseCharacterName(resolvedSelf.fullName)
+            if parsedSelf and parsedSelf.lookupKey then
+                run.myKey = parsedSelf.lookupKey
+                run.myName = run.myName or resolvedSelf.fullName
+            end
+        end
+        return run.myKey
+    end
+    local guid = Safe.String(Safe.Call(UnitGUID, u))
+    if guid and run.guidToKey and run.guidToKey[guid] then
+        return run.guidToKey[guid]
+    end
+    local resolved = Compat.ResolveUnitFullName and Compat.ResolveUnitFullName(u, guid, nil, true) or nil
+    local rawN = (resolved and resolved.fullName)
+        or (GetUnitName and Safe.String(Safe.Call(GetUnitName, u, true)))
+        or Safe.String(Safe.Call(UnitName, u))
+    if IsPlaceholderUnitName(rawN) then
+        return nil
+    end
+    local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(rawN) or nil
+    if not parsed then
+        return nil
+    end
+    local key = (run.membersByKey and run.membersByKey[parsed.lookupKey]) and parsed.lookupKey
+        or (parsed.firstName and run.firstToKey and run.firstToKey[parsed.firstName:lower()])
+        or parsed.lookupKey
+    if guid and key and run.guidToKey then
+        run.guidToKey[guid] = key
+    end
+    return key
+end
+
 function Group:CheckDungeonRunDeaths(targetUnit)
     local run = self._activeRun
     if not (run and run.started) then return end
     local inInst = IsInPartyOrRaidInstanceNow()
-    if not inInst then return end
+    local playerDeadNow = (UnitIsDeadOrGhost and Safe.Value(Safe.Call(UnitIsDeadOrGhost, "player")) == true)
+    if not inInst and not playerDeadNow then
+        return
+    end
 
     local units = {}
     if type(targetUnit) == "string" and targetUnit ~= "" then
@@ -2033,28 +2099,15 @@ function Group:CheckDungeonRunDeaths(targetUnit)
 
     for i = 1, #units do
         local u = units[i]
-        if UnitExists and Safe.Value(UnitExists(u)) == true and (not UnitIsConnected or Safe.Value(UnitIsConnected(u)) ~= false) then
+        if UnitExists and Safe.Value(UnitExists(u)) == true then
             local isDead = (UnitIsDeadOrGhost and Safe.Value(Safe.Call(UnitIsDeadOrGhost, u)) == true)
                 and not (UnitIsFeignDeath and Safe.Value(Safe.Call(UnitIsFeignDeath, u)) == true)
-            local key = nil
-            if u == "player" then
-                key = run.myKey
-            else
-                local guid = Safe.String(Safe.Call(UnitGUID, u))
-                if guid and run.guidToKey and run.guidToKey[guid] then
-                    key = run.guidToKey[guid]
-                else
-                    local rawN = Safe.String(Safe.Call(UnitName, u))
-                    local parsed = rawN and Compat.ParseCharacterName and Compat.ParseCharacterName(rawN)
-                    if parsed then
-                        key = (run.membersByKey and run.membersByKey[parsed.lookupKey]) and parsed.lookupKey
-                            or (parsed.firstName and run.firstToKey and run.firstToKey[parsed.firstName:lower()])
-                            or parsed.lookupKey
-                    end
-                end
-            end
+            local key = ResolveDeathMemberKey(run, u)
             if key then
                 if isDead and not run.deadStateByKey[key] and (now - (run.lastDeathAtByKey[key] or 0)) >= 4 then
+                    if key ~= run.myKey and not (run.membersByKey and run.membersByKey[key]) then
+                        self:CaptureActiveRunMembers(false)
+                    end
                     run.lastDeathAtByKey[key] = now
                     run.totalDeaths = (run.totalDeaths or 0) + 1
                     newlyDied = true
@@ -2401,6 +2454,10 @@ function Group:CaptureActiveRunMembers(isInitial)
                     run.firstToKey[fl] = false
                 end
             end
+            if isInitial and m.isDead == true then
+                run.deadStateByKey = run.deadStateByKey or {}
+                run.deadStateByKey[m.lookupKey] = true
+            end
             if m.isMe then
                 run.myName = m.displayName or run.myName
                 run.myKey = m.lookupKey or run.myKey
@@ -2517,6 +2574,103 @@ function Group:CaptureActiveRunMembers(isInitial)
         run.peakSize = liveCount
     end
     ReconcileDamageMeterKeys(run)
+end
+
+local function BuildActiveRunSnapshot(run, savedRecId, savedAtTs, smRecorded)
+    local membersCopy = {}
+    for k, m in pairs(run.membersByKey or {}) do
+        if type(m) == "table" then
+            local dCount = m.deaths or m.d
+            membersCopy[k] = {
+                n = m.n,
+                k = m.k,
+                c = m.c,
+                r = m.r,
+                l = m.l,
+                g = m.g,
+                j = m.j,
+                lv = m.lv,
+                lvBoss = m.lvBoss,
+                lvReq = m.lvReq,
+                kicked = m.kicked,
+                deaths = (dCount and dCount > 0) and dCount or nil,
+            }
+        end
+    end
+    local bossesCopy = {}
+    for i = 1, #(run.bosses or {}) do
+        bossesCopy[i] = run.bosses[i]
+    end
+    local bossIdCopy = {}
+    for k, v in pairs(run.bossIdSeen or {}) do
+        if v then bossIdCopy[k] = true end
+    end
+    local reqSeenCopy = {}
+    for k, v in pairs(run.reqBossSeen or {}) do
+        if v then reqSeenCopy[k] = true end
+    end
+    local lootCopy = {}
+    for i = 1, #(run.loot or {}) do
+        local it = run.loot[i]
+        if type(it) == "table" then
+            lootCopy[#lootCopy + 1] = { id = it.id, n = it.n, q = it.q, w = it.w }
+        end
+    end
+    return {
+        savedRecId = savedRecId,
+        savedAt = savedAtTs or time(),
+        _smRecorded = smRecorded == true,
+        sig = run.sig,
+        zone = run.zone,
+        instType = run.instType,
+        mapId = run.mapId,
+        wingKey = run.wingKey,
+        expectedBosses = run.expectedBosses,
+        finalBossKilled = run.finalBossKilled == true,
+        allBossesKilled = run.allBossesKilled == true,
+        completed = run.completed == true,
+        completedReason = run.completedReason,
+        reqBossKills = run.reqBossKills or 0,
+        reqBossSeen = reqSeenCopy,
+        bossIdSeen = bossIdCopy,
+        difficultyName = run.difficultyName,
+        maxPlayers = run.maxPlayers,
+        enteredAt = run.enteredAt,
+        startedAt = run.startedAt,
+        lastCombatAt = run.lastCombatAt,
+        combatSeconds = run.combatSeconds or 0,
+        pulls = run.pulls or 0,
+        lastPullMetered = run.lastPullMetered,
+        wipes = run.wipes or 0,
+        totalDeaths = run.totalDeaths or 0,
+        myDeaths = run.myDeaths or 0,
+        xpGained = run.xpGained or 0,
+        levelsGained = run.levelsGained or 0,
+        moneyGained = run.moneyGained or 0,
+        bossKills = run.bossKills or 0,
+        lastBossName = run.lastBossName,
+        bosses = bossesCopy,
+        loot = lootCopy,
+        membersByKey = membersCopy,
+        myName = run.myName,
+        myKey = run.myKey,
+        myClass = run.myClass,
+        myLevel = run.myLevel,
+        myRole = run.myRole,
+        myGuid = run.myGuid,
+        peakSize = run.peakSize or 0,
+        dmBaselineByKey = DeepCopyMetricsMap(run.dmBaselineByKey),
+        dmResetAccumByKey = DeepCopyMetricsMap(run.dmResetAccumByKey),
+        dmLiveByKey = DeepCopyMetricsMap(run.dmLiveByKey),
+        dmLastOverallByKey = DeepCopyMetricsMap(run.dmLastOverallByKey),
+        dmPullAccumByKey = DeepCopyMetricsMap(run.dmPullAccumByKey),
+        dmOverallDurBase = run.dmOverallDurBase or 0,
+        dmOverallDurResetAccum = run.dmOverallDurResetAccum or 0,
+        dmOverallDurLive = run.dmOverallDurLive or 0,
+        dmLastOverallDur = run.dmLastOverallDur or 0,
+        dmPullDurAccum = run.dmPullDurAccum or 0,
+        dmLastCurrentSessionSig = run.dmLastCurrentSessionSig,
+    }
 end
 
 function Group:FinalizeActiveDungeonRun(reason, silent)
@@ -2712,8 +2866,9 @@ function Group:FinalizeActiveDungeonRun(reason, silent)
         table.remove(hist)
     end
 
-    if reason ~= "logout" and ns.SocialMemory and ns.SocialMemory.RecordDungeonRun then
+    if reason ~= "logout" and not run._smRecorded and ns.SocialMemory and ns.SocialMemory.RecordDungeonRun then
         ns.SocialMemory:RecordDungeonRun(rec)
+        run._smRecorded = true
     end
 
     ns:Emit("DUNGEON_HISTORY_UPDATED")
@@ -2752,6 +2907,12 @@ function Group:FinalizeActiveDungeonRun(reason, silent)
         end
     end
 
+    if reason == "exited_instance" and not isCompleted then
+        self._recentExitedResume = BuildActiveRunSnapshot(run, rec.id, now, run._smRecorded == true)
+    else
+        self._recentExitedResume = nil
+    end
+
     self:SyncDungeonRunEvents()
     return true, rec.id
 end
@@ -2760,115 +2921,15 @@ local function SavePendingDungeonRunForReload(run, savedRecId)
     if type(SocialCentralCharDB) ~= "table" or not (run and run.started and savedRecId) then
         return
     end
-    local membersCopy = {}
-    for k, m in pairs(run.membersByKey or {}) do
-        if type(m) == "table" then
-            local dCount = m.deaths or m.d
-            membersCopy[k] = {
-                n = m.n,
-                k = m.k,
-                c = m.c,
-                r = m.r,
-                l = m.l,
-                g = m.g,
-                j = m.j,
-                lv = m.lv,
-                lvBoss = m.lvBoss,
-                lvReq = m.lvReq,
-                kicked = m.kicked,
-                deaths = (dCount and dCount > 0) and dCount or nil,
-            }
-        end
-    end
-    local bossesCopy = {}
-    for i = 1, #(run.bosses or {}) do
-        bossesCopy[i] = run.bosses[i]
-    end
-    local bossIdCopy = {}
-    for k, v in pairs(run.bossIdSeen or {}) do
-        if v then bossIdCopy[k] = true end
-    end
-    local reqSeenCopy = {}
-    for k, v in pairs(run.reqBossSeen or {}) do
-        if v then reqSeenCopy[k] = true end
-    end
-    local lootCopy = {}
-    for i = 1, #(run.loot or {}) do
-        local it = run.loot[i]
-        if type(it) == "table" then
-            lootCopy[#lootCopy + 1] = { id = it.id, n = it.n, q = it.q, w = it.w }
-        end
-    end
-    SocialCentralCharDB._pendingDungeonRun = {
-        savedRecId = savedRecId,
-        savedAt = time(),
-        sig = run.sig,
-        zone = run.zone,
-        instType = run.instType,
-        mapId = run.mapId,
-        wingKey = run.wingKey,
-        expectedBosses = run.expectedBosses,
-        finalBossKilled = run.finalBossKilled == true,
-        allBossesKilled = run.allBossesKilled == true,
-        completed = run.completed == true,
-        completedReason = run.completedReason,
-        reqBossKills = run.reqBossKills or 0,
-        reqBossSeen = reqSeenCopy,
-        bossIdSeen = bossIdCopy,
-        difficultyName = run.difficultyName,
-        maxPlayers = run.maxPlayers,
-        enteredAt = run.enteredAt,
-        startedAt = run.startedAt,
-        lastCombatAt = run.lastCombatAt,
-        combatSeconds = run.combatSeconds or 0,
-        pulls = run.pulls or 0,
-        lastPullMetered = run.lastPullMetered,
-        wipes = run.wipes or 0,
-        totalDeaths = run.totalDeaths or 0,
-        myDeaths = run.myDeaths or 0,
-        xpGained = run.xpGained or 0,
-        levelsGained = run.levelsGained or 0,
-        moneyGained = run.moneyGained or 0,
-        bossKills = run.bossKills or 0,
-        lastBossName = run.lastBossName,
-        bosses = bossesCopy,
-        loot = lootCopy,
-        membersByKey = membersCopy,
-        myName = run.myName,
-        myKey = run.myKey,
-        myClass = run.myClass,
-        myLevel = run.myLevel,
-        myRole = run.myRole,
-        myGuid = run.myGuid,
-        peakSize = run.peakSize or 0,
-        dmBaselineByKey = DeepCopyMetricsMap(run.dmBaselineByKey),
-        dmResetAccumByKey = DeepCopyMetricsMap(run.dmResetAccumByKey),
-        dmLiveByKey = DeepCopyMetricsMap(run.dmLiveByKey),
-        dmLastOverallByKey = DeepCopyMetricsMap(run.dmLastOverallByKey),
-        dmPullAccumByKey = DeepCopyMetricsMap(run.dmPullAccumByKey),
-        dmOverallDurBase = run.dmOverallDurBase or 0,
-        dmOverallDurResetAccum = run.dmOverallDurResetAccum or 0,
-        dmOverallDurLive = run.dmOverallDurLive or 0,
-        dmLastOverallDur = run.dmLastOverallDur or 0,
-        dmPullDurAccum = run.dmPullDurAccum or 0,
-        dmLastCurrentSessionSig = run.dmLastCurrentSessionSig,
-    }
+    SocialCentralCharDB._pendingDungeonRun = BuildActiveRunSnapshot(run, savedRecId, time(), true)
 end
 
-local function TryResumePendingDungeonRun(sig, instName, instType, diffName, maxPlayers, mapId)
-    if type(SocialCentralCharDB) ~= "table" then return false end
-    local pending = SocialCentralCharDB._pendingDungeonRun
-    if type(pending) ~= "table" then return false end
+local function RestoreActiveRunFromSnapshot(snap, sig, instName, instType, diffName, maxPlayers, mapId)
     local now = time()
-    if pending.sig ~= sig or (now - (pending.savedAt or 0)) > 1200 then
-        SocialCentralCharDB._pendingDungeonRun = nil
-        return false
-    end
-
-    if pending.savedRecId then
+    if snap.savedRecId then
         local hist = Group:GetDungeonHistoryTable()
         for i = #hist, 1, -1 do
-            if hist[i] and hist[i].id == pending.savedRecId then
+            if hist[i] and hist[i].id == snap.savedRecId then
                 table.remove(hist, i)
                 ns:Emit("DUNGEON_HISTORY_UPDATED")
                 break
@@ -2878,26 +2939,26 @@ local function TryResumePendingDungeonRun(sig, instName, instType, diffName, max
 
     local bossSeen = {}
     local bosses = {}
-    for i = 1, #(pending.bosses or {}) do
-        local bn = pending.bosses[i]
+    for i = 1, #(snap.bosses or {}) do
+        local bn = snap.bosses[i]
         if bn and not bossSeen[bn] then
             bossSeen[bn] = true
             bosses[#bosses + 1] = bn
         end
     end
     local bossIdSeen = {}
-    for k, v in pairs(pending.bossIdSeen or {}) do
+    for k, v in pairs(snap.bossIdSeen or {}) do
         if v then bossIdSeen[k] = true end
     end
     local reqBossSeen = {}
-    for k, v in pairs(pending.reqBossSeen or {}) do
+    for k, v in pairs(snap.reqBossSeen or {}) do
         if v then reqBossSeen[k] = true end
     end
 
     local lootSeen = {}
     local loot = {}
-    for i = 1, #(pending.loot or {}) do
-        local it = pending.loot[i]
+    for i = 1, #(snap.loot or {}) do
+        local it = snap.loot[i]
         if type(it) == "table" and it.id and it.n then
             local sk = tostring(it.id) .. ":" .. (it.w or "")
             if not lootSeen[sk] then
@@ -2908,7 +2969,7 @@ local function TryResumePendingDungeonRun(sig, instName, instType, diffName, max
     end
 
     local members = {}
-    for k, m in pairs(pending.membersByKey or {}) do
+    for k, m in pairs(snap.membersByKey or {}) do
         if type(m) == "table" then
             members[k] = {
                 n = m.n,
@@ -2929,84 +2990,87 @@ local function TryResumePendingDungeonRun(sig, instName, instType, diffName, max
 
     Group._activeRun = {
         sig = sig,
-        zone = (instName and instName ~= "") and instName or pending.zone,
-        instType = instType or pending.instType,
-        mapId = mapId or pending.mapId,
-        wingKey = pending.wingKey,
-        expectedBosses = pending.expectedBosses,
-        finalBossKilled = pending.finalBossKilled == true,
-        allBossesKilled = pending.allBossesKilled == true,
-        completed = pending.completed == true,
-        completedReason = pending.completedReason,
-        reqBossKills = pending.reqBossKills or 0,
+        zone = (instName and instName ~= "") and instName or snap.zone,
+        instType = instType or snap.instType,
+        mapId = mapId or snap.mapId,
+        wingKey = snap.wingKey,
+        expectedBosses = snap.expectedBosses,
+        finalBossKilled = snap.finalBossKilled == true,
+        allBossesKilled = snap.allBossesKilled == true,
+        completed = snap.completed == true,
+        completedReason = snap.completedReason,
+        reqBossKills = snap.reqBossKills or 0,
         reqBossSeen = reqBossSeen,
         bossIdSeen = bossIdSeen,
         bossRecentAt = {},
         recentKicks = {},
         recentSysLeaves = {},
-        difficultyName = (diffName and diffName ~= "") and diffName or pending.difficultyName,
-        maxPlayers = maxPlayers or pending.maxPlayers,
-        enteredAt = pending.enteredAt or now,
+        difficultyName = (diffName and diffName ~= "") and diffName or snap.difficultyName,
+        maxPlayers = maxPlayers or snap.maxPlayers,
+        enteredAt = snap.enteredAt or now,
         started = true,
-        startedAt = pending.startedAt or pending.enteredAt or now,
-        lastCombatAt = pending.lastCombatAt or now,
-        combatSeconds = pending.combatSeconds or 0,
+        _smRecorded = snap._smRecorded == true,
+        startedAt = snap.startedAt or snap.enteredAt or now,
+        lastCombatAt = snap.lastCombatAt or now,
+        combatSeconds = snap.combatSeconds or 0,
         combatStartedAt = nil,
         inCombatNow = false,
-        pulls = pending.pulls or 0,
-        lastPullMetered = pending.lastPullMetered,
-        wipes = pending.wipes or 0,
+        pulls = snap.pulls or 0,
+        lastPullMetered = snap.lastPullMetered,
+        wipes = snap.wipes or 0,
         lastWipeAt = 0,
-        totalDeaths = pending.totalDeaths or 0,
-        myDeaths = pending.myDeaths or 0,
+        totalDeaths = snap.totalDeaths or 0,
+        myDeaths = snap.myDeaths or 0,
         deadStateByKey = {},
         lastDeathAtByKey = {},
-        xpGained = pending.xpGained or 0,
-        levelsGained = pending.levelsGained or 0,
+        xpGained = snap.xpGained or 0,
+        levelsGained = snap.levelsGained or 0,
         lastXp = Safe.Number(Safe.Call(UnitXP, "player")) or 0,
         lastXpMax = Safe.Number(Safe.Call(UnitXPMax, "player")) or 0,
         lastLevel = Safe.Number(Safe.Call(UnitLevel, "player")) or 0,
-        moneyGained = pending.moneyGained or 0,
+        moneyGained = snap.moneyGained or 0,
         lastMoney = Safe.Number(GetMoney and Safe.Call(GetMoney)) or 0,
         loot = loot,
         lootSeen = lootSeen,
         guidToKey = {},
         firstToKey = {},
-        myName = pending.myName,
-        myKey = pending.myKey,
-        myClass = pending.myClass,
-        myLevel = pending.myLevel,
-        myRole = pending.myRole,
-        myGuid = pending.myGuid or (UnitGUID and Safe.String(Safe.Call(UnitGUID, "player")) or nil),
+        myName = snap.myName,
+        myKey = snap.myKey,
+        myClass = snap.myClass,
+        myLevel = snap.myLevel,
+        myRole = snap.myRole,
+        myGuid = snap.myGuid or (UnitGUID and Safe.String(Safe.Call(UnitGUID, "player")) or nil),
         exitedAt = nil,
         pendingLeaveAt = nil,
         leftSinceCombat = 0,
-        bossKills = pending.bossKills or 0,
-        lastBossName = pending.lastBossName,
+        bossKills = snap.bossKills or 0,
+        lastBossName = snap.lastBossName,
         bosses = bosses,
         bossSeen = bossSeen,
         membersByKey = members,
         presentKeys = {},
-        peakSize = pending.peakSize or 0,
+        peakSize = snap.peakSize or 0,
         _exitSeq = 0,
         _leaveSeq = 0,
         dmBaselineCaptured = true,
-        dmBaselineByKey = DeepCopyMetricsMap(pending.dmBaselineByKey),
-        dmResetAccumByKey = DeepCopyMetricsMap(pending.dmResetAccumByKey),
-        dmLiveByKey = DeepCopyMetricsMap(pending.dmLiveByKey),
-        dmLastOverallByKey = DeepCopyMetricsMap(pending.dmLastOverallByKey),
-        dmPullAccumByKey = DeepCopyMetricsMap(pending.dmPullAccumByKey),
-        dmOverallDurBase = pending.dmOverallDurBase or 0,
-        dmOverallDurResetAccum = pending.dmOverallDurResetAccum or 0,
-        dmOverallDurLive = pending.dmOverallDurLive or 0,
-        dmLastOverallDur = pending.dmLastOverallDur or 0,
-        dmPullDurAccum = pending.dmPullDurAccum or 0,
-        dmLastCurrentSessionSig = pending.dmLastCurrentSessionSig,
+        dmBaselineByKey = DeepCopyMetricsMap(snap.dmBaselineByKey),
+        dmResetAccumByKey = DeepCopyMetricsMap(snap.dmResetAccumByKey),
+        dmLiveByKey = DeepCopyMetricsMap(snap.dmLiveByKey),
+        dmLastOverallByKey = DeepCopyMetricsMap(snap.dmLastOverallByKey),
+        dmPullAccumByKey = DeepCopyMetricsMap(snap.dmPullAccumByKey),
+        dmOverallDurBase = snap.dmOverallDurBase or 0,
+        dmOverallDurResetAccum = snap.dmOverallDurResetAccum or 0,
+        dmOverallDurLive = snap.dmOverallDurLive or 0,
+        dmLastOverallDur = snap.dmLastOverallDur or 0,
+        dmPullDurAccum = snap.dmPullDurAccum or 0,
+        dmLastCurrentSessionSig = snap.dmLastCurrentSessionSig,
     }
-    SocialCentralCharDB._pendingDungeonRun = nil
     ResolveRunCompletionSpec(Group._activeRun, nil, nil)
 
     Group:CaptureActiveRunMembers(false)
+    if UnitIsDeadOrGhost and Safe.Value(Safe.Call(UnitIsDeadOrGhost, "player")) == true and Group._activeRun.myKey then
+        Group._activeRun.deadStateByKey[Group._activeRun.myKey] = true
+    end
     for _, mem in ipairs(Group.members or {}) do
         if mem and mem.isDead == true and mem.lookupKey then
             Group._activeRun.deadStateByKey[mem.lookupKey] = true
@@ -3024,6 +3088,52 @@ local function TryResumePendingDungeonRun(sig, instName, instType, diffName, max
     ns:Emit("GROUP_UPDATED")
     return true
 end
+
+local function TryResumePendingDungeonRun(sig, instName, instType, diffName, maxPlayers, mapId)
+    if type(SocialCentralCharDB) ~= "table" then return false end
+    local pending = SocialCentralCharDB._pendingDungeonRun
+    if type(pending) ~= "table" then return false end
+    local now = time()
+    if pending.sig ~= sig or (now - (pending.savedAt or 0)) > 1200 then
+        SocialCentralCharDB._pendingDungeonRun = nil
+        return false
+    end
+    SocialCentralCharDB._pendingDungeonRun = nil
+    return RestoreActiveRunFromSnapshot(pending, sig, instName, instType, diffName, maxPlayers, mapId)
+end
+
+local function TryResumeRecentlyExitedRun(sig, instName, instType, diffName, maxPlayers, mapId)
+    local resume = Group._recentExitedResume
+    if type(resume) ~= "table" then return false end
+    local now = time()
+    if resume.sig ~= sig or (now - (resume.savedAt or 0)) > EXITED_RESUME_WINDOW_SECONDS then
+        Group._recentExitedResume = nil
+        return false
+    end
+    local resolvedSelf = Compat.ResolvePlayerFullName and Compat.ResolvePlayerFullName()
+    local parsedSelf = resolvedSelf and resolvedSelf.fullName and Compat.ParseCharacterName and Compat.ParseCharacterName(resolvedSelf.fullName)
+    local curMyKey = parsedSelf and parsedSelf.lookupKey
+    if curMyKey and resume.myKey and curMyKey ~= resume.myKey then
+        Group._recentExitedResume = nil
+        return false
+    end
+    local overlap = false
+    if type(resume.membersByKey) == "table" then
+        for _, mem in ipairs(Group.members or {}) do
+            if mem and not mem.isMe and mem.lookupKey and resume.membersByKey[mem.lookupKey] then
+                overlap = true
+                break
+            end
+        end
+    end
+    if not overlap then
+        return false
+    end
+    Group._recentExitedResume = nil
+    return RestoreActiveRunFromSnapshot(resume, sig, instName, instType, diffName, maxPlayers, mapId)
+end
+
+-- Run lifecycle note: BuildActiveRunSnapshot MUST precede FinalizeActiveDungeonRun / SavePendingDungeonRunForReload; handled via local forward assignment.
 
 function Group:CheckActiveDungeonRunZone()
     if not self:ShouldTrackActiveInstanceRun() then
@@ -3047,12 +3157,16 @@ function Group:CheckActiveDungeonRunZone()
             end
             ResolveRunCompletionSpec(run, nil, nil)
             self:CaptureActiveRunMembers(false)
+            self:CheckDungeonRunDeaths()
             return
         end
         if run and run.started then
             self:FinalizeActiveDungeonRun("zone_change", false)
         end
         if TryResumePendingDungeonRun(sig, instName, instType, diffName, maxPlayers, mapId) then
+            return
+        end
+        if TryResumeRecentlyExitedRun(sig, instName, instType, diffName, maxPlayers, mapId) then
             return
         end
         self._activeRun = {
@@ -3301,6 +3415,7 @@ function Group:OnDungeonRunEncounterEnd(encName, success, encId)
     local now = time()
     local okKill = Safe.Number(success) == 1
     if not okKill then
+        self:CheckDungeonRunDeaths()
         if run.started and (now - (run.lastWipeAt or 0)) >= 15 then
             run.wipes = (run.wipes or 0) + 1
             run.lastWipeAt = now
@@ -3780,6 +3895,8 @@ local GROUP_ACTIVE_RUN_EVENTS = {
     "UPDATE_INSTANCE_INFO",
     "CHAT_MSG_SYSTEM",
     "PLAYER_DEAD",
+    "PLAYER_ALIVE",
+    "PLAYER_UNGHOST",
     "UNIT_FLAGS",
     "PLAYER_XP_UPDATE",
     "PLAYER_LEVEL_UP",
@@ -3820,6 +3937,7 @@ function Group:SyncDungeonRunEvents()
                 return
             end
             if run.started and IsInstanceResetSystemMessage(cleanMsg) then
+                Group._recentExitedResume = nil
                 Group:FinalizeActiveDungeonRun("instance_reset", false)
                 return
             end
@@ -3879,7 +3997,17 @@ function Group:SyncDungeonRunEvents()
         end)
         ns.RegisterEvent(self, "PLAYER_DEAD", function()
             if Group._activeRun and Group._activeRun.started then
-                Group:CheckDungeonRunDeaths("player")
+                Group:CheckDungeonRunDeaths()
+            end
+        end)
+        ns.RegisterEvent(self, "PLAYER_ALIVE", function()
+            if Group._activeRun and Group._activeRun.started then
+                Group:CheckDungeonRunDeaths()
+            end
+        end)
+        ns.RegisterEvent(self, "PLAYER_UNGHOST", function()
+            if Group._activeRun and Group._activeRun.started then
+                Group:CheckDungeonRunDeaths()
             end
         end)
         ns.RegisterEvent(self, "UNIT_FLAGS", function(_, _, unit)
@@ -3889,7 +4017,7 @@ function Group:SyncDungeonRunEvents()
             local cleanUnit = Safe.String(unit)
             if not cleanUnit then return end
             if cleanUnit == "player" or cleanUnit:sub(1, 5) == "party" or cleanUnit:sub(1, 4) == "raid" then
-                Group:CheckDungeonRunDeaths(cleanUnit)
+                Group:CheckDungeonRunDeaths()
             end
         end)
         ns.RegisterEvent(self, "PLAYER_XP_UPDATE", function()
@@ -3942,12 +4070,128 @@ function Group:SyncDungeonRunEvents()
     end
 end
 
+local function ApplyMaraudonWipeHistoryRepair()
+    if not (ns.db and type(ns.db) == "table") then return end
+    if ns.db._scMaraudonWipeMerge20261209 then return end
+    local hist = Group:GetDungeonHistoryTable()
+    if type(hist) ~= "table" or #hist == 0 then return end
+
+    local newIdx, oldIdx
+    for i = 1, #hist do
+        local rec = hist[i]
+        if type(rec) == "table" and rec.z == "Maraudon" and rec.ck == "cidadã-camarada" then
+            if rec.st == 1796865014 and rec.done == true and not newIdx then
+                newIdx = i
+            elseif rec.st == 1796864190 and rec.done ~= true and rec.wipes == 1 and rec.dth == 5 and not oldIdx then
+                oldIdx = i
+            end
+        end
+    end
+    if not newIdx then
+        return
+    end
+
+    local recNew = hist[newIdx]
+    local recOld = oldIdx and hist[oldIdx] or nil
+    if recOld then
+        recNew.st = recOld.st
+        if (recNew.en or 0) > recNew.st then
+            recNew.dur = recNew.en - recNew.st
+        else
+            recNew.dur = (recNew.dur or 0) + (recOld.dur or 0)
+        end
+        recNew.cdur = (recNew.cdur or 0) + (recOld.cdur or 0)
+        recNew.pulls = (recNew.pulls or 0) + (recOld.pulls or 0)
+        if recOld.xp then recNew.xp = (recNew.xp or 0) + recOld.xp end
+        if recOld.gold then recNew.gold = (recNew.gold or 0) + recOld.gold end
+
+        if type(recOld.loot) == "table" and #recOld.loot > 0 then
+            recNew.loot = recNew.loot or {}
+            local seenLoot = {}
+            for _, it in ipairs(recNew.loot) do
+                if type(it) == "table" and it.id then
+                    seenLoot[tostring(it.id) .. ":" .. (it.w or "")] = true
+                end
+            end
+            for idxL = #recOld.loot, 1, -1 do
+                local it = recOld.loot[idxL]
+                if type(it) == "table" and it.id then
+                    local lk = tostring(it.id) .. ":" .. (it.w or "")
+                    if not seenLoot[lk] then
+                        seenLoot[lk] = true
+                        table.insert(recNew.loot, 1, it)
+                    end
+                end
+            end
+        end
+
+        local durDiv = math.max(1, recNew.cdur or recNew.dur or 1)
+        if type(recOld.dm) == "table" then
+            recNew.dm = recNew.dm or {}
+            local dmNew, dmOld = recNew.dm, recOld.dm
+            for _, fld in ipairs({ "dmg", "heal", "tkn", "intr", "disp", "myDmg", "myHeal", "myTkn", "myIntr", "myDisp" }) do
+                dmNew[fld] = (dmNew[fld] or 0) + (dmOld[fld] or 0)
+            end
+            dmNew.dps = math.floor(((dmNew.dmg or 0) / durDiv) + 0.5)
+            dmNew.hps = math.floor(((dmNew.heal or 0) / durDiv) + 0.5)
+            dmNew.myDps = (dmNew.myDmg or 0) > 0 and math.floor((dmNew.myDmg / durDiv) + 0.5) or 0
+            dmNew.myHps = (dmNew.myHeal or 0) > 0 and math.floor((dmNew.myHeal / durDiv) + 0.5) or 0
+        end
+
+        if type(recOld.m) == "table" and type(recNew.m) == "table" then
+            local oldByKey = {}
+            for _, om in ipairs(recOld.m) do
+                if type(om) == "table" and om.k then
+                    oldByKey[om.k] = om
+                end
+            end
+            for _, nm in ipairs(recNew.m) do
+                local om = type(nm) == "table" and nm.k and oldByKey[nm.k] or nil
+                if om then
+                    for _, fld in ipairs({ "dmg", "heal", "tkn", "intr", "disp" }) do
+                        if (om[fld] or 0) > 0 then
+                            nm[fld] = (nm[fld] or 0) + om[fld]
+                        end
+                    end
+                    if (nm.dmg or 0) > 0 then
+                        nm.dps = math.floor((nm.dmg / durDiv) + 0.5)
+                    end
+                    if (nm.heal or 0) > 0 then
+                        nm.hps = math.floor((nm.heal / durDiv) + 0.5)
+                    end
+                end
+            end
+        end
+    end
+
+    recNew.wipes = 1
+    recNew.dth = 5
+    if type(recNew.dm) == "table" then
+        recNew.dm.myD = 1
+    end
+    if type(recNew.m) == "table" then
+        for _, nm in ipairs(recNew.m) do
+            if type(nm) == "table" then
+                nm.d = 1
+            end
+        end
+    end
+
+    if oldIdx then
+        table.remove(hist, oldIdx)
+    end
+    ns.db._scMaraudonWipeMerge20261209 = true
+    ns:Emit("DUNGEON_HISTORY_UPDATED")
+    ns:Emit("GROUP_UPDATED")
+end
+
 function Group:Init()
     local groupModOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("group")
     local mainWinOn = (Compat and Compat.IsMainWindowEnabled) and Compat.IsMainWindowEnabled() or false
     if (not groupModOn) and (not mainWinOn) then
         return
     end
+    ApplyMaraudonWipeHistoryRepair()
     for _, ev in ipairs({
         "GROUP_ROSTER_UPDATE",
         "PARTY_MEMBERS_CHANGED",

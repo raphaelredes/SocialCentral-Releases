@@ -8227,6 +8227,21 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     end, function(val)
         local prev = (ns.db and ns.db.settings and ns.db.settings.language) or "auto"
         ns.db.settings.language = val
+        local targetLoc = (val == "auto") and (ns.detectedLocale or "") or val
+        local packFolder = (targetLoc == "ptBR" or targetLoc == "ptPT") and "SocialCentral_Locale_ptBR"
+            or ((targetLoc == "esES" or targetLoc == "esMX") and "SocialCentral_Locale_esES")
+            or nil
+        if packFolder then
+            local enabler = (C_AddOns and C_AddOns.EnableAddOn) or (_G and _G.EnableAddOn)
+            if type(enabler) == "function" then
+                local pName = UnitName and UnitName("player")
+                local safeName = ((not issecretvalue or not issecretvalue(pName)) and type(pName) == "string" and pName ~= "") and pName or nil
+                if safeName then
+                    pcall(enabler, packFolder, safeName)
+                end
+                pcall(enabler, packFolder)
+            end
+        end
         if val ~= prev and ns.Theme and ns.Theme.ShowReloadPrompt then
             ns.Theme:ShowReloadPrompt(langLabelByVal[val] or val)
         end

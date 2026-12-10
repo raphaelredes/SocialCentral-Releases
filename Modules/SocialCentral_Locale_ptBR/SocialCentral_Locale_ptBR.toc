@@ -1,0 +1,23 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Language Pack - Portuguese (On-Demand)|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Pacote de Idioma - Português (Sob Demanda)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Paquete de Idioma - Portugués (Bajo Demanda)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Paquete de Idioma - Portugués (Bajo Demanda)|r
+## Notes: Automatically loads Portuguese translations only when Portuguese is active (saves startup memory in other languages).
+## Notes-ptBR: Carrega traduções em português apenas quando o idioma português estiver ativo (economiza memória no início em outros idiomas).
+## Notes-esES: Carga traducciones al portugués solo cuando el portugués está activo (ahorra memoria en otros idiomas).
+## Notes-esMX: Carga traducciones al portugués solo cuando el portugués está activo (ahorra memoria en otros idiomas).
+## Author: raphaelredes
+## Version: 0.2.54
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## OptionalDeps: SocialCentral
+## LoadOnDemand: 1
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+Locale_ptBR.lua

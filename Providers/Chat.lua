@@ -3060,6 +3060,8 @@ local function PersistWhisperLine(threadKey, entry, unreadCount, threadObj)
     end
 end
 
+Chat._STARTUP_CHANNEL_HYDRATE_CAP = 400
+
 local function RewriteThreadHistory(thread)
     if not thread or type(thread.key) ~= "string" then return end
     local limit = Chat:GetHistoryLimitForKey(thread.key)
@@ -3073,6 +3075,7 @@ local function RewriteThreadHistory(thread)
     if thread._hydrated == false then
         return
     end
+    thread._visStructRev = (thread._visStructRev or 0) + 1
     local storageKey = isGuild and Chat:GetGuildStorageKey(thread.key) or thread.key
     local prevBytes = (Chat._savedTextBytes ~= nil and type(hist[storageKey]) == "table") and Chat:_EstimateThreadRecordBytes(hist[storageKey]) or 0
     local outLines = {}
@@ -3156,6 +3159,25 @@ local function RewriteThreadHistory(thread)
         end
     end
     local existingRec = type(hist[storageKey]) == "table" and hist[storageKey] or nil
+    if thread._unhydratedPrefixCount and thread._unhydratedPrefixCount > 0 and type(existingRec) == "table" and type(existingRec.lines) == "table" then
+        local availOld = math.min(thread._unhydratedPrefixCount, #existingRec.lines)
+        local keepOld = math.max(0, effRewriteLimit - #outLines)
+        if availOld > 0 and keepOld > 0 then
+            local takeOld = math.min(availOld, keepOld)
+            local oldFrom = availOld - takeOld + 1
+            local mergedOut = {}
+            for oi = oldFrom, availOld do
+                mergedOut[#mergedOut + 1] = existingRec.lines[oi]
+            end
+            for ni = 1, #outLines do
+                mergedOut[#mergedOut + 1] = outLines[ni]
+            end
+            outLines = mergedOut
+            thread._unhydratedPrefixCount = takeOld
+        else
+            thread._unhydratedPrefixCount = nil
+        end
+    end
     local savedPins = Chat._ext.ClonePinnedList(thread.pinnedMessages) or (existingRec and Chat._ext.ClonePinnedList(existingRec.pinnedMessages)) or nil
     hist[storageKey] = {
         title = thread.title,
@@ -3314,13 +3336,17 @@ function Chat:TrimRuntimeMemory()
     if self._ResetTransientShieldCaches then
         self:_ResetTransientShieldCaches()
     end
+    if (self._cleanFmtCount or 0) > 40 then
+        self._cleanFmtSeen = nil
+        self._cleanFmtCount = 0
+    end
     local hist = GetHistoryScopeTable()
     if type(hist) == "table" and type(self.threads) == "table" then
         for key, t in pairs(self.threads) do
             if type(key) == "string" and key:sub(1, 2) == "w:" and type(t) == "table"
                 and t._hydrated ~= false and type(t.messages) == "table" and #t.messages > 10
                 and (tonumber(t.unread) or 0) == 0
-                and (nowEpoch - (tonumber(t.lastAt) or 0)) > 600
+                and (nowEpoch - (tonumber(t.lastAt) or 0)) > 240
                 and not (self.IsThreadPinned and self:IsThreadPinned(key))
                 and not (self.IsQuickReplyPinned and self:IsQuickReplyPinned(key))
                 and not (ns.QuickReply and ns.QuickReply.IsViewingThread and ns.QuickReply:IsViewingThread(key))
@@ -3886,7 +3912,7 @@ do
             guild = existing and existing.guild or nil,
             updatedAt = (GetTime and GetTime()) or 0,
         }
-        self._contentRevision = (self._contentRevision or 0) + 1
+        self:_BumpThreadContentRevision(store[lk].threadKey or threadKey)
         QueueChatEmit(0.02)
         return true
     end
@@ -3900,8 +3926,11 @@ do
         local lk = (parsed and parsed.lookupKey) or cleaned:lower()
         local rec, resolvedLk = ResolveInlineWhoEntry(lk, parsed)
         if rec and rec.status == "pending" then
+            local recTk = rec.threadKey
             Chat._inlineChatWho[resolvedLk] = nil
-            self._contentRevision = (self._contentRevision or 0) + 1
+            if recTk then
+                self:_BumpThreadContentRevision(recTk)
+            end
             QueueChatEmit(0.02)
             return true
         end
@@ -3925,7 +3954,9 @@ do
         end
         rec.status = "miss"
         rec.updatedAt = (GetTime and GetTime()) or 0
-        self._contentRevision = (self._contentRevision or 0) + 1
+        if rec.threadKey then
+            self:_BumpThreadContentRevision(rec.threadKey)
+        end
         QueueChatEmit(0.02)
         return true
     end
@@ -4040,12 +4071,14 @@ do
             local targetTk = existingInline and existingInline.threadKey or nil
             if targetTk and Chat.threads[targetTk] then
                 if BackfillThreadWhoMessages(Chat.threads[targetTk], lk, lvl, cleanCls) then
+                    self:_BumpThreadContentRevision(Chat.threads[targetTk])
                     changed = true
                 end
             end
             for _, chKey in ipairs(INLINE_WHO_CHANNELS) do
                 if chKey ~= targetTk and Chat.threads[chKey] then
                     if BackfillThreadWhoMessages(Chat.threads[chKey], lk, lvl, cleanCls) then
+                        self:_BumpThreadContentRevision(Chat.threads[chKey])
                         changed = true
                     end
                 end
@@ -4053,13 +4086,13 @@ do
             local wKey = "w:" .. lk
             if wKey ~= targetTk and Chat.threads[wKey] then
                 if BackfillThreadWhoMessages(Chat.threads[wKey], lk, lvl, cleanCls) then
+                    self:_BumpThreadContentRevision(Chat.threads[wKey])
                     changed = true
                 end
             end
         end
 
         if changed then
-            self._contentRevision = (self._contentRevision or 0) + 1
             if not skipEmit then
                 QueueChatEmit(0.1)
             end
@@ -5927,8 +5960,7 @@ function Chat:GetThreadCharHistorySummary(threadKey)
     local isLootSuppressedChan = self:IsLootTabSeparated()
         and (isWorld or threadKey == "ch:party" or threadKey == "ch:raid" or threadKey == "ch:instance" or threadKey == "ch:guild")
     local byOtherKey = {}
-    for i = 1, #msgs do
-        local m = msgs[i]
+    local function TallyCharHistoryEntry(m)
         if type(m) == "table" and m.text
             and ((not isGen) or self:IsGeneralEntryVisible(m))
             and ((not isWorld) or self:IsWorldEntryVisible(m))
@@ -5967,6 +5999,21 @@ function Chat:GetThreadCharHistorySummary(threadKey)
                 end
             end
         end
+    end
+    local prefCount = tonumber(t._unhydratedPrefixCount) or 0
+    if prefCount > 0 then
+        local storageKey = t._unhydratedStorageKey or (self:IsGuildHistoryKey(t.key) and self:GetGuildStorageKey(t.key) or t.key)
+        local hist = GetHistoryScopeTable()
+        local saved = hist and storageKey and hist[storageKey]
+        if type(saved) == "table" and type(saved.lines) == "table" then
+            local takeEnd = math.min(prefCount, #saved.lines)
+            for i = 1, takeEnd do
+                TallyCharHistoryEntry(saved.lines[i])
+            end
+        end
+    end
+    for i = 1, #msgs do
+        TallyCharHistoryEntry(msgs[i])
     end
     table.sort(res.others, function(a, b)
         if a.lastTs ~= b.lastTs then
@@ -10281,6 +10328,192 @@ function Chat:IsSavedGuildNoticeCohesive(gKey, line)
     return targetKey == gKey
 end
 
+function Chat:_BuildHydratedSavedEntry(t, line, gKey)
+    local isMentions = (gKey == "mentions:radar")
+    local isGeneral = (gKey == "ch:general")
+    local isAlliance = (gKey == "ch:alliance")
+    local isRoom = (type(gKey) == "string" and gKey:sub(1, 5) == "room:")
+    local isGroup = (gKey == "ch:party" or gKey == "ch:instance" or gKey == "ch:raid")
+    if isGeneral then
+        local normTxt = self:_NormalizeGeneralDedupText(line.text)
+        local sKey = self:_ExtractGeneralSenderKey(line.senderCharName or line.sender, line.incoming == false)
+        return {
+            ts = tonumber(line.ts) or 0,
+            sender = line.sender or L["System"],
+            senderCharName = line.senderCharName,
+            senderGuid = line.senderGuid,
+            senderLevel = ValidLevel(line.senderLevel),
+            text = line.text,
+            incoming = line.incoming and true or false,
+            classFile = line.classFile,
+            isStatusNotice = line.isStatusNotice and true or false,
+            noSenderColon = line.noSenderColon and true or false,
+            generalTag = line.generalTag,
+            msgKind = line.msgKind,
+            officialNoticeKind = line.officialNoticeKind,
+            isOtherAddon = line.isOtherAddon and true or nil,
+            isAddonError = line.isAddonError and true or nil,
+            sourceAddon = line.sourceAddon,
+            rawText = line.rawText,
+            channelId = line.channelId,
+            mentionTerm = line.mentionTerm,
+            ownerCharKey = line.ownerCharKey,
+            ownerCharName = line.ownerCharName,
+            ownerClass = line.ownerClass,
+            _dedupSig = normTxt,
+            _dedupSenderKey = sKey,
+        }
+    elseif isMentions then
+        return {
+            ts = tonumber(line.ts) or 0,
+            sender = line.sender or "?",
+            text = line.text,
+            rawText = line.rawText,
+            incoming = true,
+            classFile = line.classFile,
+            isMention = true,
+            mentionTerm = line.mentionTerm,
+            mentionChannel = line.mentionChannel,
+            mentionType = line.mentionType,
+            senderCharName = line.senderCharName or line.sender,
+            senderLookupKey = line.senderLookupKey,
+            senderGuid = line.senderGuid,
+            sourceThreadKey = line.sourceThreadKey,
+            ownerCharKey = line.ownerCharKey,
+            ownerCharName = line.ownerCharName,
+            ownerClass = line.ownerClass,
+        }
+    elseif isAlliance then
+        return {
+            sender = line.sender or "?",
+            text = line.text,
+            ts = tonumber(line.ts) or 0,
+            incoming = line.incoming and true or false,
+            classFile = line.classFile,
+            viaAddon = line.viaAddon and true or false,
+            ownerCharKey = line.ownerCharKey,
+            ownerCharName = line.ownerCharName,
+            ownerClass = line.ownerClass,
+        }
+    elseif isRoom then
+        local sDisp = line.noSenderColon and (line.sender or "?") or ResolveChatSenderDisplay(line.sender or "?", nil, nil)
+        return {
+            sender = sDisp,
+            text = line.text,
+            ts = tonumber(line.ts) or 0,
+            incoming = line.incoming and true or false,
+            classFile = line.classFile,
+            senderLevel = ValidLevel(line.senderLevel),
+            viaAddon = line.viaAddon and true or false,
+            roomMsgSig = line.roomMsgSig or nil,
+            editedAt = line.editedAt or nil,
+            deleted = line.deleted and true or nil,
+            replyToMsgId = line.replyToMsgId or nil,
+            replyToSender = line.replyToSender or nil,
+            replyToSnippet = line.replyToSnippet or nil,
+            reactions = Chat._ext.CloneReactionMap(line.reactions),
+            checklist = Chat._ext.CloneChecklist(line.checklist),
+            poll = Chat._ext.ClonePoll(line.poll),
+            ownerCharKey = line.ownerCharKey,
+            ownerCharName = line.ownerCharName,
+            ownerClass = line.ownerClass,
+        }
+    elseif isGroup then
+        local sDisp = line.noSenderColon and (line.sender or "?") or ResolveChatSenderDisplay(line.sender or "?", nil, nil)
+        return {
+            sender = sDisp,
+            targetChar = line.targetChar,
+            text = line.text,
+            ts = tonumber(line.ts) or 0,
+            incoming = line.incoming and true or false,
+            classFile = line.classFile,
+            targetClass = line.targetClass,
+            senderFaction = line.senderFaction,
+            targetFaction = line.targetFaction,
+            senderLevel = ValidLevel(line.senderLevel),
+            viaAddon = line.viaAddon and true or false,
+            noSenderColon = line.noSenderColon and true or nil,
+            isStatusNotice = line.isStatusNotice and true or nil,
+            officialNoticeKind = line.officialNoticeKind,
+            rawText = line.rawText,
+            groupRosterId = line.groupRosterId,
+            ownerCharKey = line.ownerCharKey,
+            ownerCharName = line.ownerCharName,
+            ownerClass = line.ownerClass,
+        }
+    else
+        local sDisp = line.noSenderColon and (line.sender or "?") or ResolveChatSenderDisplay(line.sender or "?", nil, nil)
+        return {
+            sender = sDisp,
+            targetChar = line.targetChar,
+            text = line.text,
+            ts = tonumber(line.ts) or 0,
+            incoming = line.incoming and true or false,
+            classFile = line.classFile,
+            targetClass = line.targetClass,
+            senderFaction = line.senderFaction,
+            targetFaction = line.targetFaction,
+            senderLevel = ValidLevel(line.senderLevel),
+            viaAddon = line.viaAddon and true or false,
+            noSenderColon = line.noSenderColon and true or nil,
+            isStatusNotice = line.isStatusNotice and true or nil,
+            officialNoticeKind = line.officialNoticeKind,
+            rawText = line.rawText,
+            guildEventKind = line.guildEventKind,
+            guildTarget = line.guildTarget,
+            guildActor = line.guildActor,
+            guildRank = line.guildRank,
+            guildActionSent = line.guildActionSent and true or nil,
+            deliveryMsgId = line.deliveryMsgId or nil,
+            deliveryState = line.deliveryState or nil,
+            roomMsgSig = line.roomMsgSig or nil,
+            editedAt = line.editedAt or nil,
+            deleted = line.deleted and true or nil,
+            replyToMsgId = line.replyToMsgId or nil,
+            replyToSender = line.replyToSender or nil,
+            replyToSnippet = line.replyToSnippet or nil,
+            reactions = Chat._ext.CloneReactionMap(line.reactions),
+            ownerCharKey = line.ownerCharKey,
+            ownerCharName = line.ownerCharName,
+            ownerClass = line.ownerClass,
+        }
+    end
+end
+
+function Chat:EnsureFullHistoryHydrated(threadOrKey)
+    local t = self:EnsureThreadHydrated(threadOrKey)
+    if not t then
+        return nil
+    end
+    local prefCount = tonumber(t._unhydratedPrefixCount) or 0
+    if prefCount <= 0 then
+        return t
+    end
+    t._unhydratedPrefixCount = nil
+    local storageKey = t._unhydratedStorageKey or (self:IsGuildHistoryKey(t.key) and self:GetGuildStorageKey(t.key) or t.key)
+    local hist = GetHistoryScopeTable()
+    local saved = hist and storageKey and hist[storageKey]
+    if type(saved) == "table" and type(saved.lines) == "table" and #saved.lines > 0 then
+        local takeEnd = math.min(prefCount, #saved.lines)
+        local merged = {}
+        for i = 1, takeEnd do
+            local line = saved.lines[i]
+            if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
+                merged[#merged + 1] = self:_BuildHydratedSavedEntry(t, line, t.key)
+            end
+        end
+        if type(t.messages) == "table" then
+            for i = 1, #t.messages do
+                merged[#merged + 1] = t.messages[i]
+            end
+        end
+        t.messages = merged
+        t._visStructRev = (t._visStructRev or 0) + 1
+        self:_BumpThreadContentRevision(t)
+    end
+    return t
+end
+
 function Chat:LoadGuildHistoryIfReady()
     local guildLimit = self:GetGuildHistoryLimit()
     local hist = GetHistoryScopeTable()
@@ -10357,7 +10590,9 @@ function Chat:LoadGuildHistoryIfReady()
                 end
                 t.messages = {}
                 t.unread = t.unread or 0
-                local startIdx = math.max(1, #combined - math.max(guildLimit, math.min(guildLimit * 4, 2000)) + 1)
+                local fullGuildCap = math.max(guildLimit, math.min(guildLimit * 4, 2000))
+                local initGuildCap = math.min(fullGuildCap, self._STARTUP_CHANNEL_HYDRATE_CAP or 400)
+                local startIdx = math.max(1, #combined - initGuildCap + 1)
                 for i = startIdx, #combined do
                     local line = combined[i]
                     local sDisp = line.noSenderColon and (line.sender or "?") or ResolveChatSenderDisplay(line.sender or "?", nil, nil)
@@ -10401,9 +10636,9 @@ function Chat:LoadGuildHistoryIfReady()
                     table.insert(t.messages, liveLine)
                     t.lastAt = math.max(t.lastAt or 0, tonumber(liveLine.ts) or 0)
                 end
-                Chat:TrimHeadExcess(t.messages, math.max(MAX_THREAD_LINES, math.min(guildLimit * 4, 2000)))
+                Chat:TrimHeadExcess(t.messages, fullGuildCap)
                 if (curGuild and legacyAllowed and type(scopedSaved) ~= "table") or droppedInvalidNotice then
-                    Chat:TrimHeadExcess(combined, guildLimit)
+                    Chat:TrimHeadExcess(combined, fullGuildCap)
                     hist[scopedKey] = {
                         title = L[meta.titleKey],
                         guildName = curGuild,
@@ -10414,6 +10649,16 @@ function Chat:LoadGuildHistoryIfReady()
                     if scopedKey ~= gKey then
                         hist[gKey] = nil
                     end
+                end
+                local diskLines = hist[scopedKey] and hist[scopedKey].lines
+                local diskCount = (type(diskLines) == "table") and #diskLines or 0
+                local hydratedFromCombined = #combined - startIdx + 1
+                if startIdx > 1 and diskCount > hydratedFromCombined then
+                    t._unhydratedPrefixCount = diskCount - hydratedFromCombined
+                    t._unhydratedStorageKey = scopedKey
+                else
+                    t._unhydratedPrefixCount = nil
+                    t._unhydratedStorageKey = nil
                 end
                 loadedAny = true
             end
@@ -10834,6 +11079,7 @@ function Chat:LoadSavedHistory()
 
     local genLimit = self:GetGeneralHistoryLimit()
     local multiGenLoadCap = math.max(genLimit, math.min(genLimit * 4, 2000))
+    local initChanCap = math.min(multiGenLoadCap, self._STARTUP_CHANNEL_HYDRATE_CAP or 400)
     if hist and genLimit > 0 and self:ShouldSaveGroupHistory() then
         for _, gKey in ipairs({ "ch:party", "ch:instance", "ch:raid" }) do
             local saved = hist[gKey]
@@ -10851,7 +11097,9 @@ function Chat:LoadSavedHistory()
                         end
                     end
                 end
-                local startIdx = math.max(1, #saved.lines - multiGenLoadCap + 1)
+                local startIdx = math.max(1, #saved.lines - initChanCap + 1)
+                t._unhydratedPrefixCount = (startIdx > 1) and (startIdx - 1) or nil
+                t._unhydratedStorageKey = (startIdx > 1) and gKey or nil
                 for i = startIdx, #saved.lines do
                     local line = saved.lines[i]
                     if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
@@ -10892,7 +11140,9 @@ function Chat:LoadSavedHistory()
             gt.messages = {}
             gt.unread = 0
             gt.hasMention = nil
-            local startIdx = math.max(1, #genSaved.lines - multiGenLoadCap + 1)
+            local startIdx = math.max(1, #genSaved.lines - initChanCap + 1)
+            gt._unhydratedPrefixCount = (startIdx > 1) and (startIdx - 1) or nil
+            gt._unhydratedStorageKey = (startIdx > 1) and "ch:general" or nil
             local droppedSavedDupes = nil
             local skippedIdx = {}
             for i = startIdx, #genSaved.lines do
@@ -11005,7 +11255,9 @@ function Chat:LoadSavedHistory()
             t.messages = {}
             t.unread = 0
             t.hasMention = nil
-            local startIdx = math.max(1, #alSaved.lines - multiGenLoadCap + 1)
+            local startIdx = math.max(1, #alSaved.lines - initChanCap + 1)
+            t._unhydratedPrefixCount = (startIdx > 1) and (startIdx - 1) or nil
+            t._unhydratedStorageKey = (startIdx > 1) and "ch:alliance" or nil
             for i = startIdx, #alSaved.lines do
                 local line = alSaved.lines[i]
                 if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
@@ -11032,7 +11284,9 @@ function Chat:LoadSavedHistory()
                 mt.messages = {}
                 mt.unread = 0
                 mt.hasMention = nil
-                local startIdx = math.max(1, #mSaved.lines - multiGenLoadCap + 1)
+                local startIdx = math.max(1, #mSaved.lines - initChanCap + 1)
+                mt._unhydratedPrefixCount = (startIdx > 1) and (startIdx - 1) or nil
+                mt._unhydratedStorageKey = (startIdx > 1) and "mentions:radar" or nil
                 for i = startIdx, #mSaved.lines do
                     local line = mSaved.lines[i]
                     if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
@@ -11074,7 +11328,9 @@ function Chat:LoadSavedHistory()
                 if rt and type(rSaved) == "table" and type(rSaved.lines) == "table" and #rSaved.lines > 0 then
                     rt.messages = {}
                     rt.unread = 0
-                    local startIdx = math.max(1, #rSaved.lines - multiGenLoadCap + 1)
+                    local startIdx = math.max(1, #rSaved.lines - initChanCap + 1)
+                    rt._unhydratedPrefixCount = (startIdx > 1) and (startIdx - 1) or nil
+                    rt._unhydratedStorageKey = (startIdx > 1) and rKey or nil
                     for i = startIdx, #rSaved.lines do
                         local line = rSaved.lines[i]
                         if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
@@ -12671,6 +12927,112 @@ local function SyncActiveCharacterOnThread(t, activeDisp, activeClass, activeFac
     return changed
 end
 
+function Chat:GetThreadContentRevision(threadOrKey)
+    local t = (type(threadOrKey) == "table") and threadOrKey or (threadOrKey and self.threads and self.threads[threadOrKey]) or nil
+    return (self._globalContentRevision or 0) + ((t and t._contentRev) or 0)
+end
+
+function Chat:_BumpThreadContentRevision(threadOrKey)
+    local t = (type(threadOrKey) == "table") and threadOrKey or (threadOrKey and self.threads and self.threads[threadOrKey]) or nil
+    if t then
+        t._contentRev = (t._contentRev or 0) + 1
+    else
+        self._globalContentRevision = (self._globalContentRevision or 0) + 1
+    end
+    self._contentRevision = (self._contentRevision or 0) + 1
+end
+
+function Chat:_GetThreadVisibleSummary(t, key)
+    local msgs = t and t.messages
+    local n = type(msgs) == "table" and #msgs or 0
+    if n == 0 then
+        return nil, 0
+    end
+    local sig = self:GetCharHistoryFilterSignature(key)
+    if key == "ch:general" then
+        sig = sig .. "|" .. self:GetGeneralFilterSignature()
+    elseif key == "ch:world" then
+        sig = sig .. "|" .. (self:IsLootTabSeparated() and "L1:" or "L0:") .. self:GetWorldFilterSignature()
+    elseif key == "ch:loot" then
+        sig = sig .. "|" .. self:GetLootFilterSignature()
+    elseif key == "ch:party" or key == "ch:raid" or key == "ch:instance" or key == "ch:guild" then
+        sig = sig .. "|" .. (self:IsLootTabSeparated() and "L1" or "L0")
+    end
+    local rev = t._visStructRev or 0
+    local c = t._visSummaryCache
+    local mFirst = msgs[1]
+    local mSecond = msgs[2]
+    local mTail = msgs[n]
+    if c and c.sig == sig and c.rev == rev then
+        if c.len == n and c.first == mFirst and c.tail == mTail then
+            return c.lastMsg, c.visCount
+        elseif c.len >= 1 and n > c.len and c.first == mFirst and c.tail == msgs[c.len] then
+            local vCnt = c.visCount
+            local lastMsg = c.lastMsg
+            for mi = c.len + 1, n do
+                local mm = msgs[mi]
+                if self:IsThreadEntryVisible(key, mm) then
+                    lastMsg = mm
+                    vCnt = vCnt + 1
+                end
+            end
+            c.len = n
+            c.second = mSecond
+            c.tail = mTail
+            c.lastMsg = lastMsg
+            c.visCount = vCnt
+            return lastMsg, vCnt
+        elseif c.len == n and n >= 2 and c.first ~= mFirst and c.second == mFirst and c.tail == msgs[n - 1] and c.lastMsg ~= c.first then
+            local vCnt = c.visCount
+            local lastMsg = c.lastMsg
+            if c.firstVis and vCnt > 0 then
+                vCnt = vCnt - 1
+            end
+            if self:IsThreadEntryVisible(key, mTail) then
+                vCnt = vCnt + 1
+                lastMsg = mTail
+            end
+            c.len = n
+            c.first = mFirst
+            c.second = mSecond
+            c.tail = mTail
+            c.firstVis = self:IsThreadEntryVisible(key, mFirst)
+            c.lastMsg = lastMsg
+            c.visCount = vCnt
+            return lastMsg, vCnt
+        end
+    end
+    local lastMsg = nil
+    local vCnt = 0
+    local firstVis = false
+    for mi = n, 1, -1 do
+        local mm = msgs[mi]
+        if self:IsThreadEntryVisible(key, mm) then
+            if not lastMsg then
+                lastMsg = mm
+            end
+            vCnt = vCnt + 1
+            if mi == 1 then
+                firstVis = true
+            end
+        end
+    end
+    if not c then
+        c = {}
+        t._visSummaryCache = c
+    end
+    c.sig = sig
+    c.rev = rev
+    c.len = n
+    c.first = mFirst
+    c.second = mSecond
+    c.tail = mTail
+    c.firstVis = firstVis
+    c.lastMsg = lastMsg
+    c.visCount = vCnt
+    return lastMsg, vCnt
+end
+
 function Chat:GetThreadsList(kindFilter)
     local out = {}
     local fk = kindFilter or "all"
@@ -12796,18 +13158,7 @@ function Chat:GetThreadsList(kindFilter)
             local lastMsg = (t._hydrated == false) and t._savedLastLine or (t.messages and t.messages[#t.messages])
             local visibleCount = nil
             if t._hydrated ~= false and type(t.messages) == "table" and (key == "ch:general" or key == "ch:world" or key == "ch:loot" or self:IsCharScopedThread(t)) then
-                lastMsg = nil
-                local vCnt = 0
-                for mi = #t.messages, 1, -1 do
-                    local mm = t.messages[mi]
-                    if self:IsThreadEntryVisible(key, mm) then
-                        if not lastMsg then
-                            lastMsg = mm
-                        end
-                        vCnt = vCnt + 1
-                    end
-                end
-                visibleCount = vCnt
+                lastMsg, visibleCount = self:_GetThreadVisibleSummary(t, key)
             elseif t._hydrated == false and self:IsCharScopedThread(t) and type(lastMsg) == "table" and not self:IsEntryVisibleForCharFilter(key, lastMsg) then
                 lastMsg = nil
             end
@@ -12862,7 +13213,25 @@ function Chat:GetThreadsList(kindFilter)
             item._searchPreview = nil
             item.statusTag = self.GetThreadAvailabilityStatus and self:GetThreadAvailabilityStatus(t.key) or nil
             item.lastAt = t.lastAt or 0
-            item.preview = lastMsg and (lastMsg.deleted and L["[Message deleted]"] or self:FormatCompactPreview(lastMsg.text)) or ""
+            local prevTxt = ""
+            if lastMsg then
+                if lastMsg.deleted then
+                    prevTxt = L["[Message deleted]"]
+                else
+                    local isStrm = (Compat and Compat.IsStreamerMode and Compat.IsStreamerMode()) and true or false
+                    local rawT = lastMsg.text
+                    if t._prevCacheMsg == lastMsg and t._prevCacheRaw == rawT and t._prevCacheStrm == isStrm and t._prevCacheOut ~= nil then
+                        prevTxt = t._prevCacheOut
+                    else
+                        prevTxt = self:FormatCompactPreview(rawT) or ""
+                        t._prevCacheMsg = lastMsg
+                        t._prevCacheRaw = rawT
+                        t._prevCacheStrm = isStrm
+                        t._prevCacheOut = prevTxt
+                    end
+                end
+            end
+            item.preview = prevTxt
             item.count = (visibleCount ~= nil) and visibleCount or ((t._hydrated == false) and (t._savedCount or 0) or (t.messages and #t.messages or 0))
             table.insert(out, item)
         end
@@ -14108,8 +14477,9 @@ function Chat:DeletePersonalNote(noteId)
     end
     if t then
         self:UnpinMessage("notes:self", "note:" .. tostring(noteId))
+        t._visStructRev = (t._visStructRev or 0) + 1
     end
-    self._contentRevision = (self._contentRevision or 0) + 1
+    self:_BumpThreadContentRevision("notes:self")
     ns:Emit("CHAT_UPDATED")
     return true
 end
@@ -14168,6 +14538,9 @@ end
 
 function Chat:BuildThreadCopyText(threadKey, includePairHeaders)
     local act = threadKey and self.threads and self.threads[threadKey]
+    if act and act._unhydratedPrefixCount and act._unhydratedPrefixCount > 0 and self.EnsureFullHistoryHydrated then
+        self:EnsureFullHistoryHydrated(act)
+    end
     local msgs = act and ((self.GetThreadMessages and self:GetThreadMessages(threadKey)) or act.messages) or nil
     if not (act and type(msgs) == "table" and #msgs > 0) then
         return nil, nil
@@ -14342,7 +14715,7 @@ function Chat:EditPersonalNote(noteId, newText)
     if t and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
         RewriteThreadHistory(t)
     end
-    self._contentRevision = (self._contentRevision or 0) + 1
+    self:_BumpThreadContentRevision(t)
     ns:Emit("CHAT_UPDATED")
     return true
 end
@@ -14440,7 +14813,7 @@ function Chat:PinMessage(threadKey, msgIndex)
     if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
         RewriteThreadHistory(t)
     end
-    self._contentRevision = (self._contentRevision or 0) + 1
+    self:_BumpThreadContentRevision(t)
     ns:Emit("CHAT_UPDATED")
     return true
 end
@@ -14472,7 +14845,7 @@ function Chat:UnpinMessage(threadKey, pinIdOrIdx)
     if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
         RewriteThreadHistory(t)
     end
-    self._contentRevision = (self._contentRevision or 0) + 1
+    self:_BumpThreadContentRevision(t)
     ns:Emit("CHAT_UPDATED")
     return true
 end
@@ -15547,7 +15920,8 @@ function Chat:EditMessage(threadKey, msgIndex, newRawText)
     if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
         RewriteThreadHistory(t)
     end
-    self._contentRevision = (self._contentRevision or 0) + 1
+    t._visStructRev = (t._visStructRev or 0) + 1
+    self:_BumpThreadContentRevision(t)
     ns:Emit("CHAT_UPDATED")
     return true
 end
@@ -15597,7 +15971,8 @@ function Chat:DeleteMessage(threadKey, msgIndex)
     if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
         RewriteThreadHistory(t)
     end
-    self._contentRevision = (self._contentRevision or 0) + 1
+    t._visStructRev = (t._visStructRev or 0) + 1
+    self:_BumpThreadContentRevision(t)
     ns:Emit("CHAT_UPDATED")
     return true
 end
@@ -15667,7 +16042,7 @@ function Chat:ToggleReaction(threadKey, msgIndex, reactId)
     if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
         RewriteThreadHistory(t)
     end
-    self._contentRevision = (self._contentRevision or 0) + 1
+    self:_BumpThreadContentRevision(t)
     ns:Emit("CHAT_UPDATED")
     return true
 end
@@ -15763,7 +16138,7 @@ function Chat:_HandleIncomingDirectMetaPacket(op, parts, t, peerDisplay, isFromM
             if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
                 RewriteThreadHistory(t)
             end
-            self._contentRevision = (self._contentRevision or 0) + 1
+            self:_BumpThreadContentRevision(t)
             ns:Emit("CHAT_UPDATED")
         end
         return
@@ -15788,7 +16163,7 @@ function Chat:_HandleIncomingDirectMetaPacket(op, parts, t, peerDisplay, isFromM
         if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
             RewriteThreadHistory(t)
         end
-        self._contentRevision = (self._contentRevision or 0) + 1
+        self:_BumpThreadContentRevision(t)
         ns:Emit("CHAT_UPDATED")
     elseif op == "DMD" then
         if entry.incoming ~= true or entry.deleted then return end
@@ -15804,7 +16179,7 @@ function Chat:_HandleIncomingDirectMetaPacket(op, parts, t, peerDisplay, isFromM
         if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
             RewriteThreadHistory(t)
         end
-        self._contentRevision = (self._contentRevision or 0) + 1
+        self:_BumpThreadContentRevision(t)
         ns:Emit("CHAT_UPDATED")
     elseif op == "DMX" then
         local reactId = parts[3]
@@ -15813,7 +16188,7 @@ function Chat:_HandleIncomingDirectMetaPacket(op, parts, t, peerDisplay, isFromM
             if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
                 RewriteThreadHistory(t)
             end
-            self._contentRevision = (self._contentRevision or 0) + 1
+            self:_BumpThreadContentRevision(t)
             ns:Emit("CHAT_UPDATED")
         end
     end
@@ -15865,7 +16240,7 @@ function Chat:_HandleIncomingRoomMetaPacket(op, parts, cleanSender, parsedSender
         if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
             RewriteThreadHistory(t)
         end
-        self._contentRevision = (self._contentRevision or 0) + 1
+        self:_BumpThreadContentRevision(t)
         ns:Emit("CHAT_UPDATED")
     elseif op == "RMX" then
         local reactId = parts[5]
@@ -15874,7 +16249,7 @@ function Chat:_HandleIncomingRoomMetaPacket(op, parts, cleanSender, parsedSender
             if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
                 RewriteThreadHistory(t)
             end
-            self._contentRevision = (self._contentRevision or 0) + 1
+            self:_BumpThreadContentRevision(t)
             ns:Emit("CHAT_UPDATED")
         end
     end
@@ -16092,7 +16467,7 @@ function Chat:ToggleStarMessage(threadKey, msgIndex)
         local s = list[i]
         if s and s.threadKey == threadKey and ((refId and s.refId == refId) or (s.ts == m.ts and s.text == m.text)) then
             table.remove(list, i)
-            self._contentRevision = (self._contentRevision or 0) + 1
+            self:_BumpThreadContentRevision(t)
             ns:Emit("CHAT_STARRED_UPDATED")
             ns:Emit("CHAT_UPDATED")
             return false
@@ -16122,7 +16497,7 @@ function Chat:ToggleStarMessage(threadKey, msgIndex)
     while #list > 150 do
         table.remove(list, #list)
     end
-    self._contentRevision = (self._contentRevision or 0) + 1
+    self:_BumpThreadContentRevision(t)
     ns:Emit("CHAT_STARRED_UPDATED")
     ns:Emit("CHAT_UPDATED")
     return true
@@ -16133,8 +16508,9 @@ function Chat:RemoveStarredById(starId)
     if not list then return false end
     for i = #list, 1, -1 do
         if list[i] and list[i].id == starId then
+            local tk = list[i].threadKey
             table.remove(list, i)
-            self._contentRevision = (self._contentRevision or 0) + 1
+            self:_BumpThreadContentRevision(tk)
             ns:Emit("CHAT_STARRED_UPDATED")
             ns:Emit("CHAT_UPDATED")
             return true
@@ -16219,7 +16595,11 @@ function Chat:PruneExpiredThreadMessages(onlyThreadKey, onLogout)
                     self:ClearHistory(tk)
                     changed = true
                 elseif ttlSeconds[rule] then
-                    self:EnsureThreadHydrated(t)
+                    if t._unhydratedPrefixCount and t._unhydratedPrefixCount > 0 and self.EnsureFullHistoryHydrated then
+                        self:EnsureFullHistoryHydrated(t)
+                    else
+                        self:EnsureThreadHydrated(t)
+                    end
                     local cutoff = nowTs - ttlSeconds[rule]
                     if type(t.messages) == "table" and #t.messages > 0 then
                         local kept = {}
@@ -16234,6 +16614,8 @@ function Chat:PruneExpiredThreadMessages(onlyThreadKey, onLogout)
                         end
                         if dropped > 0 then
                             t.messages = kept
+                            t._visStructRev = (t._visStructRev or 0) + 1
+                            self:_BumpThreadContentRevision(t)
                             local last = kept[#kept]
                             t.lastAt = (last and last.ts) or 0
                             RewriteThreadHistory(t)
@@ -16245,7 +16627,6 @@ function Chat:PruneExpiredThreadMessages(onlyThreadKey, onLogout)
         end
     end
     if changed then
-        self._contentRevision = (self._contentRevision or 0) + 1
         ns:Emit("CHAT_UPDATED")
     end
     return changed
@@ -17031,7 +17412,7 @@ function Chat:CheckScheduledMessages(triggerEvent)
     end
     self:SyncScheduleTimer()
     if triggeredAny then
-        self._contentRevision = (self._contentRevision or 0) + 1
+        self:_BumpThreadContentRevision(nil)
         ns:Emit("CHAT_SCHEDULED_UPDATED")
         ns:Emit("CHAT_UPDATED")
     end
@@ -17042,7 +17423,7 @@ function Chat:RevealSpoiler(spoilerId)
     if not spoilerId or spoilerId == "" then return false end
     self._revealedSpoilers = self._revealedSpoilers or {}
     self._revealedSpoilers[spoilerId] = not (self._revealedSpoilers[spoilerId] == true)
-    self._contentRevision = (self._contentRevision or 0) + 1
+    self:_BumpThreadContentRevision(nil)
     ns:Emit("CHAT_UPDATED")
     return true
 end
@@ -17172,7 +17553,7 @@ function Chat:CreateChecklistMessage(threadKey, rawTitle, rawItems, isHardwareEv
             noteId = tostring(time()) .. "_" .. tostring(math.random(1000, 9999)),
             checklist = chkObj,
         })
-        self._contentRevision = (self._contentRevision or 0) + 1
+        self:_BumpThreadContentRevision(t)
         ns:Emit("CHAT_UPDATED")
         return true
     end
@@ -17198,7 +17579,7 @@ function Chat:CreateChecklistMessage(threadKey, rawTitle, rawItems, isHardwareEv
         checklist = chkObj,
         roomMsgSig = Chat._ext.ComputeRoomMsgSig(senderShort, cleanTitle .. ":" .. chkId),
     })
-    self._contentRevision = (self._contentRevision or 0) + 1
+    self:_BumpThreadContentRevision(t)
     ns:Emit("CHAT_UPDATED")
     return true
 end
@@ -17221,7 +17602,7 @@ function Chat:ToggleChecklistItem(threadKey, msgIdx, itemIdx)
     if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
         RewriteThreadHistory(t)
     end
-    self._contentRevision = (self._contentRevision or 0) + 1
+    self:_BumpThreadContentRevision(t)
     ns:Emit("CHAT_UPDATED")
     return true
 end
@@ -17302,7 +17683,7 @@ function Chat:CreateRoomPoll(threadKey, question, rawOptions, allowMulti, isHard
         poll = pollObj,
         roomMsgSig = Chat._ext.ComputeRoomMsgSig(senderShort, cleanQ .. ":" .. pollId),
     })
-    self._contentRevision = (self._contentRevision or 0) + 1
+    self:_BumpThreadContentRevision(t)
     ns:Emit("CHAT_UPDATED")
     return true
 end
@@ -17363,7 +17744,7 @@ function Chat:VoteRoomPoll(threadKey, msgIdx, optIdx)
     if t.kind ~= "BN_WHISPER" and (not self.ShouldPersistThreadKey or self:ShouldPersistThreadKey(t.key)) then
         RewriteThreadHistory(t)
     end
-    self._contentRevision = (self._contentRevision or 0) + 1
+    self:_BumpThreadContentRevision(t)
     ns:Emit("CHAT_UPDATED")
     return true
 end
@@ -22576,6 +22957,8 @@ function Chat:SyncUncensoredChatLine(lineID, notifyIfMissing)
                 end
                 if threadUpdated then
                     updatedAny = true
+                    t._visStructRev = (t._visStructRev or 0) + 1
+                    self:_BumpThreadContentRevision(t)
                     if tKey ~= "notes:self" and self.ShouldPersistThreadKey and self:ShouldPersistThreadKey(tKey) and RewriteThreadHistory then
                         RewriteThreadHistory(t)
                     end
@@ -22583,7 +22966,6 @@ function Chat:SyncUncensoredChatLine(lineID, notifyIfMissing)
             end
         end
         if updatedAny then
-            self._contentRevision = (self._contentRevision or 0) + 1
             if ns.QuickReply then
                 ns.QuickReply._forceMsgRebuild = true
             end
@@ -22963,7 +23345,7 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
                 end
             end
             Chat.deliveryIndex[msgId] = nil
-            Chat._contentRevision = (Chat._contentRevision or 0) + 1
+            Chat:_BumpThreadContentRevision(rec and rec.threadKey or nil)
             ns:Emit("CHAT_UPDATED")
         end
         return
@@ -23276,7 +23658,7 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
                     if mm and mm.checklist and mm.checklist.id == chkId and mm.checklist.items and mm.checklist.items[itemIdx] then
                         mm.checklist.items[itemIdx].done = doneFlag
                         if Chat:ShouldSaveGeneralHistory() then RewriteThreadHistory(t) end
-                        Chat._contentRevision = (Chat._contentRevision or 0) + 1
+                        Chat:_BumpThreadContentRevision(t)
                         ns:Emit("CHAT_UPDATED")
                         break
                     end
@@ -23318,7 +23700,7 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
                 if mm and mm.poll and mm.poll.id == pollId then
                     if Chat:_ApplyPollVote(mm.poll, optIdx, disp) then
                         if Chat:ShouldSaveGeneralHistory() then RewriteThreadHistory(t) end
-                        Chat._contentRevision = (Chat._contentRevision or 0) + 1
+                        Chat:_BumpThreadContentRevision(t)
                         ns:Emit("CHAT_UPDATED")
                     end
                     break
@@ -24563,22 +24945,28 @@ function Chat:_ResolveOfficialFrameCallerAddon()
     if type(debugstack) ~= "function" then
         return nil
     end
-    local rawStack = debugstack(2, 16, 0)
+    local rawStack = debugstack(2, 10, 0)
     if type(rawStack) ~= "string" or rawStack == "" then
+        return nil
+    end
+    if rawStack:find("ChatFrame_MessageEventHandler", 1, true)
+        or rawStack:find("ChatFrame_SystemEventHandler", 1, true)
+        or rawStack:find("ChatFrame_OnEvent", 1, true)
+        or rawStack:find("ChatFrame_DisplaySystemMessage", 1, true)
+    then
         return nil
     end
     local candidateAddon = nil
     local firstLibAddon = nil
     for line in rawStack:gmatch("[^\r\n]+") do
-        local lineNorm = line:gsub("\\", "/"):lower()
-        if lineNorm:find("providers/chat.lua", 1, true) then
+        local lineLow = line:lower()
+        if lineLow:find("providers/chat.lua", 1, true) or lineLow:find("providers\\chat.lua", 1, true) then
             -- Skip our own AddMessage hook wrapper frame.
-        elseif lineNorm:find("chatframe_messageeventhandler", 1, true)
-            or lineNorm:find("chatframe_systemeventhandler", 1, true)
-            or lineNorm:find("chatframe_onevent", 1, true)
-            or lineNorm:find("chatframe_displaysystemmessage", 1, true)
+        elseif lineLow:find("chatframe_messageeventhandler", 1, true)
+            or lineLow:find("chatframe_systemeventhandler", 1, true)
+            or lineLow:find("chatframe_onevent", 1, true)
+            or lineLow:find("chatframe_displaysystemmessage", 1, true)
         then
-            -- Originated from Blizzard's chat/system event pipeline, not another addon's info message.
             return nil
         else
             local folder, relPath = line:match('[Aa][Dd][Dd][Oo][Nn][Ss][\\/]([^\\/:"]+)[\\/]([^:"]*)')
@@ -24617,6 +25005,9 @@ local function CaptureOfficialChatLine(chatId, rawMsg, r, g, b)
         -- ChatFrame2 combat log hits fire continuously in raids; OpenCopyOfficialChat reads ChatFrame2 on demand.
         return
     elseif chatId == 1 then
+        if not Chat:IsChatHistoryCaptureEnabled() then
+            return
+        end
         local callerAddon = nil
         if (not Safe.IsSecret(rawMsg)) and type(rawMsg) == "string"
             and not rawMsg:find("|Haddon:SCentral:thread:", 1, true)
@@ -24639,7 +25030,7 @@ local function CaptureOfficialChatLine(chatId, rawMsg, r, g, b)
                     Chat._callerProbeWinStart = monoNow
                     winCnt = 0
                 end
-                if winCnt < 6 then
+                if winCnt < 4 then
                     Chat._callerProbeWinCount = winCnt + 1
                     callerAddon = Chat:_ResolveOfficialFrameCallerAddon()
                 end
@@ -25378,6 +25769,12 @@ function Chat._OfficialChatShieldFilterImpl(_, eventName, msgRaw, authorRaw, ...
     if Chat:ShouldHideInOfficialChat(eventName) then
         return true
     end
+    if dec == Chat._SHIELD_CLEAN and lineID and lineID ~= 0 and Chat._cleanFmtSeen then
+        local evSeen = Chat._cleanFmtSeen[eventName]
+        if evSeen and evSeen[lineID] == msg then
+            return false
+        end
+    end
     local outText = dec.modifiedText or msg
     local isMeSender = (eventName == "CHAT_MSG_WHISPER_INFORM" or eventName == "CHAT_MSG_BN_WHISPER_INFORM")
         or (author and Compat.IsMe and Compat.IsMe(author, guid) == true)
@@ -25421,6 +25818,20 @@ function Chat._OfficialChatShieldFilterImpl(_, eventName, msgRaw, authorRaw, ...
                     _fmtMe = (isMeSender == true),
                     _fmtOut = outText,
                 }
+            else
+                if (Chat._cleanFmtCount or 0) >= 200 or not Chat._cleanFmtSeen then
+                    Chat._cleanFmtSeen = {}
+                    Chat._cleanFmtCount = 0
+                end
+                local evSeen = Chat._cleanFmtSeen[eventName]
+                if not evSeen then
+                    evSeen = {}
+                    Chat._cleanFmtSeen[eventName] = evSeen
+                end
+                if evSeen[lineID] == nil then
+                    Chat._cleanFmtCount = (Chat._cleanFmtCount or 0) + 1
+                end
+                evSeen[lineID] = msg
             end
         end
     end

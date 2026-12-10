@@ -7,6 +7,8 @@ move-folders:
   SocialCentral/Modules/SocialCentral_Group: SocialCentral_Group
   SocialCentral/Modules/SocialCentral_Guide: SocialCentral_Guide
   SocialCentral/Modules/SocialCentral_Guild: SocialCentral_Guild
+  SocialCentral/Modules/SocialCentral_Locale_esES: SocialCentral_Locale_esES
+  SocialCentral/Modules/SocialCentral_Locale_ptBR: SocialCentral_Locale_ptBR
   SocialCentral/Modules/SocialCentral_Loot: SocialCentral_Loot
   SocialCentral/Modules/SocialCentral_MainWindow: SocialCentral_MainWindow
   SocialCentral/Modules/SocialCentral_Radar: SocialCentral_Radar

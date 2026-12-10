@@ -79,14 +79,15 @@ local function IsSpotterHudMenuOpen(selfObj)
         return false
     end
     local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
+    local safeMethodBool = ns.Safe and ns.Safe.MethodBool
     if mgr and mgr.IsAnyMenuOpen then
-        if mgr:IsAnyMenuOpen() == true then
+        if safeMethodBool and safeMethodBool(mgr, "IsAnyMenuOpen") == true then
             return true
         end
         selfObj._ownMenuOpen = false
         return false
     end
-    if _G.DropDownList1 and _G.DropDownList1.IsShown and _G.DropDownList1:IsShown() then
+    if _G.DropDownList1 and safeMethodBool and safeMethodBool(_G.DropDownList1, "IsShown") == true then
         return true
     end
     selfObj._ownMenuOpen = false

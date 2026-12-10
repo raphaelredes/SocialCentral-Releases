@@ -2537,7 +2537,20 @@ function QuickBar:Init()
         QuickBar._cachedIds = nil
         QueueRefresh()
     end)
-    ns:On("CHAT_UPDATED", QueueRefresh)
+    ns:On("CHAT_UPDATED", function()
+        if (not IsQuickBarActive())
+            and (not QuickBar.frame or not QuickBar.frame:IsShown())
+        then
+            return
+        end
+        local u = (ns.Chat and ns.Chat.GetTotalUnread and ns.Chat:GetTotalUnread(true)) or 0
+        local d = (ns.Chat and ns.Chat.GetTotalDueScheduledCount and ns.Chat:GetTotalDueScheduledCount()) or 0
+        if QuickBar._lastChatUnreadBadge ~= u or QuickBar._lastChatDueBadge ~= d then
+            QuickBar._lastChatUnreadBadge = u
+            QuickBar._lastChatDueBadge = d
+            QueueRefresh()
+        end
+    end)
     ns:On("LOOT_ROLL_UPDATED", QueueRefresh)
     ns:On("LOOT_TRACKER_UPDATED", QueueRefresh)
     ns:On("LOOT_ROLL_WINNER", QueueRefresh)

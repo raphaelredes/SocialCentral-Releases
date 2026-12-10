@@ -8,7 +8,7 @@
 ## Notes-esES: Activa los globos interactivos '?' de Cromi, consejos, Guía de Talentos (Nivel 10+) y la Enciclopedia bajo demanda (/sc ask).
 ## Notes-esMX: Activa los globos interactivos '?' de Cromi, consejos, Guía de Talentos (Nivel 10+) y la Enciclopedia bajo demanda (/sc ask).
 ## Author: raphaelredes
-## Version: 0.2.53
+## Version: 0.2.54
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

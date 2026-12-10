@@ -1576,6 +1576,17 @@ local CLASS_COMBO_CATALOG = {
     },
 }
 
+if UnitClass then
+    local okC, _, playerClassEng = pcall(UnitClass, "player")
+    if okC and (not issecretvalue or not issecretvalue(playerClassEng)) and type(playerClassEng) == "string" and playerClassEng ~= "" then
+        for classKey in pairs(CLASS_COMBO_CATALOG) do
+            if classKey ~= playerClassEng then
+                CLASS_COMBO_CATALOG[classKey] = nil
+            end
+        end
+    end
+end
+
 local function GetSlotBindingCommand(slot)
     local s = tonumber(slot)
     if not s or s < 1 then return nil end
