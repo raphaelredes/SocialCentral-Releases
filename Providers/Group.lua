@@ -2065,6 +2065,8 @@ local function ResolveDeathMemberKey(run, u)
     return key
 end
 
+local _deathUnitsScratch = {}
+
 function Group:CheckDungeonRunDeaths(targetUnit)
     local run = self._activeRun
     if not (run and run.started) then return end
@@ -2074,20 +2076,25 @@ function Group:CheckDungeonRunDeaths(targetUnit)
         return
     end
 
-    local units = {}
+    local units = _deathUnitsScratch
+    local unitCount = 0
     if type(targetUnit) == "string" and targetUnit ~= "" then
+        unitCount = 1
         units[1] = targetUnit
     else
         local inRaid = Compat.IsInRaid and Compat.IsInRaid()
         if inRaid then
             local num = Compat.GetNumGroupMembers and Compat.GetNumGroupMembers() or 0
             for i = 1, math.min(num, 40) do
-                units[#units + 1] = "raid" .. i
+                unitCount = unitCount + 1
+                units[unitCount] = "raid" .. i
             end
         else
+            unitCount = 1
             units[1] = "player"
             for i = 1, 4 do
-                units[#units + 1] = "party" .. i
+                unitCount = unitCount + 1
+                units[unitCount] = "party" .. i
             end
         end
     end
@@ -2097,7 +2104,7 @@ function Group:CheckDungeonRunDeaths(targetUnit)
     local now = time()
     local newlyDied = false
 
-    for i = 1, #units do
+    for i = 1, unitCount do
         local u = units[i]
         if UnitExists and Safe.Value(UnitExists(u)) == true then
             local isDead = (UnitIsDeadOrGhost and Safe.Value(Safe.Call(UnitIsDeadOrGhost, u)) == true)
@@ -4016,8 +4023,8 @@ function Group:SyncDungeonRunEvents()
             end
             local cleanUnit = Safe.String(unit)
             if not cleanUnit then return end
-            if cleanUnit == "player" or cleanUnit:sub(1, 5) == "party" or cleanUnit:sub(1, 4) == "raid" then
-                Group:CheckDungeonRunDeaths()
+            if cleanUnit == "player" or cleanUnit:match("^party%d+$") or cleanUnit:match("^raid%d+$") then
+                Group:CheckDungeonRunDeaths(cleanUnit)
             end
         end)
         ns.RegisterEvent(self, "PLAYER_XP_UPDATE", function()

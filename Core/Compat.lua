@@ -510,8 +510,14 @@ end
 function Compat.CleanChatMessage(text)
     if type(text) ~= "string" then return nil end
     if Safe and Safe.IsSecret and Safe.IsSecret(text) then return nil end
-    local cleaned = text:gsub("|Haddon:[^|]*|h(.-)|h", "%1")
-    cleaned = cleaned:gsub("[%c]+", " "):gsub("^%s*(.-)%s*$", "%1")
+    local cleaned = text
+    if cleaned:find("|Haddon:", 1, true) then
+        cleaned = cleaned:gsub("|Haddon:[^|]*|h(.-)|h", "%1")
+    end
+    if cleaned:find("[%c]") then
+        cleaned = cleaned:gsub("[%c]+", " ")
+    end
+    cleaned = cleaned:gsub("^%s*(.-)%s*$", "%1")
     if cleaned == "" then return nil end
     return cleaned
 end
@@ -656,6 +662,9 @@ local UTF8_LOWER_MAP = {
 
 local function LowerUtf8(text)
     if type(text) ~= "string" or text == "" then return "" end
+    if not text:find("[\194-\244]") then
+        return text:lower()
+    end
     return (text:gsub("[\194-\244][\128-\191]+", UTF8_LOWER_MAP)):lower()
 end
 
@@ -706,7 +715,7 @@ local function ParseCharInternal(raw)
     local cleaned = Compat.CleanInput(raw)
     if not cleaned then
         if parseCharCacheCount >= PARSE_CACHE_LIMIT then
-            wipe(parseCharCache)
+            parseCharCache = {}
             parseCharCacheCount = 0
         end
         parseCharCache[raw] = false

@@ -810,10 +810,10 @@ end
 function Store:TrimRuntimeCaches()
     self:PruneLiveUnitObservations()
     if self.GetFriendPresenceTable then
-        self:GetFriendPresenceTable(true)
+        self:GetFriendPresenceTable(false)
     end
     if self.GetRecentCompanionsTable then
-        self:GetRecentCompanionsTable(true)
+        self:GetRecentCompanionsTable(false)
     end
 end
 
@@ -1017,24 +1017,8 @@ function Store:IsAuthoritativeOffline(lookupKey, displayName, guid)
     return false, nil
 end
 
--- Cross-pollinate Watchlist rows whenever live Social or Nearby detects a watched player.
-function Store:SyncWatchlistObservation(rawName, data, opts)
-    if ns.DemoShowcase and ns.DemoShowcase.IsActive and ns.DemoShowcase:IsActive() then return end
-    if ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false then return end
-    local list = self:GetWatchlistTable()
-    if next(list) == nil then return end
-    local pLookup, pFirst, pDisp, pSur
-    if Compat.ParseCharacterFields then
-        pLookup, pFirst, pDisp, pSur = Compat.ParseCharacterFields(rawName)
-    else
-        local tmpParsed = Compat.ParseCharacterName(rawName)
-        if tmpParsed then
-            pLookup, pFirst, pDisp, pSur = tmpParsed.lookupKey, tmpParsed.firstName, tmpParsed.displayName, tmpParsed.surname
-        end
-    end
-    if not pLookup or pLookup == "" then return end
-
-    if self._wlIndexDirty or self._wlIndexedRef ~= list or type(self._wlNoSurnameByFirst) ~= "table" or type(self._wlLinkedAltIndex) ~= "table" then
+local function EnsureWatchlistIndex(storeObj, list)
+    if storeObj._wlIndexDirty or storeObj._wlIndexedRef ~= list or type(storeObj._wlNoSurnameByFirst) ~= "table" or type(storeObj._wlLinkedAltIndex) ~= "table" then
         local byFirst = {}
         local idIndex = {}
         local linkedIndex = {}
@@ -1057,8 +1041,8 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
                     end
                     fBucket[#fBucket + 1] = idKey
                 end
-                if entry.watchAllAlts == true and self.GetAllLinkedCharacters then
-                    local linked = self:GetAllLinkedCharacters(entry.id or idKey)
+                if entry.watchAllAlts == true and storeObj.GetAllLinkedCharacters then
+                    local linked = storeObj:GetAllLinkedCharacters(entry.id or idKey)
                     for _, altRec in ipairs(linked) do
                         local altLk = altRec and altRec.lookupKey
                         if altLk and altLk ~= "" and altLk ~= idKey and altLk ~= entry.id then
@@ -1073,12 +1057,47 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
                 end
             end
         end
-        self._wlNoSurnameByFirst = byFirst
-        self._wlIdMatches = idIndex
-        self._wlLinkedAltIndex = linkedIndex
-        self._wlIndexedRef = list
-        self._wlIndexDirty = false
+        storeObj._wlNoSurnameByFirst = byFirst
+        storeObj._wlIdMatches = idIndex
+        storeObj._wlLinkedAltIndex = linkedIndex
+        storeObj._wlIndexedRef = list
+        storeObj._wlIndexDirty = false
     end
+end
+
+function Store:IsWatchlistRelevant(lookupKey, firstName)
+    if not lookupKey or lookupKey == "" then return false end
+    local list = self:GetWatchlistTable()
+    if next(list) == nil then return false end
+    EnsureWatchlistIndex(self, list)
+    if list[lookupKey] or (self._wlIdMatches and self._wlIdMatches[lookupKey]) or (self._wlLinkedAltIndex and self._wlLinkedAltIndex[lookupKey]) then
+        return true
+    end
+    local firstLower = (type(firstName) == "string" and firstName ~= "") and firstName:lower() or nil
+    if firstLower and self._wlNoSurnameByFirst and self._wlNoSurnameByFirst[firstLower] then
+        return true
+    end
+    return false
+end
+
+-- Cross-pollinate Watchlist rows whenever live Social or Nearby detects a watched player.
+function Store:SyncWatchlistObservation(rawName, data, opts)
+    if ns.DemoShowcase and ns.DemoShowcase.IsActive and ns.DemoShowcase:IsActive() then return end
+    if ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false then return end
+    local list = self:GetWatchlistTable()
+    if next(list) == nil then return end
+    local pLookup, pFirst, pDisp, pSur
+    if Compat.ParseCharacterFields then
+        pLookup, pFirst, pDisp, pSur = Compat.ParseCharacterFields(rawName)
+    else
+        local tmpParsed = Compat.ParseCharacterName(rawName)
+        if tmpParsed then
+            pLookup, pFirst, pDisp, pSur = tmpParsed.lookupKey, tmpParsed.firstName, tmpParsed.displayName, tmpParsed.surname
+        end
+    end
+    if not pLookup or pLookup == "" then return end
+
+    EnsureWatchlistIndex(self, list)
 
     local firstLower = pFirst and pFirst:lower() or nil
     local directEntry = list[pLookup]
@@ -1550,9 +1569,10 @@ function Store:PruneExpiredAccountIgnores(silent)
 end
 
 function Store:GetAccountIgnore(rawNameOrKey)
+    local tbl = self:GetAccountIgnoresTable()
+    if next(tbl) == nil then return nil end
     local key = NormalizeMetaKey(rawNameOrKey)
     if not key then return nil end
-    local tbl = self:GetAccountIgnoresTable()
     local rec = tbl[key]
     if type(rec) == "table" then
         if type(rec.expiresAt) == "number" and rec.expiresAt > 0 and time() >= rec.expiresAt then

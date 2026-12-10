@@ -10082,6 +10082,20 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
         return math.max(0, totalH - vpH)
     end
 
+    local function AttachRowChildrenWheel(vpTarget, ...)
+        local nKids = select("#", ...)
+        for ci = 1, nKids do
+            local ch = select(ci, ...)
+            if ch then
+                local okF, isF = true, false
+                if ch.IsForbidden then okF, isF = pcall(ch.IsForbidden, ch) end
+                if okF and not isF and ch.EnableMouseWheel and not (ch.GetScript and ch:GetScript("OnMouseWheel")) then
+                    Theme:AttachWheelForwarder(ch, vpTarget)
+                end
+            end
+        end
+    end
+
     local function EnsureRowPool()
         local vpH = viewport:GetHeight() or 0
         if vpH <= 0 then
@@ -10115,17 +10129,7 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
                 Theme:AttachWheelForwarder(row, viewport)
             end
             if row.GetChildren then
-                local kids = { row:GetChildren() }
-                for ci = 1, #kids do
-                    local ch = kids[ci]
-                    if ch then
-                        local okF, isF = true, false
-                        if ch.IsForbidden then okF, isF = pcall(ch.IsForbidden, ch) end
-                        if okF and not isF and ch.EnableMouseWheel and not (ch.GetScript and ch:GetScript("OnMouseWheel")) then
-                            Theme:AttachWheelForwarder(ch, viewport)
-                        end
-                    end
-                end
+                AttachRowChildrenWheel(viewport, row:GetChildren())
             end
             list.rows[idx] = row
         end
@@ -12067,6 +12071,22 @@ local function LooksLikeBlizzardMenuContainer(frame, openMenu)
     return false
 end
 
+Theme._elevateMenuSubtreeChildrenVararg = Theme._elevateMenuSubtreeChildrenVararg or function(baseLevel, topOverlay, depth, seen, ...)
+    local n = select("#", ...)
+    local count = 0
+    for i = 1, n do
+        local child = select(i, ...)
+        if child and not seen[child] and IsSafeFrameShown(child, false) and LooksLikeBlizzardMenuContainer(child, nil) and Theme._elevateMenuSubtree then
+            count = count + Theme._elevateMenuSubtree(child, baseLevel, topOverlay, depth + 1, seen)
+        end
+    end
+    return count
+end
+
+Theme._callElevateMenuSubtreeChildren = Theme._callElevateMenuSubtreeChildren or function(rootFrame, baseLevel, topOverlay, depth, seen)
+    return Theme._elevateMenuSubtreeChildrenVararg(baseLevel, topOverlay, depth, seen, rootFrame:GetChildren())
+end
+
 local function ElevateMenuSubtree(rootFrame, baseLevel, topOverlay, depth, seen)
     if not IsSafeAccessibleMenuFrame(rootFrame, false) or seen[rootFrame] or depth > 6 then
         return 0
@@ -12074,17 +12094,14 @@ local function ElevateMenuSubtree(rootFrame, baseLevel, topOverlay, depth, seen)
     seen[rootFrame] = true
     local count = ElevateSingleMenuFrame(rootFrame, baseLevel + (depth * 25), topOverlay, depth) and 1 or 0
     if rootFrame.GetChildren then
-        local okC, children = pcall(function() return { rootFrame:GetChildren() } end)
-        if okC and type(children) == "table" then
-            for _, child in ipairs(children) do
-                if child and not seen[child] and IsSafeFrameShown(child, false) and LooksLikeBlizzardMenuContainer(child, nil) then
-                    count = count + ElevateMenuSubtree(child, baseLevel, topOverlay, depth + 1, seen)
-                end
-            end
+        local okC, subCount = pcall(Theme._callElevateMenuSubtreeChildren, rootFrame, baseLevel, topOverlay, depth, seen)
+        if okC and type(subCount) == "number" then
+            count = count + subCount
         end
     end
     return count
 end
+Theme._elevateMenuSubtree = ElevateMenuSubtree
 
 local function ElevateUiParentChildrenVararg(seen, openMenu, baseLevel, topOverlay, depth, ...)
     local n = select("#", ...)

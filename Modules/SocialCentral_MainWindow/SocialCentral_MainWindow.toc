@@ -8,7 +8,7 @@
 ## Notes-esES: Activa la Ventana Principal (/sc hub, Minimapa) con todas las pestañas funcionando exclusivamente dentro de ella, incluso con otros módulos desactivados.
 ## Notes-esMX: Activa la Ventana Principal (/sc hub, Minimapa) con todas las pestañas funcionando exclusivamente dentro de ella, incluso con otros módulos desactivados.
 ## Author: raphaelredes
-## Version: 0.2.54
+## Version: 0.2.55
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

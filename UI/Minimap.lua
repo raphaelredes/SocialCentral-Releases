@@ -10764,6 +10764,10 @@ function QuickReply:IsAnyBlizzardMenuOpen()
     return false
 end
 
+QuickReply._readMgrOpenMenusFn = QuickReply._readMgrOpenMenusFn or function(m)
+    return m.openMenus
+end
+
 function QuickReply:IsMouseOverOpenBlizzardMenu()
     if self:IsWhispersDropdownShown() and IsSafeMenuFrameMouseOver(self._whispersDropdown) then
         return true
@@ -10780,7 +10784,7 @@ function QuickReply:IsMouseOverOpenBlizzardMenu()
         end
     end
     if mgr then
-        local okList, openMenus = pcall(function() return mgr.openMenus end)
+        local okList, openMenus = pcall(QuickReply._readMgrOpenMenusFn, mgr)
         if okList and type(openMenus) == "table" then
             for _, om in ipairs(openMenus) do
                 if IsSafeMenuFrameMouseOver(om) then
@@ -10833,8 +10837,8 @@ local function IsFocusOwnedByQuickReply(focusObj, qrFrame, dockEb, dockSkin)
     return false
 end
 
-function QuickReply:IsMouseOverHigherBlizzardBlocker()
-    if self:IsMouseOverOpenBlizzardMenu() then
+function QuickReply:IsMouseOverHigherBlizzardBlocker(skipMenuCheck)
+    if (not skipMenuCheck) and self:IsMouseOverOpenBlizzardMenu() then
         return true
     end
     local topFocus = nil
@@ -23582,10 +23586,17 @@ function QuickReply:Refresh()
                     if hayFold:find(qFold, 1, true) then
                         totalMatches = totalMatches + 1
                         self._qrSearchVisScratch[#self._qrSearchVisScratch + 1] = sIdx
-                        if #self._qrSearchVisScratch > 400 then
-                            table.remove(self._qrSearchVisScratch, 1)
-                        end
                     end
+                end
+            end
+            local visN = #self._qrSearchVisScratch
+            if visN > 400 then
+                local drop = visN - 400
+                for ki = 1, 400 do
+                    self._qrSearchVisScratch[ki] = self._qrSearchVisScratch[ki + drop]
+                end
+                for ki = 401, visN do
+                    self._qrSearchVisScratch[ki] = nil
                 end
             end
             visIdx = self._qrSearchVisScratch
@@ -25572,6 +25583,15 @@ function QuickReply:Init()
         end
     end
     local function HandleGlobalMouseEvent(btnName, isMouseUp)
+        local nowMono = (GetTime and GetTime()) or 0
+        local isUpBool = (isMouseUp == true)
+        if QuickReply._lastGmeAt == nowMono and QuickReply._lastGmeBtn == btnName and QuickReply._lastGmeUp == isUpBool then
+            return
+        end
+        QuickReply._lastGmeAt = nowMono
+        QuickReply._lastGmeBtn = btnName
+        QuickReply._lastGmeUp = isUpBool
+
         local isShiftLinkMod = btnName == "LeftButton" and ((IsShiftKeyDown and IsShiftKeyDown() == true) or (IsModifiedClick and IsModifiedClick("CHATLINK") == true))
         local f = QuickReply.frame
         if not (f and f:IsShown()) then
@@ -25587,7 +25607,6 @@ function QuickReply:Init()
             end
             return
         end
-        local nowMono = (GetTime and GetTime()) or 0
         if QuickReply._lastProgrammaticFocusAt and (nowMono - QuickReply._lastProgrammaticFocusAt) < (isMouseUp and 0.35 or 0.06) then
             return
         end
@@ -25599,10 +25618,14 @@ function QuickReply:Init()
             or (QuickReply._configModal and QuickReply._configModal:IsShown() and QuickReply._configModal.IsMouseOver and QuickReply._configModal:IsMouseOver()) then
             return
         end
-        local overOpenMenu = QuickReply.IsMouseOverOpenBlizzardMenu and QuickReply:IsMouseOverOpenBlizzardMenu() == true
-        local overBlocker = QuickReply.IsMouseOverHigherBlizzardBlocker and QuickReply:IsMouseOverHigherBlizzardBlocker()
-        local isOverMainQr = (not QuickReply._combatFaded) and (not overBlocker) and (not overOpenMenu) and ((f.IsMouseOver and f:IsMouseOver()) == true
+        local rawOverQr = (not QuickReply._combatFaded) and ((f.IsMouseOver and f:IsMouseOver() == true)
             or (QuickReply._activeDockedSkinEb and QuickReply._activeDockedSkinEb._scDockedToQr and QuickReply._activeDockedSkinEb.IsMouseOver and QuickReply._activeDockedSkinEb:IsMouseOver() == true))
+        local overOpenMenu = false
+        if rawOverQr or QuickReply._ownMenuOpen or QuickReply:IsWhispersDropdownShown() or QuickReply:IsAnyBlizzardMenuOpen() then
+            overOpenMenu = QuickReply.IsMouseOverOpenBlizzardMenu and QuickReply:IsMouseOverOpenBlizzardMenu() == true
+        end
+        local overBlocker = rawOverQr and (not overOpenMenu) and QuickReply.IsMouseOverHigherBlizzardBlocker and QuickReply:IsMouseOverHigherBlizzardBlocker(true)
+        local isOverMainQr = rawOverQr and (not overBlocker) and (not overOpenMenu)
         local overMainHub = (not isOverMainQr) and ns.Theme and ns.Theme.IsFrameMouseOverSafe and ns.Theme:IsFrameMouseOverSafe(_G.SocialCentralFrame)
         if not isOverMainQr and not overMainHub and not overOpenMenu then
             ReleaseHubReplyFocusIfClickedOutside(isShiftLinkMod, isMouseUp)

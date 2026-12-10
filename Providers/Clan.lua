@@ -12895,8 +12895,9 @@ local function UpdateGuildRosterHistory()
     local now = time()
     local currentCount = 0
     local histChanged = false
+    local snapDirty = (not hasStoredData)
 
-    local function PushHist(kind, name, detail, classFile, level, zone)
+    local function PushHist(kind, name, detail, classFile, level, rawZone)
         histChanged = true
         local entry = {
             kind = kind,
@@ -12906,7 +12907,12 @@ local function UpdateGuildRosterHistory()
         }
         if classFile and classFile ~= "" then entry.classFile = classFile end
         if level and level > 0 then entry.level = level end
-        if zone and zone ~= "" then entry.zone = zone:sub(1, 36) end
+        if rawZone and rawZone ~= "" then
+            local cleanZone = rawZone:gsub("[\t\r\n]", " ")
+            if cleanZone ~= "" then
+                entry.zone = cleanZone:sub(1, 36)
+            end
+        end
         table.insert(bucket.rosterHistory, 1, entry)
     end
 
@@ -12922,15 +12928,16 @@ local function UpdateGuildRosterHistory()
                 local cleanRankIdx = Safe.Number(rankIndex) or -1
                 local cleanLvl = Safe.Number(level) or 0
                 local cleanCls = Safe.String(classFile) or ""
-                local cleanZone = (Safe.String(zone) or ""):gsub("[\t\r\n]", " ")
                 local packedNow = PackSnapshotMember(cleanName, cleanRank, cleanRankIdx, cleanLvl, cleanCls)
                 local prevRaw = snapMembers[lk]
                 if not prevRaw then
+                    snapDirty = true
                     snapMembers[lk] = packedNow
                     if canDiff then
-                        PushHist("JOINED", cleanName, cleanRank, cleanCls, cleanLvl, cleanZone)
+                        PushHist("JOINED", cleanName, cleanRank, cleanCls, cleanLvl, Safe.String(zone))
                     end
-                else
+                elseif prevRaw ~= packedNow then
+                    snapDirty = true
                     local _, prevRank, prevRankIdx = UnpackSnapshotMember(prevRaw)
                     snapMembers[lk] = packedNow
                     if prevRank ~= cleanRank and cleanRank ~= "" then
@@ -12939,7 +12946,7 @@ local function UpdateGuildRosterHistory()
                             if prevRankIdx >= 0 and cleanRankIdx >= 0 and prevRankIdx ~= cleanRankIdx then
                                 rKind = (cleanRankIdx < prevRankIdx) and "PROMOTED" or "DEMOTED"
                             end
-                            PushHist(rKind, cleanName, (prevRank ~= "" and (prevRank .. " -> " .. cleanRank)) or cleanRank, cleanCls, cleanLvl, cleanZone)
+                            PushHist(rKind, cleanName, (prevRank ~= "" and (prevRank .. " -> " .. cleanRank)) or cleanRank, cleanCls, cleanLvl, Safe.String(zone))
                         end
                     end
                 end
@@ -12953,6 +12960,7 @@ local function UpdateGuildRosterHistory()
 
     for k, prevRaw in pairs(snapMembers) do
         if not histSeenScratch[k] then
+            snapDirty = true
             if canDiff then
                 local prevName, prevRank, _, prevLvl, prevCls = UnpackSnapshotMember(prevRaw)
                 PushHist("LEFT", prevName, prevRank, prevCls, prevLvl, nil)
@@ -12961,20 +12969,22 @@ local function UpdateGuildRosterHistory()
         end
     end
 
-    -- Serialize as one packed string so login does not hold 1,000+ hash-table entries in memory.
-    wipe(histPackBuf)
-    local nPack = 0
-    for lk, pairStr in pairs(snapMembers) do
-        local cleanLk = tostring(lk):gsub("[\t\r\n]", "")
-        nPack = nPack + 1
-        histPackBuf[nPack] = cleanLk .. "\t" .. tostring(pairStr or "\t")
+    if snapDirty then
+        -- Serialize as one packed string so login does not hold 1,000+ hash-table entries in memory.
+        wipe(histPackBuf)
+        local nPack = 0
+        for lk, pairStr in pairs(snapMembers) do
+            local cleanLk = tostring(lk):gsub("[\t\r\n]", "")
+            nPack = nPack + 1
+            histPackBuf[nPack] = cleanLk .. "\t" .. tostring(pairStr or "\t")
+        end
+        bucket.rosterSnapshot._initialized = true
+        bucket.rosterSnapshot._guild = gName
+        bucket.rosterSnapshot.packed = table.concat(histPackBuf, "\n")
+        bucket.rosterSnapshot.members = nil
+        bucket.rosterSnapshot.updatedAt = now
+        wipe(histPackBuf)
     end
-    bucket.rosterSnapshot._initialized = true
-    bucket.rosterSnapshot._guild = gName
-    bucket.rosterSnapshot.packed = table.concat(histPackBuf, "\n")
-    bucket.rosterSnapshot.members = nil
-    bucket.rosterSnapshot.updatedAt = now
-    wipe(histPackBuf)
     wipe(snapMembers)
 
     if histChanged and #bucket.rosterHistory > 0 then

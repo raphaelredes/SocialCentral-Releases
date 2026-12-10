@@ -14350,10 +14350,12 @@ function UI._BuildMainFrameUnsafe()
         if ticker then ticker:Cancel() end
         local tickCount = 0
         local lastWhoState = nil
+        local lastWhoCd = -1
         ticker = C_Timer.NewTicker(1, function()
             if frame and frame:IsShown() then
                 if activeTab ~= "watchlist" and activeTab ~= "nearby" then
                     lastWhoState = nil
+                    lastWhoCd = -1
                     return
                 end
                 tickCount = tickCount + 1
@@ -14361,13 +14363,16 @@ function UI._BuildMainFrameUnsafe()
                     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
                     local cd = ns.Watchlist and ns.Watchlist:GetCooldownRemaining() or 0
                     local busy = ns.Watchlist and ns.Watchlist:IsBusy()
-                    local whoState = inCombat and "C" or ((busy or cd > 0) and ("W:" .. tostring(math.max(1, math.ceil(cd)))) or "R")
-                    if whoState ~= lastWhoState then
+                    local whoState = inCombat and "C" or ((busy or cd > 0) and "W" or "R")
+                    local whoCd = (whoState == "W") and math.max(1, math.ceil(cd)) or 0
+                    if whoState ~= lastWhoState or whoCd ~= lastWhoCd then
                         lastWhoState = whoState
+                        lastWhoCd = whoCd
                         UpdateWhoButtons()
                     end
                 else
                     lastWhoState = nil
+                    lastWhoCd = -1
                 end
                 if (tickCount % 5 == 0) and scrollList then
                     if activeTab == "watchlist" then

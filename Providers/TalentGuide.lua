@@ -1809,6 +1809,17 @@ function TalentGuide:Init()
 
     local ev = CreateFrame("Frame")
     ns.RegisterEvent(ev, "PLAYER_ENTERING_WORLD", function()
+        if not TalentGuide._prunedOtherClasses then
+            local myCf = TalentGuide:GetPlayerClass()
+            if myCf and CLASS_PROFILES[myCf] then
+                TalentGuide._prunedOtherClasses = true
+                for cfKey, prof in pairs(CLASS_PROFILES) do
+                    if cfKey ~= myCf and type(prof) == "table" then
+                        prof.roles = nil
+                    end
+                end
+            end
+        end
         TalentGuide._lastKnownLevel = TalentGuide:GetPlayerLevel()
         TalentGuide:InvalidateCache()
         if not TalentGuide:IsEnabled() then

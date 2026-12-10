@@ -1911,14 +1911,19 @@ local UTF8_FOLD_MAP = {
 
 function Chat:FoldSearchText(raw)
     if type(raw) ~= "string" or raw == "" then return "" end
-    local s = raw:gsub("|H.-|h(.-)|h", "%1")
-        :gsub("|c%x%x%x%x%x%x%x%x", "")
-        :gsub("|cn[^:]+:", "")
-        :gsub("|[rR]", "")
-        :gsub("|T.-|t", "")
-        :gsub("|A.-|a", "")
-        :gsub("|K.-|k", "")
-    s = s:gsub("[\195][\128-\191]", UTF8_FOLD_MAP)
+    local s = raw
+    if s:find("|", 1, true) then
+        s = s:gsub("|H.-|h(.-)|h", "%1")
+            :gsub("|c%x%x%x%x%x%x%x%x", "")
+            :gsub("|cn[^:]+:", "")
+            :gsub("|[rR]", "")
+            :gsub("|T.-|t", "")
+            :gsub("|A.-|a", "")
+            :gsub("|K.-|k", "")
+    end
+    if s:find("\195", 1, true) then
+        s = s:gsub("[\195][\128-\191]", UTF8_FOLD_MAP)
+    end
     return s:lower()
 end
 
@@ -2016,6 +2021,9 @@ end
 
 function Chat:LinkifyUrls(text)
     if type(text) ~= "string" or text == "" then return text end
+    if not (text:find(".", 1, true) or text:find("://", 1, true)) then
+        return text
+    end
     local low = text:lower()
     if not (low:find("http://", 1, true) or low:find("https://", 1, true) or low:find("discord.gg/", 1, true) or low:find("www.", 1, true)) then
         return text
@@ -4174,22 +4182,28 @@ function Chat:_NormalizeGeneralDedupText(rawText)
         return nil
     end
     local s = rawText
-    if s:find("|K", 1, true) then
-        s = s:gsub("|K[^|]*|k", "")
+    if s:find("|", 1, true) then
+        if s:find("|K", 1, true) then
+            s = s:gsub("|K[^|]*|k", "")
+        end
+        s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        s = s:gsub("|T.-|t", " ")
+        s = s:gsub("|A.-|a", " ")
+        if s:find("|H", 1, true) then
+            s = s:gsub("|H(item:%d+)[^|]*|h[^|]*|h", "<%1>")
+            s = s:gsub("|H(spell:%d+)[^|]*|h[^|]*|h", "<%1>")
+            s = s:gsub("|H(quest:%d+)[^|]*|h[^|]*|h", "<%1>")
+            s = s:gsub("|H(achievement:%d+)[^|]*|h[^|]*|h", "<%1>")
+            s = s:gsub("|H(enchant:%d+)[^|]*|h[^|]*|h", "<%1>")
+            for _ = 1, 6 do
+                local nextS = s:gsub("|H[^|]-|h(.-)|h", "%1")
+                if nextS == s then break end
+                s = nextS
+            end
+        end
     end
-    s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-    s = s:gsub("|T.-|t", " ")
-    s = s:gsub("{rt[1-8]}", " ")
-    s = s:gsub("|A.-|a", " ")
-    s = s:gsub("|H(item:%d+)[^|]*|h[^|]*|h", "<%1>")
-    s = s:gsub("|H(spell:%d+)[^|]*|h[^|]*|h", "<%1>")
-    s = s:gsub("|H(quest:%d+)[^|]*|h[^|]*|h", "<%1>")
-    s = s:gsub("|H(achievement:%d+)[^|]*|h[^|]*|h", "<%1>")
-    s = s:gsub("|H(enchant:%d+)[^|]*|h[^|]*|h", "<%1>")
-    for _ = 1, 6 do
-        local nextS = s:gsub("|H[^|]-|h(.-)|h", "%1")
-        if nextS == s then break end
-        s = nextS
+    if s:find("{rt", 1, true) then
+        s = s:gsub("{rt[1-8]}", " ")
     end
     s = s:gsub("[%c]+", " "):gsub("%s+", " "):gsub("^%s*(.-)%s*$", "%1")
     if s == "" then
@@ -6394,12 +6408,16 @@ end
 function Chat:_StripLeadingChatTimestamp(msg)
     if type(msg) ~= "string" then return "" end
     local out = msg:gsub("[\r\n]+", " "):gsub("^%s*(.-)%s*$", "%1")
-    out = out:gsub("^|cff%x%x%x%x%x%x%[%d%d?:%d%d:?%d*%s*[APap]?[Mm]?%]|r%s*", "")
-    out = out:gsub("^|cff%x%x%x%x%x%x%d%d?:%d%d:?%d*%s*[APap]?[Mm]?%s*|r%s*", "")
-    out = out:gsub("^%[%d%d?:%d%d:?%d*%s*[APap]?[Mm]?%]%s*", "")
-    out = out:gsub("^%d%d?:%d%d%s*[APap][Mm]%s+", "")
-    out = out:gsub("^%d%d?:%d%d:%d%d%s+", "")
-    return out:gsub("^%s*(.-)%s*$", "%1")
+    local firstByte = out:byte(1)
+    if firstByte == 124 or firstByte == 91 or (firstByte and firstByte >= 48 and firstByte <= 57) then
+        out = out:gsub("^|cff%x%x%x%x%x%x%[%d%d?:%d%d:?%d*%s*[APap]?[Mm]?%]|r%s*", "")
+        out = out:gsub("^|cff%x%x%x%x%x%x%d%d?:%d%d:?%d*%s*[APap]?[Mm]?%s*|r%s*", "")
+        out = out:gsub("^%[%d%d?:%d%d:?%d*%s*[APap]?[Mm]?%]%s*", "")
+        out = out:gsub("^%d%d?:%d%d%s*[APap][Mm]%s+", "")
+        out = out:gsub("^%d%d?:%d%d:%d%d%s+", "")
+        return out:gsub("^%s*(.-)%s*$", "%1")
+    end
+    return out
 end
 
 Chat._flushOfficialGeneralLinesFn = Chat._flushOfficialGeneralLinesFn or function()
@@ -23942,41 +23960,51 @@ end
 
 local function BuildOfficialSenderTagPrefix(lookupKey, displayName, guid)
     if not lookupKey or lookupKey == "" then return nil end
-    local tags = {}
+    local tags = Chat._officialTagScratch
+    if not tags then
+        tags = {}
+        Chat._officialTagScratch = tags
+    end
+    local nTags = 0
     local meta = ns.Store and ((ns.Store.GetResolvedSocialMeta and ns.Store:GetResolvedSocialMeta(lookupKey))
         or (ns.Store.GetSocialMeta and ns.Store:GetSocialMeta(lookupKey)))
     if type(meta) == "table" then
         if type(meta.nickname) == "string" and meta.nickname ~= "" then
             local cleanNick = meta.nickname:gsub("[|\r\n]", "")
             if cleanNick ~= "" then
-                tags[#tags + 1] = "|cffffd24d[" .. cleanNick .. "]|r"
+                nTags = nTags + 1
+                tags[nTags] = "|cffffd24d[" .. cleanNick .. "]|r"
             end
         end
         if meta.flag == "GOOD" then
-            tags[#tags + 1] = "|cff3fb950[+]|r"
+            nTags = nTags + 1
+            tags[nTags] = "|cff3fb950[+]|r"
         elseif meta.flag == "AVOID" then
-            tags[#tags + 1] = "|cffff4d4d[" .. L["AVOID"] .. "]|r"
+            nTags = nTags + 1
+            tags[nTags] = "|cffff4d4d[" .. L["AVOID"] .. "]|r"
         end
         if type(meta.mainName) == "string" and meta.mainName ~= "" then
             local cleanMain = meta.mainName:gsub("[|\r\n]", "")
             local mainLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(cleanMain)) or cleanMain:lower()
             local dispLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(displayName or "")) or (displayName or ""):lower()
             if cleanMain ~= "" and mainLow ~= dispLow then
-                tags[#tags + 1] = "|cff6ec1e4[" .. cleanMain .. "]|r"
+                nTags = nTags + 1
+                tags[nTags] = "|cff6ec1e4[" .. cleanMain .. "]|r"
             end
         end
     end
 
     local lvl = LookupLevelFromCache(lookupKey, displayName, guid, nil, true)
     if lvl and lvl > 0 then
-        tags[#tags + 1] = "|cff9da7b5[" .. L["Lv."] .. tostring(lvl) .. "]|r"
+        nTags = nTags + 1
+        tags[nTags] = "|cff9da7b5[" .. L["Lv."] .. tostring(lvl) .. "]|r"
     end
 
-    if #tags == 0 then
+    if nTags == 0 then
         return nil
     end
     local safeTarget = (Compat.CleanPayloadField and Compat.CleanPayloadField(lookupKey, 40)) or lookupKey:gsub("[|\r\n]", "")
-    return "|Haddon:SCentral:social:" .. safeTarget .. "|h" .. table.concat(tags, " ") .. "|h "
+    return "|Haddon:SCentral:social:" .. safeTarget .. "|h" .. table.concat(tags, " ", 1, nTags) .. "|h "
 end
 
 function Chat:InvalidateOfficialChatCache()
@@ -26223,58 +26251,63 @@ function Chat:HighlightMentionsInline(rawText, channelOrEvent, explicitTerm)
     end
 
     local myDisp = GetMyInfo()
-    local myParsed = myDisp and Compat.ParseCharacterName and Compat.ParseCharacterName(myDisp)
-    local myFirst = myParsed and myParsed.firstName and self:FoldSearchText(myParsed.firstName) or ""
     local nickRaw = (s and type(s.mentionNicknames) == "string") and s.mentionNicknames or ""
     local kwRaw = (s and type(s.mentionKeywords) == "string") and s.mentionKeywords or ""
-    local sig = myFirst .. "|" .. nickRaw .. "|" .. kwRaw
     local cache = self._mentionHlCache
-    if not cache or cache.sig ~= sig then
-        local tSet = {}
-        local pList = {}
-        local pSeen = {}
-        local function AddHighlightCandidate(rawCand)
-            if type(rawCand) ~= "string" or rawCand == "" then return end
-            if rawCand:find("[%s%-]") then
-                local parts = {}
-                for pw in rawCand:gmatch("[^%s%p]+") do
-                    if #pw >= 1 then
-                        parts[#parts + 1] = pw
+    if not cache or self._mentionMyDisp ~= myDisp or self._mentionNickRaw ~= nickRaw or self._mentionKwRaw ~= kwRaw then
+        local myParsed = myDisp and Compat.ParseCharacterName and Compat.ParseCharacterName(myDisp)
+        local myFirst = myParsed and myParsed.firstName and self:FoldSearchText(myParsed.firstName) or ""
+        local sig = myFirst .. "|" .. nickRaw .. "|" .. kwRaw
+        if not cache or cache.sig ~= sig then
+            local tSet = {}
+            local pList = {}
+            local pSeen = {}
+            local function AddHighlightCandidate(rawCand)
+                if type(rawCand) ~= "string" or rawCand == "" then return end
+                if rawCand:find("[%s%-]") then
+                    local parts = {}
+                    for pw in rawCand:gmatch("[^%s%p]+") do
+                        if #pw >= 1 then
+                            parts[#parts + 1] = pw
+                        end
                     end
-                end
-                if #parts >= 2 then
-                    local pKey = table.concat(parts, "\0")
-                    if not pSeen[pKey] then
-                        pSeen[pKey] = true
-                        pList[#pList + 1] = parts
+                    if #parts >= 2 then
+                        local pKey = table.concat(parts, "\0")
+                        if not pSeen[pKey] then
+                            pSeen[pKey] = true
+                            pList[#pList + 1] = parts
+                        end
+                    elseif #parts == 1 and #parts[1] >= 2 then
+                        tSet[parts[1]] = true
                     end
-                elseif #parts == 1 and #parts[1] >= 2 then
-                    tSet[parts[1]] = true
+                elseif #rawCand >= 2 then
+                    tSet[rawCand] = true
                 end
-            elseif #rawCand >= 2 then
-                tSet[rawCand] = true
             end
-        end
-        if #myFirst >= 3 then
-            tSet[myFirst] = true
-        end
-        local nicks = ParseCommaListCached(nickRaw, "nickRaw", "nickList", 2)
-        for i = 1, #nicks do
-            AddHighlightCandidate(nicks[i])
-        end
-        local kws = ParseCommaListCached(kwRaw, "kwRaw", "kwList", 2)
-        for i = 1, #kws do
-            local kw = kws[i]
-            if kw:sub(1, 1) ~= "-" then
-                local tok = (kw:sub(1, 1) == "+") and kw:sub(2) or kw
-                AddHighlightCandidate(tok)
+            if #myFirst >= 3 then
+                tSet[myFirst] = true
             end
+            local nicks = ParseCommaListCached(nickRaw, "nickRaw", "nickList", 2)
+            for i = 1, #nicks do
+                AddHighlightCandidate(nicks[i])
+            end
+            local kws = ParseCommaListCached(kwRaw, "kwRaw", "kwList", 2)
+            for i = 1, #kws do
+                local kw = kws[i]
+                if kw:sub(1, 1) ~= "-" then
+                    local tok = (kw:sub(1, 1) == "+") and kw:sub(2) or kw
+                    AddHighlightCandidate(tok)
+                end
+            end
+            table.sort(pList, function(a, b)
+                return #a > #b
+            end)
+            cache = { sig = sig, terms = tSet, phrases = pList }
+            self._mentionHlCache = cache
         end
-        table.sort(pList, function(a, b)
-            return #a > #b
-        end)
-        cache = { sig = sig, terms = tSet, phrases = pList }
-        self._mentionHlCache = cache
+        self._mentionMyDisp = myDisp
+        self._mentionNickRaw = nickRaw
+        self._mentionKwRaw = kwRaw
     end
 
     local termSet = cache.terms

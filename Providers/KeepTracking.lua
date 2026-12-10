@@ -31,6 +31,8 @@ local ICON_QUESTION = 134400
 local ICON_DEFAULT = "Interface\\Icons\\INV_Misc_Map_01"
 
 local eventHost = {}
+local unitEventFrame = nil
+local unitEventsBound = false
 
 local function IsInCombatNow()
     if InCombatLockdown and InCombatLockdown() then
@@ -985,6 +987,51 @@ local function EnsureSlashAlias()
     KeepTracking.slashAliasRegistered = true
 end
 
+local function SyncUnitSpellcastEvents()
+    local want = KeepTracking:IsEnabled() and not KeepTracking:IsExternalAddonLoaded()
+    if CreateFrame and not unitEventFrame then
+        unitEventFrame = CreateFrame("Frame")
+        if unitEventFrame and unitEventFrame.RegisterUnitEvent then
+            unitEventFrame:SetScript("OnEvent", function(_, _, unit)
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+                if unit == "player" then
+                    ScheduleEvaluate(0.45)
+                end
+            end)
+        else
+            unitEventFrame = nil
+        end
+    end
+    if unitEventFrame then
+        if want and not unitEventsBound then
+            unitEventsBound = true
+            pcall(unitEventFrame.RegisterUnitEvent, unitEventFrame, "UNIT_SPELLCAST_STOP", "player")
+            pcall(unitEventFrame.RegisterUnitEvent, unitEventFrame, "UNIT_SPELLCAST_CHANNEL_STOP", "player")
+        elseif (not want) and unitEventsBound then
+            unitEventsBound = false
+            pcall(unitEventFrame.UnregisterAllEvents, unitEventFrame)
+        end
+    elseif want and not unitEventsBound and ns.RegisterEvent then
+        unitEventsBound = true
+        ns.RegisterEvent(eventHost, "UNIT_SPELLCAST_STOP", function(_, _, unit)
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+            if unit == "player" then
+                ScheduleEvaluate(0.45)
+            end
+        end)
+        ns.RegisterEvent(eventHost, "UNIT_SPELLCAST_CHANNEL_STOP", function(_, _, unit)
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+            if unit == "player" then
+                ScheduleEvaluate(0.45)
+            end
+        end)
+    elseif (not want) and unitEventsBound and ns.UnregisterEvent then
+        unitEventsBound = false
+        ns.UnregisterEvent(eventHost, "UNIT_SPELLCAST_STOP")
+        ns.UnregisterEvent(eventHost, "UNIT_SPELLCAST_CHANNEL_STOP")
+    end
+end
+
 function KeepTracking:Init()
     if self.initialized then
         return
@@ -1030,18 +1077,7 @@ function KeepTracking:Init()
             KeepTracking.tries = 0
             ScheduleEvaluate(0.45)
         end)
-        ns.RegisterEvent(eventHost, "UNIT_SPELLCAST_STOP", function(_, _, unit)
-            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
-            if unit == "player" then
-                ScheduleEvaluate(0.45)
-            end
-        end)
-        ns.RegisterEvent(eventHost, "UNIT_SPELLCAST_CHANNEL_STOP", function(_, _, unit)
-            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
-            if unit == "player" then
-                ScheduleEvaluate(0.45)
-            end
-        end)
+        SyncUnitSpellcastEvents()
         ns.RegisterEvent(eventHost, "ADDON_ACTION_BLOCKED", function(_, _, culprit)
             if culprit == ADDON_NAME and not KeepTracking.blocked and KeepTracking.tries > 0 then
                 KeepTracking.blocked = true
@@ -1064,6 +1100,7 @@ function KeepTracking:Init()
 
     if ns.On then
         ns:On("SETTINGS_UPDATED", function()
+            SyncUnitSpellcastEvents()
             KeepTracking.tries = 0
             ScheduleEvaluate(0.25)
             KeepTracking:RefreshPicker()

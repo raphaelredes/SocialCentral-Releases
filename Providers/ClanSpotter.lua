@@ -1750,7 +1750,6 @@ local function EnsurePlateBadge(plate)
         local pulse = 0.5 + 0.5 * wave
         if selfA._lastBounceY ~= bounce then
             selfA._lastBounceY = bounce
-            selfA.mover:ClearAllPoints()
             selfA.mover:SetPoint("CENTER", selfA, "CENTER", 0, bounce)
         end
         selfA.glow:SetAlpha(0.35 + pulse * 0.55)

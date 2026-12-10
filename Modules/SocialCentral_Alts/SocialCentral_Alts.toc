@@ -8,7 +8,7 @@
 ## Notes-esES: Activa la pestaña Mis Alts (C), selector de Alts y Salida en Correo, indexador de Profesiones y tooltips de alts/recetas.
 ## Notes-esMX: Activa la pestaña Mis Alts (C), selector de Alts y Salida en Correo, indexador de Profesiones y tooltips de alts/recetas.
 ## Author: raphaelredes
-## Version: 0.2.54
+## Version: 0.2.55
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

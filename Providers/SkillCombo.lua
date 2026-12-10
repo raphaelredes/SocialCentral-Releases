@@ -447,19 +447,29 @@ local function InspectSpellTimingRaw(sid, name)
     return out
 end
 
-local function NormalizeStepRecord(raw)
+local function IsBandageItemName(rawName)
+    local nmLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(rawName or "")) or (rawName or ""):lower()
+    return nmLow:find("bandage", 1, true) ~= nil or nmLow:find("atadura", 1, true) ~= nil or nmLow:find("venda", 1, true) ~= nil
+end
+
+local function NormalizeStepRecord(raw, outRec)
     if type(raw) ~= "table" then return nil end
     local kind = raw.kind
+    local rec = type(outRec) == "table" and outRec or {}
     if kind == "action" and raw.actionId then
         local def = GetActionStepDef(raw.actionId)
         if not def then return nil end
-        return {
-            kind = "action",
-            actionId = def.actionId,
-            name = L[def.nameKey] or def.nameKey,
-            normName = "action:" .. def.actionId,
-            icon = def.icon,
-        }
+        rec.kind = "action"
+        rec.actionId = def.actionId
+        rec.name = L[def.nameKey] or def.nameKey
+        rec.normName = "action:" .. def.actionId
+        rec.icon = def.icon
+        rec.equipSlot = nil
+        rec.slotLabel = nil
+        rec.itemID = nil
+        rec.spellID = nil
+        rec.bookSlot = nil
+        return rec
     elseif kind == "equip_slot" and raw.equipSlot then
         local sNum = tonumber(raw.equipSlot)
         local def = GetEquipSlotDef(sNum)
@@ -468,25 +478,32 @@ local function NormalizeStepRecord(raw)
         local liveTex = GetInventoryItemTexture and Safe.Value(Safe.Call(GetInventoryItemTexture, "player", sNum)) or nil
         local liveNm = SafeItemName(nil, liveLink)
         local dispName = (liveNm and liveNm ~= "") and liveNm or (L[def.labelKey] or def.labelKey)
-        return {
-            kind = "equip_slot",
-            equipSlot = sNum,
-            name = dispName,
-            slotLabel = L[def.labelKey] or def.labelKey,
-            normName = "equip:" .. tostring(sNum),
-            icon = liveTex or def.fallbackIcon,
-        }
+        rec.kind = "equip_slot"
+        rec.equipSlot = sNum
+        rec.name = dispName
+        rec.slotLabel = L[def.labelKey] or def.labelKey
+        rec.normName = "equip:" .. tostring(sNum)
+        rec.icon = liveTex or def.fallbackIcon
+        rec.actionId = nil
+        rec.itemID = nil
+        rec.spellID = nil
+        rec.bookSlot = nil
+        return rec
     elseif kind == "item" and (raw.itemID or raw.name) then
         local iid = Safe.Number(raw.itemID) or 0
         local nm = Safe.String(raw.name) or (iid > 0 and SafeItemName(iid, raw.link)) or "?"
         nm = nm:gsub("[%c|;]", " ")
-        return {
-            kind = "item",
-            itemID = iid,
-            name = nm,
-            normName = "item:" .. ((iid > 0) and tostring(iid) or NormalizeSpellName(nm)),
-            icon = raw.icon or SafeItemIcon(iid, raw.link),
-        }
+        rec.kind = "item"
+        rec.itemID = iid
+        rec.name = nm
+        rec.normName = "item:" .. ((iid > 0) and tostring(iid) or NormalizeSpellName(nm))
+        rec.icon = raw.icon or SafeItemIcon(iid, raw.link)
+        rec.actionId = nil
+        rec.equipSlot = nil
+        rec.slotLabel = nil
+        rec.spellID = nil
+        rec.bookSlot = nil
+        return rec
     end
     local nm = Safe.String(raw.name) or ""
     nm = nm:gsub("[%c|;]", " ")
@@ -495,14 +512,17 @@ local function NormalizeStepRecord(raw)
     end
     if nm == "" then return nil end
     local sid = Safe.Number(raw.spellID) or 0
-    return {
-        kind = "spell",
-        spellID = sid,
-        name = nm,
-        normName = NormalizeSpellName(nm),
-        icon = raw.icon or SafeSpellIcon(sid, nm),
-        bookSlot = raw.bookSlot,
-    }
+    rec.kind = "spell"
+    rec.spellID = sid
+    rec.name = nm
+    rec.normName = NormalizeSpellName(nm)
+    rec.icon = raw.icon or SafeSpellIcon(sid, nm)
+    rec.bookSlot = raw.bookSlot
+    rec.actionId = nil
+    rec.equipSlot = nil
+    rec.slotLabel = nil
+    rec.itemID = nil
+    return rec
 end
 
 local function ResolveSpellDisplayFromAction(kind, id, subType)
@@ -1889,31 +1909,54 @@ function SkillCombo:ScanUsableBagItems()
     return out
 end
 
-function SkillCombo:GetComboSteps(combo)
-    local out = {}
-    if type(combo) ~= "table" then
-        return out
-    end
-    if type(combo.steps) == "table" and #combo.steps > 0 then
-        for _, raw in ipairs(combo.steps) do
-            local norm = NormalizeStepRecord(raw)
-            if norm then
-                out[#out + 1] = norm
-                if #out >= MAX_COMBO_STEPS then break end
+function SkillCombo:FillComboSteps(combo, outSteps, slotPool)
+    local out = type(outSteps) == "table" and outSteps or {}
+    local n = 0
+    if type(combo) == "table" then
+        if type(combo.steps) == "table" and #combo.steps > 0 then
+            for _, raw in ipairs(combo.steps) do
+                local slotIdx = n + 1
+                local slotRec = slotPool and (slotPool[slotIdx] or {})
+                local norm = NormalizeStepRecord(raw, slotRec)
+                if norm then
+                    n = slotIdx
+                    if slotPool then slotPool[n] = norm end
+                    out[n] = norm
+                    if n >= MAX_COMBO_STEPS then break end
+                end
+            end
+        end
+        if n == 0 then
+            if type(combo.spellA) == "table" then
+                local slotIdx = n + 1
+                local slotRec = slotPool and (slotPool[slotIdx] or {})
+                local a = NormalizeStepRecord(combo.spellA, slotRec)
+                if a then
+                    n = slotIdx
+                    if slotPool then slotPool[n] = a end
+                    out[n] = a
+                end
+            end
+            if type(combo.spellB) == "table" then
+                local slotIdx = n + 1
+                local slotRec = slotPool and (slotPool[slotIdx] or {})
+                local b = NormalizeStepRecord(combo.spellB, slotRec)
+                if b then
+                    n = slotIdx
+                    if slotPool then slotPool[n] = b end
+                    out[n] = b
+                end
             end
         end
     end
-    if #out == 0 then
-        if type(combo.spellA) == "table" then
-            local a = NormalizeStepRecord(combo.spellA)
-            if a then out[#out + 1] = a end
-        end
-        if type(combo.spellB) == "table" then
-            local b = NormalizeStepRecord(combo.spellB)
-            if b then out[#out + 1] = b end
-        end
+    for k = n + 1, #out do
+        out[k] = nil
     end
     return out
+end
+
+function SkillCombo:GetComboSteps(combo)
+    return self:FillComboSteps(combo, {})
 end
 
 function SkillCombo:GetStepTimingMeta(step)
@@ -1934,8 +1977,7 @@ function SkillCombo:GetStepTimingMeta(step)
         end
         return { isOffGcd = true, isNextSwing = false, castSec = 0, baseCdSec = liveDur, gcdSec = 0, blocksSamePress = false, isLongCd = false }
     elseif norm.kind == "item" then
-        local nmLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(norm.name or "")) or (norm.name or ""):lower()
-        local isBandage = nmLow:find("bandage", 1, true) ~= nil or nmLow:find("atadura", 1, true) ~= nil or nmLow:find("venda", 1, true) ~= nil
+        local isBandage = IsBandageItemName(norm.name)
         local liveDur = 0
         local itemCdFn = (C_Container and C_Container.GetItemCooldown) or (C_Item and C_Item.GetItemCooldown) or _G.GetItemCooldown
         if norm.itemID and norm.itemID > 0 and type(itemCdFn) == "function" then
@@ -2723,17 +2765,35 @@ local function ReadSpellTimingAndUsable(spellRec, now)
     return realRem, st, dur, gcdRem, usable, noMana
 end
 
-function SkillCombo:InspectStepLiveTiming(step, now)
-    local norm = NormalizeStepRecord(step)
+local function FillStepLiveTiming(norm, now, outInfo)
+    local info = type(outInfo) == "table" and outInfo or {}
     if not norm then
-        return { rem = 0, st = 0, dur = 0, gcd = 0, usable = true, noMana = false, isOffGcd = false, kind = "spell", name = "?", icon = "Interface\\Icons\\INV_Misc_QuestionMark" }
+        info.rem = 0
+        info.st = 0
+        info.dur = 0
+        info.gcd = 0
+        info.usable = true
+        info.noMana = false
+        info.isOffGcd = false
+        info.kind = "spell"
+        info.name = "?"
+        info.icon = "Interface\\Icons\\INV_Misc_QuestionMark"
+        info.step = nil
+        return info
     end
-    local timingMeta = self:GetStepTimingMeta(norm)
     if norm.kind == "action" then
-        return {
-            rem = 0, st = 0, dur = 0, gcd = 0, usable = true, noMana = false,
-            isOffGcd = true, kind = "action", name = norm.name, icon = norm.icon, step = norm,
-        }
+        info.rem = 0
+        info.st = 0
+        info.dur = 0
+        info.gcd = 0
+        info.usable = true
+        info.noMana = false
+        info.isOffGcd = true
+        info.kind = "action"
+        info.name = norm.name
+        info.icon = norm.icon
+        info.step = norm
+        return info
     elseif norm.kind == "equip_slot" then
         local st, dur, en = 0, 0, true
         if GetInventoryItemCooldown then
@@ -2749,10 +2809,18 @@ function SkillCombo:InspectStepLiveTiming(step, now)
             local left = (st + dur) - now
             if left > 0.05 then rem = left else st, dur = 0, 0 end
         end
-        return {
-            rem = rem, st = st, dur = dur, gcd = 0, usable = true, noMana = false,
-            isOffGcd = true, kind = "equip_slot", name = norm.name, icon = norm.icon, step = norm,
-        }
+        info.rem = rem
+        info.st = st
+        info.dur = dur
+        info.gcd = 0
+        info.usable = true
+        info.noMana = false
+        info.isOffGcd = true
+        info.kind = "equip_slot"
+        info.name = norm.name
+        info.icon = norm.icon
+        info.step = norm
+        return info
     elseif norm.kind == "item" then
         local st, dur, en = 0, 0, true
         local itemCdFn = (C_Container and C_Container.GetItemCooldown) or (C_Item and C_Item.GetItemCooldown) or _G.GetItemCooldown
@@ -2774,16 +2842,104 @@ function SkillCombo:InspectStepLiveTiming(step, now)
             local cnt = Safe.Number(Safe.Call(C_Item.GetItemCount, norm.itemID)) or 0
             hasCount = (cnt > 0)
         end
-        return {
-            rem = rem, st = st, dur = dur, gcd = 0, usable = hasCount, noMana = not hasCount,
-            isOffGcd = timingMeta.isOffGcd, kind = "item", name = norm.name, icon = norm.icon, step = norm,
-        }
+        info.rem = rem
+        info.st = st
+        info.dur = dur
+        info.gcd = 0
+        info.usable = hasCount
+        info.noMana = not hasCount
+        info.isOffGcd = not IsBandageItemName(norm.name)
+        info.kind = "item"
+        info.name = norm.name
+        info.icon = norm.icon
+        info.step = norm
+        return info
     end
     local rem, st, dur, gcd, usable, noMana = ReadSpellTimingAndUsable(norm, now)
-    return {
-        rem = rem, st = st, dur = dur, gcd = gcd, usable = usable, noMana = noMana,
-        isOffGcd = timingMeta.isOffGcd, kind = "spell", name = norm.name, icon = norm.icon, step = norm,
-    }
+    local rawMeta = InspectSpellTimingRaw(norm.spellID, norm.name)
+    info.rem = rem
+    info.st = st
+    info.dur = dur
+    info.gcd = gcd
+    info.usable = usable
+    info.noMana = noMana
+    info.isOffGcd = (rawMeta and rawMeta.isOffGcd == true)
+    info.kind = "spell"
+    info.name = norm.name
+    info.icon = norm.icon
+    info.step = norm
+    return info
+end
+
+function SkillCombo:InspectStepLiveTiming(step, now)
+    local norm = NormalizeStepRecord(step)
+    return FillStepLiveTiming(norm, now, nil)
+end
+
+local EMPTY_STEP_TIMING = { rem = 0, st = 0, dur = 0, gcd = 0, usable = true, noMana = false }
+
+function SkillCombo:ReadComboCooldownStateInto(combo, outState, outSteps, stepSlotPool)
+    local now = (GetTime and GetTime()) or 0
+    local steps = self:FillComboSteps(combo, outSteps or {}, stepSlotPool)
+    local stOut = type(outState) == "table" and outState or {}
+    local stepsState = stOut.stepsState
+    if type(stepsState) ~= "table" then
+        stepsState = {}
+        stOut.stepsState = stepsState
+    end
+    local statePool = stOut._stepInfoPool
+    if type(statePool) ~= "table" then
+        statePool = {}
+        stOut._stepInfoPool = statePool
+    end
+
+    local readyCount, coolingCount = 0, 0
+    local minRem, minSt, minDur = nil, 0, 0
+    local nSteps = #steps
+    for i = 1, nSteps do
+        local slotTbl = statePool[i]
+        if not slotTbl then
+            slotTbl = {}
+            statePool[i] = slotTbl
+        end
+        local info = FillStepLiveTiming(steps[i], now, slotTbl)
+        stepsState[i] = info
+        if info.rem > 0 then
+            coolingCount = coolingCount + 1
+            if not minRem or info.rem < minRem then
+                minRem = info.rem
+                minSt = info.st
+                minDur = info.dur
+            end
+        else
+            readyCount = readyCount + 1
+        end
+    end
+    for k = nSteps + 1, #stepsState do
+        stepsState[k] = nil
+    end
+
+    local s1 = stepsState[1] or EMPTY_STEP_TIMING
+    local s2 = stepsState[2] or EMPTY_STEP_TIMING
+
+    local status = "ALL_READY"
+    if nSteps > 0 and readyCount == 0 then
+        status = "ALL_CD"
+    elseif coolingCount > 0 then
+        status = "PARTIAL_CD"
+    end
+
+    stOut.status = status
+    stOut.stepsState = stepsState
+    stOut.readyCount = readyCount
+    stOut.coolingCount = coolingCount
+    stOut.totalSteps = nSteps
+    stOut.minRem = minRem or 0
+    stOut.minSt = minSt
+    stOut.minDur = minDur
+    stOut.remA = s1.rem; stOut.stA = s1.st; stOut.durA = s1.dur; stOut.gcdA = s1.gcd; stOut.usableA = s1.usable; stOut.noManaA = s1.noMana
+    stOut.remB = s2.rem; stOut.stB = s2.st; stOut.durB = s2.dur; stOut.gcdB = s2.gcd; stOut.usableB = s2.usable; stOut.noManaB = s2.noMana
+    return stOut, steps
 end
 
 function SkillCombo:GetComboCooldownState(combo)
@@ -2794,7 +2950,7 @@ function SkillCombo:GetComboCooldownState(combo)
     local minRem, minSt, minDur = nil, 0, 0
 
     for i, stRec in ipairs(steps) do
-        local info = self:InspectStepLiveTiming(stRec, now)
+        local info = FillStepLiveTiming(stRec, now, nil)
         stepsState[i] = info
         if info.rem > 0 then
             coolingCount = coolingCount + 1

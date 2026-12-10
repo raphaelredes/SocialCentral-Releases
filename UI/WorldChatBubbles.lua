@@ -2035,29 +2035,34 @@ local function EnsureAfkBannerFrame()
     return f
 end
 
-local function LayoutAndStyleAfkBanner()
+local function LayoutAndStyleAfkBanner(tickerOnly)
     local f = WorldChatBubbles._afkBanner
     if not f then return end
 
     local pal = (Theme and Theme.GetPalette and Theme:GetPalette()) or nil
-    if Theme and Theme.ApplyBackdrop then
-        Theme:ApplyBackdrop(f, "window", pal)
-        Theme:ApplyBackdrop(f.iconBox, "inset", pal)
-    end
-    local wBg = pal and pal.windowBg
-    if f._solidOpaqueBg then
-        if wBg then
-            f._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
-        else
-            f._solidOpaqueBg:SetVertexColor(0.08, 0.09, 0.12, 1.0)
-        end
-    end
-    if Theme and Theme.StyleButton and f.closeBtn then
-        Theme:StyleButton(f.closeBtn, "default")
-    end
-
+    local fPath, fSize, fFlags = nil, nil, nil
     if Theme and Theme.GetAddonChatFontSpec then
-        local fPath, fSize, fFlags = Theme:GetAddonChatFontSpec()
+        fPath, fSize, fFlags = Theme:GetAddonChatFontSpec()
+    end
+    local styleSig = tostring(pal and pal.key or "dark") .. ":" .. tostring(fPath or "") .. ":" .. tostring(fSize or 0) .. ":" .. tostring(fFlags or "")
+    local needStyle = (not tickerOnly) or (f._afkThemeSig ~= styleSig)
+    if needStyle then
+        f._afkThemeSig = styleSig
+        if Theme and Theme.ApplyBackdrop then
+            Theme:ApplyBackdrop(f, "window", pal)
+            Theme:ApplyBackdrop(f.iconBox, "inset", pal)
+        end
+        local wBg = pal and pal.windowBg
+        if f._solidOpaqueBg then
+            if wBg then
+                f._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
+            else
+                f._solidOpaqueBg:SetVertexColor(0.08, 0.09, 0.12, 1.0)
+            end
+        end
+        if Theme and Theme.StyleButton and f.closeBtn then
+            Theme:StyleButton(f.closeBtn, "default")
+        end
         if fPath and fSize then
             f.titleTxt:SetFont(fPath, math.max(13, math.min(20, fSize + 1)), fFlags or "")
             f.subTxt:SetFont(fPath, math.max(11, math.min(16, fSize - 1)), fFlags or "")
@@ -2069,29 +2074,41 @@ local function LayoutAndStyleAfkBanner()
     if type(reason) == "string" and reason ~= "" and not IsDefaultAfkReason(reason) then
         titleStr = titleStr .. " · " .. reason
     end
-    f.titleTxt:SetText(titleStr)
+    local titleChanged = (f._lastTitleStr ~= titleStr)
+    if titleChanged then
+        f._lastTitleStr = titleStr
+        f.titleTxt:SetText(titleStr)
+    end
 
     local enteredAt = WorldChatBubbles._afkEnteredAt or time()
     local elapsedStr = FormatAfkElapsedText(math.max(0, time() - enteredAt))
-    f.subTxt:SetText(string.format(L["Away for %s · Move or type /afk to return"], elapsedStr))
-
-    f.titleTxt:SetWidth(0)
-    f.subTxt:SetWidth(0)
-    local tw1 = (f.titleTxt.GetUnboundedStringWidth and f.titleTxt:GetUnboundedStringWidth()) or f.titleTxt:GetStringWidth() or 120
-    local tw2 = (f.subTxt.GetUnboundedStringWidth and f.subTxt:GetUnboundedStringWidth()) or f.subTxt:GetStringWidth() or 180
-    local maxTextW = math.min(420, math.max(150, math.ceil(math.max(tw1 + 44, tw2))))
-    f.titleTxt:SetWidth(math.max(120, maxTextW - 44))
-    f.subTxt:SetWidth(maxTextW)
-
-    local th1 = math.max(16, math.ceil(f.titleTxt:GetStringHeight() or 16))
-    local th2 = math.max(14, math.ceil(f.subTxt:GetStringHeight() or 14))
-    local boxW = math.max(264, maxTextW + 66)
-    local boxH = math.max(52, th1 + th2 + 20)
-    if math.abs((f:GetWidth() or 0) - boxW) > 1 or math.abs((f:GetHeight() or 0) - boxH) > 1 then
-        f:SetSize(boxW, boxH)
+    local elapsedChanged = (f._lastElapsedStr ~= elapsedStr)
+    local elapsedLenChanged = (#elapsedStr ~= (f._lastElapsedLen or -1))
+    if elapsedChanged then
+        f._lastElapsedStr = elapsedStr
+        f._lastElapsedLen = #elapsedStr
+        f.subTxt:SetText(string.format(L["Away for %s · Move or type /afk to return"], elapsedStr))
     end
-    if f:IsShown() and (not f._scDragging) and Theme and Theme.ClampFrameToScreen then
-        Theme:ClampFrameToScreen(f, 8)
+
+    if needStyle or titleChanged or elapsedLenChanged then
+        f.titleTxt:SetWidth(0)
+        f.subTxt:SetWidth(0)
+        local tw1 = (f.titleTxt.GetUnboundedStringWidth and f.titleTxt:GetUnboundedStringWidth()) or f.titleTxt:GetStringWidth() or 120
+        local tw2 = (f.subTxt.GetUnboundedStringWidth and f.subTxt:GetUnboundedStringWidth()) or f.subTxt:GetStringWidth() or 180
+        local maxTextW = math.min(420, math.max(150, math.ceil(math.max(tw1 + 44, tw2))))
+        f.titleTxt:SetWidth(math.max(120, maxTextW - 44))
+        f.subTxt:SetWidth(maxTextW)
+
+        local th1 = math.max(16, math.ceil(f.titleTxt:GetStringHeight() or 16))
+        local th2 = math.max(14, math.ceil(f.subTxt:GetStringHeight() or 14))
+        local boxW = math.max(264, maxTextW + 66)
+        local boxH = math.max(52, th1 + th2 + 20)
+        if math.abs((f:GetWidth() or 0) - boxW) > 1 or math.abs((f:GetHeight() or 0) - boxH) > 1 then
+            f:SetSize(boxW, boxH)
+        end
+        if f:IsShown() and (not f._scDragging) and Theme and Theme.ClampFrameToScreen then
+            Theme:ClampFrameToScreen(f, 8)
+        end
     end
 end
 
@@ -2139,7 +2156,7 @@ function WorldChatBubbles:ShowPlayerAfkBanner()
                 WorldChatBubbles:HidePlayerAfkBanner()
                 return
             end
-            LayoutAndStyleAfkBanner()
+            LayoutAndStyleAfkBanner(true)
         end)
     end
 end
@@ -2231,6 +2248,9 @@ function WorldChatBubbles:RefreshAll(forceRestyle)
             end
             UpdateFleeBubblesAndWatcher()
         end
+    end
+    if forceRestyle and self._afkBanner then
+        self._afkBanner._afkThemeSig = nil
     end
     self:SyncPlayerAfkBanner()
     if not IsFeatureEnabled() then

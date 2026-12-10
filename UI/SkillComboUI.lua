@@ -1406,37 +1406,151 @@ function SkillComboUI:EnsureComboBar()
     return built
 end
 
+local EMPTY_STEP_STATE = { rem = 0, st = 0, dur = 0, gcd = 0, noMana = false }
+
+local function SyncComboIconVisual(btn, isFirst, tex, desat, colorKey, r, g, b, a)
+    local texObj = isFirst and btn.icoA or btn.icoB
+    if not texObj then return end
+    local kTex = isFirst and "_visTexA" or "_visTexB"
+    local kDesat = isFirst and "_visDesatA" or "_visDesatB"
+    local kCol = isFirst and "_visColA" or "_visColB"
+    if btn[kTex] ~= tex then
+        btn[kTex] = tex
+        texObj:SetTexture(tex)
+    end
+    local dBool = (desat == true)
+    if btn[kDesat] ~= dBool then
+        btn[kDesat] = dBool
+        if texObj.SetDesaturated then
+            texObj:SetDesaturated(dBool)
+        end
+    end
+    if btn[kCol] ~= colorKey then
+        btn[kCol] = colorKey
+        texObj:SetVertexColor(r, g, b, a)
+    end
+end
+
+local function SyncComboCooldownSwipe(btn, show, st, dur)
+    local cd = btn.cooldown
+    if not cd then return end
+    if show and cd.SetCooldown and st > 0 and dur > 0 then
+        if btn._visCdShown ~= true or btn._visCdSt ~= st or btn._visCdDur ~= dur then
+            btn._visCdShown = true
+            btn._visCdSt = st
+            btn._visCdDur = dur
+            pcall(cd.SetCooldown, cd, st, dur)
+            cd:Show()
+        end
+    elseif btn._visCdShown ~= false then
+        btn._visCdShown = false
+        btn._visCdSt = 0
+        btn._visCdDur = 0
+        cd:Hide()
+    end
+end
+
+local function SyncComboTextLabel(btn, fs, keyPrefix, textVal, colorKey, r, g, b)
+    if not fs then return end
+    local kTxt = keyPrefix .. "Txt"
+    local kCol = keyPrefix .. "Col"
+    local kShown = keyPrefix .. "Show"
+    if textVal == nil then
+        if btn[kShown] ~= false then
+            btn[kShown] = false
+            fs:Hide()
+        end
+        return
+    end
+    if btn[kShown] ~= true then
+        btn[kShown] = true
+        fs:Show()
+    end
+    if btn[kTxt] ~= textVal then
+        btn[kTxt] = textVal
+        fs:SetText(textVal)
+    end
+    if colorKey and btn[kCol] ~= colorKey then
+        btn[kCol] = colorKey
+        fs:SetTextColor(r, g, b)
+    end
+end
+
 function SkillComboUI:UpdateComboCooldowns()
     local bar = self.comboBar
     if not (bar and bar:IsShown()) then return end
     local combos = (ns.SkillCombo and ns.SkillCombo.GetCombos) and ns.SkillCombo:GetCombos() or {}
     local needsTick = false
+    local needsFastTick = false
+    local sc = ns.SkillCombo
+    local hasPooled = (sc and sc.ReadComboCooldownStateInto ~= nil)
     for i = 1, math.min(MAX_COMBO_BTNS, #combos) do
         local btn = self.comboBtns[i]
         local rec = combos[i]
         if btn and btn:IsShown() and rec then
-            local steps = (ns.SkillCombo and ns.SkillCombo.GetComboSteps and ns.SkillCombo:GetComboSteps(rec)) or {}
-            local isDisabled = (rec.enabled == false) or (#steps == 0)
+            if btn._visDirty then
+                btn._visDirty = nil
+                btn._visTexA = nil
+                btn._visTexB = nil
+                btn._visDesatA = nil
+                btn._visDesatB = nil
+                btn._visColA = nil
+                btn._visColB = nil
+                btn._visCdShown = nil
+                btn._visCdSt = nil
+                btn._visCdDur = nil
+                btn._visCdTxt = nil
+                btn._visCdCol = nil
+                btn._visCdShow = nil
+                btn._visSubShade = nil
+                btn._visSubTxt = nil
+                btn._visSubShow = nil
+                btn._visModeTxt = nil
+                btn._visModeCol = nil
+                btn._visModeShow = nil
+            end
+
+            local steps, st
+            local isDisabled = (rec.enabled == false)
+            if hasPooled then
+                btn._cdStepsScratch = btn._cdStepsScratch or {}
+                btn._cdStepSlotPool = btn._cdStepSlotPool or {}
+                if not isDisabled then
+                    btn._cdStateScratch = btn._cdStateScratch or { stepsState = {} }
+                    st, steps = sc:ReadComboCooldownStateInto(rec, btn._cdStateScratch, btn._cdStepsScratch, btn._cdStepSlotPool)
+                else
+                    steps = sc:FillComboSteps(rec, btn._cdStepsScratch, btn._cdStepSlotPool)
+                end
+            else
+                steps = (sc and sc.GetComboSteps and sc:GetComboSteps(rec)) or {}
+                st = (not isDisabled and #steps > 0 and sc and sc.GetComboCooldownState) and sc:GetComboCooldownState(rec) or nil
+            end
+            if #steps == 0 then
+                isDisabled = true
+            end
+
             local iconA = (steps[1] and steps[1].icon) or (rec.spellA and rec.spellA.icon) or ICON_DEFAULT
             local iconB = (steps[2] and steps[2].icon) or (rec.spellB and rec.spellB.icon) or iconA
-            local st = (not isDisabled and ns.SkillCombo and ns.SkillCombo.GetComboCooldownState) and ns.SkillCombo:GetComboCooldownState(rec) or nil
             if isDisabled or not st then
-                if btn.cooldown then btn.cooldown:Hide() end
-                if btn.cdText then btn.cdText:SetText("") end
-                if btn.subCdShade then btn.subCdShade:Hide() end
-                if btn.subCdText then btn.subCdText:Hide() end
-                btn.icoA:SetTexture(iconA)
-                btn.icoB:SetTexture(iconB)
-                if btn.icoA.SetDesaturated then btn.icoA:SetDesaturated(isDisabled) end
-                if btn.icoB.SetDesaturated then btn.icoB:SetDesaturated(isDisabled) end
-                btn.icoA:SetVertexColor(1, 1, 1, isDisabled and 0.45 or 1.0)
-                btn.icoB:SetVertexColor(1, 1, 1, isDisabled and 0.45 or 1.0)
+                SyncComboCooldownSwipe(btn, false, 0, 0)
+                SyncComboTextLabel(btn, btn.cdText, "_visCd", "", nil)
+                if btn.subCdShade and btn._visSubShade ~= false then
+                    btn._visSubShade = false
+                    btn.subCdShade:Hide()
+                end
+                SyncComboTextLabel(btn, btn.subCdText, "_visSub", nil, nil)
+                local cKey = isDisabled and "dis" or "en"
+                local aVal = isDisabled and 0.45 or 1.0
+                SyncComboIconVisual(btn, true, iconA, isDisabled, cKey, 1, 1, 1, aVal)
+                SyncComboIconVisual(btn, false, iconB, isDisabled, cKey, 1, 1, 1, aVal)
             else
                 local states = st.stepsState or {}
                 for _, ss in ipairs(states) do
                     if ss.rem > 0 or ss.gcd > 0 then
                         needsTick = true
-                        break
+                        if ss.gcd > 0 or (ss.rem > 0 and ss.rem < 3.5) then
+                            needsFastTick = true
+                        end
                     end
                 end
                 local pIdx = 1
@@ -1471,113 +1585,90 @@ function SkillComboUI:UpdateComboCooldowns()
                     sIdx = (curSeq < #states) and (curSeq + 1) or 1
                 end
 
-                local pState = states[pIdx] or states[1] or { rem = 0, st = 0, dur = 0, gcd = 0, noMana = false, icon = iconA }
+                local pState = states[pIdx] or states[1] or EMPTY_STEP_STATE
                 local sState = states[sIdx] or states[2] or pState
-                btn.icoA:SetTexture(pState.icon or iconA)
-                btn.icoB:SetTexture(sState.icon or iconB)
+                local texA = pState.icon or iconA
+                local texB = sState.icon or iconB
 
                 local mr, mg, mb = GetModeColor(rec.mode)
                 local modeTag = GetModeShortTag(rec.mode)
 
                 if st.status == "ALL_CD" then
-                    if btn.icoA.SetDesaturated then btn.icoA:SetDesaturated(true) end
-                    if btn.icoB.SetDesaturated then btn.icoB:SetDesaturated(true) end
-                    btn.icoA:SetVertexColor(0.55, 0.55, 0.58, 0.72)
-                    btn.icoB:SetVertexColor(0.65, 0.65, 0.68, 0.75)
-                    if btn.subCdShade then btn.subCdShade:Show() end
-                    if btn.subCdText then btn.subCdText:Hide() end
-                    if btn.cooldown and btn.cooldown.SetCooldown and st.minSt > 0 and st.minDur > 0 then
-                        pcall(btn.cooldown.SetCooldown, btn.cooldown, st.minSt, st.minDur)
-                        btn.cooldown:Show()
-                    elseif btn.cooldown then
-                        btn.cooldown:Hide()
+                    SyncComboIconVisual(btn, true, texA, true, "allcdA", 0.55, 0.55, 0.58, 0.72)
+                    SyncComboIconVisual(btn, false, texB, true, "allcdB", 0.65, 0.65, 0.68, 0.75)
+                    if btn.subCdShade and btn._visSubShade ~= true then
+                        btn._visSubShade = true
+                        btn.subCdShade:Show()
                     end
+                    SyncComboTextLabel(btn, btn.subCdText, "_visSub", nil, nil)
+                    SyncComboCooldownSwipe(btn, true, st.minSt, st.minDur)
                     if btn.cdText then
-                        btn.cdText:SetText(FormatCooldownShort(st.minRem))
+                        local cdStr = FormatCooldownShort(st.minRem)
                         if st.minRem < 3.0 then
-                            btn.cdText:SetTextColor(1.0, 0.85, 0.28)
+                            SyncComboTextLabel(btn, btn.cdText, "_visCd", cdStr, "near", 1.0, 0.85, 0.28)
                         else
-                            btn.cdText:SetTextColor(1.0, 0.42, 0.35)
+                            SyncComboTextLabel(btn, btn.cdText, "_visCd", cdStr, "cd", 1.0, 0.42, 0.35)
                         end
                     end
-                    if btn.modeFs then
-                        btn.modeFs:SetText("CD")
-                        btn.modeFs:SetTextColor(0.95, 0.42, 0.35)
-                    end
+                    SyncComboTextLabel(btn, btn.modeFs, "_visMode", "CD", "cd", 0.95, 0.42, 0.35)
                 elseif st.status == "PARTIAL_CD" then
                     local pCooling = (pState.rem > 0)
                     local sCooling = (sState.rem > 0)
-                    if btn.icoA.SetDesaturated then btn.icoA:SetDesaturated(pCooling) end
-                    if btn.icoB.SetDesaturated then btn.icoB:SetDesaturated(sCooling) end
                     if pCooling then
-                        btn.icoA:SetVertexColor(0.58, 0.60, 0.66, 0.78)
+                        SyncComboIconVisual(btn, true, texA, true, "pcd", 0.58, 0.60, 0.66, 0.78)
                     elseif pState.noMana then
-                        btn.icoA:SetVertexColor(0.45, 0.58, 1.0, 1.0)
+                        SyncComboIconVisual(btn, true, texA, false, "pnomana", 0.45, 0.58, 1.0, 1.0)
                     else
-                        btn.icoA:SetVertexColor(1, 1, 1, 1.0)
+                        SyncComboIconVisual(btn, true, texA, false, "pok", 1, 1, 1, 1.0)
                     end
                     if sCooling then
-                        btn.icoB:SetVertexColor(0.65, 0.65, 0.70, 0.75)
+                        SyncComboIconVisual(btn, false, texB, true, "scd", 0.65, 0.65, 0.70, 0.75)
                     elseif sState.noMana then
-                        btn.icoB:SetVertexColor(0.45, 0.58, 1.0, 1.0)
+                        SyncComboIconVisual(btn, false, texB, false, "snomana", 0.45, 0.58, 1.0, 1.0)
                     else
-                        btn.icoB:SetVertexColor(1, 1, 1, 1.0)
+                        SyncComboIconVisual(btn, false, texB, false, "sok", 1, 1, 1, 1.0)
                     end
-                    if btn.subCdShade then btn.subCdShade:SetShown(sCooling) end
+                    if btn.subCdShade and btn._visSubShade ~= sCooling then
+                        btn._visSubShade = sCooling
+                        btn.subCdShade:SetShown(sCooling)
+                    end
                     if btn.subCdText then
                         if sCooling then
-                            btn.subCdText:SetText(tostring(math.ceil(sState.rem)))
-                            btn.subCdText:Show()
+                            SyncComboTextLabel(btn, btn.subCdText, "_visSub", tostring(math.ceil(sState.rem)), nil)
                         else
-                            btn.subCdText:Hide()
+                            SyncComboTextLabel(btn, btn.subCdText, "_visSub", nil, nil)
                         end
                     end
                     if pCooling then
-                        if btn.cooldown and btn.cooldown.SetCooldown and pState.st > 0 and pState.dur > 0 then
-                            pcall(btn.cooldown.SetCooldown, btn.cooldown, pState.st, pState.dur)
-                            btn.cooldown:Show()
-                        end
-                        if btn.cdText then
-                            btn.cdText:SetText(FormatCooldownShort(pState.rem))
-                            btn.cdText:SetTextColor(1.0, 0.82, 0.30)
-                        end
+                        SyncComboCooldownSwipe(btn, true, pState.st, pState.dur)
+                        SyncComboTextLabel(btn, btn.cdText, "_visCd", FormatCooldownShort(pState.rem), "pcd", 1.0, 0.82, 0.30)
                     else
-                        if pState.gcd > 0 and btn.cooldown and btn.cooldown.SetCooldown and pState.st > 0 and pState.dur > 0 then
-                            pcall(btn.cooldown.SetCooldown, btn.cooldown, pState.st, pState.dur)
-                            btn.cooldown:Show()
-                        elseif btn.cooldown then
-                            btn.cooldown:Hide()
-                        end
-                        if btn.cdText then btn.cdText:SetText("") end
+                        SyncComboCooldownSwipe(btn, pState.gcd > 0, pState.st, pState.dur)
+                        SyncComboTextLabel(btn, btn.cdText, "_visCd", "", nil)
                     end
-                    if btn.modeFs then
-                        btn.modeFs:SetText((rec.mode == "modifier") and modeTag or (tostring(st.readyCount or 1) .. "/" .. tostring(st.totalSteps or 2)))
-                        btn.modeFs:SetTextColor(1.0, 0.80, 0.25)
-                    end
+                    local pModeStr = (rec.mode == "modifier") and modeTag or (tostring(st.readyCount or 1) .. "/" .. tostring(st.totalSteps or 2))
+                    SyncComboTextLabel(btn, btn.modeFs, "_visMode", pModeStr, "partial", 1.0, 0.80, 0.25)
                 else
-                    if btn.icoA.SetDesaturated then btn.icoA:SetDesaturated(false) end
-                    if btn.icoB.SetDesaturated then btn.icoB:SetDesaturated(false) end
-                    btn.icoA:SetVertexColor(pState.noMana and 0.45 or 1, pState.noMana and 0.58 or 1, 1, 1.0)
-                    btn.icoB:SetVertexColor(sState.noMana and 0.45 or 1, sState.noMana and 0.58 or 1, 1, 1.0)
-                    if btn.subCdShade then btn.subCdShade:Hide() end
-                    if btn.subCdText then btn.subCdText:Hide() end
-                    if pState.gcd > 0 and btn.cooldown and btn.cooldown.SetCooldown and pState.st > 0 and pState.dur > 0 then
-                        pcall(btn.cooldown.SetCooldown, btn.cooldown, pState.st, pState.dur)
-                        btn.cooldown:Show()
-                    elseif btn.cooldown then
-                        btn.cooldown:Hide()
+                    SyncComboIconVisual(btn, true, texA, false, pState.noMana and "nomana" or "ok", pState.noMana and 0.45 or 1, pState.noMana and 0.58 or 1, 1, 1.0)
+                    SyncComboIconVisual(btn, false, texB, false, sState.noMana and "nomana" or "ok", sState.noMana and 0.45 or 1, sState.noMana and 0.58 or 1, 1, 1.0)
+                    if btn.subCdShade and btn._visSubShade ~= false then
+                        btn._visSubShade = false
+                        btn.subCdShade:Hide()
                     end
-                    if btn.cdText then btn.cdText:SetText("") end
+                    SyncComboTextLabel(btn, btn.subCdText, "_visSub", nil, nil)
+                    SyncComboCooldownSwipe(btn, pState.gcd > 0, pState.st, pState.dur)
+                    SyncComboTextLabel(btn, btn.cdText, "_visCd", "", nil)
                     if btn.modeFs then
+                        local mTxt
                         if rec.mode == "smart_cycle" and (tonumber(btn:GetAttribute("scCycleCount")) or 0) > 1 then
-                            btn.modeFs:SetText(tostring(tonumber(btn:GetAttribute("scCycleStep")) or 1) .. "/" .. tostring(tonumber(btn:GetAttribute("scCycleCount")) or #states))
+                            mTxt = tostring(tonumber(btn:GetAttribute("scCycleStep")) or 1) .. "/" .. tostring(tonumber(btn:GetAttribute("scCycleCount")) or #states)
                         elseif rec.mode == "sequence" and #steps >= 2 then
                             local curSeq = math.max(1, math.min(#steps, self._seqStepByCombo[tonumber(rec.id) or 0] or 1))
-                            btn.modeFs:SetText((curSeq > 1) and (tostring(curSeq) .. "/" .. tostring(#steps)) or modeTag)
+                            mTxt = (curSeq > 1) and (tostring(curSeq) .. "/" .. tostring(#steps)) or modeTag
                         else
-                            btn.modeFs:SetText(modeTag)
+                            mTxt = modeTag
                         end
-                        btn.modeFs:SetTextColor(mr, mg, mb)
+                        SyncComboTextLabel(btn, btn.modeFs, "_visMode", mTxt, rec.mode or "default", mr, mg, mb)
                     end
                 end
             end
@@ -1585,15 +1676,17 @@ function SkillComboUI:UpdateComboCooldowns()
     end
 
     if needsTick then
+        bar._cdTickInterval = needsFastTick and 0.08 or 0.20
         if not bar._cdUpdateFn then
             bar._cdUpdateFn = function(selfBar, elapsed)
                 selfBar._cdTickAcc = (selfBar._cdTickAcc or 0) + (elapsed or 0)
-                if selfBar._cdTickAcc >= 0.08 then
+                if selfBar._cdTickAcc >= (selfBar._cdInterval or 0.08) then
                     selfBar._cdTickAcc = 0
                     SkillComboUI:UpdateComboCooldowns()
                 end
             end
         end
+        bar._cdInterval = bar._cdTickInterval
         if bar:GetScript("OnUpdate") ~= bar._cdUpdateFn then
             bar._cdTickAcc = 0
             bar:SetScript("OnUpdate", bar._cdUpdateFn)
@@ -1675,6 +1768,7 @@ function SkillComboUI:RefreshComboBar()
         if rec then
             btn = self:EnsureSecureComboButton(i)
             btn._comboData = rec
+            btn._visDirty = true
             local isDisabled = (rec.enabled == false)
             self:ApplyComboAttributesToButton(btn, rec)
 
@@ -4345,6 +4439,24 @@ function SkillComboUI:Init()
     end)
 
     ns.RegisterEvent(self, "SPELL_UPDATE_COOLDOWN", function()
+        if not (SkillComboUI.comboBar and SkillComboUI.comboBar:IsShown()) then return end
+        local nowMono = (GetTime and GetTime()) or 0
+        if SkillComboUI._lastSpellCdFlushAt == nowMono then
+            if not SkillComboUI._spellCdBurstQueued and C_Timer and C_Timer.After then
+                SkillComboUI._spellCdBurstQueued = true
+                if not SkillComboUI._spellCdBurstFn then
+                    SkillComboUI._spellCdBurstFn = function()
+                        SkillComboUI._spellCdBurstQueued = false
+                        if SkillComboUI.comboBar and SkillComboUI.comboBar:IsShown() then
+                            SkillComboUI:UpdateComboCooldowns()
+                        end
+                    end
+                end
+                C_Timer.After(0, SkillComboUI._spellCdBurstFn)
+            end
+            return
+        end
+        SkillComboUI._lastSpellCdFlushAt = nowMono
         SkillComboUI:UpdateComboCooldowns()
     end)
 

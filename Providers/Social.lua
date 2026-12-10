@@ -376,6 +376,7 @@ local function ScanGuild(onlineCtx, dirCtx, wlObsMap)
     local onlineCount = 0
     local wlTable = Store.GetWatchlistTable and Store:GetWatchlistTable()
     local hasWatchlist = type(wlTable) == "table" and next(wlTable) ~= nil
+    local myGuid = Safe.String(Safe.Call(UnitGUID, "player"))
 
     for i = 1, total do
         local okG, name, rankName, rankIndex, level, classLoc, area, note, _, online, status, classFile, _, _, _, _, _, guid = pcall(GetGuildRosterInfo, i)
@@ -386,31 +387,41 @@ local function ScanGuild(onlineCtx, dirCtx, wlObsMap)
             if isOnline or includeOffline or hasWatchlist or (i <= 20) then
                 name = Safe.String(name)
                 guid = Safe.String(guid)
-                local cleanRankName = Safe.String(rankName) or ""
-                local cleanRankIdx = Safe.Number(rankIndex)
-                local cleanLevel = Safe.Number(level) or 0
-                local cleanArea = Safe.String(area) or ""
-                local cleanNote = Safe.String(note)
-                local cleanClass = Safe.String(classFile) or Compat.ClassFileFromLocalized(Safe.String(classLoc))
-                local cleanStatus = Safe.Number(status) or 0
-                local isMe = name and Compat.IsMe(name, guid)
+                local isMe = false
+                if guid and myGuid then
+                    isMe = (guid == myGuid)
+                elseif name then
+                    isMe = Compat.IsMe(name, guid) == true
+                end
                 local lk, firstName, dispName, surname = nil, nil, nil, nil
                 if name and (isOnline or includeOffline or isMe or hasWatchlist) and Compat.ParseCharacterFields then
                     lk, firstName, dispName, surname = Compat.ParseCharacterFields(name)
                 end
-                local isWatchedGuildmate = (hasWatchlist and lk ~= nil and wlTable[lk] ~= nil)
+                local isWatchedGuildmate = (hasWatchlist and lk ~= nil)
+                    and ((wlTable[lk] ~= nil) or (Store.IsWatchlistRelevant ~= nil and Store:IsWatchlistRelevant(lk, firstName)))
+                local needDetails = isOnline or includeOffline or isMe or isWatchedGuildmate
+                local cleanRankName, cleanRankIdx, cleanLevel, cleanArea, cleanNote, cleanClass, cleanStatus
                 local offlineDays = 0
                 local guildLastSeen = nil
-                if not isOnline and (includeOffline or isWatchedGuildmate) and GetGuildRosterLastOnline then
-                    local okTime, yr, mo, dy, hr = pcall(GetGuildRosterLastOnline, i)
-                    if okTime then
-                        local y = Safe.Number(yr) or 0
-                        local m = Safe.Number(mo) or 0
-                        local d = Safe.Number(dy) or 0
-                        local h = Safe.Number(hr) or 0
-                        offlineDays = (y * 365) + (m * 30) + d + (h / 24)
-                        if offlineDays > 0 then
-                            guildLastSeen = math.max(1, time() - math.floor(offlineDays * 86400))
+                if needDetails then
+                    cleanRankName = Safe.String(rankName) or ""
+                    cleanRankIdx = Safe.Number(rankIndex)
+                    cleanLevel = Safe.Number(level) or 0
+                    cleanArea = Safe.String(area) or ""
+                    cleanNote = Safe.String(note)
+                    cleanClass = Safe.String(classFile) or Compat.ClassFileFromLocalized(Safe.String(classLoc))
+                    cleanStatus = Safe.Number(status) or 0
+                    if not isOnline and (includeOffline or isWatchedGuildmate) and GetGuildRosterLastOnline then
+                        local okTime, yr, mo, dy, hr = pcall(GetGuildRosterLastOnline, i)
+                        if okTime then
+                            local y = Safe.Number(yr) or 0
+                            local m = Safe.Number(mo) or 0
+                            local d = Safe.Number(dy) or 0
+                            local h = Safe.Number(hr) or 0
+                            offlineDays = (y * 365) + (m * 30) + d + (h / 24)
+                            if offlineDays > 0 then
+                                guildLastSeen = math.max(1, time() - math.floor(offlineDays * 86400))
+                            end
                         end
                     end
                 end
@@ -421,7 +432,9 @@ local function ScanGuild(onlineCtx, dirCtx, wlObsMap)
                     if not isOnline and not isMe then
                         guildOfflineByLookup[lk] = true
                     end
-                    cleanLevel, cleanArea = ApplyLiveUnitObs(lk, cleanLevel, cleanArea, isOnline)
+                    if needDetails then
+                        cleanLevel, cleanArea = ApplyLiveUnitObs(lk, cleanLevel, cleanArea, isOnline)
+                    end
                     if isOnline or includeOffline or isMe then
                         local rec = rosterRanks[lk]
                         if not rec then
@@ -484,10 +497,10 @@ local function ScanGuild(onlineCtx, dirCtx, wlObsMap)
                         MergeEntry(onlineCtx, keyOnline, patch)
                         local keyDir = FindMergeKey(dirCtx, guid or ("char:" .. lk), guid, nil, lk, true)
                         MergeEntry(dirCtx, keyDir, patch)
-                        if hasWatchlist and wlObsMap then
+                        if hasWatchlist and wlObsMap and (not Store.IsWatchlistRelevant or Store:IsWatchlistRelevant(lk, firstName)) then
                             QueueWatchlistObs(wlObsMap, lk, dispName, true, cleanLevel, cleanClass, cleanArea, info.name or "", "guild")
                         end
-                    elseif hasWatchlist and wlObsMap then
+                    elseif isWatchedGuildmate and wlObsMap then
                         QueueWatchlistObs(wlObsMap, lk, dispName, false, cleanLevel, cleanClass, cleanArea, info.name or "", "guild", guildLastSeen)
                     end
                 elseif isOnline and name then
@@ -513,20 +526,20 @@ local function ProcessCharacterFriendRecord(onlineCtx, dirCtx, wlObsMap, hasWatc
     if not rawName or Compat.IsMe(rawName, guid) then
         return
     end
-    local parsed = Compat.ParseCharacterName(rawName)
-    if not parsed then return end
+    local fLk, fFirst, fDisp, fSur = Compat.ParseCharacterFields(rawName)
+    if not fLk then return end
 
-    verifiedFriendConnected[parsed.lookupKey] = (isOnline == true)
+    verifiedFriendConnected[fLk] = (isOnline == true)
 
     if guid and Compat.CacheForeverFullName then
-        Compat.CacheForeverFullName(guid, parsed.displayName, parsed.firstName)
+        Compat.CacheForeverFullName(guid, fDisp, fFirst)
     end
-    if parsed.surname and Store.MigrateSocialSurnameRecords then
-        Store:MigrateSocialSurnameRecords(parsed.firstName, parsed.lookupKey)
+    if fSur and Store.MigrateSocialSurnameRecords then
+        Store:MigrateSocialSurnameRecords(fFirst, fLk)
     end
 
-    local pres = Store.GetFriendPresence and Store:GetFriendPresence(parsed.lookupKey)
-    local comp = Store.GetRecentCompanion and Store:GetRecentCompanion(parsed.lookupKey) or nil
+    local pres = Store.GetFriendPresence and Store:GetFriendPresence(fLk)
+    local comp = Store.GetRecentCompanion and Store:GetRecentCompanion(fLk) or nil
     if (not cleanLevel or cleanLevel <= 0) and comp and comp.level and comp.level > 0 then
         cleanLevel = comp.level
     end
@@ -534,9 +547,9 @@ local function ProcessCharacterFriendRecord(onlineCtx, dirCtx, wlObsMap, hasWatc
         cleanClass = comp.classFile
     end
     if isOnline then
-        cleanLevel, cleanArea = ApplyLiveUnitObs(parsed.lookupKey, cleanLevel, cleanArea, true)
-        TouchPresence(parsed.lookupKey, true, cleanArea, cleanClass, cleanLevel)
-        pres = Store.GetFriendPresence and Store:GetFriendPresence(parsed.lookupKey) or pres
+        cleanLevel, cleanArea = ApplyLiveUnitObs(fLk, cleanLevel, cleanArea, true)
+        TouchPresence(fLk, true, cleanArea, cleanClass, cleanLevel)
+        pres = Store.GetFriendPresence and Store:GetFriendPresence(fLk) or pres
     else
         cleanLevel = (cleanLevel and cleanLevel > 0) and cleanLevel or (pres and pres.lastLevel)
         cleanClass = cleanClass or (pres and pres.lastClass)
@@ -545,13 +558,13 @@ local function ProcessCharacterFriendRecord(onlineCtx, dirCtx, wlObsMap, hasWatc
             or (cleanClass and not (pres and pres.lastClass))
             or (cleanLevel and cleanLevel > 0 and not (pres and pres.lastLevel))
         then
-            TouchPresence(parsed.lookupKey, false, cleanArea, cleanClass, cleanLevel)
+            TouchPresence(fLk, false, cleanArea, cleanClass, cleanLevel)
         end
     end
 
     local patch = friendPatchScratch
-    patch.displayName = parsed.displayName
-    patch.lookupKey = parsed.lookupKey
+    patch.displayName = fDisp
+    patch.lookupKey = fLk
     patch.guid = guid
     patch.level = cleanLevel
     patch.classFile = cleanClass
@@ -567,16 +580,16 @@ local function ProcessCharacterFriendRecord(onlineCtx, dirCtx, wlObsMap, hasWatc
     patch.lastSeen = isOnline and now or (pres and pres.lastSeen) or (comp and comp.lastSeen) or nil
     patch.sources = friendSourcesScratch
 
-    local dirKey = FindMergeKey(dirCtx, guid or ("char:" .. parsed.lookupKey), guid, nil, parsed.lookupKey, true)
+    local dirKey = FindMergeKey(dirCtx, guid or ("char:" .. fLk), guid, nil, fLk, true)
     MergeEntry(dirCtx, dirKey, patch)
 
     if isOnline then
-        local onKey = FindMergeKey(onlineCtx, guid or ("char:" .. parsed.lookupKey), guid, nil, parsed.lookupKey, true)
+        local onKey = FindMergeKey(onlineCtx, guid or ("char:" .. fLk), guid, nil, fLk, true)
         MergeEntry(onlineCtx, onKey, patch)
     end
 
-    if hasWatchlist and wlObsMap then
-        QueueWatchlistObs(wlObsMap, parsed.lookupKey, parsed.displayName, isOnline == true, cleanLevel, cleanClass, cleanArea, nil, "friend")
+    if hasWatchlist and wlObsMap and (not Store.IsWatchlistRelevant or Store:IsWatchlistRelevant(fLk, fFirst)) then
+        QueueWatchlistObs(wlObsMap, fLk, fDisp, isOnline == true, cleanLevel, cleanClass, cleanArea, nil, "friend")
     end
 end
 
@@ -645,6 +658,9 @@ local function PickBestBNetGameAccount(friendIndex, account)
     return best
 end
 
+local bnetPatchScratch = {}
+local bnetSourcesScratch = { bnet = true }
+
 local function ScanBattleNet(onlineCtx, dirCtx, wlObsMap, nextBNetWatchlistOnline)
     if not (BNGetNumFriends and C_BattleNet and C_BattleNet.GetFriendAccountInfo) then return end
     for _, bRec in pairs(bnetInfoByAccId) do
@@ -659,8 +675,11 @@ local function ScanBattleNet(onlineCtx, dirCtx, wlObsMap, nextBNetWatchlistOnlin
     local count = Safe.Number(Safe.Call(BNGetNumFriends)) or 0
     local bnetStateChanged = false
 
-    local function CollectOnlineForeverLookups(friendIndex, account)
-        local activeSet = {}
+    local function CollectOnlineForeverLookups(friendIndex, account, reuseTbl)
+        local activeSet = reuseTbl or {}
+        if reuseTbl then
+            wipe(activeSet)
+        end
         local foundAny = false
         local function markGi(gi)
             if type(gi) ~= "table" then return end
@@ -670,9 +689,9 @@ local function ScanBattleNet(onlineCtx, dirCtx, wlObsMap, nextBNetWatchlistOnlin
             local rn = Safe.String(gi.realmName)
             if rn and not Compat.IsForeverShardLabel(rn) then return end
             local cn = Safe.String(gi.characterName)
-            local cp = cn and Compat.ParseCharacterName(cn) or nil
-            if cp and cp.lookupKey then
-                activeSet[cp.lookupKey] = true
+            local cpLk = cn and Compat.ParseCharacterFields(cn) or nil
+            if cpLk then
+                activeSet[cpLk] = true
                 foundAny = true
             end
         end
@@ -713,24 +732,27 @@ local function ScanBattleNet(onlineCtx, dirCtx, wlObsMap, nextBNetWatchlistOnlin
             local gameDnd = type(g) == "table" and Safe.Value(g.isGameBusy) == true
             local fallbackId = bnetAccId or (type(g) == "table" and Safe.Number(g.gameAccountID)) or i
 
-            local parsed = (isWoW and charName) and Compat.ParseCharacterName(charName) or nil
-            if not (parsed and Compat.IsMe(parsed.displayName, guid)) then
-                if parsed and guid and Compat.CacheForeverFullName then
-                    Compat.CacheForeverFullName(guid, parsed.displayName, parsed.firstName)
+            local pLk, pFirst, pDisp, pSur = nil, nil, nil, nil
+            if isWoW and charName then
+                pLk, pFirst, pDisp, pSur = Compat.ParseCharacterFields(charName)
+            end
+            if not (pLk and Compat.IsMe(pDisp, guid)) then
+                if pLk and guid and Compat.CacheForeverFullName then
+                    Compat.CacheForeverFullName(guid, pDisp, pFirst)
                 end
 
                 local samePool = sameProject and ((not realmName) or Compat.IsForeverShardLabel(realmName))
                 local myEngFaction, myLocFaction = Compat.PlayerFaction()
                 local rawAreaForFac = type(g) == "table" and Safe.String(g.areaName) or ""
-                local cleanFaction, isAuthFaction = ResolveBNetFaction(g, rawAreaForFac, parsed and parsed.lookupKey, samePool)
-                if cleanFaction and isAuthFaction and samePool and parsed and parsed.lookupKey then
-                    bnetFactionByLookup[parsed.lookupKey] = cleanFaction
+                local cleanFaction, isAuthFaction = ResolveBNetFaction(g, rawAreaForFac, pLk, samePool)
+                if cleanFaction and isAuthFaction and samePool and pLk then
+                    bnetFactionByLookup[pLk] = cleanFaction
                 end
                 local sameFaction = (not cleanFaction) or cleanFaction == myEngFaction or (myLocFaction ~= nil and cleanFaction == myLocFaction)
 
                 local bnetState = "offline"
                 if gOnline then
-                    if sameProject and samePool and parsed then
+                    if sameProject and samePool and pLk then
                         bnetState = "wow_forever"
                     elseif isWoW then
                         bnetState = "wow_other"
@@ -739,62 +761,61 @@ local function ScanBattleNet(onlineCtx, dirCtx, wlObsMap, nextBNetWatchlistOnlin
                     end
                 end
 
-                local cleanClass = parsed and (Compat.ClassFileFromLocalized(Safe.String(g.className)) or (Compat.ClassFileFromGuid and Compat.ClassFileFromGuid(guid))) or nil
-                local cleanLevel = parsed and Safe.Number(g.characterLevel) or nil
+                local cleanClass = pLk and (Compat.ClassFileFromLocalized(Safe.String(g.className)) or (Compat.ClassFileFromGuid and Compat.ClassFileFromGuid(guid))) or nil
+                local cleanLevel = pLk and Safe.Number(g.characterLevel) or nil
                 local cleanArea = (type(g) == "table" and Safe.String(g.areaName)) or ""
                 if cleanArea == "" and richPresence and bnetState ~= "wow_forever" then
                     cleanArea = richPresence
                 end
 
-                if bnetState == "wow_forever" and parsed then
-                    cleanLevel, cleanArea = ApplyLiveUnitObs(parsed.lookupKey, cleanLevel, cleanArea, true)
-                    TouchPresence(parsed.lookupKey, true, cleanArea, cleanClass, cleanLevel)
-                    if parsed.surname and Store.MigrateSocialSurnameRecords then
-                        Store:MigrateSocialSurnameRecords(parsed.firstName, parsed.lookupKey)
+                if bnetState == "wow_forever" and pLk then
+                    cleanLevel, cleanArea = ApplyLiveUnitObs(pLk, cleanLevel, cleanArea, true)
+                    TouchPresence(pLk, true, cleanArea, cleanClass, cleanLevel)
+                    if pSur and Store.MigrateSocialSurnameRecords then
+                        Store:MigrateSocialSurnameRecords(pFirst, pLk)
                     end
                 end
 
                 local sameFacVal = nil
-                if parsed then
+                if pLk then
                     sameFacVal = sameFaction
                 end
-                local pres = (parsed and Store.GetFriendPresence) and Store:GetFriendPresence(parsed.lookupKey) or nil
-                local patch = {
-                    displayName = (parsed and parsed.displayName) or accountName,
-                    lookupKey = parsed and parsed.lookupKey or nil,
-                    hasCharacterName = parsed ~= nil,
-                    guid = guid,
-                    bnetName = accountName,
-                    bnetAccountID = bnetAccId or (type(g) == "table" and Safe.Number(g.gameAccountID)),
-                    bnetFavorite = bnetFavorite,
-                    bnetNote = bnetNote,
-                    customMessage = customMsg,
-                    richPresence = richPresence,
-                    clientProgram = clientProgram,
-                    realmName = realmName,
-                    level = cleanLevel,
-                    classFile = cleanClass,
-                    area = cleanArea,
-                    faction = cleanFaction,
-                    samePool = parsed and samePool or false,
-                    sameFaction = sameFacVal,
-                    afk = accAfk or gameAfk,
-                    dnd = accDnd or gameDnd,
-                    online = gOnline == true,
-                    bnetOnline = gOnline == true,
-                    bnetState = bnetState,
-                    lastSeen = (gOnline and now) or (bnetLastOnline and bnetLastOnline > 0 and bnetLastOnline) or (pres and pres.lastSeen) or nil,
-                    sources = { bnet = true },
-                }
+                local pres = (pLk and Store.GetFriendPresence) and Store:GetFriendPresence(pLk) or nil
+                local patch = bnetPatchScratch
+                patch.displayName = pDisp or accountName
+                patch.lookupKey = pLk
+                patch.hasCharacterName = pLk ~= nil
+                patch.guid = guid
+                patch.bnetName = accountName
+                patch.bnetAccountID = bnetAccId or (type(g) == "table" and Safe.Number(g.gameAccountID)) or nil
+                patch.bnetFavorite = bnetFavorite
+                patch.bnetNote = bnetNote
+                patch.customMessage = customMsg
+                patch.richPresence = richPresence
+                patch.clientProgram = clientProgram
+                patch.realmName = realmName
+                patch.level = cleanLevel
+                patch.classFile = cleanClass
+                patch.area = cleanArea
+                patch.faction = cleanFaction
+                patch.samePool = pLk and samePool or false
+                patch.sameFaction = sameFacVal
+                patch.afk = accAfk or gameAfk
+                patch.dnd = accDnd or gameDnd
+                patch.online = gOnline == true
+                patch.bnetOnline = gOnline == true
+                patch.bnetState = bnetState
+                patch.lastSeen = (gOnline and now) or (bnetLastOnline and bnetLastOnline > 0 and bnetLastOnline) or (pres and pres.lastSeen) or nil
+                patch.sources = bnetSourcesScratch
 
                 local defaultKey = guid or (bnetAccId and ("bnet:" .. tostring(bnetAccId))) or ("bnet:idx:" .. tostring(fallbackId))
-                local dirKey = FindMergeKey(dirCtx, defaultKey, guid, patch.bnetAccountID, patch.lookupKey, samePool and parsed ~= nil)
+                local dirKey = FindMergeKey(dirCtx, defaultKey, guid, patch.bnetAccountID, patch.lookupKey, samePool and pLk ~= nil)
                 MergeEntry(dirCtx, dirKey, patch)
 
                 if bnetAccId then
                     local bRec = bnetInfoByAccId[bnetAccId]
                     if not bRec then
-                        bRec = { chars = {} }
+                        bRec = { chars = {}, _activeForeverSet = {} }
                         bnetInfoByAccId[bnetAccId] = bRec
                     end
                     local prevOnline = bRec.online
@@ -804,20 +825,21 @@ local function ScanBattleNet(onlineCtx, dirCtx, wlObsMap, nextBNetWatchlistOnlin
                     if bnetState == "wow_forever" or bnetState == "wow_other" then
                         bRec.seenWoW = true
                     end
-                    if bnetState == "wow_forever" and parsed and parsed.lookupKey then
-                        bRec.activeLookupKey = parsed.lookupKey
-                        bRec.activeDisplayName = parsed.displayName
-                        bRec.activeForeverLookups = CollectOnlineForeverLookups(i, account)
-                        bRec.activeForeverLookups[parsed.lookupKey] = true
-                        if not bRec.chars[parsed.lookupKey] then
+                    if bnetState == "wow_forever" and pLk then
+                        bRec.activeLookupKey = pLk
+                        bRec.activeDisplayName = pDisp
+                        bRec._activeForeverSet = CollectOnlineForeverLookups(i, account, bRec._activeForeverSet)
+                        bRec.activeForeverLookups = bRec._activeForeverSet
+                        bRec.activeForeverLookups[pLk] = true
+                        if not bRec.chars[pLk] then
                             for existingLk in pairs(bRec.chars) do
-                                if existingLk ~= parsed.lookupKey and Store.RecordObservedAltPair then
-                                    Store:RecordObservedAltPair(existingLk, parsed.lookupKey)
+                                if existingLk ~= pLk and Store.RecordObservedAltPair then
+                                    Store:RecordObservedAltPair(existingLk, pLk)
                                 end
                             end
                         end
-                        bRec.chars[parsed.lookupKey] = parsed.displayName
-                        bnetAccByLookup[parsed.lookupKey] = bnetAccId
+                        bRec.chars[pLk] = pDisp
+                        bnetAccByLookup[pLk] = bnetAccId
                     elseif bnetState ~= "wow_forever" then
                         bRec.activeLookupKey = nil
                         bRec.activeDisplayName = nil
@@ -828,33 +850,35 @@ local function ScanBattleNet(onlineCtx, dirCtx, wlObsMap, nextBNetWatchlistOnlin
                     end
                 end
 
-                if bnetState == "wow_forever" and parsed then
+                if bnetState == "wow_forever" and pLk then
                     if bnetAccId and ns.Watchlist and ns.Watchlist.PromoteSessionBNetAccount then
-                        ns.Watchlist:PromoteSessionBNetAccount(bnetAccId, parsed.displayName, {
+                        ns.Watchlist:PromoteSessionBNetAccount(bnetAccId, pDisp, {
                             classFile = cleanClass,
                             level = cleanLevel,
                             area = cleanArea,
                             guid = guid,
                         })
                     end
-                    local onKey = FindMergeKey(onlineCtx, defaultKey, guid, patch.bnetAccountID, parsed.lookupKey, true)
+                    local onKey = FindMergeKey(onlineCtx, defaultKey, guid, patch.bnetAccountID, pLk, true)
                     MergeEntry(onlineCtx, onKey, patch)
                     if samePool then
                         if nextBNetWatchlistOnline then
-                            nextBNetWatchlistOnline[parsed.lookupKey] = parsed.displayName
+                            nextBNetWatchlistOnline[pLk] = pDisp
                         end
                         if hasWatchlist and wlObsMap then
-                            QueueWatchlistObs(wlObsMap, parsed.lookupKey, parsed.displayName, true, cleanLevel, cleanClass, cleanArea, nil, "bnet")
+                            if not Store.IsWatchlistRelevant or Store:IsWatchlistRelevant(pLk, pFirst) then
+                                QueueWatchlistObs(wlObsMap, pLk, pDisp, true, cleanLevel, cleanClass, cleanArea, nil, "bnet")
+                            end
                             local bRecLive = bnetAccId and bnetInfoByAccId[bnetAccId] or nil
                             for wlKey, wlEntry in pairs(wlTable) do
-                                if type(wlEntry) == "table" and wlEntry.watchAllAlts == true and wlKey ~= parsed.lookupKey then
+                                if type(wlEntry) == "table" and wlEntry.watchAllAlts == true and wlKey ~= pLk then
                                     local sameAcc = (bRecLive and type(bRecLive.chars) == "table" and bRecLive.chars[wlKey] ~= nil)
                                         or (bnetAccId and bnetAccByLookup[wlKey] == bnetAccId)
                                     if not sameAcc and Store.GetAllLinkedCharacters then
                                         local linked = Store:GetAllLinkedCharacters(wlKey)
                                         for _, altRec in ipairs(linked) do
                                             local altLk = altRec and altRec.lookupKey
-                                            if altLk and (altLk == parsed.lookupKey or (bRecLive and type(bRecLive.chars) == "table" and bRecLive.chars[altLk] ~= nil)) then
+                                            if altLk and (altLk == pLk or (bRecLive and type(bRecLive.chars) == "table" and bRecLive.chars[altLk] ~= nil)) then
                                                 sameAcc = true
                                                 break
                                             end
@@ -868,12 +892,12 @@ local function ScanBattleNet(onlineCtx, dirCtx, wlObsMap, nextBNetWatchlistOnlin
                                             end
                                         end
                                         if Store.RecordObservedAltPair then
-                                            Store:RecordObservedAltPair(wlKey, parsed.lookupKey)
+                                            Store:RecordObservedAltPair(wlKey, pLk)
                                         end
-                                        QueueWatchlistObs(wlObsMap, wlKey, wlEntry.displayName or parsed.displayName, true, cleanLevel, cleanClass, cleanArea, nil, "bnet")
+                                        QueueWatchlistObs(wlObsMap, wlKey, wlEntry.displayName or pDisp, true, cleanLevel, cleanClass, cleanArea, nil, "bnet")
                                         if wlObsMap[wlKey] then
-                                            wlObsMap[wlKey].altLookupKey = parsed.lookupKey
-                                            wlObsMap[wlKey].altDisplayName = parsed.displayName
+                                            wlObsMap[wlKey].altLookupKey = pLk
+                                            wlObsMap[wlKey].altDisplayName = pDisp
                                             wlObsMap[wlKey].altClassFile = cleanClass
                                             wlObsMap[wlKey].altLevel = cleanLevel
                                         end

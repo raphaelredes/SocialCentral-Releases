@@ -8,7 +8,7 @@
 ## Notes-esES: Activa las pestañas del Buscador (I), escáner LFG en chat, Grupo Actual, Registro de Mazmorras, auditoría de Listos y avisos de abandono.
 ## Notes-esMX: Activa las pestañas del Buscador (I), escáner LFG en chat, Grupo Actual, Registro de Mazmorras, auditoría de Listos y avisos de abandono.
 ## Author: raphaelredes
-## Version: 0.2.54
+## Version: 0.2.55
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social
