@@ -12307,6 +12307,58 @@ function Chat:GetQuickReplyDraftCount()
     return count
 end
 
+function Chat:IsReadyDefaultTabKey(threadKey)
+    return threadKey == "ch:party" or threadKey == "ch:guild" or threadKey == "ch:raid"
+end
+
+function Chat:IsReadyDefaultTabDismissed(threadKey)
+    local d = ns.charDb and ns.charDb.quickReplyDismissedReadyTabs
+    return type(d) == "table" and d[threadKey] == true or false
+end
+
+function Chat:SetReadyDefaultTabDismissed(threadKey, dismissed)
+    if not (self:IsReadyDefaultTabKey(threadKey) and ns.charDb) then
+        return
+    end
+    if dismissed then
+        if type(ns.charDb.quickReplyDismissedReadyTabs) ~= "table" then
+            ns.charDb.quickReplyDismissedReadyTabs = {}
+        end
+        ns.charDb.quickReplyDismissedReadyTabs[threadKey] = true
+    elseif type(ns.charDb.quickReplyDismissedReadyTabs) == "table" then
+        ns.charDb.quickReplyDismissedReadyTabs[threadKey] = nil
+    end
+end
+
+function Chat:HasAnyDismissedReadyTab()
+    local d = ns.charDb and ns.charDb.quickReplyDismissedReadyTabs
+    if type(d) ~= "table" then
+        return false
+    end
+    if d["ch:party"] == true then
+        return true
+    end
+    local inGuild = (Compat.ShouldShowGuildFeatures and Compat.ShouldShowGuildFeatures() == true)
+        or (Compat.IsInGuild and Compat.IsInGuild() == true)
+    if inGuild and d["ch:guild"] == true then
+        return true
+    end
+    local inRaid = (Compat.IsInRaid and Compat.IsInRaid() == true)
+    if inRaid and d["ch:raid"] == true then
+        return true
+    end
+    return false
+end
+
+function Chat:RestoreDismissedReadyTabs()
+    if ns.charDb and type(ns.charDb.quickReplyDismissedReadyTabs) == "table" then
+        wipe(ns.charDb.quickReplyDismissedReadyTabs)
+    end
+    self:BumpPeerStateGen()
+    ns:Emit("CHAT_UPDATED")
+    return true
+end
+
 function Chat:IsQuickReplyPinned(threadKey)
     if not threadKey or threadKey == "mentions:radar" then
         return false
@@ -12315,7 +12367,20 @@ function Chat:IsQuickReplyPinned(threadKey)
         return self.sessionQuickReplyPinned and self.sessionQuickReplyPinned[threadKey] == true or false
     end
     local pinned = ns.charDb and ns.charDb.quickReplyPinnedThreads
-    return type(pinned) == "table" and pinned[threadKey] == true or false
+    if type(pinned) == "table" and pinned[threadKey] == true then
+        return true
+    end
+    if self:IsReadyDefaultTabKey(threadKey) and not self:IsReadyDefaultTabDismissed(threadKey) then
+        if threadKey == "ch:party" then
+            return true
+        elseif threadKey == "ch:guild" then
+            return (Compat.ShouldShowGuildFeatures and Compat.ShouldShowGuildFeatures() == true)
+                or (Compat.IsInGuild and Compat.IsInGuild() == true)
+        elseif threadKey == "ch:raid" then
+            return (Compat.IsInRaid and Compat.IsInRaid() == true)
+        end
+    end
+    return false
 end
 
 function Chat:SetQuickReplyPinned(threadKey, state)
@@ -12331,6 +12396,9 @@ function Chat:SetQuickReplyPinned(threadKey, state)
             ns.charDb.quickReplyPinnedThreads = {}
         end
         ns.charDb.quickReplyPinnedThreads[threadKey] = on or nil
+        if self:IsReadyDefaultTabKey(threadKey) then
+            self:SetReadyDefaultTabDismissed(threadKey, not on)
+        end
     else
         return false
     end
@@ -12369,6 +12437,9 @@ function Chat:MarkQuickReplyThreadOpened(threadKey)
     end
     if not (self.threads and self.threads[threadKey]) then
         return false
+    end
+    if self.IsReadyDefaultTabKey and self:IsReadyDefaultTabKey(threadKey) then
+        self:SetReadyDefaultTabDismissed(threadKey, false)
     end
     self.sessionQuickReplyOpened = self.sessionQuickReplyOpened or {}
     self.sessionQuickReplyOpened[threadKey] = true
@@ -12413,6 +12484,8 @@ function Chat:CloseQuickReplyTab(threadKey)
     end
     if self.IsQuickReplyPinned and self:IsQuickReplyPinned(threadKey) and self.SetQuickReplyPinned then
         self:SetQuickReplyPinned(threadKey, false)
+    elseif self.IsReadyDefaultTabKey and self:IsReadyDefaultTabKey(threadKey) then
+        self:SetReadyDefaultTabDismissed(threadKey, true)
     end
     if self._dungeonAutoChannelKey == threadKey then
         self._dungeonAutoChannelKey = nil
@@ -12868,6 +12941,19 @@ function Chat:GetQuickReplyThreads()
         elseif Compat.IsInGuild then
             inGuild = Compat.IsInGuild() == true
         end
+        local inRaid = (Compat.IsInRaid and Compat.IsInRaid() == true) or false
+        if not self:IsReadyDefaultTabDismissed("ch:party") then
+            local pMeta = STATIC_CHANNEL_ORDER["ch:party"]
+            EnsureThread("ch:party", "PARTY", (pMeta and L[pMeta.titleKey]) or L["Party"], { slash = "/p " })
+        end
+        if inGuild and not self:IsReadyDefaultTabDismissed("ch:guild") then
+            local gMeta = STATIC_CHANNEL_ORDER["ch:guild"]
+            EnsureThread("ch:guild", "GUILD", (gMeta and L[gMeta.titleKey]) or L["Guild"], { slash = "/g " })
+        end
+        if inRaid and not self:IsReadyDefaultTabDismissed("ch:raid") then
+            local rMeta = STATIC_CHANNEL_ORDER["ch:raid"]
+            EnsureThread("ch:raid", "RAID", (rMeta and L[rMeta.titleKey]) or L["Raid"], { slash = "/ra " })
+        end
         local isAllianceAuth = inGuild and ns.Clan and ns.Clan.IsMemberAllianceAuthorized and ns.Clan:IsMemberAllianceAuthorized()
         for key, t in pairs(self.threads) do
             if type(t) == "table" and key ~= "mentions:radar" and key ~= "ch:say" and key ~= "ch:yell" and key:sub(1, 7) ~= "ch:pub:" then
@@ -12900,7 +12986,10 @@ function Chat:GetQuickReplyThreads()
                 end
                 local isMuted = (not isGeneral and not isWorld and not isLoot and not isSc and not isAddons and not isNotes) and self:IsThreadMuted(key)
                 local hasUnread = (not isNotes and not isAddons and not isWorld and not isLoot and not isSc) and (u > 0) and (not isMuted) and self:IsQuickReplyKindEnabled(t.kind)
-                local isPinned = isGeneral or (isWorld and showWorldTab) or (isLoot and showLootTab) or (isSc and showScTab) or (isAddons and showAddonTab) or self:IsQuickReplyPinned(key)
+                local isReadyDefaultTab = (key == "ch:party" and not self:IsReadyDefaultTabDismissed("ch:party"))
+                    or (key == "ch:guild" and inGuild and not self:IsReadyDefaultTabDismissed("ch:guild"))
+                    or (key == "ch:raid" and inRaid and not self:IsReadyDefaultTabDismissed("ch:raid"))
+                local isPinned = isGeneral or isReadyDefaultTab or (isWorld and showWorldTab) or (isLoot and showLootTab) or (isSc and showScTab) or (isAddons and showAddonTab) or self:IsQuickReplyPinned(key)
                 local isAutoDungeon = (self._dungeonAutoChannelKey ~= nil and self._dungeonAutoChannelKey == key)
                 local isSessionOpened = self:IsQuickReplyThreadOpened(key)
                 local schedTot, schedDue = 0, 0
@@ -12955,7 +13044,7 @@ function Chat:GetQuickReplyThreads()
                     rec.muted = isMuted == true
                     rec.isIconOnly = isSc and true or nil
                     rec.iconTex = isSc and "Interface\\AddOns\\SocialCentral\\Media\\icon" or nil
-                    rec.staticOrder = (isWorld and 0.25) or (isLoot and 0.35) or (isSc and 0.42) or (isAddons and 0.5) or (meta and meta.order) or pubOrder or nil
+                    rec.staticOrder = (isWorld and 7.1) or (isLoot and 7.2) or (isSc and 7.3) or (isAddons and 7.4) or (meta and meta.order) or pubOrder or nil
                     rec.lastAt = sortAt
                     list[#list + 1] = rec
                 end

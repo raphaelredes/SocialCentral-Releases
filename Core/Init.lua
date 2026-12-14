@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.57"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.57" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.58"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.58" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -276,6 +276,7 @@ local DEFAULTS = {
         msgPreviewDuration = 6,         -- seconds to display preview before retracting back into SC icon (default 6s)
         quickReplyEnabled = true,       -- clicking Minimap icon with pending message notifications opens compact Quick Reply popup
         quickReplyDockToChat = true,    -- snap Quick Reply directly over Blizzard ChatFrame1 matching its exact size & position
+        quickReplyPreSnapLayout = nil,  -- saved pre-snap Quick Reply position & size so 'Snap back to Official Chat' can toggle/revert back cleanly
         quickReplyLocked = false,       -- lock Quick Reply window position against accidental drags (user-toggleable via header padlock or Settings)
         quickReplyLockMode = nil,       -- "unlocked" | "pos_locked" (lock move, allow resize) | "full_locked"
         chatQuickRepliesByContext = {}, -- per-context quick replies (local, defense, party, raid, guild)
@@ -285,8 +286,8 @@ local DEFAULTS = {
         quickReplyAutoClose = false,    -- stay always visible by default; opt-in auto-close on inactivity while preserving typed draft
         quickReplyAutoCloseDelay = 10,  -- seconds before Quick Reply auto-closes when auto-close is enabled (default 10s)
         quickReplyIdleFade = true,      -- fade Quick Reply background to transparent after inactivity while staying visible
-        quickReplyFadeDelay = 15,       -- seconds of inactivity before Quick Reply becomes transparent (0 = always transparent, default 15s)
-        quickReplyActiveAlpha = 100,    -- 0..100 background & frame opacity (%) when SC Chat is active (default 100%)
+        quickReplyFadeDelay = 5,        -- seconds of inactivity before Quick Reply becomes transparent (0 = always transparent, default 5s)
+        quickReplyActiveAlpha = 35,     -- 0..100 background & frame opacity (%) when SC Chat is active (default 35% translucent WoW scrim)
         quickReplyInactiveAlpha = -1,   -- -1 = match Blizzard Official Chat opacity (~16%-25%), or 0..100 custom opacity (%) when idle
         quickReplyFade15Migrated = false, -- one-time upgrade tightening default idle fade from 30s to 15s
         quickReplyFadeInCombat = false, -- opt-in: hide Quick Reply and pass clicks through during combat (off by default)
@@ -296,7 +297,9 @@ local DEFAULTS = {
         quickReplyCtrlWCloseTab = true, -- close active unpinned Quick Reply tab with Ctrl+W when CTRL-W has no external keybind
         quickReplyShowPingsBar = false, -- minimalist default: hide bottom 1-click Quick Replies strip (1-click '...' icon inside input stays active)
         chatVisualStyle = "official",   -- "official" (Blizzard Official inline minimalist) | "compact" (Inline Modern) | "bubbles" (Classic Speech Bubbles)
+        chatDesignRememberChoice = false, -- remember chosen SC Chat design and skip asking again when switching back from Official Chat
         chatOfficialMinimalV1Migrated = false, -- one-time upgrade introducing the Official WoW minimalist chat design
+        chatOfficialTranslucentV2Migrated = false, -- one-time upgrade tuning Official WoW chat scrim opacity & fade timing
         uiFontSize = 0,                 -- SocialCentral window text size (0 = Auto sync with Official Chat; 11..22 = explicit pt)
         quickReplyFontSize = 0,         -- chat viewport font size override (0 = inherit ChatFontNormal default; 11..16 = explicit pt)
         chatHubFontSize = 0,            -- Conversations hub chat viewport font size override (0 = inherit ChatFontNormal; 11..16 = explicit pt)
@@ -1576,6 +1579,17 @@ ns.RegisterEvent(boot, "ADDON_LOADED", function(_, _, loaded)
         SocialCentralDB.settings.quickReplyShowPingsBar = false
         SocialCentralDB.settings.chatOfficialMinimalV1Migrated = true
     end
+    if SocialCentralDB.settings and SocialCentralDB.settings.chatOfficialTranslucentV2Migrated ~= true then
+        if (SocialCentralDB.settings.chatVisualStyle == nil or SocialCentralDB.settings.chatVisualStyle == "official")
+            and tonumber(SocialCentralDB.settings.quickReplyActiveAlpha) == 100
+        then
+            SocialCentralDB.settings.quickReplyActiveAlpha = 35
+        end
+        if tonumber(SocialCentralDB.settings.quickReplyFadeDelay) == 15 then
+            SocialCentralDB.settings.quickReplyFadeDelay = 5
+        end
+        SocialCentralDB.settings.chatOfficialTranslucentV2Migrated = true
+    end
     if SocialCentralDB.settings and SocialCentralDB.settings.lfgFilterCenterRoleResetV1 ~= true then
         if SocialCentralDB.settings.lfgBrowseRole == "MINE" then
             SocialCentralDB.settings.lfgBrowseRole = "ALL"
@@ -1669,6 +1683,17 @@ ns.RegisterEvent(boot, "ADDON_LOADED", function(_, _, loaded)
                 end
                 SocialCentralCharDB.settings.quickReplyShowPingsBar = false
                 SocialCentralCharDB.settings.chatOfficialMinimalV1Migrated = true
+            end
+            if SocialCentralCharDB.settings.chatOfficialTranslucentV2Migrated ~= true then
+                if (SocialCentralCharDB.settings.chatVisualStyle == nil or SocialCentralCharDB.settings.chatVisualStyle == "official")
+                    and tonumber(SocialCentralCharDB.settings.quickReplyActiveAlpha) == 100
+                then
+                    SocialCentralCharDB.settings.quickReplyActiveAlpha = 35
+                end
+                if tonumber(SocialCentralCharDB.settings.quickReplyFadeDelay) == 15 then
+                    SocialCentralCharDB.settings.quickReplyFadeDelay = 5
+                end
+                SocialCentralCharDB.settings.chatOfficialTranslucentV2Migrated = true
             end
             if SocialCentralCharDB.settings.lfgFilterCenterRoleResetV1 ~= true then
                 if SocialCentralCharDB.settings.lfgBrowseRole == "MINE" then
@@ -1770,6 +1795,7 @@ function ns:ResetCurrentSettingsToDefaults()
     fresh.lootRollHideOfficialV1Migrated = true
     fresh.minimapQuickReplyDefaultV1Migrated = true
     fresh.chatOfficialMinimalV1Migrated = true
+    fresh.chatOfficialTranslucentV2Migrated = true
     fresh.welcomeMenuShown = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("welcomeMenuShown")) and true or false
     if SocialCentralDB and type(SocialCentralDB.settings) == "table" then
         SocialCentralDB.settings.tutorialDismissAll = false

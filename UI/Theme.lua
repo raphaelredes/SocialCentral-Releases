@@ -1498,6 +1498,19 @@ local function SyncHelpButtonVisual(btn, pal, hovered)
         btn._scHelpBlizzRing:Hide()
     end
     if btn._scLiteHelpBtn then
+        if btn._scNoLiteBox then
+            if btn._scHelpLiteBg then btn._scHelpLiteBg:Hide() end
+            if btn._scHelpLiteBorder then btn._scHelpLiteBorder:Hide() end
+            if btn.ico then
+                if isHov then
+                    btn.ico:SetVertexColor(1.0, 1.0, 1.0, 1)
+                else
+                    btn.ico:SetVertexColor(0.94, 0.90, 0.80, 1)
+                end
+            end
+            btn._scThemeKey = p and p.key or "dark"
+            return
+        end
         if not btn._scHelpLiteBorder then
             local lbr = btn:CreateTexture(nil, "BACKGROUND", nil, -3)
             lbr:SetAllPoints(btn)
@@ -1867,7 +1880,8 @@ function Theme:ApplyBackdrop(frame, kind, palette)
     local isTinySurf = (fhCur > 0 and fhCur < 20) or (fwCur > 0 and fwCur < 32)
     local isChatExcl = IsChatExcludedVisual(frame)
     local isThinChatWin = (frame._scThinOfficialChatFrame == true)
-    local sig = resolvedKind .. ":" .. tostring(p and p.key or "dark") .. (isChatExcl and ":chat" or "") .. (isThinChatWin and ":thin" or "") .. (isCompactTrim and ":c" or "") .. (isTinySurf and ":t" or "")
+    local isTopScrimOnly = (frame._scTopInsetScrimOnly == true)
+    local sig = resolvedKind .. ":" .. tostring(p and p.key or "dark") .. (isChatExcl and ":chat" or "") .. (isThinChatWin and ":thin" or "") .. (isTopScrimOnly and ":scrim" or "") .. (isCompactTrim and ":c" or "") .. (isTinySurf and ":t" or "")
     if frame._scBackdropSig == sig then
         return
     end
@@ -1895,6 +1909,20 @@ function Theme:ApplyBackdrop(frame, kind, palette)
     -- Ensure an explicit solid opaque quad is present on the frame's BACKGROUND layer (-8)
     -- unless a custom backdrop opacity (`_scBgOpacity`, e.g. SC Chat translucency) is active.
     if resolvedKind == "window" then
+        if isTopScrimOnly then
+            if frame._solidOpaqueBg then
+                frame._solidOpaqueBg:SetVertexColor(0, 0, 0, 0)
+            end
+            if frame._scAppliedBackdrop ~= nil and frame.SetBackdrop then
+                frame:SetBackdrop(nil)
+                frame._scAppliedBackdrop = nil
+            end
+            frame._scBaseBgR, frame._scBaseBgG, frame._scBaseBgB, frame._scBaseBgA = 0, 0, 0, 0
+            frame._scBaseBrR, frame._scBaseBrG, frame._scBaseBrB, frame._scBaseBrA = 0, 0, 0, 0
+            self:HideBlizzWindowChrome(frame)
+            SyncDepthPolish(frame, "none", p, false)
+            return
+        end
         if not frame._solidOpaqueBg then
             frame._solidOpaqueBg = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
             frame._solidOpaqueBg:SetAllPoints(frame)
@@ -2080,7 +2108,7 @@ function Theme:SetBackdropSurfaceOpacity(frame, bgAlpha, borderAlpha, force)
     if frame._solidOpaqueBg then
         local p = self:GetPalette()
         local wBg = (p and p.windowBg) or Theme._SC.defWindowBg
-        local solidA = (bgMul >= 0.99 or frame._scBaseBgR == nil) and bgMul or 0
+        local solidA = (not frame._scTopInsetScrimOnly) and ((bgMul >= 0.99 or frame._scBaseBgR == nil) and bgMul or 0) or 0
         frame._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], solidA)
     end
     if frame._solidBg and frame._scSolidR then
@@ -4959,8 +4987,14 @@ function Theme:SyncStickySectionBar(bar, msgFrame, trackState, isGroupThread, pa
         bar:Hide()
         return false
     end
-    local wantShow = (isGroupThread and (activeSec.kind == "GROUP" or maxRange > 0))
-        or ((not isGroupThread) and maxRange > 0)
+    local isOffSticky = (bar._scOfficialMinimal == true)
+    local wantShow
+    if isOffSticky then
+        wantShow = (offset > 2) and (maxRange > 2)
+    else
+        wantShow = (isGroupThread and (activeSec.kind == "GROUP" or maxRange > 0))
+            or ((not isGroupThread) and maxRange > 0)
+    end
     if not wantShow then
         bar._activeSec = nil
         bar:Hide()
@@ -4982,9 +5016,10 @@ function Theme:SyncStickySectionBar(bar, msgFrame, trackState, isGroupThread, pa
 
     local pal = palette or self:GetPalette()
     local sBg = (pal and pal.surfaceBg) or { 0.09, 0.11, 0.15 }
-    bar.bgTex:SetVertexColor(sBg[1], sBg[2], sBg[3], 0.94)
-    bar.accentBar:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.95)
-    bar.bottomLine:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.36)
+    local stickyBgA = isOffSticky and (0.58 * (bar._scStickyBgOpacity or 1.0)) or 0.94
+    bar.bgTex:SetVertexColor(sBg[1], sBg[2], sBg[3], stickyBgA)
+    bar.accentBar:SetVertexColor(rgb[1], rgb[2], rgb[3], isOffSticky and 0.85 or 0.95)
+    bar.bottomLine:SetVertexColor(rgb[1], rgb[2], rgb[3], isOffSticky and 0.28 or 0.36)
     bar.jumpIco:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.92)
     bar.jumpIco:SetShown(canJump)
     if bar._lastLabel ~= labelText then
@@ -6392,6 +6427,9 @@ function Theme:ResetAllWindowPositions()
     end
     for key in pairs(movableRegistry) do
         self:ResetWindowPosition(key, true)
+    end
+    if ns.db and type(ns.db.settings) == "table" then
+        ns.db.settings.quickReplyPreSnapLayout = nil
     end
     if ns.MinimapPreview and ns.MinimapPreview.ResetPosition then
         local okMp, errMp = pcall(ns.MinimapPreview.ResetPosition, ns.MinimapPreview, true)
@@ -9825,7 +9863,7 @@ local function ApplyWelcomeSelections(draftMap)
     end
 
     if ns.Minimap and ns.Minimap.SetChatUiMode then
-        ns.Minimap:SetChatUiMode(wantAddonChat and "addon" or "official", true)
+        ns.Minimap:SetChatUiMode(wantAddonChat and "addon" or "official", true, { skipDesignPrompt = true })
     elseif ns.Minimap and ns.Minimap.ApplyExclusiveChatMode then
         ns.Minimap:ApplyExclusiveChatMode()
     end
@@ -16756,6 +16794,7 @@ function Theme:HideAllOverlaysForDisable()
         "SocialCentralQuickReplyConfigModal",
         "SocialCentralQuickReplyWhispersPopup",
         "SocialCentralChatModePrompt",
+        "SocialCentralChatDesignPicker",
         "SocialCentralMsgPreviewAnchor",
         "SocialCentralMsgPreviewConfirmPopup",
         "SocialCentralMsgPreviewSetupModal",

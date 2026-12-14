@@ -5,6 +5,15 @@ Versioning follows Semantic Versioning (`MAJOR.MINOR.PATCH`). Ongoing developmen
 
 ## [Unreleased]
 
+## [0.2.58] - 2026-12-14
+### Improved
+- **SC Chat Official WoW Look, High Transparency & Ready Channel Tabs (`Core/Init.lua`, `Providers/Chat.lua`, `UI/Minimap.lua`, `UI/Theme.lua`, `UI/Settings.lua`, `Modules`):**
+  - Unified the `Official WoW (Minimalist)` chat window into a single top tab row featuring native WoW `ChatFrameTab` folder tabs directly over a borderless translucent glass scrim below the tab strip, replacing stacked header/filter bars, flat underlines, yellow pin dashes, heavy editbox backing, sticky bottom-of-chat date strips, and floating `/s` clutter.
+  - Tuned Official WoW translucency (`35%` smooth active scrim on hover/typing fading after `5s` / `1.2s` mouse-leave back to Blizzard's light idle opacity, subtle dimmable utility controls and tabs, crisp non-blocking EditBox glass, Blizzard-style up/down/end scroll arrows, and 1-click channel switching directly from the `Say:` prefix as well as `General` right-click and `...`).
+  - Added out-of-the-box ready channel tabs for `Party` (`ch:party`), `Guild` (`ch:guild` while in a guild), and `Raid` (`ch:raid` while in a raid) positioned directly next to `General` with persistent explicit dismiss/close support and 1-click restoration from `... -> Restore Default Tabs (Party, Guild)`.
+  - Added an interactive visual **SC Chat Design Picker** (`SocialCentralChatDesignPicker` in `UI/Minimap.lua`) whenever activating SC Chat or switching back from Official WoW Chat, featuring miniature previews for `Official WoW (Minimalist)`, `Inline Modern`, and `Speech Bubbles`, plus an optional **"Remember my choice"** checkbox (`chatDesignRememberChoice` synced across `... -> Chat Design` and `Settings -> General`) so players can skip re-asking when toggling Official Chat <-> SC Chat.
+  - Updated `Open full conversation` (`...`), `Open All Whispers...`, and `Open Full History Search...` in `UI/Minimap.lua` to open the main Conversations window without hiding the floating SC Chat window, and made `... -> Snap back to Official Chat` toggle cleanly in-place to `Revert to Previous Position` (`quickReplyPreSnapLayout`) so players can restore their exact pre-snap coordinates and window dimensions anytime (surviving `/reload`).
+
 ## [0.2.57] - 2026-12-13
 ### Improved
 - **Chromie Talent Guide (`Providers/TalentGuide.lua`, `Locales`):**

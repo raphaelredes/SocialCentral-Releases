@@ -3775,9 +3775,649 @@ function MinimapBtn:ApplyExclusiveChatMode()
     end
 end
 
-function MinimapBtn:SetChatUiMode(mode, silentPrint)
+function MinimapBtn:IsChatDesignRemembered()
+    local s = ns.db and ns.db.settings
+    return (s ~= nil) and (s.chatDesignRememberChoice == true)
+end
+
+function MinimapBtn:SetChatDesignRemembered(remember)
+    local val = (remember == true)
+    if ns.db and ns.db.settings then
+        ns.db.settings.chatDesignRememberChoice = val
+    end
+    if SocialCentralDB and SocialCentralDB.settings then
+        SocialCentralDB.settings.chatDesignRememberChoice = val
+    end
+    if SocialCentralCharDB and SocialCentralCharDB.settings then
+        SocialCentralCharDB.settings.chatDesignRememberChoice = val
+    end
+end
+
+function MinimapBtn:HideChatDesignPrompt()
+    if self._chatDesignPromptFrame and self._chatDesignPromptFrame.IsShown and self._chatDesignPromptFrame:IsShown() then
+        self._chatDesignPromptFrame:Hide()
+    end
+end
+
+function MinimapBtn:_BuildChatDesignPreview(preview, styleId)
+    if not (preview and styleId) then return end
+    local Theme = ns.Theme
+    local specBorder = { bgFile = QR_WHITE8X8, edgeFile = QR_WHITE8X8, edgeSize = 1, insets = { left = 1, right = 1, top = 1, bottom = 1 } }
+    local specFlat = { bgFile = QR_WHITE8X8 }
+
+    if styleId == "official" then
+        local scenic = preview:CreateTexture(nil, "BACKGROUND", nil, -6)
+        scenic:SetAllPoints()
+        if Theme and Theme.ApplySafeGradient then
+            Theme:ApplySafeGradient(scenic, "VERTICAL", 0.09, 0.13, 0.10, 1.0, 0.17, 0.22, 0.19, 1.0)
+        else
+            scenic:SetTexture(QR_WHITE8X8)
+            scenic:SetVertexColor(0.12, 0.16, 0.14, 1.0)
+        end
+
+        local ridge = preview:CreateTexture(nil, "BACKGROUND", nil, -5)
+        ridge:SetPoint("BOTTOMLEFT", 0, 0)
+        ridge:SetPoint("BOTTOMRIGHT", 0, 0)
+        ridge:SetHeight(56)
+        ridge:SetTexture(QR_WHITE8X8)
+        ridge:SetVertexColor(0.24, 0.19, 0.12, 0.55)
+
+        local sunMist = preview:CreateTexture(nil, "BACKGROUND", nil, -4)
+        sunMist:SetSize(112, 44)
+        sunMist:SetPoint("TOPRIGHT", -8, -28)
+        sunMist:SetTexture(QR_WHITE8X8)
+        sunMist:SetVertexColor(0.25, 0.34, 0.32, 0.28)
+
+        preview:SetBackdrop(specBorder)
+        preview:SetBackdropColor(0.05, 0.06, 0.07, 0.10)
+        preview:SetBackdropBorderColor(0.46, 0.39, 0.24, 0.85)
+
+        local scrim = preview:CreateTexture(nil, "BORDER", nil, -3)
+        scrim:SetPoint("TOPLEFT", 4, -22)
+        scrim:SetPoint("BOTTOMRIGHT", -4, 4)
+        scrim:SetTexture(QR_WHITE8X8)
+        scrim:SetVertexColor(0.04, 0.04, 0.05, 0.36)
+
+        local function MakeMiniTab(labelText, xOff, isAct)
+            local tb = CreateFrame("Frame", nil, preview)
+            tb:SetPoint("TOPLEFT", preview, "TOPLEFT", xOff, -4)
+            local fill = tb:CreateTexture(nil, "BACKGROUND")
+            fill:SetPoint("TOPLEFT", 1, -1)
+            fill:SetPoint("BOTTOMRIGHT", -1, 0)
+            fill:SetTexture(QR_WHITE8X8)
+            fill:SetVertexColor(isAct and 0.12 or 0.05, isAct and 0.10 or 0.05, isAct and 0.07 or 0.06, isAct and 0.54 or 0.26)
+            local rTop = tb:CreateTexture(nil, "BORDER")
+            rTop:SetPoint("TOPLEFT", 1, 0); rTop:SetPoint("TOPRIGHT", -1, 0); rTop:SetHeight(1)
+            rTop:SetTexture(QR_WHITE8X8)
+            rTop:SetVertexColor(isAct and 0.90 or 0.42, isAct and 0.74 or 0.35, isAct and 0.34 or 0.22, isAct and 0.95 or 0.50)
+            local rL = tb:CreateTexture(nil, "BORDER")
+            rL:SetPoint("TOPLEFT", 0, -1); rL:SetPoint("BOTTOMLEFT", 0, 0); rL:SetWidth(1)
+            rL:SetTexture(QR_WHITE8X8)
+            rL:SetVertexColor(isAct and 0.80 or 0.36, isAct and 0.66 or 0.30, isAct and 0.30 or 0.18, isAct and 0.90 or 0.44)
+            local rR = tb:CreateTexture(nil, "BORDER")
+            rR:SetPoint("TOPRIGHT", 0, -1); rR:SetPoint("BOTTOMRIGHT", 0, 0); rR:SetWidth(1)
+            rR:SetTexture(QR_WHITE8X8)
+            rR:SetVertexColor(isAct and 0.80 or 0.36, isAct and 0.66 or 0.30, isAct and 0.30 or 0.18, isAct and 0.90 or 0.44)
+            local fs = tb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            fs:SetPoint("CENTER", 0, 0)
+            fs:SetWordWrap(false)
+            fs:SetText(labelText)
+            if isAct then
+                fs:SetTextColor(1.0, 0.88, 0.56)
+            else
+                fs:SetTextColor(0.68, 0.70, 0.74)
+            end
+            fs:SetShadowOffset(1, -1)
+            tb.label = fs
+            local rawW = (Theme and Theme.MeasureTextWidth) and Theme:MeasureTextWidth(tb) or (fs:GetStringWidth() or 0)
+            local wPx = math.max(38, math.min(68, math.ceil((rawW or 0) + 12)))
+            tb:SetSize(wPx, 18)
+            fs:SetWidth(wPx - 4)
+            return tb, wPx
+        end
+
+        local tGen, wGen = MakeMiniTab(L["General"], 6, true)
+        local _, wParty = MakeMiniTab(L["Party"], 6 + wGen + 3, false)
+        MakeMiniTab(L["Guild"], 6 + wGen + 3 + wParty + 3, false)
+
+        local rIcons = preview:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        rIcons:SetPoint("TOPRIGHT", -7, -6)
+        rIcons:SetText("|cff4cd964+|r |cffcccccc...|r |cffffd24d?|r")
+
+        local seamR = preview:CreateTexture(nil, "BORDER")
+        seamR:SetPoint("TOPLEFT", tGen, "BOTTOMRIGHT", 0, 0)
+        seamR:SetPoint("RIGHT", preview, "RIGHT", -4, 0)
+        seamR:SetHeight(1)
+        seamR:SetTexture(QR_WHITE8X8)
+        seamR:SetVertexColor(0.66, 0.54, 0.28, 0.74)
+
+        local l1 = preview:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        l1:SetPoint("TOPLEFT", 10, -32); l1:SetPoint("TOPRIGHT", -10, -32)
+        l1:SetJustifyH("LEFT"); l1:SetWordWrap(false); l1:SetShadowOffset(1, -1)
+        l1:SetText("|cffffdf85[1] Kael:|r LFM ZF heal")
+
+        local l2 = preview:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        l2:SetPoint("TOPLEFT", 10, -52); l2:SetPoint("TOPRIGHT", -10, -52)
+        l2:SetJustifyH("LEFT"); l2:SetWordWrap(false); l2:SetShadowOffset(1, -1)
+        l2:SetText("|cffaaaaff[P] Lina:|r Ready!")
+
+        local l3 = preview:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        l3:SetPoint("TOPLEFT", 10, -72); l3:SetPoint("TOPRIGHT", -10, -72)
+        l3:SetJustifyH("LEFT"); l3:SetWordWrap(false); l3:SetShadowOffset(1, -1)
+        l3:SetText("|cff40ff40[G] Tark:|r Buff up!")
+
+        local compSep = preview:CreateTexture(nil, "BORDER")
+        compSep:SetPoint("BOTTOMLEFT", 8, 25); compSep:SetPoint("BOTTOMRIGHT", -8, 25); compSep:SetHeight(1)
+        compSep:SetTexture(QR_WHITE8X8)
+        compSep:SetVertexColor(0.56, 0.46, 0.24, 0.44)
+
+        local compFs = preview:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        compFs:SetPoint("BOTTOMLEFT", 10, 9); compFs:SetPoint("BOTTOMRIGHT", -10, 9)
+        compFs:SetJustifyH("LEFT"); compFs:SetWordWrap(false); compFs:SetShadowOffset(1, -1)
+        compFs:SetText("|cffffe699" .. L["Say"] .. ":|r |cff8f99a8...|r")
+    elseif styleId == "compact" then
+        preview:SetBackdrop(specBorder)
+        preview:SetBackdropColor(0.08, 0.10, 0.14, 0.98)
+        preview:SetBackdropBorderColor(0.28, 0.40, 0.56, 0.95)
+
+        local hdr = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+        hdr:SetPoint("TOPLEFT", 1, -1); hdr:SetPoint("TOPRIGHT", -1, -1); hdr:SetHeight(24)
+        hdr:SetBackdrop(specFlat)
+        hdr:SetBackdropColor(0.13, 0.16, 0.22, 1.0)
+        local hdrLine = hdr:CreateTexture(nil, "BORDER")
+        hdrLine:SetPoint("BOTTOMLEFT", 0, 0); hdrLine:SetPoint("BOTTOMRIGHT", 0, 0); hdrLine:SetHeight(1)
+        hdrLine:SetTexture(QR_WHITE8X8); hdrLine:SetVertexColor(0.28, 0.40, 0.56, 0.78)
+        local dot = hdr:CreateTexture(nil, "ARTWORK")
+        dot:SetSize(7, 7); dot:SetPoint("LEFT", 8, 0); dot:SetTexture(QR_WHITE8X8); dot:SetVertexColor(0.28, 0.85, 0.52, 1.0)
+        local hTitle = hdr:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        hTitle:SetPoint("LEFT", dot, "RIGHT", 6, 0); hTitle:SetText(L["General"]); hTitle:SetTextColor(0.95, 0.96, 0.98)
+        local hAct = hdr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        hAct:SetPoint("RIGHT", -8, 0); hAct:SetText("|cff8898ad...  X|r")
+
+        local chip1 = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+        chip1:SetPoint("TOPLEFT", 7, -28)
+        chip1:SetBackdrop(specBorder); chip1:SetBackdropColor(0.16, 0.36, 0.58, 0.96); chip1:SetBackdropBorderColor(0.36, 0.72, 1.0, 0.96)
+        local c1t = chip1:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); c1t:SetPoint("CENTER"); c1t:SetWordWrap(false); c1t:SetText(L["General"])
+        chip1.label = c1t
+        local wC1 = math.max(46, math.min(72, math.ceil(((Theme and Theme.MeasureTextWidth) and Theme:MeasureTextWidth(chip1) or (c1t:GetStringWidth() or 36)) + 14)))
+        chip1:SetSize(wC1, 16)
+
+        local chip2 = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+        chip2:SetPoint("LEFT", chip1, "RIGHT", 4, 0)
+        chip2:SetBackdrop(specBorder); chip2:SetBackdropColor(0.11, 0.13, 0.18, 0.96); chip2:SetBackdropBorderColor(0.22, 0.28, 0.38, 0.9)
+        local c2t = chip2:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); c2t:SetPoint("CENTER"); c2t:SetWordWrap(false); c2t:SetText(L["Party"]); c2t:SetTextColor(0.72, 0.78, 0.86)
+        chip2.label = c2t
+        local wC2 = math.max(44, math.min(68, math.ceil(((Theme and Theme.MeasureTextWidth) and Theme:MeasureTextWidth(chip2) or (c2t:GetStringWidth() or 32)) + 14)))
+        chip2:SetSize(wC2, 16)
+
+        local r1 = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+        r1:SetPoint("TOPLEFT", 7, -49); r1:SetPoint("TOPRIGHT", -7, -49); r1:SetHeight(19)
+        r1:SetBackdrop(specFlat); r1:SetBackdropColor(0.12, 0.15, 0.21, 0.72)
+        local t1 = r1:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        t1:SetPoint("LEFT", 5, 0); t1:SetPoint("RIGHT", -5, 0); t1:SetJustifyH("LEFT"); t1:SetWordWrap(false)
+        t1:SetText("|cff7e8b9b20:41|r |cffffdf85Kael:|r LFM Heal")
+
+        local t2 = preview:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        t2:SetPoint("TOPLEFT", 12, -73); t2:SetPoint("TOPRIGHT", -12, -73); t2:SetJustifyH("LEFT"); t2:SetWordWrap(false)
+        t2:SetText("|cff7e8b9b20:41|r |cffaaaaffLina:|r Ready!")
+
+        local r3 = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+        r3:SetPoint("TOPLEFT", 7, -92); r3:SetPoint("TOPRIGHT", -7, -92); r3:SetHeight(19)
+        r3:SetBackdrop(specFlat); r3:SetBackdropColor(0.12, 0.15, 0.21, 0.72)
+        local t3 = r3:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        t3:SetPoint("LEFT", 5, 0); t3:SetPoint("RIGHT", -5, 0); t3:SetJustifyH("LEFT"); t3:SetWordWrap(false)
+        t3:SetText("|cff7e8b9b20:42|r |cff40ff40Tark:|r On way!")
+
+        local inp = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+        inp:SetPoint("BOTTOMLEFT", 7, 7); inp:SetPoint("BOTTOMRIGHT", -7, 7); inp:SetHeight(22)
+        inp:SetBackdrop(specBorder); inp:SetBackdropColor(0.05, 0.06, 0.09, 1.0); inp:SetBackdropBorderColor(0.24, 0.34, 0.46, 0.95)
+        local inpFs = inp:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        inpFs:SetPoint("LEFT", 6, 0); inpFs:SetText("|cffffe699" .. L["Say"] .. ":|r |cff7f8a98...|r")
+    else
+        preview:SetBackdrop(specBorder)
+        preview:SetBackdropColor(0.08, 0.09, 0.12, 0.98)
+        preview:SetBackdropBorderColor(0.46, 0.38, 0.22, 0.95)
+
+        local hdr = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+        hdr:SetPoint("TOPLEFT", 1, -1); hdr:SetPoint("TOPRIGHT", -1, -1); hdr:SetHeight(24)
+        hdr:SetBackdrop(specFlat)
+        hdr:SetBackdropColor(0.13, 0.14, 0.18, 1.0)
+        local hdrLine = hdr:CreateTexture(nil, "BORDER")
+        hdrLine:SetPoint("BOTTOMLEFT", 0, 0); hdrLine:SetPoint("BOTTOMRIGHT", 0, 0); hdrLine:SetHeight(1)
+        hdrLine:SetTexture(QR_WHITE8X8); hdrLine:SetVertexColor(0.46, 0.38, 0.22, 0.75)
+        local dot = hdr:CreateTexture(nil, "ARTWORK")
+        dot:SetSize(7, 7); dot:SetPoint("LEFT", 8, 0); dot:SetTexture(QR_WHITE8X8); dot:SetVertexColor(0.30, 0.90, 0.46, 1.0)
+        local hTitle = hdr:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        hTitle:SetPoint("LEFT", dot, "RIGHT", 6, 0); hTitle:SetText("Lina"); hTitle:SetTextColor(0.76, 0.80, 1.0)
+        local hAct = hdr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        hAct:SetPoint("RIGHT", -8, 0); hAct:SetText("|cff9898a8...  X|r")
+
+        local chip1 = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+        chip1:SetSize(50, 16); chip1:SetPoint("TOPLEFT", 7, -28)
+        chip1:SetBackdrop(specBorder); chip1:SetBackdropColor(0.11, 0.12, 0.16, 0.96); chip1:SetBackdropBorderColor(0.24, 0.26, 0.32, 0.9)
+        local c1t = chip1:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); c1t:SetPoint("CENTER"); c1t:SetText(L["General"]); c1t:SetTextColor(0.72, 0.76, 0.84)
+
+        local chip2 = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+        chip2:SetSize(44, 16); chip2:SetPoint("LEFT", chip1, "RIGHT", 4, 0)
+        chip2:SetBackdrop(specBorder); chip2:SetBackdropColor(0.38, 0.28, 0.10, 0.96); chip2:SetBackdropBorderColor(0.92, 0.76, 0.32, 0.98)
+        local c2t = chip2:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); c2t:SetPoint("CENTER"); c2t:SetText("Lina"); c2t:SetTextColor(1.0, 0.92, 0.65)
+
+        local b1 = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+        b1:SetSize(144, 28); b1:SetPoint("TOPLEFT", 8, -49)
+        b1:SetBackdrop(specBorder); b1:SetBackdropColor(0.14, 0.18, 0.25, 0.98); b1:SetBackdropBorderColor(0.30, 0.42, 0.58, 0.95)
+        local b1t = b1:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b1t:SetPoint("LEFT", 7, 0); b1t:SetText("|cffd2e0f5Ready for dungeon?|r")
+
+        local b2 = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+        b2:SetSize(134, 28); b2:SetPoint("TOPRIGHT", -8, -83)
+        b2:SetBackdrop(specBorder); b2:SetBackdropColor(0.16, 0.32, 0.48, 0.98); b2:SetBackdropBorderColor(0.35, 0.68, 0.96, 0.95)
+        local b2t = b2:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b2t:SetPoint("RIGHT", -7, 0); b2t:SetText("|cffffffffYes, on my way!|r")
+
+        local inp = CreateFrame("Frame", nil, preview, "BackdropTemplate")
+        inp:SetPoint("BOTTOMLEFT", 7, 7); inp:SetPoint("BOTTOMRIGHT", -7, 7); inp:SetHeight(22)
+        inp:SetBackdrop(specBorder); inp:SetBackdropColor(0.05, 0.055, 0.08, 1.0); inp:SetBackdropBorderColor(0.42, 0.35, 0.20, 0.95)
+        local inpFs = inp:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        inpFs:SetPoint("LEFT", 6, 0); inpFs:SetText("|cffff80ff" .. L["Whisper"] .. ":|r |cff8890a0...|r")
+    end
+end
+
+function MinimapBtn:ShowChatDesignPrompt(opts)
+    local Theme = ns.Theme
+    if not Theme then return end
+    local screenH = (UIParent and UIParent.GetHeight and UIParent:GetHeight())
+        or (GetScreenHeight and GetScreenHeight())
+        or 768
+    local modalW = 808
+    local modalH = math.min(454, math.max(410, math.floor(screenH - 60)))
+
+    if not self._chatDesignPromptFrame then
+        local mf = CreateFrame("Frame", "SocialCentralChatDesignPicker", UIParent, "BackdropTemplate")
+        mf:Hide()
+        mf:SetSize(modalW, modalH)
+        mf:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+        mf:SetClampedToScreen(true)
+        Theme:PrepareTopOverlayModal(mf, 865)
+        table.insert(UISpecialFrames, "SocialCentralChatDesignPicker")
+
+        local hdr = CreateFrame("Frame", nil, mf)
+        hdr:SetPoint("TOPLEFT", 16, -12)
+        hdr:SetPoint("TOPRIGHT", -14, -12)
+        hdr:SetHeight(24)
+
+        local hIco = hdr:CreateTexture(nil, "ARTWORK")
+        hIco:SetSize(18, 18)
+        hIco:SetPoint("LEFT", hdr, "LEFT", 0, 0)
+        hIco:SetTexture(ICON_TEX)
+
+        local closeBtn = Theme:CreateCloseButton(hdr, { size = 22 })
+        closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 2, 0)
+
+        local helpBtn = Theme:CreateHelpButton(
+            hdr,
+            L["Help: SC Chat Design Picker"],
+            L["Lets you choose how SocialCentral Chat looks (Official WoW Minimalist, Inline Modern, or Speech Bubbles) before switching over from Official WoW Chat."],
+            L["Click any preview card to select a design, check 'Remember my choice' to skip this prompt when switching between Official Chat and SC Chat later, and click 'Activate SC Chat' (or double-click a card). You can switch styles anytime in '...' -> Chat Design or Settings."],
+            20,
+            { target = mf }
+        )
+        helpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
+
+        local titleFs = hdr:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        titleFs:SetPoint("LEFT", hIco, "RIGHT", 8, 0)
+        titleFs:SetPoint("RIGHT", helpBtn, "LEFT", -8, 0)
+        titleFs:SetJustifyH("LEFT")
+        titleFs:SetWordWrap(false)
+        titleFs:SetText("SocialCentral — " .. L["Choose Your SC Chat Design"])
+
+        Theme:MakeMovable(mf, { key = "chat_design_picker", skipAutoRestore = true, handles = { hdr, mf } })
+        mf:HookScript("OnHide", function()
+            if ns.Settings and ns.Settings.Refresh then
+                ns.Settings:Refresh()
+            end
+        end)
+
+        local subFs = mf:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        subFs:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 2, -6)
+        subFs:SetPoint("TOPRIGHT", hdr, "BOTTOMRIGHT", -2, -6)
+        subFs:SetJustifyH("LEFT")
+        subFs:SetWordWrap(true)
+        subFs:SetText(L["Pick a design card below to select it, optionally check 'Remember my choice', then click 'Activate SC Chat' (or double-click a card)."])
+
+        local designSpecs = {
+            {
+                id = "official",
+                title = L["Official WoW (Minimalist)"],
+                desc = L["Translucent WoW glass, rounded top folder tabs, classic chat lines & 5s idle fade."],
+                recommended = true,
+                xOff = 20,
+            },
+            {
+                id = "compact",
+                title = L["Inline Modern"],
+                desc = L["Opaque sleek panel with full header controls, timestamps, and crisp inline messages."],
+                recommended = false,
+                xOff = 281,
+            },
+            {
+                id = "bubbles",
+                title = L["Speech Bubbles"],
+                desc = L["Messenger style with rounded incoming/outgoing speech bubbles and full header controls."],
+                recommended = false,
+                xOff = 542,
+            },
+        }
+
+        local function CommitSelection()
+            local chosenStyle = mf._selectedDesign or "official"
+            local remember = (mf._rememberCb and mf._rememberCb.GetChecked and mf._rememberCb:GetChecked() == true) or false
+            local silent = mf._silentPrint
+            if ns.Theme and ns.Theme.SetChatVisualStyle then
+                ns.Theme:SetChatVisualStyle(chosenStyle)
+            elseif ns.db and ns.db.settings then
+                ns.db.settings.chatVisualStyle = chosenStyle
+            end
+            MinimapBtn:SetChatDesignRemembered(remember)
+            mf._fromChatModePrompt = false
+            mf:Hide()
+            MinimapBtn:SetChatUiMode("addon", silent, { skipDesignPrompt = true })
+        end
+
+        local function SyncCardSelection()
+            local pal = Theme:GetPalette()
+            local palKey = (pal and pal.key) or "dark"
+            local actBr = (pal and (pal.borderActive or pal.accent)) or { 0.94, 0.78, 0.24, 1.0 }
+            local defBr = (pal and pal.border) or { 0.32, 0.34, 0.38, 0.9 }
+            for _, c in ipairs(mf._cards or {}) do
+                local isSel = (c._designId == mf._selectedDesign)
+                if c._lastPalKey ~= palKey then
+                    c._lastPalKey = palKey
+                    Theme:ApplyBackdrop(c, "inset", pal)
+                end
+                if c._hovered and not isSel then
+                    c:SetBackdropBorderColor(actBr[1], actBr[2], actBr[3], 0.75)
+                elseif isSel then
+                    c:SetBackdropBorderColor(actBr[1], actBr[2], actBr[3], 1.0)
+                else
+                    c:SetBackdropBorderColor(defBr[1], defBr[2], defBr[3], defBr[4] or 0.9)
+                end
+                if c._selRibbon then
+                    c._selRibbon:SetShown(isSel)
+                end
+                if c._ctaBtn then
+                    Theme:SetButtonText(c._ctaBtn, isSel and L["Selected"] or L["Select"])
+                    Theme:StyleButton(c._ctaBtn, isSel and "primary" or "default")
+                end
+                if c._badgeFs then
+                    if isSel then
+                        c._badgeFs:SetText(L["Selected"])
+                        c._badgeFs:SetTextColor(1.0, 0.85, 0.28)
+                        c._badgeFs:Show()
+                    elseif c._isRecommended then
+                        c._badgeFs:SetText(L["Recommended"])
+                        c._badgeFs:SetTextColor(0.45, 0.92, 0.56)
+                        c._badgeFs:Show()
+                    else
+                        c._badgeFs:SetText("")
+                        c._badgeFs:Hide()
+                    end
+                end
+            end
+        end
+        mf._syncCardSelection = SyncCardSelection
+
+        local cards = {}
+        for _, sp in ipairs(designSpecs) do
+            local card = CreateFrame("Frame", nil, mf, "BackdropTemplate")
+            card:SetSize(246, 282)
+            card:SetPoint("TOPLEFT", mf, "TOPLEFT", sp.xOff, -82)
+            card:EnableMouse(true)
+            card:SetBackdrop(nil)
+            card._designId = sp.id
+            card._isRecommended = sp.recommended == true
+            card._scNoBlizzChrome = true
+            Theme:ApplyBackdrop(card, "inset")
+
+            local selRibbon = card:CreateTexture(nil, "BACKGROUND", nil, -4)
+            selRibbon:SetPoint("TOPLEFT", 2, -2)
+            selRibbon:SetPoint("TOPRIGHT", -2, -2)
+            selRibbon:SetHeight(48)
+            Theme:ApplySafeGradient(selRibbon, "VERTICAL", 0, 0, 0, 0, 0.88, 0.72, 0.24, 0.22)
+            selRibbon:Hide()
+            card._selRibbon = selRibbon
+
+            local cTitle = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            cTitle:SetPoint("TOPLEFT", 10, -9)
+            cTitle:SetPoint("TOPRIGHT", -10, -9)
+            cTitle:SetJustifyH("LEFT")
+            cTitle:SetWordWrap(false)
+            cTitle:SetText(sp.title)
+            card._titleFs = cTitle
+
+            local badgeFs = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            badgeFs:SetPoint("TOPLEFT", 10, -24)
+            badgeFs:SetPoint("TOPRIGHT", -10, -24)
+            badgeFs:SetJustifyH("LEFT")
+            badgeFs:SetWordWrap(false)
+            card._badgeFs = badgeFs
+
+            local preview = CreateFrame("Frame", nil, card, "BackdropTemplate")
+            preview:SetPoint("TOPLEFT", 10, -40)
+            preview:SetPoint("TOPRIGHT", -10, -40)
+            preview:SetHeight(146)
+            self:_BuildChatDesignPreview(preview, sp.id)
+            card._preview = preview
+
+            local descFs = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            descFs:SetPoint("TOPLEFT", preview, "BOTTOMLEFT", 2, -8)
+            descFs:SetPoint("TOPRIGHT", preview, "BOTTOMRIGHT", -2, -8)
+            descFs:SetJustifyH("LEFT")
+            descFs:SetWordWrap(true)
+            descFs:SetText(sp.desc)
+            descFs:SetTextColor(0.80, 0.84, 0.90)
+            card._descFs = descFs
+
+            local ctaBtn = Theme:CreateButton(card, 180, 24, L["Select"], "default")
+            ctaBtn:SetPoint("BOTTOMLEFT", 10, 10)
+            ctaBtn:SetPoint("BOTTOMRIGHT", -10, 10)
+            card._ctaBtn = ctaBtn
+
+            local function OnCardSelect()
+                local now = (GetTime and GetTime()) or 0
+                local isDouble = (mf._selectedDesign == sp.id) and card._lastClickAt and ((now - card._lastClickAt) < 0.38)
+                card._lastClickAt = now
+                mf._selectedDesign = sp.id
+                SyncCardSelection()
+                if isDouble then
+                    CommitSelection()
+                end
+            end
+
+            card:SetScript("OnEnter", function(selfCard)
+                selfCard._hovered = true
+                SyncCardSelection()
+            end)
+            card:SetScript("OnLeave", function(selfCard)
+                selfCard._hovered = false
+                SyncCardSelection()
+            end)
+            card:SetScript("OnMouseUp", function(_, btnName)
+                if btnName == "LeftButton" then
+                    OnCardSelect()
+                end
+            end)
+            ctaBtn:SetScript("OnEnter", function()
+                card._hovered = true
+                SyncCardSelection()
+            end)
+            ctaBtn:SetScript("OnLeave", function()
+                card._hovered = false
+                SyncCardSelection()
+            end)
+            ctaBtn:SetScript("OnClick", OnCardSelect)
+
+            cards[#cards + 1] = card
+        end
+        mf._cards = cards
+
+        local sepLine = mf:CreateTexture(nil, "BORDER")
+        sepLine:SetPoint("BOTTOMLEFT", 18, 72)
+        sepLine:SetPoint("BOTTOMRIGHT", -18, 72)
+        sepLine:SetHeight(1)
+        sepLine:SetTexture(QR_WHITE8X8)
+        sepLine:SetVertexColor(0.45, 0.42, 0.34, 0.55)
+        mf._sepLine = sepLine
+
+        local cb = CreateFrame("CheckButton", nil, mf, "UICheckButtonTemplate")
+        cb:SetSize(24, 24)
+        cb:SetPoint("BOTTOMLEFT", mf, "BOTTOMLEFT", 20, 24)
+        cb:SetHitRectInsets(0, -430, -4, -4)
+        local cbLbl = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        cbLbl:SetPoint("LEFT", cb, "RIGHT", 6, 0)
+        cbLbl:SetWidth(430)
+        cbLbl:SetJustifyH("LEFT")
+        cbLbl:SetWordWrap(true)
+        cbLbl:SetText(L["Remember my choice (don't ask again when switching back from Official Chat)"])
+        cb._lbl = cbLbl
+        cb:SetScript("OnEnter", function(selfCb)
+            if GameTooltip then
+                GameTooltip:SetOwner(selfCb, "ANCHOR_TOP")
+                GameTooltip:ClearLines()
+                GameTooltip:AddLine(L["Remember SC Chat Design"], 1.0, 0.85, 0.25, true)
+                GameTooltip:AddLine(L["Check this to remember your chosen design and skip this prompt if you return to Official WoW Chat and switch back to SocialCentral Chat later.\nYou can change this anytime in Settings -> General & Tools or '...' -> Chat Design."], 0.90, 0.93, 0.96, true)
+                GameTooltip:Show()
+            end
+        end)
+        cb:SetScript("OnLeave", function(selfCb)
+            if GameTooltip and GameTooltip:IsOwned(selfCb) then GameTooltip:Hide() end
+        end)
+        mf._rememberCb = cb
+
+        local btnConfirm = Theme:CreateButton(mf, 168, 26, L["Activate SC Chat"], "primary")
+        Theme:AutoFitButton(btnConfirm, 132, 18, 224)
+        btnConfirm:SetPoint("BOTTOMRIGHT", mf, "BOTTOMRIGHT", -20, 22)
+        btnConfirm:SetScript("OnClick", CommitSelection)
+        mf.btnConfirm = btnConfirm
+
+        local btnCancel = Theme:CreateButton(mf, 110, 26, L["Cancel"], "default")
+        Theme:AutoFitButton(btnCancel, 86, 16, 150)
+        btnCancel:SetPoint("RIGHT", btnConfirm, "LEFT", -8, 0)
+        btnCancel:SetScript("OnClick", function()
+            local fromPrompt = mf._fromChatModePrompt == true
+            mf._fromChatModePrompt = false
+            mf:Hide()
+            if fromPrompt then
+                MinimapBtn:ShowChatModePrompt(true)
+            elseif ns.Settings and ns.Settings.Refresh then
+                ns.Settings:Refresh()
+            end
+        end)
+        mf.btnCancel = btnCancel
+
+        closeBtn:SetScript("OnClick", function()
+            mf._fromChatModePrompt = false
+            mf:Hide()
+            if ns.Settings and ns.Settings.Refresh then
+                ns.Settings:Refresh()
+            end
+        end)
+
+        mf.closeBtn = closeBtn
+        mf.helpBtn = helpBtn
+        if Theme.RegisterListener and not mf._scThemeHooked then
+            mf._scThemeHooked = true
+            Theme:RegisterListener(function()
+                if mf and mf:IsShown() then
+                    local pal = Theme:GetPalette()
+                    if mf._solidOpaqueBg and pal then
+                        local bg = pal.windowBg or { 0.08, 0.08, 0.09, 1.0 }
+                        mf._solidOpaqueBg:SetVertexColor(bg[1], bg[2], bg[3], 1.0)
+                    end
+                    Theme:ApplyBackdrop(mf, "window", pal)
+                    if mf.btnConfirm then Theme:StyleButton(mf.btnConfirm, "primary") end
+                    if mf.btnCancel then Theme:StyleButton(mf.btnCancel, "default") end
+                    if mf.closeBtn then Theme:StyleButton(mf.closeBtn, "default") end
+                    if mf.helpBtn and mf.helpBtn.RefreshTheme then mf.helpBtn:RefreshTheme() end
+                    if mf._syncCardSelection then mf._syncCardSelection() end
+                end
+            end)
+        end
+        self._chatDesignPromptFrame = mf
+    end
+
+    local dFrame = self._chatDesignPromptFrame
+    dFrame:SetSize(modalW, modalH)
+    dFrame._silentPrint = opts and opts.silentPrint
+    dFrame._fromChatModePrompt = (opts and opts.fromChatModePrompt == true)
+    dFrame._selectedDesign = (Theme.GetChatVisualStyle and Theme:GetChatVisualStyle()) or "official"
+    if dFrame._rememberCb and dFrame._rememberCb.SetChecked then
+        dFrame._rememberCb:SetChecked(self:IsChatDesignRemembered())
+    end
+    if dFrame.btnCancel then
+        Theme:SetButtonText(dFrame.btnCancel, dFrame._fromChatModePrompt and L["Back"] or L["Cancel"])
+        Theme:AutoFitButton(dFrame.btnCancel, 86, 16, 150)
+    end
+    if dFrame.btnConfirm then
+        Theme:AutoFitButton(dFrame.btnConfirm, 132, 18, 224)
+    end
+
+    Theme:PrepareTopOverlayModal(dFrame, 865)
+    local p = Theme:GetPalette()
+    if dFrame._solidOpaqueBg and p then
+        local bg = p.windowBg or { 0.08, 0.08, 0.09, 1.0 }
+        dFrame._solidOpaqueBg:SetVertexColor(bg[1], bg[2], bg[3], 1.0)
+    end
+    Theme:ApplyBackdrop(dFrame, "window", p)
+    if dFrame.btnConfirm then Theme:StyleButton(dFrame.btnConfirm, "primary") end
+    if dFrame.btnCancel then Theme:StyleButton(dFrame.btnCancel, "default") end
+    if dFrame.closeBtn then Theme:StyleButton(dFrame.closeBtn, "default") end
+    if dFrame.helpBtn and dFrame.helpBtn.RefreshTheme then dFrame.helpBtn:RefreshTheme() end
+    if dFrame._syncCardSelection then dFrame._syncCardSelection() end
+    if Theme.SyncSubtreeLayers then Theme:SyncSubtreeLayers(dFrame, 8) end
+    dFrame:ClearAllPoints()
+    dFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+    dFrame:Show()
+    if dFrame.Raise then dFrame:Raise() end
+end
+
+function MinimapBtn:SetChatUiMode(mode, silentPrint, opts)
     if not (ns.db and ns.db.settings) then return end
     local targetMode = (mode == "official") and "official" or "addon"
+    if targetMode == "official" then
+        if self._chatModePromptFrame and self._chatModePromptFrame.IsShown and self._chatModePromptFrame:IsShown() then
+            self._chatModePromptFrame:Hide()
+        end
+        self:HideChatDesignPrompt()
+    else
+        local rawPrev = (ns.db.settings.chatUiMode == "addon" or ns.db.settings.chatUiMode == "official") and ns.db.settings.chatUiMode or nil
+        local wasOffOrOfficial = (rawPrev ~= "addon") or (ns.db.settings.moduleChatEnabled == false)
+        local skipPrompt = (opts and opts.skipDesignPrompt == true) == true
+        local forcePrompt = (opts and opts.forceDesignPrompt == true) == true
+        local fromChatModePrompt = (opts and opts.fromChatModePrompt == true) == true
+        if (not skipPrompt) and (forcePrompt or fromChatModePrompt or wasOffOrOfficial) and (not self:IsChatDesignRemembered()) then
+            self:ShowChatDesignPrompt({
+                silentPrint = silentPrint,
+                fromChatModePrompt = fromChatModePrompt,
+            })
+            if ns.Settings and ns.Settings.Refresh then
+                ns.Settings:Refresh()
+            end
+            return
+        end
+        if self._chatModePromptFrame and self._chatModePromptFrame.IsShown and self._chatModePromptFrame:IsShown() then
+            self._chatModePromptFrame:Hide()
+        end
+        self:HideChatDesignPrompt()
+        if ns.db.settings.moduleChatEnabled == false then
+            ns.db.settings.moduleChatEnabled = true
+            if SocialCentralDB and SocialCentralDB.settings then
+                SocialCentralDB.settings.moduleChatEnabled = true
+            end
+            if SocialCentralCharDB and SocialCentralCharDB.settings then
+                SocialCentralCharDB.settings.moduleChatEnabled = true
+            end
+        end
+    end
     ns.db.settings.chatUiMode = targetMode
     if SocialCentralDB and SocialCentralDB.settings then
         SocialCentralDB.settings.chatUiMode = targetMode
@@ -3896,7 +4536,7 @@ function MinimapBtn:ShowChatModePrompt(forceShow)
         btnAddon:SetPoint("BOTTOM", leftCard, "BOTTOM", 0, 8)
         btnAddon:SetScript("OnClick", function()
             mf:Hide()
-            MinimapBtn:SetChatUiMode("addon")
+            MinimapBtn:SetChatUiMode("addon", nil, { fromChatModePrompt = true })
         end)
 
         local rightCard = CreateFrame("Frame", nil, mf, "BackdropTemplate")
@@ -7940,9 +8580,15 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
     if ns.Theme and ns.Theme.ApplyBackdrop then
         ns.Theme:ApplyBackdrop(skin, "inset", p)
     end
-    local subFill = isOpaque and 1.0 or 0.38
+    local isOffLayout = (QuickReply and QuickReply.IsOfficialMinimalLayout and QuickReply:IsOfficialMinimalLayout()) == true
+    local subFill = isOpaque and 1.0 or (isOffLayout and math.min(0.85, opA * 0.90) or 0.38)
     local inBg = (p and p.inputBg) or QuickReply._DEF_IN_BG
-    local hasGrad = (skin._scGradBg and skin._scGradBg.IsShown and skin._scGradBg:IsShown()) == true
+    if isOffLayout then
+        if skin._scGradBg then skin._scGradBg:Hide() end
+        if skin._scInsetTopShade then skin._scInsetTopShade:Hide() end
+        if skin._scCardSheen then skin._scCardSheen:Hide() end
+    end
+    local hasGrad = (not isOffLayout) and ((skin._scGradBg and skin._scGradBg.IsShown and skin._scGradBg:IsShown()) == true)
     local fillCol = hasFocus and { r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05 } or inBg
     if ns.Theme and ns.Theme.SetBackdropSurfaceOpacity then
         skin._scBgOpacity = nil
@@ -7952,19 +8598,19 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
         skin:SetBackdropColor(fillCol[1], fillCol[2], fillCol[3], ((not isOpaque) and hasGrad) and 0 or subFill)
     end
     if skin.SetBackdropBorderColor then
-        local isOffLayout = (QuickReply and QuickReply.IsOfficialMinimalLayout and QuickReply:IsOfficialMinimalLayout()) == true
         if hasFocus then
-            skin:SetBackdropBorderColor(br, bg, bb, 1.0)
+            skin:SetBackdropBorderColor(br, bg, bb, 0.95)
         else
             local mult = hov and 0.48 or 0.28
-            skin:SetBackdropBorderColor(math.min(1, 0.22 + r * mult), math.min(1, 0.23 + g * mult), math.min(1, 0.26 + b * mult), isOffLayout and (hov and 0.72 or 0.40) or 0.95)
+            local restOffA = hov and 0.68 or math.max(0.24, opA * 0.90)
+            skin:SetBackdropBorderColor(math.min(1, 0.28 + r * mult), math.min(1, 0.25 + g * mult), math.min(1, 0.20 + b * mult), isOffLayout and restOffA or 0.95)
         end
     end
     if skin._solidBg then
         skin._solidBg:SetVertexColor(fillCol[1], fillCol[2], fillCol[3], isOpaque and 1.0 or 0.0)
     end
     if skin.SetAlpha then
-        skin:SetAlpha(opA)
+        skin:SetAlpha(isOffLayout and 1.0 or opA)
     end
     if skin._restingLabel then
         if not hasFocus then
@@ -7991,8 +8637,10 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
                 skin._restingPlaceholder:Show()
             end
             if skin._enterHint then
-                local isOffLayout = (QuickReply and QuickReply.IsOfficialMinimalLayout and QuickReply:IsOfficialMinimalLayout()) == true
                 skin._enterHint:SetShown((not isOffLayout) and ((QuickReply.frame and QuickReply.frame:GetWidth() or 444) >= 340))
+            end
+            if skin._btnChannel then
+                skin._btnChannel:Show()
             end
         else
             skin._restingLabel:Hide()
@@ -8001,6 +8649,9 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
             end
             if skin._enterHint then
                 skin._enterHint:Hide()
+            end
+            if skin._btnChannel then
+                skin._btnChannel:Hide()
             end
         end
     end
@@ -8119,6 +8770,29 @@ local function ApplyDockedOfficialEditSkin(eb)
         restLbl:SetWordWrap(false)
         restLbl:Hide()
         skin._restingLabel = restLbl
+        local btnSkinCh = CreateFrame("Button", nil, skin)
+        btnSkinCh:SetPoint("TOPLEFT", restLbl, "TOPLEFT", -4, 3)
+        btnSkinCh:SetPoint("BOTTOMRIGHT", restLbl, "BOTTOMRIGHT", 4, -3)
+        local skChHl = btnSkinCh:CreateTexture(nil, "HIGHLIGHT")
+        skChHl:SetAllPoints()
+        skChHl:SetColorTexture(1.0, 0.85, 0.35, 0.16)
+        btnSkinCh:SetScript("OnClick", function(selfBtn)
+            if QuickReply and QuickReply.OpenGeneralChannelMenu then
+                QuickReply:OpenGeneralChannelMenu(selfBtn)
+            end
+        end)
+        btnSkinCh:SetScript("OnEnter", function(selfBtn)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+            GameTooltip:SetText(L["Switch Channel"], 1.0, 0.85, 0.25)
+            GameTooltip:AddLine(L["Click to switch send channel (/s, /y, /1, /2, /3...)"], 0.90, 0.93, 0.96, true)
+            GameTooltip:Show()
+        end)
+        btnSkinCh:SetScript("OnLeave", function(selfBtn)
+            if GameTooltip and GameTooltip:IsOwned(selfBtn) then GameTooltip:Hide() end
+        end)
+        btnSkinCh:Hide()
+        skin._btnChannel = btnSkinCh
         local enterHint = skin:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         enterHint:SetPoint("RIGHT", skin, "RIGHT", -9, 0)
         enterHint:SetJustifyH("RIGHT")
@@ -9729,7 +10403,7 @@ end
 function QuickReply:GetTransparencyLevelSettings()
     local s = ns.db and ns.db.settings
     local rawAct = s and tonumber(s.quickReplyActiveAlpha)
-    local activePct = (rawAct ~= nil) and math.max(0, math.min(100, math.floor(rawAct + 0.5))) or 100
+    local activePct = (rawAct ~= nil) and math.max(0, math.min(100, math.floor(rawAct + 0.5))) or 35
     local rawInact = s and tonumber(s.quickReplyInactiveAlpha)
     local blizzAlpha = self:GetBlizzardOfficialChatAlpha()
     local blizzPct = math.max(0, math.min(100, math.floor(blizzAlpha * 100 + 0.5)))
@@ -9737,6 +10411,45 @@ function QuickReply:GetTransparencyLevelSettings()
     local inactivePct = inactiveIsOfficial and blizzPct or math.max(0, math.min(100, math.floor(rawInact + 0.5)))
     return activePct, inactivePct, inactiveIsOfficial, (activePct / 100), (inactivePct / 100), blizzPct
 end
+
+function QuickReply:EnsureOfficialChatScrim(f)
+    if not f then return nil end
+    if not f._officialChatScrim then
+        local scrim = f:CreateTexture(nil, "BACKGROUND", nil, -6)
+        scrim:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -25)
+        scrim:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -2, 2)
+        scrim:SetTexture(MP_WHITE8X8)
+        scrim:Hide()
+        f._officialChatScrim = scrim
+        local eL = f:CreateTexture(nil, "BACKGROUND", nil, -5)
+        eL:SetWidth(1)
+        eL:SetPoint("TOPLEFT", scrim, "TOPLEFT", 0, 0)
+        eL:SetPoint("BOTTOMLEFT", scrim, "BOTTOMLEFT", 0, 0)
+        eL:SetTexture(MP_WHITE8X8)
+        eL:Hide()
+        f._offScrimEdgeL = eL
+        local eR = f:CreateTexture(nil, "BACKGROUND", nil, -5)
+        eR:SetWidth(1)
+        eR:SetPoint("TOPRIGHT", scrim, "TOPRIGHT", 0, 0)
+        eR:SetPoint("BOTTOMRIGHT", scrim, "BOTTOMRIGHT", 0, 0)
+        eR:SetTexture(MP_WHITE8X8)
+        eR:Hide()
+        f._offScrimEdgeR = eR
+        local eB = f:CreateTexture(nil, "BACKGROUND", nil, -5)
+        eB:SetHeight(1)
+        eB:SetPoint("BOTTOMLEFT", scrim, "BOTTOMLEFT", 0, 0)
+        eB:SetPoint("BOTTOMRIGHT", scrim, "BOTTOMRIGHT", 0, 0)
+        eB:SetTexture(MP_WHITE8X8)
+        eB:Hide()
+        f._offScrimEdgeB = eB
+    end
+    return f._officialChatScrim
+end
+
+QuickReply._OFFICIAL_TOP_CTR_KEYS = {
+    "btnClose", "btnHelp", "btnLock", "btnWindowMenu", "btnNewChat",
+    "btnPinned", "btnWorldFilter", "btnCheckWho", "btnMentionCfg",
+}
 
 QuickReply._OPACITY_BACKDROP_CHILDS = {
     "header", "infoBar", "msgBg", "dueBar", "replyBanner",
@@ -9773,21 +10486,29 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
     local curBgA = math.max(0.0, math.min(1.0, tonumber(bgAlpha) or 1.0))
     local pal = ns.Theme:GetPalette()
     local palKey = (pal and pal.key) or "dark"
+    local isOfficialLayout = self:IsOfficialMinimalLayout()
     local isOfficial = (self.IsOfficialOnlyThread and self:IsOfficialOnlyThread()) == true
     local ownFocused = (not isOfficial) and (f.inputBox and f.inputBox.HasFocus and f.inputBox:HasFocus()) == true
     local searchFocused = (f.msgSearchBox and f.msgSearchBox.HasFocus and f.msgSearchBox:HasFocus()) == true
     local dockedEb = self._activeDockedSkinEb
     local curSkin = (dockedEb and dockedEb._scDockedSkin) or nil
     local skinVis = (curSkin and curSkin.IsShown and curSkin:IsShown()) == true
+    local targetAct = (self._bgTargetIsActive == true)
+    local hoveredWin = (f.IsMouseOver and f:IsMouseOver() == true)
+    local atBottomNow = (not f.msgFrame or not f.msgFrame.AtBottom or f.msgFrame:AtBottom() ~= false)
     if (not forceRefresh)
         and self._lastSurfaceBgAlpha ~= nil
         and math.abs(self._lastSurfaceBgAlpha - curBgA) < 0.004
         and self._lastSurfacePalKey == palKey
+        and self._lastSurfaceOffLayout == isOfficialLayout
         and self._lastSurfaceSkin == curSkin
         and self._lastSurfaceSkinVis == skinVis
         and self._lastSurfaceOfficial == isOfficial
         and self._lastSurfaceOwnFocus == ownFocused
         and self._lastSurfaceSearchFocus == searchFocused
+        and self._lastSurfaceTargetAct == targetAct
+        and self._lastSurfaceHover == hoveredWin
+        and self._lastSurfaceAtBottom == atBottomNow
         and self._lastSurfaceDueBar == f.dueBar
     then
         return
@@ -9795,19 +10516,49 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
     self._surfaceBgAlpha = curBgA
     self._lastSurfaceBgAlpha = curBgA
     self._lastSurfacePalKey = palKey
+    self._lastSurfaceOffLayout = isOfficialLayout
     self._lastSurfaceSkin = curSkin
     self._lastSurfaceSkinVis = skinVis
     self._lastSurfaceOfficial = isOfficial
     self._lastSurfaceOwnFocus = ownFocused
     self._lastSurfaceSearchFocus = searchFocused
+    self._lastSurfaceTargetAct = targetAct
+    self._lastSurfaceHover = hoveredWin
+    self._lastSurfaceAtBottom = atBottomNow
     self._lastSurfaceDueBar = f.dueBar
 
     local isOpaque = (curBgA >= 0.99)
-    local subFill = isOpaque and 1.0 or 0.38
+    local subFill = isOpaque and 1.0 or (isOfficialLayout and math.min(0.85, curBgA * 0.90) or 0.38)
     local inBg = (pal and pal.inputBg) or QuickReply._DEF_IN_BG
 
+    if isOfficialLayout then
+        local scrim = self:EnsureOfficialChatScrim(f)
+        if scrim then
+            scrim:SetVertexColor(0.03, 0.035, 0.045, curBgA)
+            scrim:Show()
+            local edgeA = (targetAct or hoveredWin or ownFocused) and math.min(0.34, math.max(0.14, curBgA * 0.65)) or (0.12 * math.min(1.0, curBgA * 1.4))
+            if f._offScrimEdgeL then
+                f._offScrimEdgeL:SetVertexColor(0.46, 0.39, 0.24, edgeA)
+                f._offScrimEdgeL:Show()
+            end
+            if f._offScrimEdgeR then
+                f._offScrimEdgeR:SetVertexColor(0.46, 0.39, 0.24, edgeA)
+                f._offScrimEdgeR:Show()
+            end
+            if f._offScrimEdgeB then
+                f._offScrimEdgeB:SetVertexColor(0.46, 0.39, 0.24, edgeA)
+                f._offScrimEdgeB:Show()
+            end
+        end
+    elseif f._officialChatScrim then
+        f._officialChatScrim:Hide()
+        if f._offScrimEdgeL then f._offScrimEdgeL:Hide() end
+        if f._offScrimEdgeR then f._offScrimEdgeR:Hide() end
+        if f._offScrimEdgeB then f._offScrimEdgeB:Hide() end
+    end
+
     if ns.Theme.SetBackdropSurfaceOpacity then
-        ns.Theme:SetBackdropSurfaceOpacity(f, curBgA, curBgA, forceRefresh)
+        ns.Theme:SetBackdropSurfaceOpacity(f, isOfficialLayout and 0 or curBgA, isOfficialLayout and 0 or curBgA, forceRefresh)
         for _, childKey in ipairs(QuickReply._OPACITY_BACKDROP_CHILDS) do
             local child = f[childKey]
             if child then
@@ -9817,7 +10568,11 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
                     child._solidBg:SetVertexColor(sCol[1], sCol[2], sCol[3], isOpaque and ((childKey == "replyBanner") and 0.96 or 1.0) or 0.0)
                 end
                 if child.SetAlpha then
-                    child:SetAlpha(curBgA)
+                    if isOfficialLayout and childKey == "header" then
+                        child:SetAlpha(1.0)
+                    else
+                        child:SetAlpha(curBgA)
+                    end
                 end
             end
         end
@@ -9832,9 +10587,15 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
         end
         if f.inputWrap then
             if f.inputWrap._solidBg then
-                f.inputWrap._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], isOpaque and 1.0 or 0.0)
+                f.inputWrap._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], (isOpaque and not isOfficialLayout) and 1.0 or 0.0)
             end
-            if ownFocused and not isOpaque then
+            if isOfficialLayout then
+                if f.inputWrap._scGradBg then f.inputWrap._scGradBg:Hide() end
+                if f.inputWrap._scInsetTopShade then f.inputWrap._scInsetTopShade:Hide() end
+                if f.inputWrap._scCardSheen then f.inputWrap._scCardSheen:Hide() end
+                ns.Theme:SetBackdropSurfaceOpacity(f.inputWrap, subFill, ownFocused and 0.95 or (hoveredWin and 0.62 or math.max(0.24, curBgA * 0.95)), forceRefresh)
+                f.inputWrap:SetAlpha(1.0)
+            elseif ownFocused and not isOpaque then
                 ns.Theme:SetBackdropSurfaceOpacity(f.inputWrap, curBgA, math.max(0.35, curBgA), forceRefresh)
                 f.inputWrap:SetAlpha(1.0)
             else
@@ -9848,31 +10609,107 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
                 curSkin._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], isOpaque and 1.0 or 0.0)
             end
             if curSkin.SetAlpha then
-                curSkin:SetAlpha(curBgA)
+                curSkin:SetAlpha(isOfficialLayout and 1.0 or curBgA)
             end
         end
     else
         for _, childKey in ipairs(QuickReply._OPACITY_BACKDROP_CHILDS) do
             local child = f[childKey]
-            if child and child.SetAlpha then child:SetAlpha(curBgA) end
+            if child and child.SetAlpha then
+                child:SetAlpha((isOfficialLayout and childKey == "header") and 1.0 or curBgA)
+            end
         end
         if f.msgSearchBar then f.msgSearchBar:SetAlpha((searchFocused and not isOpaque) and 1.0 or curBgA) end
-        if f.inputWrap then f.inputWrap:SetAlpha((ownFocused and not isOpaque) and 1.0 or curBgA) end
-        if curSkin and curSkin.SetAlpha then curSkin:SetAlpha(curBgA) end
+        if f.inputWrap then f.inputWrap:SetAlpha((isOfficialLayout or (ownFocused and not isOpaque)) and 1.0 or curBgA) end
+        if curSkin and curSkin.SetAlpha then curSkin:SetAlpha(isOfficialLayout and 1.0 or curBgA) end
     end
     for _, grpKey in ipairs(QuickReply._OPACITY_GROUP_CHILDS) do
         local grp = f[grpKey]
         if grp and grp.SetAlpha then
-            grp:SetAlpha(curBgA)
+            grp:SetAlpha((isOfficialLayout and grpKey == "chipsBar") and 1.0 or curBgA)
+        end
+    end
+    if isOfficialLayout then
+        local ctrlAlpha = (targetAct or hoveredWin or ownFocused or self._ownMenuOpen) and 1.0 or math.max(0.34, math.min(0.62, curBgA * 1.35))
+        for _, bKey in ipairs(QuickReply._OFFICIAL_TOP_CTR_KEYS) do
+            local hb = f[bKey]
+            if hb and hb.SetAlpha then
+                if bKey == "btnLock" and self.GetLockMode and self:GetLockMode() ~= "unlocked" then
+                    hb:SetAlpha(math.max(0.82, ctrlAlpha))
+                else
+                    hb:SetAlpha(ctrlAlpha)
+                end
+            end
+        end
+        if f.btnWhispers and f.btnWhispers.SetAlpha then
+            local wUnr = (f.btnWhispers._scWhispUnread or 0) > 0
+            f.btnWhispers:SetAlpha((wUnr or self:IsWhispersDropdownShown()) and 1.0 or ctrlAlpha)
+        end
+        if f.chipsPrevBtn and f.chipsPrevBtn.SetAlpha then f.chipsPrevBtn:SetAlpha(ctrlAlpha) end
+        if f.chipsNextBtn and f.chipsNextBtn.SetAlpha then f.chipsNextBtn:SetAlpha(ctrlAlpha) end
+        if f.chipsPageText and f.chipsPageText.SetAlpha then f.chipsPageText:SetAlpha(ctrlAlpha) end
+        if type(f.chips) == "table" then
+            for _, cBtn in ipairs(f.chips) do
+                if cBtn and cBtn:IsShown() and cBtn.SetAlpha then
+                    local isSelC = (cBtn._threadKey ~= nil and cBtn._threadKey == self.activeKey)
+                    local hasUnrC = (cBtn._chipUnread or 0) > 0 and not cBtn._chipMuted
+                    local tabA
+                    if isSelC then
+                        tabA = (targetAct or hoveredWin or ownFocused) and 1.0 or math.max(0.86, 0.70 + curBgA * 0.45)
+                    elseif hasUnrC then
+                        tabA = 0.96
+                    else
+                        tabA = (targetAct or hoveredWin) and 0.92 or math.max(0.46, 0.36 + curBgA * 0.65)
+                    end
+                    cBtn:SetAlpha(tabA)
+                    if cBtn._offTabArt and cBtn._offTabArt._isSelNow then
+                        QuickReply:RefreshOfficialTabFillForScrim(cBtn, curBgA)
+                    end
+                end
+            end
+        end
+        if f.btnHelp and f.btnHelp._scLiteHelpBtn then
+            if f.btnHelp._scHelpLiteBg then f.btnHelp._scHelpLiteBg:Hide() end
+            if f.btnHelp._scHelpLiteBorder then f.btnHelp._scHelpLiteBorder:Hide() end
+        end
+        local scrollFadeA = (hoveredWin or not atBottomNow or (f.msgScrollThumb and f.msgScrollThumb._dragging)) and math.max(0.70, curBgA) or math.max(0.18, curBgA * 0.85)
+        if f.msgScrollTrack and f.msgScrollTrack.SetAlpha then f.msgScrollTrack:SetAlpha(scrollFadeA) end
+        if f.msgScrollUpBtn and f.msgScrollUpBtn.SetAlpha then f.msgScrollUpBtn:SetAlpha(scrollFadeA) end
+        if f.msgScrollDownBtn and f.msgScrollDownBtn.SetAlpha then f.msgScrollDownBtn:SetAlpha(scrollFadeA) end
+    else
+        for _, bKey in ipairs(QuickReply._OFFICIAL_TOP_CTR_KEYS) do
+            local hb = f[bKey]
+            if hb and hb.SetAlpha then hb:SetAlpha(1.0) end
+        end
+        if f.btnWhispers and f.btnWhispers.SetAlpha then f.btnWhispers:SetAlpha(1.0) end
+        if f.chipsPrevBtn and f.chipsPrevBtn.SetAlpha then f.chipsPrevBtn:SetAlpha(1.0) end
+        if f.chipsNextBtn and f.chipsNextBtn.SetAlpha then f.chipsNextBtn:SetAlpha(1.0) end
+        if f.chipsPageText and f.chipsPageText.SetAlpha then f.chipsPageText:SetAlpha(1.0) end
+        if type(f.chips) == "table" then
+            for _, cBtn in ipairs(f.chips) do
+                if cBtn and cBtn.SetAlpha then cBtn:SetAlpha(1.0) end
+            end
+        end
+        if f.msgScrollTrack and f.msgScrollTrack.SetAlpha then f.msgScrollTrack:SetAlpha(1.0) end
+    end
+    if f.stickyHeader then
+        f.stickyHeader._scStickyBgOpacity = curBgA
+        if f.stickyHeader.bgTex and isOfficialLayout then
+            local sBg = (pal and pal.surfaceBg) or { 0.09, 0.11, 0.15 }
+            f.stickyHeader.bgTex:SetVertexColor(sBg[1], sBg[2], sBg[3], 0.58 * curBgA)
         end
     end
     if f.headerBottomRule and f.headerBottomRule.SetAlpha then
-        f.headerBottomRule:SetAlpha(0.28 * curBgA)
+        local seamA = isOfficialLayout and ((targetAct or hoveredWin) and 0.65 or math.max(0.32, curBgA * 0.90)) or (0.28 * curBgA)
+        f.headerBottomRule:SetAlpha(seamA)
+        if f.headerBottomRuleRight and f.headerBottomRuleRight.SetAlpha then
+            f.headerBottomRuleRight:SetAlpha(seamA)
+        end
     end
     if type(f._scResizeGrips) == "table" then
         for _, grip in ipairs(f._scResizeGrips) do
             if grip and grip.SetAlpha then
-                grip:SetAlpha(curBgA)
+                grip:SetAlpha(isOfficialLayout and ((hoveredWin and 0.65) or 0.18) or curBgA)
             end
         end
     end
@@ -9972,12 +10809,12 @@ function QuickReply:SetCombatMousePassThrough(passThrough)
     self._mousePassThrough = wantPass
     local mouseOn = not wantPass
     local singleTargets = f._scPassThroughTargets
-    if not singleTargets then
+    if type(f._scPassThroughTargets) ~= "table" then
         singleTargets = {
-            f, f.header, f.infoBar, f.chipsBar, f.msgBg, f.msgFrame, f.quickPingsBar, f.inputWrap, f.inputBox,
+            f, f.header, f.infoBar, f.chipsBar, f.msgBg, f.msgFrame, f.quickPingsBar, f.inputWrap, f.inputBox, f.btnInputChannel,
             f.btnClose, f.btnHelp, f.btnLock, f.btnWindowMenu, f.btnTextSize, f.btnNewChat, f.btnAskChromie, f.btnHeaderUnread,
             f.avatarBtn, f.btnMentionCfg, f.btnCheckWho, f.btnGenChannel, f.btnCharHistory, f.btnGenFilter, f.btnWorldFilter, f.btnGenDropdown, f.btnMsgSearch, f.btnThreadOpts,
-            f.btnWhispers, f.chipsPrevBtn, f.chipsNextBtn, f.stickyHeader, f.btnScrollBottom, f.btnAllQuickReplies, f.btnInlineQuickReplies, f.btnSend,
+            f.btnWhispers, f.chipsPrevBtn, f.chipsNextBtn, f.stickyHeader, f.btnScrollBottom, f.msgScrollUpBtn, f.msgScrollDownBtn, f.btnAllQuickReplies, f.btnInlineQuickReplies, f.btnSend,
             f.msgSearchBar, f.msgSearchBox, f.msgSearchCloseBtn, f.msgScrollThumb, f.btnPinned, f.replyBanner, f.replyBannerClose,
         }
         if f.dueBar then
@@ -9988,6 +10825,8 @@ function QuickReply:SetCombatMousePassThrough(passThrough)
             singleTargets[#singleTargets + 1] = f.dueBar.btnCancel
         end
         f._scPassThroughTargets = singleTargets
+    else
+        singleTargets = f._scPassThroughTargets
     end
     for _, obj in ipairs(singleTargets) do
         if obj and obj.EnableMouse then
@@ -10000,6 +10839,15 @@ function QuickReply:SetCombatMousePassThrough(passThrough)
             if g and g.EnableMouse then
                 pcall(g.EnableMouse, g, mouseOn and (not resizeLockedNow))
             end
+        end
+    end
+    if self._activeDockedSkinEb and self._activeDockedSkinEb._scDockedToQr then
+        local dockSk = self._activeDockedSkinEb._scDockedSkin
+        if dockSk and dockSk._btnChannel and dockSk._btnChannel.EnableMouse then
+            pcall(dockSk._btnChannel.EnableMouse, dockSk._btnChannel, mouseOn)
+        end
+        if dockSk and dockSk.EnableMouse then
+            pcall(dockSk.EnableMouse, dockSk, mouseOn)
         end
     end
     if self._activeDockedSkinEb and self._activeDockedSkinEb._scDockedToQr
@@ -10100,7 +10948,7 @@ local function ShouldQuickReplyBeFullyOpaque(selfObj, f)
         or (f.msgFrame and f.msgFrame._scHoveredHyperlink ~= nil)
         or (_G.GameTooltip and f.msgFrame and _G.GameTooltip.IsOwned and _G.GameTooltip:IsOwned(f.msgFrame))
     then
-        selfObj._lastOpaqueActivityAt = now
+        selfObj._lastHoverActivityAt = now
         return true
     end
     if f._scDragging or f._scSizing then
@@ -10114,8 +10962,16 @@ local function ShouldQuickReplyBeFullyOpaque(selfObj, f)
     if fadeDelay <= 0 then
         return false
     end
-    local lastAct = math.max(selfObj._lastOpaqueActivityAt or 0, selfObj._lastInteractAt or 0, selfObj.lastInputAt or 0, selfObj.openedAt or 0)
+    local lastAct = math.max(selfObj._lastOpaqueActivityAt or 0, selfObj._lastInteractAt or 0, selfObj.lastInputAt or 0)
     if (now - lastAct) < fadeDelay then
+        return true
+    end
+    local openHold = math.min(fadeDelay, 2.5)
+    if (now - (selfObj.openedAt or 0)) < openHold then
+        return true
+    end
+    local hoverHold = math.min(fadeDelay, 1.2)
+    if (now - (selfObj._lastHoverActivityAt or 0)) < hoverHold then
         return true
     end
     return false
@@ -10166,7 +11022,7 @@ function QuickReply:ApplyCombatFadeStep(elapsed, instant)
         curBg = targetBgAlpha
     else
         local _, fadeDelay = self:GetFadeDelaySettings()
-        local downSpeed = (fadeDelay <= 0) and 2.4 or 0.65
+        local downSpeed = (fadeDelay <= 0) and 2.8 or 1.5
         local bSpeed = (curBg < targetBgAlpha) and 7.0 or downSpeed
         local bStep = math.min(0.14, math.max(0.006, elapsed * bSpeed))
         if curBg < targetBgAlpha then
@@ -10795,68 +11651,83 @@ function QuickReply:UpdateFocusVisuals(nowSec)
         local isOpaque = (opA >= 0.99)
         local ownFocused = (not (self.IsOfficialOnlyThread and self:IsOfficialOnlyThread())) and (box and box.HasFocus and box:HasFocus() == true) == true
         local coreAlpha = 0.88 + 0.12 * wave
+        local isOff = self:IsOfficialMinimalLayout()
 
         if f.SetBackdropBorderColor then
-            f:SetBackdropBorderColor(br, bg, bb, opA)
+            f:SetBackdropBorderColor(br, bg, bb, isOff and 0 or opA)
         end
         if f.toneBar and f.toneBar.SetColorTexture then
-            f.toneBar:SetColorTexture(br, bg, bb, 1.0)
+            f.toneBar:SetColorTexture(br, bg, bb, isOff and 0.45 or 1.0)
         end
         if edges then
-            edges:SetAlpha(opA)
-            edges.top:SetColorTexture(br, bg, bb, coreAlpha)
-            edges.bottom:SetColorTexture(br, bg, bb, coreAlpha)
-            edges.left:SetColorTexture(br, bg, bb, coreAlpha)
-            edges.right:SetColorTexture(br, bg, bb, coreAlpha)
-            edges.top:Show()
-            edges.bottom:Show()
-            edges.left:Show()
-            edges.right:Show()
+            if isOff then
+                edges.top:Hide()
+                edges.bottom:Hide()
+                edges.left:Hide()
+                edges.right:Hide()
+                if edges.shimmerTop then edges.shimmerTop:Hide() end
+                if edges.shimmerBot then edges.shimmerBot:Hide() end
+            else
+                edges:SetAlpha(opA)
+                edges.top:SetColorTexture(br, bg, bb, coreAlpha)
+                edges.bottom:SetColorTexture(br, bg, bb, coreAlpha)
+                edges.left:SetColorTexture(br, bg, bb, coreAlpha)
+                edges.right:SetColorTexture(br, bg, bb, coreAlpha)
+                edges.top:Show()
+                edges.bottom:Show()
+                edges.left:Show()
+                edges.right:Show()
 
-            if edges.shimmerTop and edges.shimmerBot then
-                local fw = math.max(80, f:GetWidth() or 444)
-                local sw = math.max(48, math.floor(fw * 0.24))
-                local travel = fw - sw
-                local prog = (t * 0.72) % 1.0
-                local sx = math.floor(prog * travel + 0.5)
-                local sxRev = math.floor((1.0 - prog) * travel + 0.5)
-                if edges._lastSw ~= sw then
-                    edges._lastSw = sw
-                    edges.shimmerTop:SetWidth(sw)
-                    edges.shimmerBot:SetWidth(sw)
+                if edges.shimmerTop and edges.shimmerBot then
+                    local fw = math.max(80, f:GetWidth() or 444)
+                    local sw = math.max(48, math.floor(fw * 0.24))
+                    local travel = fw - sw
+                    local prog = (t * 0.72) % 1.0
+                    local sx = math.floor(prog * travel + 0.5)
+                    local sxRev = math.floor((1.0 - prog) * travel + 0.5)
+                    if edges._lastSw ~= sw then
+                        edges._lastSw = sw
+                        edges.shimmerTop:SetWidth(sw)
+                        edges.shimmerBot:SetWidth(sw)
+                    end
+                    if math.abs((edges._lastSx or -99) - sx) >= 2 then
+                        edges._lastSx = sx
+                        edges.shimmerTop:ClearAllPoints()
+                        edges.shimmerTop:SetPoint("TOPLEFT", f, "TOPLEFT", sx, 0)
+                        edges.shimmerBot:ClearAllPoints()
+                        edges.shimmerBot:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", sxRev, 0)
+                    end
+                    edges.shimmerTop:SetColorTexture(1, 1, 1, 0.55 + 0.35 * wave)
+                    edges.shimmerTop:Show()
+                    edges.shimmerBot:SetColorTexture(1, 1, 1, 0.55 + 0.35 * wave)
+                    edges.shimmerBot:Show()
                 end
-                if math.abs((edges._lastSx or -99) - sx) >= 2 then
-                    edges._lastSx = sx
-                    edges.shimmerTop:ClearAllPoints()
-                    edges.shimmerTop:SetPoint("TOPLEFT", f, "TOPLEFT", sx, 0)
-                    edges.shimmerBot:ClearAllPoints()
-                    edges.shimmerBot:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", sxRev, 0)
-                end
-                edges.shimmerTop:SetColorTexture(1, 1, 1, 0.55 + 0.35 * wave)
-                edges.shimmerTop:Show()
-                edges.shimmerBot:SetColorTexture(1, 1, 1, 0.55 + 0.35 * wave)
-                edges.shimmerBot:Show()
             end
         end
         if halo then
-            local ha = 0.34 + 0.34 * wave
-            halo:SetAlpha(opA)
-            halo.top:SetColorTexture(r, g, b, ha)
-            halo.bottom:SetColorTexture(r, g, b, ha)
-            halo.left:SetColorTexture(r, g, b, ha)
-            halo.right:SetColorTexture(r, g, b, ha)
-            halo:Show()
+            if isOff then
+                halo:Hide()
+            else
+                local ha = 0.34 + 0.34 * wave
+                halo:SetAlpha(opA)
+                halo.top:SetColorTexture(r, g, b, ha)
+                halo.bottom:SetColorTexture(r, g, b, ha)
+                halo.left:SetColorTexture(r, g, b, ha)
+                halo.right:SetColorTexture(r, g, b, ha)
+                halo:Show()
+            end
         end
         local inputWrapTarget = f.inputWrap or box
         self._focusBorderR, self._focusBorderG, self._focusBorderB = br, bg, bb
         if inputWrapTarget and inputWrapTarget.SetBackdropBorderColor then
             inputWrapTarget._scInputStyleSig = nil
-            local hasGrad = (inputWrapTarget._scGradBg and inputWrapTarget._scGradBg.IsShown and inputWrapTarget._scGradBg:IsShown()) == true
+            local hasGrad = (not isOff) and ((inputWrapTarget._scGradBg and inputWrapTarget._scGradBg.IsShown and inputWrapTarget._scGradBg:IsShown()) == true)
             local useOwnFocusedAlpha = ownFocused and (not isOpaque)
-            inputWrapTarget:SetBackdropBorderColor(br, bg, bb, useOwnFocusedAlpha and math.max(0.35, opA) or 1.0)
-            inputWrapTarget:SetBackdropColor(r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05, ((not isOpaque) and hasGrad) and 0 or (useOwnFocusedAlpha and opA or (isOpaque and 1.0 or 0.38)))
+            inputWrapTarget:SetBackdropBorderColor(br, bg, bb, useOwnFocusedAlpha and math.max(0.45, opA) or 1.0)
+            local focFillA = (isOff and not isOpaque) and math.min(0.85, math.max(0.26, opA * 0.95)) or (useOwnFocusedAlpha and opA or (isOpaque and 1.0 or 0.38))
+            inputWrapTarget:SetBackdropColor(r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05, ((not isOpaque) and hasGrad) and 0 or focFillA)
             if inputWrapTarget._solidBg then
-                inputWrapTarget._solidBg:SetVertexColor(r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05, isOpaque and 1.0 or 0.0)
+                inputWrapTarget._solidBg:SetVertexColor(r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05, (isOpaque and not isOff) and 1.0 or 0.0)
             end
         end
     else
@@ -10910,17 +11781,18 @@ function QuickReply:UpdateFocusVisuals(nowSec)
                 inputWrapTarget._scInputStyleSig = nil
                 local mult = hov and 0.48 or 0.28
                 inputWrapTarget:SetBackdropBorderColor(
-                    math.min(1, 0.22 + r * mult),
-                    math.min(1, 0.23 + g * mult),
-                    math.min(1, 0.26 + b * mult),
-                    isOff and (hov and 0.72 or 0.40) or 0.95
+                    math.min(1, 0.28 + r * mult),
+                    math.min(1, 0.25 + g * mult),
+                    math.min(1, 0.20 + b * mult),
+                    isOff and (hov and 0.62 or math.max(0.24, opA * 0.90)) or 0.95
                 )
                 local pal = ns.Theme and ns.Theme.GetPalette and ns.Theme:GetPalette() or nil
                 local inBg = (pal and pal.inputBg) or QuickReply._DEF_IN_BG
-                local hasGrad = (inputWrapTarget._scGradBg and inputWrapTarget._scGradBg.IsShown and inputWrapTarget._scGradBg:IsShown()) == true
-                inputWrapTarget:SetBackdropColor(inBg[1], inBg[2], inBg[3], ((not isOpaque) and hasGrad) and 0 or (isOpaque and 1.0 or 0.38))
+                local hasGrad = (not isOff) and ((inputWrapTarget._scGradBg and inputWrapTarget._scGradBg.IsShown and inputWrapTarget._scGradBg:IsShown()) == true)
+                local offFillA = (isOff and not isOpaque) and math.min(0.85, opA * 0.90) or (isOpaque and 1.0 or 0.38)
+                inputWrapTarget:SetBackdropColor(inBg[1], inBg[2], inBg[3], ((not isOpaque) and hasGrad) and 0 or offFillA)
                 if inputWrapTarget._solidBg then
-                    inputWrapTarget._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], isOpaque and 1.0 or 0.0)
+                    inputWrapTarget._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], (isOpaque and not isOff) and 1.0 or 0.0)
                 end
             end
         end
@@ -11895,7 +12767,142 @@ function QuickReply:UpdateDockButton()
     end
 end
 
+function QuickReply:CapturePreSnapLayout()
+    if self:IsDockedOverChat() then
+        return
+    end
+    local s = ns.db and ns.db.settings
+    if not s then
+        return
+    end
+    local savedPos = (ns.Theme and ns.Theme.GetSavedWindowPosition) and ns.Theme:GetSavedWindowPosition("quickReply") or nil
+    local savedW, savedH
+    if ns.Theme and ns.Theme.GetSavedWindowSize then
+        savedW, savedH = ns.Theme:GetSavedWindowSize("quickReply")
+    end
+    local f = self.frame
+    local snap = {
+        dockToChat = (s.quickReplyDockToChat ~= false),
+        resKey = (ns.Theme and ns.Theme.GetScreenProfileKey and ns.Theme:GetScreenProfileKey()) or nil,
+        hasSavedPos = (type(savedPos) == "table" and savedPos.dx ~= nil and savedPos.dy ~= nil) == true,
+        anchor = (type(savedPos) == "table" and savedPos.anchor) or nil,
+        dx = (type(savedPos) == "table" and tonumber(savedPos.dx)) or nil,
+        dy = (type(savedPos) == "table" and tonumber(savedPos.dy)) or nil,
+        width = tonumber(savedW) or (type(savedPos) == "table" and tonumber(savedPos.width)) or nil,
+        height = tonumber(savedH) or (type(savedPos) == "table" and tonumber(savedPos.height)) or nil,
+    }
+    if f and f.GetWidth and f.GetHeight and ((not snap.hasSavedPos) or (not snap.width) or (not snap.height)) then
+        local lw, lh = f:GetWidth(), f:GetHeight()
+        if (not snap.width) and tonumber(lw) and lw > 100 then
+            snap.width = math.floor(lw + 0.5)
+        end
+        if (not snap.height) and tonumber(lh) and lh > 100 then
+            snap.height = math.floor(lh + 0.5)
+        end
+        if (not snap.hasSavedPos) and _G.UIParent and f.GetCenter then
+            local cx, cy = f:GetCenter()
+            local ux, uy = _G.UIParent:GetCenter()
+            local fScale = (f.GetEffectiveScale and f:GetEffectiveScale()) or 1
+            local uScale = (_G.UIParent.GetEffectiveScale and _G.UIParent:GetEffectiveScale()) or 1
+            local relScale = (uScale > 0) and (fScale / uScale) or 1
+            if relScale <= 0 then relScale = 1 end
+            if cx and cy and ux and uy and cx == cx and cy == cy then
+                snap.anchor = "CENTER"
+                snap.dx = math.floor((cx * relScale - ux) + 0.5)
+                snap.dy = math.floor((cy * relScale - uy) + 0.5)
+                snap.hasSavedPos = true
+            end
+        end
+    end
+    if snap.hasSavedPos or (snap.width and snap.height) then
+        s.quickReplyPreSnapLayout = snap
+    end
+end
+
+function QuickReply:CanRevertPreSnapLayout()
+    if not self:IsDockedOverChat() then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    local snap = s and s.quickReplyPreSnapLayout
+    if type(snap) ~= "table" then
+        return false
+    end
+    if snap.resKey and ns.Theme and ns.Theme.GetScreenProfileKey then
+        local curKey = ns.Theme:GetScreenProfileKey()
+        if curKey and snap.resKey ~= curKey then
+            return false
+        end
+    end
+    return ((snap.hasSavedPos == true) and snap.dx ~= nil and snap.dy ~= nil)
+        or (tonumber(snap.width) ~= nil and tonumber(snap.height) ~= nil)
+end
+
+function QuickReply:RevertSnapToPrevious()
+    local s = ns.db and ns.db.settings
+    local snap = s and s.quickReplyPreSnapLayout
+    if type(snap) ~= "table" then
+        return false
+    end
+    s.quickReplyDockToChat = (snap.dockToChat == true) and true or false
+    if snap.hasSavedPos and snap.dx ~= nil and snap.dy ~= nil then
+        if ns.Theme and ns.Theme.SetSavedWindowPosition then
+            ns.Theme:SetSavedWindowPosition("quickReply", {
+                anchor = snap.anchor or "CENTER",
+                dx = tonumber(snap.dx),
+                dy = tonumber(snap.dy),
+                width = tonumber(snap.width),
+                height = tonumber(snap.height),
+            })
+        end
+    elseif tonumber(snap.width) and tonumber(snap.height) and ns.Theme and ns.Theme.SaveWindowSize then
+        ns.Theme:SaveWindowSize("quickReply", tonumber(snap.width), tonumber(snap.height))
+    end
+    s.quickReplyPreSnapLayout = nil
+
+    local f = self.frame
+    local prevW = (f and f.GetWidth) and math.floor((f:GetWidth() or 0) + 0.5) or nil
+    if f then
+        f._scDockMode = nil
+        f._scDockW = nil
+        f._scDockH = nil
+        f._scDockX = nil
+        f._scDockY = nil
+        f._scDockHasSaved = nil
+    end
+    self._userDraggedThisOpen = false
+    self:HideWhispersDropdown()
+    self:SyncDockGeometry()
+    if f and f.GetWidth then
+        local newW = math.floor((f:GetWidth() or 0) + 0.5)
+        if prevW and newW ~= prevW then
+            self._lastResizeMsgW = newW
+            self._forceMsgRebuild = true
+        end
+        if self.LayoutHeaderBar then
+            self:LayoutHeaderBar(f)
+        end
+    end
+    self:UpdateWhispersButton()
+    self:UpdateAutoCloseButton()
+    self:UpdateDockButton()
+    if self.frame and self.frame:IsShown() then
+        self:Refresh()
+    end
+    if ns.Emit then
+        ns:Emit("CHAT_UPDATED")
+        ns:Emit("SETTINGS_UPDATED")
+    end
+    if ns.Settings and ns.Settings.Refresh then
+        ns.Settings:Refresh()
+    end
+    return true
+end
+
 function QuickReply:SnapOverOfficialChat()
+    self:CapturePreSnapLayout()
+    local f = self.frame
+    local prevW = (f and f.GetWidth) and math.floor((f:GetWidth() or 0) + 0.5) or nil
     if ns.db and ns.db.settings then
         ns.db.settings.quickReplyDockToChat = true
     end
@@ -11903,9 +12910,28 @@ function QuickReply:SnapOverOfficialChat()
     if ns.Theme and ns.Theme.ClearSavedWindowPosition then
         ns.Theme:ClearSavedWindowPosition("quickReply", true)
     end
+    if f then
+        f._scDockMode = nil
+        f._scDockW = nil
+        f._scDockH = nil
+        f._scDockX = nil
+        f._scDockY = nil
+        f._scDockHasSaved = nil
+    end
     self:HideWhispersDropdown()
     self:SyncDockGeometry()
+    if f and f.GetWidth then
+        local newW = math.floor((f:GetWidth() or 0) + 0.5)
+        if prevW and newW ~= prevW then
+            self._lastResizeMsgW = newW
+            self._forceMsgRebuild = true
+        end
+        if self.LayoutHeaderBar then
+            self:LayoutHeaderBar(f)
+        end
+    end
     self:UpdateWhispersButton()
+    self:UpdateAutoCloseButton()
     self:UpdateDockButton()
     if self.frame and self.frame:IsShown() then
         self:Refresh()
@@ -12757,8 +13783,8 @@ function QuickReply:SyncStructuralBandHeights(f, heightHint)
     local Theme = ns.Theme
     local isOfficial = self:IsOfficialMinimalLayout()
     local ctrlSz = (Theme and Theme.GetRoleFontSize and Theme:GetRoleFontSize("control")) or 12
-    local hdrH = isOfficial and 20 or ((winH < 250) and 22 or 24)
-    local chipH = isOfficial and 20 or math.max((winH < 250) and 20 or 21, math.min(26, math.ceil(ctrlSz + 8)))
+    local hdrH = isOfficial and 22 or ((winH < 250) and 22 or 24)
+    local chipH = isOfficial and 22 or math.max((winH < 250) and 20 or 21, math.min(26, math.ceil(ctrlSz + 8)))
     local pingH = math.max(20, math.min(25, math.ceil(ctrlSz + 8)))
     local infoH, topPad, botPad, lineGap = 0, 3, 3, 2
     if not isOfficial then
@@ -12790,7 +13816,7 @@ function QuickReply:SyncStructuralBandHeights(f, heightHint)
         f.chipsBar:SetHeight(chipH)
         layoutMoved = true
     end
-    local chipBtnH = math.max(19, chipH - 1)
+    local chipBtnH = isOfficial and 22 or math.max(19, chipH - 1)
     if f.btnWhispers and math.abs((f.btnWhispers:GetHeight() or 0) - chipBtnH) >= 1 then
         f.btnWhispers:SetHeight(chipBtnH)
     end
@@ -13690,46 +14716,7 @@ local function OpenQuickReplyPinsMenu(anchorBtn, threadKey, threadTitle)
             end
             if ns.Chat.GetJoinedOfficialChannels then
                 root:CreateTitle(L["Send Channel inside General (/s, /y, /1, /2, /3...)"])
-                local gTarget = ns.Chat.GetGeneralTargetInfo and ns.Chat:GetGeneralTargetInfo() or nil
-                local function FormatGenChanItem(baseLbl, subKey)
-                    local dTxt = ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(subKey) or nil
-                    if type(dTxt) == "string" and dTxt ~= "" then
-                        return baseLbl .. " |cffffd24d*|r"
-                    end
-                    return baseLbl
-                end
-                local function SwitchGenChan(nextTarget)
-                    QuickReply._menuActionPicked = true
-                    QuickReply:SaveCurrentDraft()
-                    if ns.Chat.SetGeneralTargetChannel then ns.Chat:SetGeneralTargetChannel(nextTarget) end
-                    if _G.ChatFrame1EditBox and _G.ChatFrame1EditBox._scDockedSkin then
-                        _G.ChatFrame1EditBox._scDockedSkin._scSkinGenDraft = nil
-                    end
-                    if QuickReply.frame and QuickReply.frame:IsShown() then
-                        QuickReply:Refresh()
-                        if QuickReply.activeKey == "ch:general" and QuickReply.SyncBlizzardStickyChannelForThread then
-                            QuickReply:SyncBlizzardStickyChannelForThread("ch:general")
-                        end
-                        QuickReply:ReleaseKeyboardFocus(false)
-                    end
-                end
-                root:CreateRadio(FormatGenChanItem("/s · " .. L["Say"], "ch:general:say"), function()
-                    return not (gTarget and (gTarget.channelId or gTarget.isYell))
-                end, function()
-                    SwitchGenChan(nil)
-                end)
-                root:CreateRadio(FormatGenChanItem("/y · " .. L["Yell"], "ch:general:yell"), function()
-                    return (gTarget and gTarget.isYell) == true
-                end, function()
-                    SwitchGenChan("yell")
-                end)
-                for _, ch in ipairs(ns.Chat:GetJoinedOfficialChannels()) do
-                    root:CreateRadio(FormatGenChanItem("/" .. tostring(ch.id) .. " · " .. ch.name, "ch:general:ch:" .. tostring(ch.id)), function()
-                        return (gTarget and gTarget.channelId == ch.id) == true
-                    end, function()
-                        SwitchGenChan(ch.id)
-                    end)
-                end
+                QuickReply:PopulateGeneralChannelMenu(root)
             end
             root:CreateDivider()
         elseif threadKey == "mentions:radar" then
@@ -14144,7 +15131,9 @@ function QuickReply:PopulateHistoryMenu(root)
             subMenu:CreateButton(L["Open Full History Search..."], function()
                 QuickReply._menuActionPicked = true
                 QuickReply:SaveCurrentDraft()
-                if QuickReply.frame then QuickReply.frame:Hide() end
+                if QuickReply.ReleaseKeyboardFocus then
+                    QuickReply:ReleaseKeyboardFocus(false)
+                end
                 if ns.NavigateToModule then
                     ns:NavigateToModule("chat")
                 elseif ns.UI and ns.UI.ShowHub then
@@ -14186,7 +15175,9 @@ function QuickReply:PopulateHistoryMenu(root)
     root:CreateButton(L["Open Full History Search..."], function()
         QuickReply._menuActionPicked = true
         QuickReply:SaveCurrentDraft()
-        if QuickReply.frame then QuickReply.frame:Hide() end
+        if QuickReply.ReleaseKeyboardFocus then
+            QuickReply:ReleaseKeyboardFocus(false)
+        end
         if ns.NavigateToModule then
             ns:NavigateToModule("chat")
         elseif ns.UI and ns.UI.ShowHub then
@@ -15248,7 +16239,9 @@ function QuickReply:EnsureWhispersDropdown()
     openAllBtn:SetScript("OnClick", function()
         QuickReply:SaveCurrentDraft()
         QuickReply:HideWhispersDropdown()
-        if QuickReply.frame then QuickReply.frame:Hide() end
+        if QuickReply.ReleaseKeyboardFocus then
+            QuickReply:ReleaseKeyboardFocus(false)
+        end
         local navOpts = { chatFilter = "whispers" }
         if ns.NavigateToModule then
             ns:NavigateToModule("chat", navOpts)
@@ -15420,6 +16413,151 @@ function QuickReply:ToggleWhispersDropdown(anchorBtn)
     self:UpdateWhispersButton()
 end
 
+function QuickReply:RefreshOfficialTabFillForScrim(btn, scrimAlpha)
+    local skin = btn and btn._offTabArt
+    if not (skin and skin.fill) then return end
+    local bgA = math.max(0.08, math.min(1.0, tonumber(scrimAlpha) or (self._surfaceBgAlpha or 0.35)))
+    if skin._isSelNow then
+        local topA = math.min(1.0, math.max(0.42, bgA + 0.16))
+        if ns.Theme and ns.Theme.ApplySafeGradient then
+            ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", 0.03, 0.035, 0.045, bgA, 0.18, 0.145, 0.075, topA)
+        else
+            skin.fill:SetColorTexture(0.03, 0.035, 0.045, topA)
+        end
+        if skin.fillTop then
+            skin.fillTop:SetColorTexture(0.18, 0.145, 0.075, topA)
+        end
+    end
+end
+
+function QuickReply:SyncOfficialTopSeam(f, activeTabBtn)
+    f = f or self.frame
+    if not (f and f.headerBottomRule) then return end
+    if not self:IsOfficialMinimalLayout() then
+        if f.headerBottomRuleRight then f.headerBottomRuleRight:Hide() end
+        return
+    end
+    if not f.headerBottomRuleRight then
+        local rRule = f:CreateTexture(nil, "OVERLAY", nil, 2)
+        rRule:SetHeight(1)
+        rRule:SetTexture(MP_WHITE8X8)
+        rRule:SetVertexColor(0.58, 0.46, 0.24, 1.0)
+        f.headerBottomRuleRight = rRule
+    end
+    f.headerBottomRule:SetColorTexture(0.58, 0.46, 0.24, 1.0)
+    f.headerBottomRuleRight:SetColorTexture(0.58, 0.46, 0.24, 1.0)
+    if activeTabBtn and activeTabBtn:IsShown() then
+        f.headerBottomRule:ClearAllPoints()
+        f.headerBottomRule:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -25)
+        f.headerBottomRule:SetPoint("TOPRIGHT", activeTabBtn, "BOTTOMLEFT", 0, 0)
+        f.headerBottomRule:Show()
+        f.headerBottomRuleRight:ClearAllPoints()
+        f.headerBottomRuleRight:SetPoint("TOPLEFT", activeTabBtn, "BOTTOMRIGHT", 0, 0)
+        f.headerBottomRuleRight:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -25)
+        f.headerBottomRuleRight:Show()
+    else
+        f.headerBottomRule:ClearAllPoints()
+        f.headerBottomRule:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -25)
+        f.headerBottomRule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -25)
+        f.headerBottomRule:Show()
+        f.headerBottomRuleRight:Hide()
+    end
+end
+
+function QuickReply:SyncOfficialChipArt(btn, isSel, hasUnread, hasDraft)
+    if not btn then return end
+    local skin = btn._offTabArt
+    if not skin then
+        skin = {
+            fill = btn:CreateTexture(nil, "BACKGROUND", nil, 1),
+            fillTop = btn:CreateTexture(nil, "BACKGROUND", nil, 1),
+            rimLeft = btn:CreateTexture(nil, "ARTWORK", nil, 2),
+            rimRight = btn:CreateTexture(nil, "ARTWORK", nil, 2),
+            rimTop = btn:CreateTexture(nil, "ARTWORK", nil, 2),
+            cTL1 = btn:CreateTexture(nil, "ARTWORK", nil, 2),
+            cTR1 = btn:CreateTexture(nil, "ARTWORK", nil, 2),
+            hl = btn:CreateTexture(nil, "HIGHLIGHT"),
+        }
+        skin.fill:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -2)
+        skin.fill:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 0)
+        skin.fillTop:SetHeight(1)
+        skin.fillTop:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -1)
+        skin.fillTop:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -2, -1)
+
+        skin.rimLeft:SetWidth(1)
+        skin.rimLeft:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, -2)
+        skin.rimLeft:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 0)
+        skin.rimRight:SetWidth(1)
+        skin.rimRight:SetPoint("TOPRIGHT", btn, "TOPRIGHT", 0, -2)
+        skin.rimRight:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, 0)
+        skin.rimTop:SetHeight(1)
+        skin.rimTop:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, 0)
+        skin.rimTop:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -2, 0)
+
+        skin.cTL1:SetSize(1, 1)
+        skin.cTL1:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
+        skin.cTR1:SetSize(1, 1)
+        skin.cTR1:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -1, -1)
+
+        skin.hl:SetBlendMode("ADD")
+        skin.hl:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
+        skin.hl:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
+        skin.hl:SetColorTexture(1.0, 0.86, 0.40, 0.14)
+        btn._offTabArt = skin
+    end
+    skin._isSelNow = isSel and true or false
+    local bgA = (self._surfaceBgAlpha ~= nil) and self._surfaceBgAlpha or 0.35
+    local opKey = math.floor(bgA * 100 + 0.5)
+    local stateSig = (isSel and "S:" or "I:") .. (hasUnread and "U:" or "N:") .. (hasDraft and "D:" or "C:") .. tostring(opKey)
+    if skin._stateSig ~= stateSig then
+        skin._stateSig = stateSig
+        local rr, rg, rb, ra
+        if isSel then
+            self:RefreshOfficialTabFillForScrim(btn, bgA)
+            rr, rg, rb, ra = 0.92, 0.74, 0.32, 0.92
+        elseif hasUnread then
+            if ns.Theme and ns.Theme.ApplySafeGradient then
+                ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", 0.06, 0.12, 0.08, 0.24, 0.10, 0.20, 0.12, 0.36)
+            else
+                skin.fill:SetColorTexture(0.08, 0.16, 0.10, 0.30)
+            end
+            skin.fillTop:SetColorTexture(0.10, 0.20, 0.12, 0.36)
+            rr, rg, rb, ra = 0.48, 0.88, 0.54, 0.72
+        else
+            if ns.Theme and ns.Theme.ApplySafeGradient then
+                ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", 0.03, 0.035, 0.045, 0.12, 0.05, 0.055, 0.065, 0.18)
+            else
+                skin.fill:SetColorTexture(0.04, 0.045, 0.055, 0.16)
+            end
+            skin.fillTop:SetColorTexture(0.05, 0.055, 0.065, 0.18)
+            rr, rg, rb, ra = 0.48, 0.40, 0.24, 0.42
+        end
+        skin.fill:Show()
+        skin.fillTop:Show()
+        skin.rimTop:SetColorTexture(rr, rg, rb, ra)
+        skin.cTL1:SetColorTexture(rr, rg, rb, ra * 0.85)
+        skin.cTR1:SetColorTexture(rr, rg, rb, ra * 0.85)
+        skin.rimLeft:SetColorTexture(rr, rg, rb, ra * (isSel and 0.78 or 0.70))
+        skin.rimRight:SetColorTexture(rr, rg, rb, ra * (isSel and 0.78 or 0.70))
+        skin.rimTop:Show()
+        skin.cTL1:Show()
+        skin.cTR1:Show()
+        skin.rimLeft:Show()
+        skin.rimRight:Show()
+        skin.hl:Show()
+    end
+end
+
+function QuickReply:HideOfficialChipArt(btn)
+    local skin = btn and btn._offTabArt
+    if not skin then return end
+    skin._stateSig = nil
+    skin._isSelNow = false
+    for _, k in ipairs({ "fill", "fillTop", "rimLeft", "rimRight", "rimTop", "cTL1", "cTR1", "hl" }) do
+        if skin[k] and skin[k].Hide then skin[k]:Hide() end
+    end
+end
+
 function QuickReply:EnsureChipButton(idx, targetFrame)
     local f = targetFrame or self.frame
     if not (f and f.chipsBar and ns.Theme) then
@@ -15580,7 +16718,7 @@ function QuickReply:SyncVisualStyleLayout(f, force)
                     obj:SetParent(ctxParent)
                 end
                 if obj.SetFrameLevel then
-                    obj:SetFrameLevel(ctxBaseLvl + ((k == "btnGenDropdown") and 4 or 2))
+                    obj:SetFrameLevel(ctxBaseLvl + ((k == "btnGenDropdown") and 4 or (isOfficial and 6 or 2)))
                 end
             end
         end
@@ -15593,24 +16731,43 @@ function QuickReply:SyncVisualStyleLayout(f, force)
     end
     if f.dragGrip1 then f.dragGrip1:SetShown(not isOfficial) end
     if f.dragGrip2 then f.dragGrip2:SetShown(not isOfficial) end
-    if f.headerBottomRule then f.headerBottomRule:SetShown(isOfficial) end
+    if f.headerBottomRule then
+        if isOfficial then
+            self:SyncOfficialTopSeam(f, f._activeOfficialTabBtn)
+        else
+            f.headerBottomRule:ClearAllPoints()
+            f.headerBottomRule:SetPoint("BOTTOMLEFT", f.header, "BOTTOMLEFT", 0, 0)
+            f.headerBottomRule:SetPoint("BOTTOMRIGHT", f.header, "BOTTOMRIGHT", 0, 0)
+            f.headerBottomRule:Hide()
+            if f.headerBottomRuleRight then f.headerBottomRuleRight:Hide() end
+        end
+    end
     if f.msgTopGlow then f.msgTopGlow:SetShown(not isOfficial) end
     if f.msgScrollTrack and f.msgScrollTrack._tex then
-        f.msgScrollTrack._tex:SetVertexColor(1, 1, 1, isOfficial and 0.04 or 0.08)
+        f.msgScrollTrack._tex:SetVertexColor(1, 1, 1, isOfficial and 0.08 or 0.08)
     end
     if f.msgScrollThumb and f.msgScrollThumb._tex then
         if isOfficial then
-            f.msgScrollThumb._tex:SetVertexColor(0.56, 0.52, 0.42, 0.48)
+            f.msgScrollThumb._tex:SetVertexColor(0.66, 0.54, 0.30, 0.62)
         else
             f.msgScrollThumb._tex:SetVertexColor(0.85, 0.72, 0.35, 0.65)
         end
     end
     if f.chipsBar then
         f.chipsBar:ClearAllPoints()
-        local topAnchor = (not isOfficial and f.infoBar) or f.header
-        if topAnchor then
-            f.chipsBar:SetPoint("TOPLEFT", topAnchor, "BOTTOMLEFT", 0, -2)
-            f.chipsBar:SetPoint("TOPRIGHT", topAnchor, "BOTTOMRIGHT", 0, -2)
+        if isOfficial then
+            local hdrRightW = f._offHdrRightReservedW or 88
+            f.chipsBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -3)
+            f.chipsBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -(6 + hdrRightW), -3)
+            if f.header and f.chipsBar.SetFrameLevel then
+                f.chipsBar:SetFrameLevel((f.header:GetFrameLevel() or 2) + 2)
+            end
+        elseif f.infoBar then
+            f.chipsBar:SetPoint("TOPLEFT", f.infoBar, "BOTTOMLEFT", 0, -2)
+            f.chipsBar:SetPoint("TOPRIGHT", f.infoBar, "BOTTOMRIGHT", 0, -2)
+        elseif f.header then
+            f.chipsBar:SetPoint("TOPLEFT", f.header, "BOTTOMLEFT", 0, -2)
+            f.chipsBar:SetPoint("TOPRIGHT", f.header, "BOTTOMRIGHT", 0, -2)
         end
     end
 
@@ -15619,6 +16776,7 @@ function QuickReply:SyncVisualStyleLayout(f, force)
         f._scThinOfficialChatFrame = isOfficial
         f._scBackdropSig = nil
     end
+    f._scTopInsetScrimOnly = isOfficial
     ns.Theme:ApplyBackdrop(f, "window", p)
     if self._activeDockedSkinEb and self._activeDockedSkinEb._scDockedSkin then
         self._activeDockedSkinEb._scDockedSkin._scSkinPalKey = nil
@@ -15632,9 +16790,10 @@ function QuickReply:SyncVisualStyleLayout(f, force)
             end
             f.header._scBaseBgR, f.header._scBaseBgG, f.header._scBaseBgB, f.header._scBaseBgA = nil, nil, nil, nil
             f.header._scBaseBrR, f.header._scBaseBrG, f.header._scBaseBrB, f.header._scBaseBrA = nil, nil, nil, nil
+            if f.header._scGradBg then f.header._scGradBg:Hide() end
+            if f.header._scCardSheen then f.header._scCardSheen:Hide() end
             if f.headerBottomRule then
-                local br = (p and (p.surfaceBorder or p.border)) or { 0.48, 0.54, 0.64 }
-                f.headerBottomRule:SetColorTexture(br[1] or 0.48, br[2] or 0.54, br[3] or 0.64, 1.0)
+                f.headerBottomRule:SetColorTexture(0.58, 0.46, 0.24, 1.0)
             end
         else
             ns.Theme:ApplyBackdrop(f.header, "header", p)
@@ -15660,6 +16819,11 @@ function QuickReply:SyncVisualStyleLayout(f, force)
     local btnVariant = isOfficial and "ghost" or "default"
     local iconSz = isOfficial and 18 or 20
     local pillH = isOfficial and 18 or 20
+    f._scTopInsetScrimOnly = isOfficial
+    if f.stickyHeader then
+        f.stickyHeader._scOfficialMinimal = isOfficial
+        f.stickyHeader._scStickyAlphaSet = nil
+    end
     for _, sqKey in ipairs({ "btnClose", "btnHelp", "btnNewChat", "btnThreadOpts", "btnMentionCfg" }) do
         local btn = f[sqKey]
         if btn then
@@ -15669,7 +16833,19 @@ function QuickReply:SyncVisualStyleLayout(f, force)
                 local icoPx = (sqKey == "btnHelp") and (isOfficial and 12 or 14) or (isOfficial and 13 or 15)
                 btn.ico:SetSize(icoPx, icoPx)
             end
+            if sqKey == "btnHelp" then
+                btn._scNoLiteBox = isOfficial
+            end
             ns.Theme:StyleButton(btn, (sqKey == "btnMentionCfg" and not isOfficial) and "primary" or btnVariant)
+        end
+    end
+    if f.header and f.chipsBar and isOfficial then
+        local topLvl = (f.chipsBar:GetFrameLevel() or 4) + 2
+        for _, cKey in ipairs(QuickReply._OFFICIAL_TOP_CTR_KEYS or {}) do
+            local cb = f[cKey]
+            if cb and cb.SetFrameLevel then
+                cb:SetFrameLevel(topLvl)
+            end
         end
     end
     if f.btnWindowMenu then
@@ -15687,6 +16863,9 @@ function QuickReply:SyncVisualStyleLayout(f, force)
     if f.btnGenChannel then
         ns.Theme:StyleButton(f.btnGenChannel, btnVariant)
         f.btnGenChannel:SetHeight(pillH)
+        if isOfficial then
+            f.btnGenChannel:Hide()
+        end
     end
     if f.btnWorldFilter then
         ns.Theme:StyleButton(f.btnWorldFilter, btnVariant)
@@ -15708,6 +16887,22 @@ function QuickReply:SyncVisualStyleLayout(f, force)
         for _, cBtn in ipairs(f.chips) do
             cBtn._scThemeStale = true
             cBtn._scChipStyleSig = nil
+            if not isOfficial then
+                self:HideOfficialChipArt(cBtn)
+            end
+        end
+    end
+    if self.SyncOfficialScrollbarTheme then
+        self:SyncOfficialScrollbarTheme(f)
+    end
+    if f.msgSearchBar then
+        f.msgSearchBar:ClearAllPoints()
+        if isOfficial then
+            f.msgSearchBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -29)
+            f.msgSearchBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -29)
+        elseif f.chipsBar then
+            f.msgSearchBar:SetPoint("TOPLEFT", f.chipsBar, "BOTTOMLEFT", 0, -3)
+            f.msgSearchBar:SetPoint("TOPRIGHT", f.chipsBar, "BOTTOMRIGHT", 0, -3)
         end
     end
 
@@ -15717,6 +16912,7 @@ function QuickReply:SyncVisualStyleLayout(f, force)
     f._scTitleAnchorBtn = nil
     f._scStickyShown = nil
     f._scInputPrefixSig = nil
+    f._scOffChipsRightW = nil
     self._lastHeaderToneR = nil
     self._lastSurfaceBgAlpha = nil
     self:SyncStructuralBandHeights(f)
@@ -15804,7 +17000,7 @@ function QuickReply:ApplyTheme()
     end
     ns.Theme:StyleButton(f.btnClose, isOfficialStyle and "ghost" or "default")
     if f.btnScrollBottom then
-        ns.Theme:StyleButton(f.btnScrollBottom, "default")
+        self:SyncOfficialScrollbarTheme(f)
     end
     self._lastHeaderToneR = nil
     ns.Theme:StyleButton(f.btnSend, "primary")
@@ -15937,13 +17133,13 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Clean Chat & ENTER",
         target = "frame",
         badgesKey = "TOUR_COLOR_BADGES",
-        captionKey = "Channel colors keep every line clear at a glance! Click folder tabs anytime without losing movement keys — press ENTER or click below only when typing (drafts save across /reload and logout).",
+        captionKey = "Translucent WoW glass & crisp colors! Click folder tabs anytime without losing movement keys — press ENTER or click below only when typing (drafts save across /reload and logout).",
     },
     {
-        titleKey = "General, Tabs & Filters",
+        titleKey = "Ready Tabs, Filters & Channels",
         target = "tabs",
         badgesKey = "TOUR_TABS_BADGES",
-        captionKey = "General focuses cleanly on players (/s, /y) and open channels (/1, /2...), while 'World', 'Loot', and [SC] tabs isolate system logs, drops, and addon notices. Click the top filter bar (or open '...') for filters and character history ('This char' or alts).",
+        captionKey = "General, Party, and Guild tabs are ready right at the top alongside 'World', 'Loot', and [SC] logs! Click 'Say:' (or '/1:') inside the typing box — or right-click General / '...' — to switch channels and feed filters anytime.",
     },
     {
         titleKey = "Replies, Actions & Formatting",
@@ -15955,64 +17151,64 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Chat Design, Lock & Opacity",
         target = "lock",
         badgesKey = "TOUR_FOCUS_BADGES",
-        captionKey = "Switch live anytime via '...' -> Chat Design between Official WoW (Minimalist), Inline Modern, and Speech Bubbles. Use '...' -> Lock & Position to lock movement (the Padlock stays hidden in Official mode until locked, or click it directly in Inline/Bubbles), or snap over Official Chat and tune transparency.",
+        captionKey = "Switch live anytime via '...' -> Chat Design between Official WoW (Minimalist), Inline Modern, and Speech Bubbles. Official WoW matches Blizzard's native high transparency smoothly when idle or hovered, and '...' -> Lock & Position locks dragging anytime.",
     },
     {
         titleKey = "Minimalist Header Controls",
         target = "auto_close",
         badgesKey = "TOUR_HEADER_BADGES",
-        captionKey = "+: New Chat · '...' (Unified Menu): Chat Design, Search (Ctrl+F), Character History, Thread Actions, Lock & Position, Text Size (Aa), Visibility & Transparency, Combat/Addon Logs, Copy & Chromie Guide (Inline/Bubbles also keep the Gear button in the bar). Click 'Explore more window parts >' below for a step-by-step tour.",
+        captionKey = "Whispers: Direct 1-on-1 & BNet chats · +: New Chat · '...' (Unified Menu): Channels, Filters, Chat Design, Search (Ctrl+F), Character History, Thread Actions, Lock, Text Size, Transparency, Combat/Addon Logs & Chromie Guide. Click 'Explore more window parts >' below for a step-by-step tour.",
     },
 }
 
 local QUICK_REPLY_DETAIL_STEPS = {
     {
-        titleKey = "Active Chat Title, New Chat (+) & Unread",
-        tagKey = "Header",
+        titleKey = "Top Tabs, Whispers & New Chat (+)",
+        tagKey = "Tabs",
         target = "detail_top_controls",
-        captionKey = "Shows the active filter/context (and character level or status in 1-on-1 chats) and jumps to unread tabs whenever (+N) appears. Click '+' to start a 1-on-1 chat with any friend, guildmate, party member, or character name.",
+        captionKey = "Switch cleanly between General, Party, Guild, Raid, World, and Loot right from the native WoW top tab strip (right-click any tab to Pin, Filter, Mute, or Close). Use Whispers for recent DMs and '+' to start a 1-on-1 chat.",
     },
     {
         titleKey = "Window Menu (...) & Lock Icon",
         tagKey = "Window",
         target = "detail_window_lock",
-        captionKey = "'...' gathers Chat Design (Official WoW, Inline Modern, Speech Bubbles), Search (Ctrl+F), Character History, Thread Actions, Lock & Position, Text Size, Logs, Full Conversations, Ask Chromie, Snap over Official Chat, and Always Transparent / Timed Fade opacity. In Official mode the Padlock appears automatically whenever locked; Inline/Bubbles also keep it in the bar.",
+        captionKey = "'...' gathers Chat Design (Official WoW, Inline Modern, Speech Bubbles), Search (Ctrl+F), Filters, Send Channel, Character History, Thread Actions, Lock & Position, Text Size, Logs, Ask Chromie, Snap over Official Chat, and Transparency presets. In Official mode the Padlock appears automatically whenever locked.",
     },
     {
         titleKey = "Conversation Context & Lv.? Lookup",
         tagKey = "Identity",
         target = "detail_identity_bar",
-        captionKey = "Displays the active conversation target and live status (and full avatar strip in Inline/Bubbles designs). When chatting with an unknown whisperer, click 'Lv.?' to check their level and zone via safe /who.",
+        captionKey = "Shows contextual tools like 'Lv.?' when whispering unknown players to safely check level and zone via /who (plus full avatar header strip when using Inline Modern or Speech Bubbles).",
     },
     {
         titleKey = "Character History Filter",
         tagKey = "History",
         target = "detail_char_history",
-        captionKey = "General, World, Group, Raid, Guild, Addons, Rooms, and non-friend chats show only your connected character ('This char') by default, while friend whispers keep cross-character history. Switch characters from '...' (or Gear) -> History by Character, or click the links inside empty tabs.",
+        captionKey = "General, World, Group, Raid, Guild, Addons, Rooms, and non-friend chats show only your connected character ('This char') by default, while friend whispers keep cross-character history. Switch characters from '...' -> History by Character, or click links inside empty tabs.",
     },
     {
         titleKey = "Channel Switcher & Tab Filters",
-        tagKey = "Filters",
+        tagKey = "Channels",
         target = "detail_channel_filters",
-        captionKey = "Inside General, switch outgoing mode (/s, /y, /1, /2...) with the channel button, or click the top filter bar (or open '...') for Players Only, NPCs, System, or separate Loot / [SC] / World / Addons tabs. On Loot or World, use the category filter to refine.",
+        captionKey = "Inside General, click 'Say:' (or '/1:') directly at the bottom-left of the typing box — or right-click General / open '...' — to switch /s, /y, /1, /2 or filter Players Only, NPCs, System, Loot, and World.",
     },
     {
         titleKey = "Search, Pinned & Actions Menu",
         tagKey = "Actions",
         target = "detail_search_pinned_opts",
-        captionKey = "Press Ctrl+F (or use Search in '...' / Gear / top bar) to filter messages in the open tab. When a chat has pinned messages, a Pin pill lets you review or jump right to them. Open '...' (or Gear in Inline/Bubbles) for Schedule, Starred, Checklists/Polls, Folders, Archive, Character History, Watchlist, Mute, and Copy.",
+        captionKey = "Press Ctrl+F (or use Search in '...') to filter messages in the open tab. When a chat has pinned messages, a Pin pill lets you review or jump right to them. Open '...' for Schedule, Starred, Checklists/Polls, Folders, Archive, Character History, Watchlist, Mute, and Copy.",
     },
     {
-        titleKey = "Folder Tabs, Sticky Bar & Message Stream",
+        titleKey = "Scrollbar, History Jump & Message Stream",
         tagKey = "Messages",
         target = "detail_tabs_messages",
-        captionKey = "Switch chats from the clean top tabs or Whispers menu (right-click any tab to Pin, Filter, or Mute). The Sticky bar lets you jump to any group or day's start. Double-click any message to quote reply, right-click for reactions/actions, and use the bottom pill after scrolling up.",
+        captionKey = "Scroll smoothly anywhere with the mouse wheel or Blizzard-style side arrows. When scrolled up into older messages, the top jump bar lets you hop between day/group sessions and the bottom arrow jumps back to live chat. Double-click lines to quote reply or right-click for actions.",
     },
     {
         titleKey = "Quick Replies, Composer & Saved Drafts",
         tagKey = "Input & Drafts",
         target = "detail_composer",
-        captionKey = "Click the speech-bubble button inside the input box for 1-click Quick Replies (or show the bottom bar via '...'), and press ENTER or click to type. Drafts save per tab and channel (/s, /y, /1...) across /reload and logout, with '/' or '@' autocomplete, Alt+Up/Down history, and Shift+Click item links.",
+        captionKey = "Click 'Say:' in General to change send mode or click the speech-bubble button inside the input box for 1-click Quick Replies, and press ENTER or click to type. Drafts save per tab and channel (/s, /y, /1...) across /reload and logout, with '/' or '@' autocomplete and Shift+Click item links.",
     },
 }
 
@@ -16128,11 +17324,16 @@ local function ResolveQuickReplyDetailTarget(targetKind)
         end
         return (isOfficial and (qr.btnWindowMenu or qr.header)) or qr.btnThreadOpts or qr.infoBar or qr
     elseif targetKind == "detail_channel_filters" then
+        local dockedSkin = QuickReply._activeDockedSkinEb and QuickReply._activeDockedSkinEb._scDockedSkin
+        if dockedSkin and dockedSkin._btnChannel and dockedSkin._btnChannel:IsShown() then
+            out[#out + 1] = dockedSkin._btnChannel
+        end
+        addIfShown(qr.btnInputChannel)
         addIfShown(qr.btnGenChannel)
         addIfShown(qr.btnGenFilter)
         addIfShown(qr.btnWorldFilter)
         addIfShown(qr.btnGenDropdown)
-        return (#out > 0) and out or { qr.chipsBar, isOfficial and qr.header or qr.infoBar }
+        return (#out > 0) and out or { qr.chipsBar, isOfficial and (qr.btnWindowMenu or qr.header) or qr.infoBar }
     elseif targetKind == "detail_search_pinned_opts" then
         addIfShown(qr.btnMsgSearch)
         addIfShown(qr.btnPinned)
@@ -18335,7 +19536,7 @@ end
 
 local QUICK_REPLY_AUTOCLOSE_PRESETS = { 5, 10, 15, 20, 30, 45, 60 }
 local QUICK_REPLY_FADE_PRESETS = { 0, 5, 10, 15, 20, 30, 45, 60, 90, 120 }
-QuickReply._ALPHA_PRESETS = { 0, 15, 25, 40, 50, 65, 80, 90, 100 }
+QuickReply._ALPHA_PRESETS = { 0, 15, 25, 35, 50, 65, 80, 90, 100 }
 
 local function ApplyQuickReplyFadeOption(enabled, delaySec)
     if not (ns.db and ns.db.settings) then
@@ -18434,7 +19635,7 @@ function QuickReply:PopulateVisibilityMenu(root)
     local addRadio = root.CreateRadio or root.CreateCheckbox
     for _, sec in ipairs(QUICK_REPLY_FADE_PRESETS) do
         local lbl = (sec == 0 and L["Always transparent"])
-            or (sec == 15 and L["%d seconds (Default)"]:format(sec))
+            or (sec == 5 and L["%d seconds (Default)"]:format(sec))
             or L["%d seconds"]:format(sec)
         if addRadio then
             addRadio(root, lbl, function()
@@ -18476,7 +19677,8 @@ function QuickReply:PopulateVisibilityMenu(root)
         actSub:CreateDivider()
         for _, pct in ipairs(QuickReply._ALPHA_PRESETS) do
             local pLbl = (pct == 0 and L["0% (Clear background)"])
-                or (pct == 100 and L["100% (Opaque · Default)"])
+                or (pct == 35 and L["35% (Official WoW · Default)"])
+                or (pct == 100 and L["100% (Opaque)"])
                 or string.format("%d%%", pct)
             if subRadio then
                 subRadio(actSub, pLbl, function()
@@ -18648,6 +19850,19 @@ function QuickReply:OpenWindowMenu(anchorBtn)
                     end)
                 end
             end
+            if designSub.CreateDivider then
+                designSub:CreateDivider()
+            end
+            if designSub.CreateCheckbox then
+                designSub:CreateCheckbox(L["Remember design when switching from Official Chat"], function()
+                    return MinimapBtn:IsChatDesignRemembered()
+                end, function()
+                    QuickReply._menuActionPicked = true
+                    MinimapBtn:SetChatDesignRemembered(not MinimapBtn:IsChatDesignRemembered())
+                    if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                    if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+                end)
+            end
         end
         local isOffUnified = QuickReply.IsOfficialMinimalLayout and QuickReply:IsOfficialMinimalLayout()
         local curK = QuickReply.activeKey
@@ -18657,6 +19872,12 @@ function QuickReply:OpenWindowMenu(anchorBtn)
                 QuickReply._menuActionPicked = true
                 QuickReply:ToggleMsgSearchBar()
             end)
+            if curK == "ch:general" and ns.Chat.GetJoinedOfficialChannels then
+                local chSub = root:CreateButton(L["Send Channel inside General (/s, /y, /1, /2, /3...)"])
+                if chSub then
+                    QuickReply:PopulateGeneralChannelMenu(chSub)
+                end
+            end
             if type(curT.messages) == "table" and #curT.messages > 0 then
                 root:CreateButton(L["Copy Conversation"], function()
                     QuickReply._menuActionPicked = true
@@ -18733,7 +19954,9 @@ function QuickReply:OpenWindowMenu(anchorBtn)
             QuickReply._menuActionPicked = true
             QuickReply:SaveCurrentDraft()
             local k = QuickReply.activeKey
-            if QuickReply.frame then QuickReply.frame:Hide() end
+            if QuickReply.ReleaseKeyboardFocus then
+                QuickReply:ReleaseKeyboardFocus(false)
+            end
             if k and ns.NavigateToModule then
                 ns:NavigateToModule("chat", { threadKey = k })
             elseif ns.UI and ns.UI.ShowHub then
@@ -18769,6 +19992,11 @@ function QuickReply:OpenWindowMenu(anchorBtn)
                 QuickReply._menuActionPicked = true
                 QuickReply:SnapOverOfficialChat()
             end)
+        elseif QuickReply:CanRevertPreSnapLayout() then
+            root:CreateButton(L["Revert to Previous Position"], function()
+                QuickReply._menuActionPicked = true
+                QuickReply:RevertSnapToPrevious()
+            end)
         end
 
         root:CreateDivider()
@@ -18800,6 +20028,17 @@ function QuickReply:OpenWindowMenu(anchorBtn)
             if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
             QuickReply:Refresh()
         end)
+        if ns.Chat and ns.Chat.HasAnyDismissedReadyTab and ns.Chat:HasAnyDismissedReadyTab() then
+            root:CreateButton(L["Restore Default Tabs (Party, Guild)"], function()
+                QuickReply._menuActionPicked = true
+                if ns.Chat.RestoreDismissedReadyTabs then
+                    ns.Chat:RestoreDismissedReadyTabs()
+                end
+                if QuickReply.frame and QuickReply.frame:IsShown() then
+                    QuickReply:Refresh()
+                end
+            end)
+        end
         root:CreateButton(L["Customize Replies & Shortcuts..."], function()
             QuickReply._menuActionPicked = true
             if QuickReply.OpenConfigModal then
@@ -19139,10 +20378,13 @@ function QuickReply:UpdateMsgBgAnchors(f)
         f.dueBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 6, dueBottom)
         f.dueBar:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, dueBottom)
     end
-    local topRef = searchOpen and f.msgSearchBar or f.chipsBar
+    local isOff = self:IsOfficialMinimalLayout()
+    local topRef = searchOpen and f.msgSearchBar or (not isOff and f.chipsBar) or nil
     f.msgBg:ClearAllPoints()
     if topRef then
-        f.msgBg:SetPoint("TOPLEFT", topRef, "BOTTOMLEFT", 0, -3)
+        f.msgBg:SetPoint("TOPLEFT", topRef, "BOTTOMLEFT", 0, isOff and -3 or -3)
+    elseif isOff then
+        f.msgBg:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -30)
     else
         f.msgBg:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -96)
     end
@@ -19150,11 +20392,64 @@ function QuickReply:UpdateMsgBgAnchors(f)
     f._scMsgBgAnchorsReady = true
 end
 
+function QuickReply:SyncOfficialScrollbarTheme(f)
+    f = f or self.frame
+    if not f then return end
+    local isOff = self:IsOfficialMinimalLayout()
+    if f.btnScrollBottom then
+        if isOff then
+            if ns.Theme and ns.Theme.SetGhostAppearance then
+                ns.Theme:SetGhostAppearance(f.btnScrollBottom, {
+                    sig = "O_SCROLL_END",
+                    bg = { 0.08, 0.075, 0.065, 0.48 },
+                    hovBg = { 0.16, 0.14, 0.10, 0.78 },
+                    br = { 0.56, 0.45, 0.24, 0.65 },
+                    hovBr = { 0.90, 0.74, 0.34, 0.92 },
+                    text = { 0.98, 0.88, 0.56 },
+                    hovText = { 1.0, 1.0, 1.0 },
+                })
+            end
+            ns.Theme:StyleButton(f.btnScrollBottom, "ghost")
+        else
+            if ns.Theme and ns.Theme.SetGhostAppearance then
+                ns.Theme:SetGhostAppearance(f.btnScrollBottom, nil)
+            end
+            ns.Theme:StyleButton(f.btnScrollBottom, "default")
+        end
+        f.btnScrollBottom._scLastPillTxt = nil
+        self:SyncScrollBottomPill(f, false)
+    end
+    if f.msgScrollUpBtn then
+        if isOff then
+            ns.Theme:StyleButton(f.msgScrollUpBtn, "ghost")
+        end
+    end
+    if f.msgScrollDownBtn then
+        if isOff then
+            ns.Theme:StyleButton(f.msgScrollDownBtn, "ghost")
+        end
+    end
+    if f.msgScrollTrack and f.msgBg then
+        f.msgScrollTrack:ClearAllPoints()
+        if isOff and f.msgScrollUpBtn and f.msgScrollDownBtn then
+            f.msgScrollTrack:SetWidth(4)
+            f.msgScrollTrack:SetPoint("TOP", f.msgScrollUpBtn, "BOTTOM", 0, -2)
+            f.msgScrollTrack:SetPoint("BOTTOM", f.msgScrollDownBtn, "TOP", 0, 2)
+        elseif f.msgFrame then
+            f.msgScrollTrack:SetWidth(4)
+            f.msgScrollTrack:SetPoint("TOPLEFT", f.msgFrame, "TOPRIGHT", 3, -2)
+            f.msgScrollTrack:SetPoint("BOTTOMLEFT", f.msgFrame, "BOTTOMRIGHT", 3, 2)
+        end
+    end
+    self:UpdateMsgScrollbar(f)
+end
+
 function QuickReply:UpdateMsgScrollbar(f)
     if not (f and f.msgFrame and f.msgScrollTrack and f.msgScrollThumb) then
         return
     end
     local mf = f.msgFrame
+    local isOff = self:IsOfficialMinimalLayout()
     local maxRange = 0
     local off = 0
     local visFrac = nil
@@ -19179,10 +20474,25 @@ function QuickReply:UpdateMsgScrollbar(f)
     end
     if maxRange <= 0 and off <= 0 then
         f.msgScrollTrack:Hide()
+        if f.msgScrollUpBtn then f.msgScrollUpBtn:Hide() end
+        if f.msgScrollDownBtn then f.msgScrollDownBtn:Hide() end
         return
     end
+    if isOff then
+        if f.msgScrollUpBtn then
+            f.msgScrollUpBtn:SetShown(true)
+            f.msgScrollUpBtn:SetEnabled(off < maxRange)
+        end
+        if f.msgScrollDownBtn then
+            f.msgScrollDownBtn:SetShown(true)
+            f.msgScrollDownBtn:SetEnabled(off > 0)
+        end
+    else
+        if f.msgScrollUpBtn then f.msgScrollUpBtn:Hide() end
+        if f.msgScrollDownBtn then f.msgScrollDownBtn:Hide() end
+    end
     local trackH = f.msgScrollTrack:GetHeight() or 0
-    if trackH < 18 then
+    if trackH < 14 then
         f.msgScrollTrack:Hide()
         return
     end
@@ -19211,6 +20521,8 @@ function QuickReply:SyncStickySectionHeader(f, palette)
     if not (frame and frame.stickyHeader and frame.msgFrame and frame.msgBg) then
         return
     end
+    local isOffSticky = self:IsOfficialMinimalLayout()
+    frame.stickyHeader._scOfficialMinimal = isOffSticky
     local t = self.activeKey and ns.Chat and ns.Chat.threads and ns.Chat.threads[self.activeKey]
     local qActive = ((self._searchQuery or "") ~= "")
     local msgCount = (t and type(t.messages) == "table") and #t.messages or 0
@@ -19218,8 +20530,9 @@ function QuickReply:SyncStickySectionHeader(f, palette)
     local wantShow = false
     if t and msgCount > 0 and (not qActive) and ns.Theme and ns.Theme.SyncStickySectionBar then
         local pal = palette or ns.Theme:GetPalette()
+        frame.stickyHeader._scStickyBgOpacity = (self._surfaceBgAlpha ~= nil) and self._surfaceBgAlpha or 1.0
         wantShow = ns.Theme:SyncStickySectionBar(frame.stickyHeader, frame.msgFrame, frame._msgTrackState, isGroupThread, pal)
-        if wantShow then
+        if wantShow and (not isOffSticky) then
             if frame.stickyHeader._scStickyAlphaSet ~= true then
                 frame.stickyHeader._scStickyAlphaSet = true
                 if frame.stickyHeader.bgTex and frame.stickyHeader.bgTex.SetAlpha then
@@ -19234,15 +20547,14 @@ function QuickReply:SyncStickySectionHeader(f, palette)
         frame.stickyHeader._activeSec = nil
         frame.stickyHeader:Hide()
     end
-    local isOffSticky = self:IsOfficialMinimalLayout()
-    local stickySig = (wantShow and "1:" or "0:") .. (isOffSticky and "O" or "D")
+    local stickySig = (wantShow and "1:" or "0:") .. (isOffSticky and "O2" or "D")
     if frame._scStickyShown ~= wantShow or frame._scStickyStyleSig ~= stickySig then
         frame._scStickyShown = wantShow
         frame._scStickyStyleSig = stickySig
         frame.msgFrame:ClearAllPoints()
         if isOffSticky then
-            frame.msgFrame:SetPoint("TOPLEFT", frame.msgBg, "TOPLEFT", 2, wantShow and -24 or -2)
-            frame.msgFrame:SetPoint("BOTTOMRIGHT", frame.msgBg, "BOTTOMRIGHT", -10, 2)
+            frame.msgFrame:SetPoint("TOPLEFT", frame.msgBg, "TOPLEFT", 2, wantShow and -22 or -2)
+            frame.msgFrame:SetPoint("BOTTOMRIGHT", frame.msgBg, "BOTTOMRIGHT", -18, 2)
         else
             frame.msgFrame:SetPoint("TOPLEFT", frame.msgBg, "TOPLEFT", 8, wantShow and -26 or -6)
             frame.msgFrame:SetPoint("BOTTOMRIGHT", frame.msgBg, "BOTTOMRIGHT", -12, 6)
@@ -19299,6 +20611,52 @@ function QuickReply:CopyActiveThreadLog()
     end
 end
 
+function QuickReply:PopulateGeneralChannelMenu(root)
+    if not (root and ns.Chat and ns.Chat.GetJoinedOfficialChannels) then
+        return
+    end
+    local gTarget = ns.Chat.GetGeneralTargetInfo and ns.Chat:GetGeneralTargetInfo() or nil
+    local function FormatGenLabel(baseLbl, subKey)
+        local dTxt = ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(subKey) or nil
+        if type(dTxt) == "string" and dTxt ~= "" then
+            return baseLbl .. " |cffffd24d*|r"
+        end
+        return baseLbl
+    end
+    local function ApplyGenChoice(nextTarget)
+        QuickReply._menuActionPicked = true
+        QuickReply:SaveCurrentDraft()
+        if ns.Chat.SetGeneralTargetChannel then ns.Chat:SetGeneralTargetChannel(nextTarget) end
+        if _G.ChatFrame1EditBox and _G.ChatFrame1EditBox._scDockedSkin then
+            _G.ChatFrame1EditBox._scDockedSkin._scSkinGenDraft = nil
+        end
+        if QuickReply.frame and QuickReply.frame:IsShown() then
+            QuickReply:Refresh()
+            if QuickReply.activeKey == "ch:general" and QuickReply.SyncBlizzardStickyChannelForThread then
+                QuickReply:SyncBlizzardStickyChannelForThread("ch:general")
+            end
+            QuickReply:ReleaseKeyboardFocus(false)
+        end
+    end
+    root:CreateRadio(FormatGenLabel("/s · " .. L["Say"], "ch:general:say"), function()
+        return not (gTarget and (gTarget.channelId or gTarget.isYell))
+    end, function()
+        ApplyGenChoice(nil)
+    end)
+    root:CreateRadio(FormatGenLabel("/y · " .. L["Yell"], "ch:general:yell"), function()
+        return (gTarget and gTarget.isYell) == true
+    end, function()
+        ApplyGenChoice("yell")
+    end)
+    for _, ch in ipairs(ns.Chat:GetJoinedOfficialChannels()) do
+        root:CreateRadio(FormatGenLabel("/" .. tostring(ch.id) .. " · " .. ch.name, "ch:general:ch:" .. tostring(ch.id)), function()
+            return (gTarget and gTarget.channelId == ch.id) == true
+        end, function()
+            ApplyGenChoice(ch.id)
+        end)
+    end
+end
+
 function QuickReply:OpenGeneralChannelMenu(anchorBtn)
     if not (MenuUtil and MenuUtil.CreateContextMenu and ns.Chat and ns.Chat.GetJoinedOfficialChannels) then
         return
@@ -19307,46 +20665,7 @@ function QuickReply:OpenGeneralChannelMenu(anchorBtn)
     self._menuActionPicked = false
     MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
         root:CreateTitle(L["Send Channel inside General (/s, /y, /1, /2, /3...)"])
-        local gTarget = ns.Chat.GetGeneralTargetInfo and ns.Chat:GetGeneralTargetInfo() or nil
-        local function FormatGenLabel(baseLbl, subKey)
-            local dTxt = ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(subKey) or nil
-            if type(dTxt) == "string" and dTxt ~= "" then
-                return baseLbl .. " |cffffd24d*|r"
-            end
-            return baseLbl
-        end
-        local function ApplyGenChoice(nextTarget)
-            QuickReply._menuActionPicked = true
-            QuickReply:SaveCurrentDraft()
-            if ns.Chat.SetGeneralTargetChannel then ns.Chat:SetGeneralTargetChannel(nextTarget) end
-            if _G.ChatFrame1EditBox and _G.ChatFrame1EditBox._scDockedSkin then
-                _G.ChatFrame1EditBox._scDockedSkin._scSkinGenDraft = nil
-            end
-            if QuickReply.frame and QuickReply.frame:IsShown() then
-                QuickReply:Refresh()
-                if QuickReply.activeKey == "ch:general" and QuickReply.SyncBlizzardStickyChannelForThread then
-                    QuickReply:SyncBlizzardStickyChannelForThread("ch:general")
-                end
-                QuickReply:ReleaseKeyboardFocus(false)
-            end
-        end
-        root:CreateRadio(FormatGenLabel("/s · " .. L["Say"], "ch:general:say"), function()
-            return not (gTarget and (gTarget.channelId or gTarget.isYell))
-        end, function()
-            ApplyGenChoice(nil)
-        end)
-        root:CreateRadio(FormatGenLabel("/y · " .. L["Yell"], "ch:general:yell"), function()
-            return (gTarget and gTarget.isYell) == true
-        end, function()
-            ApplyGenChoice("yell")
-        end)
-        for _, ch in ipairs(ns.Chat:GetJoinedOfficialChannels()) do
-            root:CreateRadio(FormatGenLabel("/" .. tostring(ch.id) .. " · " .. ch.name, "ch:general:ch:" .. tostring(ch.id)), function()
-                return (gTarget and gTarget.channelId == ch.id) == true
-            end, function()
-                ApplyGenChoice(ch.id)
-            end)
-        end
+        QuickReply:PopulateGeneralChannelMenu(root)
     end)
 end
 
@@ -19474,16 +20793,29 @@ function QuickReply:SyncScrollBottomPill(f, resetCount)
         f._scrollUnreadNew = 0
     end
     local n = f._scrollUnreadNew or 0
-    local wantTxt = (n > 0) and ("v " .. L["Latest"] .. " |cff4ade80(" .. tostring(n) .. ")|r") or ("v " .. L["Latest"])
-    if f.btnScrollBottom._scLastPillTxt ~= wantTxt then
-        f.btnScrollBottom._scLastPillTxt = wantTxt
+    local isOff = self:IsOfficialMinimalLayout()
+    local wantTxt
+    if isOff then
+        local endTag = "|TInterface\\ChatFrame\\UI-ChatIcon-ScrollEnd-Up:14:14:0:0|t"
+        wantTxt = (n > 0) and (endTag .. " |cff4ade80+" .. tostring(n) .. "|r") or endTag
+    else
+        wantTxt = (n > 0) and ("v " .. L["Latest"] .. " |cff4ade80(" .. tostring(n) .. ")|r") or ("v " .. L["Latest"])
+    end
+    local modeSig = (isOff and "O:" or "D:") .. wantTxt
+    if f.btnScrollBottom._scLastPillTxt ~= modeSig then
+        f.btnScrollBottom._scLastPillTxt = modeSig
         if ns.Theme and ns.Theme.SetButtonText and ns.Theme.AutoFitButton then
             ns.Theme:SetButtonText(f.btnScrollBottom, wantTxt)
-            ns.Theme:AutoFitButton(f.btnScrollBottom, 60, 12, 140)
+            if isOff then
+                ns.Theme:AutoFitButton(f.btnScrollBottom, 22, 6, 68)
+                f.btnScrollBottom:SetHeight(20)
+            else
+                ns.Theme:AutoFitButton(f.btnScrollBottom, 60, 12, 140)
+            end
         end
     end
     f.btnScrollBottom:ClearAllPoints()
-    f.btnScrollBottom:SetPoint("BOTTOMRIGHT", f.msgFrame, "BOTTOMRIGHT", -2, 2)
+    f.btnScrollBottom:SetPoint("BOTTOMRIGHT", f.msgFrame, "BOTTOMRIGHT", isOff and -4 or -2, 2)
     f.btnScrollBottom:SetShown(not atBot)
 end
 
@@ -20012,15 +21344,19 @@ function QuickReply:LayoutHeaderBar(f, pendingList)
     if isOfficial then
         if f.btnAskChromie then f.btnAskChromie:Hide() end
         if f.btnTextSize then f.btnTextSize:Hide() end
+        if f.btnGenChannel then f.btnGenChannel:Hide() end
+        if f.btnGenDropdown then f.btnGenDropdown:Hide() end
+        if f.btnHeaderUnread then f.btnHeaderUnread:Hide() end
+        if f.toolbarLabel then f.toolbarLabel:Hide() end
         local offOrder = f._offHdrOrderScratch
         if not offOrder then
             offOrder = {
                 f.btnClose, f.btnHelp, f.btnLock, f.btnWindowMenu, f.btnNewChat,
-                f.btnMentionCfg, f.btnPinned, f.btnWorldFilter, f.btnGenChannel, f.btnCheckWho,
+                f.btnMentionCfg, f.btnPinned, f.btnWorldFilter, f.btnCheckWho,
             }
             f._offHdrOrderScratch = offOrder
         end
-        local rSig = "O:" .. tostring(winW) .. ":"
+        local rSig = "O2:" .. tostring(winW) .. ":"
         for i = 1, #offOrder do
             local hb = offOrder[i]
             local vis = (hb and hb:IsShown()) == true
@@ -20030,94 +21366,35 @@ function QuickReply:LayoutHeaderBar(f, pendingList)
             f._scHeaderGroupSig = rSig
             f._scHeaderGrouped = true
             local prevR = nil
+            local rightUsed = 0
+            local btnLvl = ((f.chipsBar and f.chipsBar.GetFrameLevel and f.chipsBar:GetFrameLevel()) or (hdr:GetFrameLevel() or 2)) + 3
             for i = 1, #offOrder do
                 local hb = offOrder[i]
                 if hb and hb:IsShown() then
+                    local bw = math.ceil(hb._scAutoFitW or hb:GetWidth() or 18)
                     hb:ClearAllPoints()
                     if not prevR then
-                        hb:SetPoint("RIGHT", hdr, "RIGHT", -3, 0)
+                        hb:SetPoint("RIGHT", hdr, "RIGHT", -2, 0)
+                        rightUsed = bw + 2
                     else
                         hb:SetPoint("RIGHT", prevR, "LEFT", -2, 0)
+                        rightUsed = rightUsed + bw + 2
+                    end
+                    if hb.SetFrameLevel then
+                        hb:SetFrameLevel(btnLvl)
                     end
                     prevR = hb
                 end
             end
             f._offHdrLeftmostBtn = prevR
+            f._offHdrRightReservedW = rightUsed + 4
+            if f.chipsBar and f._scOffChipsRightW ~= f._offHdrRightReservedW then
+                f._scOffChipsRightW = f._offHdrRightReservedW
+                f.chipsBar:ClearAllPoints()
+                f.chipsBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -3)
+                f.chipsBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -(6 + f._offHdrRightReservedW), -3)
+            end
             f._scHdrLeftSig = nil
-        end
-
-        local otherUnread = 0
-        local pending = pendingList or (ns.Chat and ns.Chat.GetQuickReplyThreads and ns.Chat:GetQuickReplyThreads())
-        if pending then
-            for _, item in ipairs(pending) do
-                if item.key ~= self.activeKey and not item.muted and (item.unread or 0) > 0 then
-                    otherUnread = otherUnread + (item.unread or 0)
-                end
-            end
-        end
-        local rightUsed = 12
-        for i = 1, #offOrder do
-            local hc = offOrder[i]
-            if hc and hc:IsShown() then
-                rightUsed = rightUsed + math.ceil(hc._scAutoFitW or hc:GetWidth() or 18) + 2
-            end
-        end
-        local leftAvail = math.max(0, winW - 16 - rightUsed)
-        if f.btnHeaderUnread then
-            if otherUnread > 0 and leftAvail >= 34 then
-                if f.btnHeaderUnread._otherUnread ~= otherUnread then
-                    f.btnHeaderUnread._otherUnread = otherUnread
-                    ns.Theme:SetButtonText(f.btnHeaderUnread, "|cff4ade80+" .. tostring(otherUnread) .. "|r")
-                    ns.Theme:AutoFitButton(f.btnHeaderUnread, 24, 8, 44)
-                    f.btnHeaderUnread:SetHeight(18)
-                end
-                f.btnHeaderUnread:Show()
-                leftAvail = leftAvail - math.ceil(f.btnHeaderUnread._scAutoFitW or f.btnHeaderUnread:GetWidth() or 26) - 4
-            else
-                f.btnHeaderUnread._otherUnread = 0
-                f.btnHeaderUnread:Hide()
-            end
-        end
-        if f.toolbarLabel then
-            local wantBrand = f._officialHdrTitle or L["SC Chat"]
-            local brandChanged = (f.toolbarLabel._scLastBrand ~= wantBrand)
-            if brandChanged then
-                f.toolbarLabel._scLastBrand = wantBrand
-                f.toolbarLabel:SetText(wantBrand)
-                f._scHdrLeftSig = nil
-            end
-            local showLbl = (leftAvail >= 24)
-            local showUnreadBtn = (f.btnHeaderUnread and f.btnHeaderUnread:IsShown()) == true
-            local leftStop = f._offHdrLeftmostBtn or f.btnNewChat
-            local dropShow = (f.btnGenDropdown and f.btnGenDropdown:IsShown()) == true
-            local leftSig = "O:" .. (showLbl and "1:" or "0:") .. (showUnreadBtn and "1:" or "0:") .. (dropShow and "1:" or "0:") .. tostring(math.floor(leftAvail)) .. ":" .. tostring(leftStop ~= nil) .. ":" .. tostring(wantBrand)
-            if f._scHdrLeftSig ~= leftSig then
-                f._scHdrLeftSig = leftSig
-                f.toolbarLabel:SetShown(showLbl)
-                f.toolbarLabel:ClearAllPoints()
-                f.toolbarLabel:SetPoint("LEFT", hdr, "LEFT", 6, 0)
-                f.toolbarLabel:SetWidth(0)
-                local rawLblW = showLbl and (math.ceil((f.toolbarLabel.GetStringWidth and f.toolbarLabel:GetStringWidth()) or 72) + 2) or 0
-                if showUnreadBtn then
-                    local fitW = math.max(24, math.min(leftAvail, rawLblW))
-                    f.toolbarLabel:SetWidth(fitW)
-                    f.btnHeaderUnread:ClearAllPoints()
-                    if showLbl then
-                        f.btnHeaderUnread:SetPoint("LEFT", f.toolbarLabel, "RIGHT", 4, 0)
-                    else
-                        f.btnHeaderUnread:SetPoint("LEFT", hdr, "LEFT", 6, 0)
-                    end
-                elseif leftStop then
-                    f.toolbarLabel:SetPoint("RIGHT", leftStop, "LEFT", -6, 0)
-                end
-                if f.btnGenDropdown and dropShow and showLbl then
-                    local capW = math.max(48, math.min(leftAvail, rawLblW + 6))
-                    f.btnGenDropdown:ClearAllPoints()
-                    f.btnGenDropdown:SetPoint("TOPLEFT", hdr, "TOPLEFT", 4, -1)
-                    f.btnGenDropdown:SetPoint("BOTTOMLEFT", hdr, "BOTTOMLEFT", 4, 1)
-                    f.btnGenDropdown:SetWidth(capW)
-                end
-            end
         end
         return
     end
@@ -20582,7 +21859,7 @@ function QuickReply:LayoutInfoBarActions(f, state)
         end
     end
     if f.btnGenDropdown then
-        f.btnGenDropdown:SetShown(isGen or isWorld or isLoot)
+        f.btnGenDropdown:SetShown((not isOfficial) and (isGen or isWorld or isLoot))
     end
     if f.btnGenFilter then
         local showGenFilt = isGen and (not isOfficial)
@@ -20667,25 +21944,25 @@ function QuickReply:LayoutInfoBarActions(f, state)
         end
     end
     if f.btnGenChannel then
-        f.btnGenChannel:SetShown(isGen)
-        if isGen then
+        f.btnGenChannel:SetShown((not isOfficial) and isGen)
+        if (not isOfficial) and isGen then
             local gT = ns.Chat and ns.Chat.GetGeneralTargetInfo and ns.Chat:GetGeneralTargetInfo() or nil
             local chLbl = (gT and gT.channelId and ("/" .. tostring(gT.channelId)))
                 or (gT and gT.isYell and "/y")
                 or "/s"
             local chText = chLbl .. " v"
             local fontRev = (ns.Theme and ns.Theme._fontScaleRev) or 0
-            local gcVar = isOfficial and "ghost" or "default"
+            local gcVar = "default"
             if f.btnGenChannel._scChTxt ~= chText or f.btnGenChannel._scChFontRev ~= fontRev or f.btnGenChannel._scChVar ~= gcVar then
                 f.btnGenChannel._scChTxt = chText
                 f.btnGenChannel._scChFontRev = fontRev
                 f.btnGenChannel._scChVar = gcVar
                 ns.Theme:StyleButton(f.btnGenChannel, gcVar)
                 ns.Theme:SetButtonText(f.btnGenChannel, chText)
-                ns.Theme:AutoFitButton(f.btnGenChannel, isOfficial and 32 or 38, isOfficial and 10 or 16, 98)
-                f.btnGenChannel:SetHeight(isOfficial and 18 or 20)
+                ns.Theme:AutoFitButton(f.btnGenChannel, 38, 16, 98)
+                f.btnGenChannel:SetHeight(20)
             end
-            if (not isOfficial) and f.btnGenChannel.SetBackdropBorderColor and state.toneRgb then
+            if f.btnGenChannel.SetBackdropBorderColor and state.toneRgb then
                 f.btnGenChannel:SetBackdropBorderColor(state.toneRgb[1], state.toneRgb[2], state.toneRgb[3], 0.85)
             end
         end
@@ -20823,11 +22100,51 @@ function QuickReply:BuildMsgViewportExtras(f, Theme)
     end)
     f.msgSearchBox = sBox
 
-    -- Sleek 4px vertical scrollbar on right edge of msgBg
+    -- Sleek 4px vertical scrollbar + Blizzard scroll arrows on right edge of msgBg
+    local scrollUpBtn = Theme:CreateButton(f.msgBg, 14, 14, "", "ghost")
+    Theme:ConfigureIconButton(scrollUpBtn, 14, 14, "Interface\\ChatFrame\\UI-ChatIcon-ScrollUp-Up", {
+        size = 13,
+        color = { 0.88, 0.78, 0.56 },
+    })
+    scrollUpBtn:SetPoint("TOPRIGHT", f.msgBg, "TOPRIGHT", -2, -2)
+    scrollUpBtn:SetFrameLevel((f.msgFrame:GetFrameLevel() or 2) + 6)
+    scrollUpBtn:SetScript("OnClick", function()
+        if f.msgFrame and f.msgFrame.ScrollUp then
+            f.msgFrame:ScrollUp()
+            f._scExplicitHistoryBrowse = (not f.msgFrame.AtBottom) or (f.msgFrame:AtBottom() == false)
+            QuickReply:SyncScrollBottomPill(f, false)
+            QuickReply:UpdateMsgScrollbar(f)
+            QuickReply:SyncStickySectionHeader(f)
+        end
+    end)
+    scrollUpBtn:Hide()
+    f.msgScrollUpBtn = scrollUpBtn
+
+    local scrollDownBtn = Theme:CreateButton(f.msgBg, 14, 14, "", "ghost")
+    Theme:ConfigureIconButton(scrollDownBtn, 14, 14, "Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up", {
+        size = 13,
+        color = { 0.88, 0.78, 0.56 },
+    })
+    scrollDownBtn:SetPoint("BOTTOMRIGHT", f.msgBg, "BOTTOMRIGHT", -2, 2)
+    scrollDownBtn:SetFrameLevel((f.msgFrame:GetFrameLevel() or 2) + 6)
+    scrollDownBtn:SetScript("OnClick", function()
+        if f.msgFrame and f.msgFrame.ScrollDown then
+            f.msgFrame:ScrollDown()
+            if f.msgFrame.AtBottom and f.msgFrame:AtBottom() ~= false then
+                f._scExplicitHistoryBrowse = nil
+            end
+            QuickReply:SyncScrollBottomPill(f, false)
+            QuickReply:UpdateMsgScrollbar(f)
+            QuickReply:SyncStickySectionHeader(f)
+        end
+    end)
+    scrollDownBtn:Hide()
+    f.msgScrollDownBtn = scrollDownBtn
+
     local track = CreateFrame("Frame", nil, f.msgBg)
     track:SetWidth(4)
-    track:SetPoint("TOPLEFT", f.msgFrame, "TOPRIGHT", 3, -2)
-    track:SetPoint("BOTTOMLEFT", f.msgFrame, "BOTTOMRIGHT", 3, 2)
+    track:SetPoint("TOP", scrollUpBtn, "BOTTOM", 0, -2)
+    track:SetPoint("BOTTOM", scrollDownBtn, "TOP", 0, 2)
     track:SetFrameLevel((f.msgFrame:GetFrameLevel() or 2) + 6)
     local tBg = track:CreateTexture(nil, "BACKGROUND")
     tBg:SetAllPoints()
@@ -20989,8 +22306,8 @@ local function BuildQuickReplyFrameUnsafe(self, f)
 
     -- Top action & drag bar (separated cleanly from player info so names never clip)
     local header = CreateFrame("Frame", nil, f, "BackdropTemplate")
-    header:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -5)
-    header:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -5)
+    header:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -3)
+    header:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -3)
     header:SetHeight(22)
     header:EnableMouse(true)
     f.header = header
@@ -21067,7 +22384,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
     local btnHelp = Theme:CreateHelpButton(
         header,
         L["Quick Reply Guide"],
-        L["Chat Design & Minimalist Tabs: By default SC Chat uses the clean Official WoW inline layout (single top strip, folder tabs, classic [Player] chat format, zero clutter), and '...' -> Chat Design lets you switch live anytime to Inline Modern or Speech Bubbles. General focuses cleanly on players (/s, /y, /1...), while 'World', 'Loot', and [SC] isolate logs and alerts."] .. "\n\n" .. L["Unified Menu & Actions: Click the top filter bar (or open '...') for tab filters, Character History ('This char' or alts), Search (Ctrl+F), Thread Actions, Lock & Position, Text Size, Transparency & Official Chat Snap (Inline/Bubbles also keep the Gear bar and Padlock visible). '+' starts 1-on-1 chats, and the Padlock appears in Official mode whenever locked."] .. "\n\n" .. L["Smart Focus & Message Superpowers: Never steals movement keys on login — press ENTER or click below to type, keeping drafts across /reload and logout. Double-click any line or bubble to quote reply, right-click for reactions/actions, use '/' or '@' autocomplete, and click the speech-bubble button inside the typing bar for 1-click Quick Replies."],
+        L["Official WoW Tabs & Transparency: By default SC Chat uses the authentic translucent WoW look with rounded folder tabs directly on the top row (General, Party, Guild, plus World/Loot/SC) and matches Blizzard's light idle opacity, gently warming on hover/typing. Switch live via '...' -> Chat Design between Official WoW, Inline Modern, and Speech Bubbles."] .. "\n\n" .. L["Minimalist Tools & Channels: Click 'Say:' (or '/1:') right on the typing bar — or right-click General / '...' — to switch outgoing channels and feed filters. 'Whispers' collects DMs, '+' opens new chats, and '...' holds Search (Ctrl+F), Character History, Actions, Lock, Transparency & Logs."] .. "\n\n" .. L["Smart Focus & Message Superpowers: Never steals movement keys on login — press ENTER or click below to type, keeping drafts across /reload and logout. Double-click any line or bubble to quote reply, right-click for reactions/actions, use '/' or '@' autocomplete, and click the speech-bubble button inside the typing bar for 1-click Quick Replies."],
         L["Click '?' anytime to launch Chromie's Quick Reply tour and optionally click 'Explore more window parts >' to inspect every control individually."],
         20
     )
@@ -21573,6 +22890,12 @@ local function BuildQuickReplyFrameUnsafe(self, f)
         if f.msgScrollTrack then
             Theme:AttachWheelForwarder(f.msgScrollTrack, msgFrame)
         end
+        if f.msgScrollUpBtn then
+            Theme:AttachWheelForwarder(f.msgScrollUpBtn, msgFrame)
+        end
+        if f.msgScrollDownBtn then
+            Theme:AttachWheelForwarder(f.msgScrollDownBtn, msgFrame)
+        end
         if f.msgScrollThumb then
             Theme:AttachWheelForwarder(f.msgScrollThumb, msgFrame)
         end
@@ -21655,6 +22978,28 @@ local function BuildQuickReplyFrameUnsafe(self, f)
     inputPrefixFs:SetWordWrap(false)
     inputPrefixFs:SetText("")
     f.inputPrefixFs = inputPrefixFs
+
+    local btnInputChannel = CreateFrame("Button", nil, inputWrap)
+    btnInputChannel:SetPoint("TOPLEFT", inputPrefixFs, "TOPLEFT", -4, 3)
+    btnInputChannel:SetPoint("BOTTOMRIGHT", inputPrefixFs, "BOTTOMRIGHT", 4, -3)
+    local inChHl = btnInputChannel:CreateTexture(nil, "HIGHLIGHT")
+    inChHl:SetAllPoints()
+    inChHl:SetColorTexture(1.0, 0.85, 0.35, 0.16)
+    btnInputChannel:SetScript("OnClick", function(selfBtn)
+        QuickReply:OpenGeneralChannelMenu(selfBtn)
+    end)
+    btnInputChannel:SetScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:SetText(L["Switch Channel"], 1.0, 0.85, 0.25)
+        GameTooltip:AddLine(L["Click to switch send channel (/s, /y, /1, /2, /3...)"], 0.90, 0.93, 0.96, true)
+        GameTooltip:Show()
+    end)
+    btnInputChannel:SetScript("OnLeave", function(selfBtn)
+        if GameTooltip and GameTooltip:IsOwned(selfBtn) then GameTooltip:Hide() end
+    end)
+    btnInputChannel:Hide()
+    f.btnInputChannel = btnInputChannel
 
     local inputBox = Theme:CreateEditBox(inputWrap, {
         name = "SocialCentralQuickReplyInput",
@@ -22629,8 +23974,11 @@ local function BuildQuickReplyFrameUnsafe(self, f)
                     and (not (QuickReply.IsMouseOverHigherBlizzardBlocker and QuickReply:IsMouseOverHigherBlizzardBlocker()))
                 local fadeOn, fadeDelay = QuickReply:GetFadeDelaySettings()
                 if fadeOn and (fadeDelay > 0) and (not hoveringNow) and (not QuickReply._combatFaded) and (QuickReply._bgTargetIsActive == true) then
-                    local lastAct = math.max(QuickReply._lastOpaqueActivityAt or 0, QuickReply._lastInteractAt or 0, QuickReply.lastInputAt or 0, QuickReply.openedAt or 0)
-                    local rem = fadeDelay - (now - lastAct)
+                    local openUntil = (QuickReply.openedAt or 0) + math.min(fadeDelay, 2.5)
+                    local hoverUntil = (QuickReply._lastHoverActivityAt or 0) + math.min(fadeDelay, 1.2)
+                    local actUntil = math.max(QuickReply._lastOpaqueActivityAt or 0, QuickReply._lastInteractAt or 0, QuickReply.lastInputAt or 0) + fadeDelay
+                    local targetEnd = math.max(openUntil, hoverUntil, actUntil)
+                    local rem = targetEnd - now
                     if rem > 0.05 and C_Timer and C_Timer.After then
                         local wantWakeAt = now + rem
                         QuickReply._idleWakeTargetAt = wantWakeAt
@@ -23269,9 +24617,10 @@ local function LayoutQuickReplyChipsBar(f, pending)
         return
     end
 
+    local hdrRightW = QuickReply:IsOfficialMinimalLayout() and (f._offHdrRightReservedW or 88) or 0
     local whispW = (f.btnWhispers and math.floor((f.btnWhispers._scAutoFitW or f.btnWhispers:GetWidth() or 86) + 0.5)) or 0
-    local barW = math.max(96, math.floor((f:GetWidth() or 430) - 12) - whispW - 6)
-    local chipCapW = (#pending >= 3) and math.min(barW, 152) or barW
+    local barW = math.max(96, math.floor((f:GetWidth() or 430) - 12 - hdrRightW) - whispW - 6)
+    local chipCapW = (#pending >= 3) and math.min(barW, 146) or barW
     local widths = f._chipWidthsScratch
     if not widths then
         widths = {}
@@ -23352,11 +24701,11 @@ local function LayoutQuickReplyChipsBar(f, pending)
                     ns.Theme:SetButtonText(btn, dotPrefix .. mutePrefix .. fullName .. dueTag .. suffix)
                 end
             end
-            if btn._pinRule then
-                btn._pinRule:SetShown(itemPin and not itemAlways)
-            end
             local isOffTab = QuickReply:IsOfficialMinimalLayout()
-            local tabStyleSig = (isOffTab and "O:" or "D:") .. (isSelChip and "1:" or "0:") .. (itemUnread > 0 and not itemMuted and "U" or "N")
+            if btn._pinRule then
+                btn._pinRule:SetShown((not isOffTab) and itemPin and not itemAlways)
+            end
+            local tabStyleSig = (isOffTab and "O2:" or "D:") .. (isSelChip and "1:" or "0:") .. (itemUnread > 0 and not itemMuted and "U" or "N") .. (itemDraft and ":D" or ":C")
             local thrObj = item.key and ns.Chat and ns.Chat.threads and ns.Chat.threads[item.key]
             local cKind = (thrObj and thrObj.kind) or item.kind or "WHISPER"
             local cToneKey = ns.Theme and ns.Theme.GetChatToneForKind and ns.Theme:GetChatToneForKind(cKind)
@@ -23367,43 +24716,45 @@ local function LayoutQuickReplyChipsBar(f, pending)
                     btn._scThemeStale = nil
                     btn._scChipStyleSig = tabStyleSig
                     btn._scActive = false
+                    local hasTabUnr = (itemUnread > 0 and not itemMuted)
                     if ns.Theme.SetGhostAppearance then
-                        local hasTabUnr = (itemUnread > 0 and not itemMuted)
                         if isSelChip then
                             ns.Theme:SetGhostAppearance(btn, {
-                                sig = "O_SEL:" .. tostring(cToneKey or cKind),
-                                bg = { cAcc[1], cAcc[2], cAcc[3], 0.16 },
-                                hovBg = { cAcc[1], cAcc[2], cAcc[3], 0.24 },
+                                sig = "OFF_WOW_SEL",
+                                bg = { 0, 0, 0, 0 },
+                                hovBg = { 0, 0, 0, 0 },
                                 br = { 0, 0, 0, 0 },
-                                hovBr = { cAcc[1], cAcc[2], cAcc[3], 0.42 },
-                                text = { 1.0, 1.0, 1.0 },
-                                hovText = { 1.0, 1.0, 1.0 },
+                                hovBr = { 0, 0, 0, 0 },
+                                text = { 1.0, 0.86, 0.08 },
+                                hovText = { 1.0, 0.96, 0.55 },
                             })
                         elseif hasTabUnr then
                             ns.Theme:SetGhostAppearance(btn, {
-                                sig = "O_UNR:" .. tostring(cToneKey or cKind),
-                                bg = { cAcc[1], cAcc[2], cAcc[3], 0.06 },
-                                hovBg = { cAcc[1], cAcc[2], cAcc[3], 0.18 },
+                                sig = "OFF_WOW_UNR",
+                                bg = { 0, 0, 0, 0 },
+                                hovBg = { 0, 0, 0, 0 },
                                 br = { 0, 0, 0, 0 },
-                                hovBr = { cAcc[1], cAcc[2], cAcc[3], 0.35 },
-                                text = { 1.0, 0.92, 0.65 },
-                                hovText = { 1.0, 1.0, 1.0 },
+                                hovBr = { 0, 0, 0, 0 },
+                                text = { 0.88, 0.96, 0.72 },
+                                hovText = { 1.0, 1.0, 0.82 },
                             })
                         else
                             ns.Theme:SetGhostAppearance(btn, {
-                                sig = "O_IDLE",
+                                sig = "OFF_WOW_IDLE",
                                 bg = { 0, 0, 0, 0 },
-                                hovBg = { 0.18, 0.20, 0.24, 0.22 },
+                                hovBg = { 0, 0, 0, 0 },
                                 br = { 0, 0, 0, 0 },
-                                hovBr = { 0.50, 0.46, 0.36, 0.28 },
-                                text = { 0.80, 0.84, 0.90 },
-                                hovText = { 1.0, 1.0, 1.0 },
+                                hovBr = { 0, 0, 0, 0 },
+                                text = { 0.78, 0.72, 0.48 },
+                                hovText = { 1.0, 0.94, 0.68 },
                             })
                         end
                     end
                     ns.Theme:StyleButton(btn, "ghost")
+                    QuickReply:SyncOfficialChipArt(btn, isSelChip, hasTabUnr, itemDraft)
                 end
             else
+                QuickReply:HideOfficialChipArt(btn)
                 if btn._scActive ~= isSelChip or needTextUpdate or btn._scThemeStale or btn._scChipStyleSig ~= tabStyleSig then
                     btn._scThemeStale = nil
                     btn._scChipStyleSig = tabStyleSig
@@ -23415,15 +24766,20 @@ local function LayoutQuickReplyChipsBar(f, pending)
                 end
             end
             if btn._toneRule then
-                local hasTabUnread = (itemUnread > 0 and not itemMuted)
-                if btn._scToneRuleKind ~= cKind or btn._scToneRuleSel ~= isSelChip or btn._scToneRuleUnread ~= hasTabUnread or btn._scToneRuleOff ~= isOffTab then
-                    btn._scToneRuleKind = cKind
-                    btn._scToneRuleSel = isSelChip
-                    btn._scToneRuleUnread = hasTabUnread
-                    btn._scToneRuleOff = isOffTab
-                    btn._toneRule:SetHeight(isSelChip and (isOffTab and 2 or 3) or (isOffTab and 1 or 2))
-                    local ruleA = isSelChip and (isOffTab and 0.96 or 1.0) or (hasTabUnread and 0.82 or (isOffTab and 0.20 or 0.45))
-                    btn._toneRule:SetVertexColor(cAcc[1], cAcc[2], cAcc[3], ruleA)
+                if isOffTab then
+                    btn._toneRule:Hide()
+                else
+                    btn._toneRule:Show()
+                    local hasTabUnread = (itemUnread > 0 and not itemMuted)
+                    if btn._scToneRuleKind ~= cKind or btn._scToneRuleSel ~= isSelChip or btn._scToneRuleUnread ~= hasTabUnread or btn._scToneRuleOff ~= isOffTab then
+                        btn._scToneRuleKind = cKind
+                        btn._scToneRuleSel = isSelChip
+                        btn._scToneRuleUnread = hasTabUnread
+                        btn._scToneRuleOff = isOffTab
+                        btn._toneRule:SetHeight(isSelChip and 3 or 2)
+                        local ruleA = isSelChip and 1.0 or (hasTabUnread and 0.82 or 0.45)
+                        btn._toneRule:SetVertexColor(cAcc[1], cAcc[2], cAcc[3], ruleA)
+                    end
                 end
             end
             local chipFontRev = (ns.Theme and ns.Theme._fontScaleRev) or 0
@@ -23435,11 +24791,19 @@ local function LayoutQuickReplyChipsBar(f, pending)
             elseif needTextUpdate or btn._scLastChipCapW ~= chipCapW or btn._scLastChipFontRev ~= chipFontRev or not btn._scAutoFitW then
                 btn._scLastChipCapW = chipCapW
                 btn._scLastChipFontRev = chipFontRev
-                ns.Theme:AutoFitButton(btn, 44, 14, chipCapW)
+                ns.Theme:AutoFitButton(btn, isOffTab and 46 or 44, isOffTab and 18 or 14, chipCapW)
+            end
+            if isOffTab then
+                QuickReply:SyncOfficialChipArt(btn, isSelChip, (itemUnread > 0 and not itemMuted), itemDraft)
+                if btn.label and not btn._scOffShadow then
+                    btn._scOffShadow = true
+                    if btn.label.SetShadowColor then btn.label:SetShadowColor(0, 0, 0, 0.95) end
+                    if btn.label.SetShadowOffset then btn.label:SetShadowOffset(1, -1) end
+                end
             end
             local bw = math.floor((btn._scAutoFitW or btn:GetWidth() or 60) + 0.5)
             widths[i] = bw
-            totalW = totalW + bw + ((i > 1) and 4 or 0)
+            totalW = totalW + bw + ((i > 1) and (isOffTab and 4 or 4) or 0)
         end
     end
 
@@ -23461,18 +24825,27 @@ local function LayoutQuickReplyChipsBar(f, pending)
         if f.chipsPrevBtn and f.chipsPrevBtn:IsShown() then f.chipsPrevBtn:Hide() end
         if f.chipsNextBtn and f.chipsNextBtn:IsShown() then f.chipsNextBtn:Hide() end
         if f.chipsPageText and f.chipsPageText:IsShown() then f.chipsPageText:Hide() end
+        local chipGap = QuickReply:IsOfficialMinimalLayout() and 4 or 4
         local cx = 0
+        local actBtn = nil
         for i = 1, #pending do
             local btn = f.chips[i]
             if btn then
                 if btn._scLastChipX ~= cx or not btn:IsShown() then
                     btn._scLastChipX = cx
                     btn:ClearAllPoints()
-                    btn:SetPoint("LEFT", f.chipsBar, "LEFT", cx, 0)
+                    btn:SetPoint("BOTTOMLEFT", f.chipsBar, "BOTTOMLEFT", cx, 0)
                     btn:Show()
                 end
-                cx = cx + (widths[i] or 60) + 4
+                if pending[i] and pending[i].key == activeKeyNow then
+                    actBtn = btn
+                end
+                cx = cx + (widths[i] or 60) + chipGap
             end
+        end
+        f._activeOfficialTabBtn = actBtn
+        if QuickReply:IsOfficialMinimalLayout() then
+            QuickReply:SyncOfficialTopSeam(f, actBtn)
         end
         return
     end
@@ -23499,7 +24872,8 @@ local function LayoutQuickReplyChipsBar(f, pending)
         local bw = widths[i] or 60
         if btn and (not btn._chipIsIconOnly) and bw > availW then
             btn._scLastChipCapW = availW
-            ns.Theme:AutoFitButton(btn, 44, 14, availW)
+            local isOffChip = QuickReply:IsOfficialMinimalLayout()
+            ns.Theme:AutoFitButton(btn, isOffChip and 46 or 44, isOffChip and 18 or 14, availW)
             bw = math.floor((btn._scAutoFitW or btn:GetWidth() or availW) + 0.5)
             widths[i] = bw
         end
@@ -23563,7 +24937,9 @@ local function LayoutQuickReplyChipsBar(f, pending)
         end
     end
 
+    local chipGap = QuickReply:IsOfficialMinimalLayout() and 4 or 4
     local cx = 0
+    local actBtn = nil
     local showList = pages[pageIdx]
     if showList then
         for _, idx in ipairs(showList) do
@@ -23571,11 +24947,18 @@ local function LayoutQuickReplyChipsBar(f, pending)
             if btn then
                 btn._scLastChipX = cx
                 btn:ClearAllPoints()
-                btn:SetPoint("LEFT", f.chipsBar, "LEFT", cx, 0)
+                btn:SetPoint("BOTTOMLEFT", f.chipsBar, "BOTTOMLEFT", cx, 0)
                 btn:Show()
-                cx = cx + (widths[idx] or 60) + 4
+                if pending[idx] and pending[idx].key == activeKeyNow then
+                    actBtn = btn
+                end
+                cx = cx + (widths[idx] or 60) + chipGap
             end
         end
+    end
+    f._activeOfficialTabBtn = actBtn
+    if QuickReply:IsOfficialMinimalLayout() then
+        QuickReply:SyncOfficialTopSeam(f, actBtn)
     end
 
     if f.chipsPageText then
@@ -24350,6 +25733,11 @@ function QuickReply:Refresh()
                 end
             end
         end
+        if f.btnInputChannel then
+            f.btnInputChannel:SetShown(t.kind == "GENERAL" and pfx ~= "" and (f.inputPrefixFs:IsShown() == true))
+        end
+    elseif f.btnInputChannel then
+        f.btnInputChannel:Hide()
     end
     if f._updateCharCounterFn then
         f._updateCharCounterFn()

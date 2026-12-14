@@ -3085,7 +3085,7 @@ local function BuildQuickReplyOpacityControls(nf, anchorTo, deps, NotifySettingC
     local actLbl = CreateFieldLabel(
         nf, L["SC Chat active background opacity (hovered / typing):"], anchorTo, -10,
         L["Help: SC Chat Active Opacity"],
-        L["Controls how opaque SC Chat's background and frame chrome stay while you are hovering, clicking, or typing (100% = solid by default, keeping all messages legible)."],
+        L["Controls how opaque SC Chat's background and frame chrome stay while you are hovering, clicking, or typing (35% translucent Official WoW scrim by default, keeping all messages crystal clear)."],
         L["Adjust opacity in 5-percent steps (0% = clear background, 100% = opaque), or pick presets anytime from SC Chat's top '...' -> Visibility & Transparency menu."]
     )
     actLbl:ClearAllPoints()
@@ -3093,7 +3093,7 @@ local function BuildQuickReplyOpacityControls(nf, anchorTo, deps, NotifySettingC
     Search.SetPendingMeta(
         L["SC Chat active background opacity (hovered / typing):"],
         L["Help: SC Chat Active Opacity"],
-        L["Controls how opaque SC Chat's background and frame chrome stay while you are hovering, clicking, or typing (100% = solid by default, keeping all messages legible)."],
+        L["Controls how opaque SC Chat's background and frame chrome stay while you are hovering, clicking, or typing (35% translucent Official WoW scrim by default, keeping all messages crystal clear)."],
         L["Adjust opacity in 5-percent steps (0% = clear background, 100% = opaque), or pick presets anytime from SC Chat's top '...' -> Visibility & Transparency menu."],
         "quick reply sc chat active transparency opacity active hover"
     )
@@ -3101,11 +3101,11 @@ local function BuildQuickReplyOpacityControls(nf, anchorTo, deps, NotifySettingC
         nf, actLbl, -4, 0, 100, "%",
         function()
             local v = ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyActiveAlpha)
-            return (v ~= nil) and math.max(0, math.min(100, math.floor(v + 0.5))) or 100
+            return (v ~= nil) and math.max(0, math.min(100, math.floor(v + 0.5))) or 35
         end,
         function(val)
             if ns.db and ns.db.settings then
-                ns.db.settings.quickReplyActiveAlpha = math.max(0, math.min(100, math.floor((tonumber(val) or 100) + 0.5)))
+                ns.db.settings.quickReplyActiveAlpha = math.max(0, math.min(100, math.floor((tonumber(val) or 35) + 0.5)))
                 ApplyLiveOpacity()
             end
         end,
@@ -3564,16 +3564,16 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
     qrStyleLbl:SetText(L["Chat Design:"])
     HelpBtn(
         nf, qrStyleLbl, L["Help: Chat Design"],
-        L["Choose how messages and toolbars look across SC Chat and Conversations: 'Official WoW (Minimalist)' matches Blizzard's classic inline chat, compact tabs, and clean idle window; 'Inline Modern' keeps inline text with full header bars; 'Speech Bubbles' restores the classic rounded bubble messenger layout."],
-        L["Switch anytime without /reload directly from SC Chat's '...' menu, Conversations -> Manage, or right here."]
+        L["Choose how messages and toolbars look across SC Chat and Conversations: 'Official WoW (Minimalist)' mirrors Blizzard's translucent glass chat with WoW folder tabs (General, Party, Guild, World, Loot) on a single top strip; 'Inline Modern' keeps full header bars; 'Speech Bubbles' restores rounded messenger bubbles."],
+        L["Switch anytime without /reload directly from SC Chat's '...' menu, Conversations -> Manage, right here, or in the SC Chat design chooser when activating SC Chat (with an option to remember your choice)."]
     )
 
     Search.SetPendingMeta(
         L["Chat Design:"],
         L["Help: Chat Design"],
-        L["Choose how messages and toolbars look across SC Chat and Conversations: 'Official WoW (Minimalist)' matches Blizzard's classic inline chat, compact tabs, and clean idle window; 'Inline Modern' keeps inline text with full header bars; 'Speech Bubbles' restores the classic rounded bubble messenger layout."],
-        L["Switch anytime without /reload directly from SC Chat's '...' menu, Conversations -> Manage, or right here."],
-        "chat design style official wow minimalist inline bubbles classic"
+        L["Choose how messages and toolbars look across SC Chat and Conversations: 'Official WoW (Minimalist)' mirrors Blizzard's translucent glass chat with WoW folder tabs (General, Party, Guild, World, Loot) on a single top strip; 'Inline Modern' keeps full header bars; 'Speech Bubbles' restores rounded messenger bubbles."],
+        L["Switch anytime without /reload directly from SC Chat's '...' menu, Conversations -> Manage, right here, or in the SC Chat design chooser when activating SC Chat (with an option to remember your choice)."],
+        "chat design style official wow minimalist inline bubbles classic remember"
     )
     local qrStyleRow = CreateChoiceRow(
         nf, qrStyleLbl, -4,
@@ -3622,7 +3622,7 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         end,
         L["Help: Dock Quick Reply Over Official Chat"],
         L["Automatically places the Quick Reply window directly on top of Blizzard's main chat window, matching its exact current width and height."],
-        L["Uncheck if you prefer to place SC Chat freely anywhere else on screen. You can also drag SC Chat anytime while unlocked or use '...' -> Snap back to Official Chat."]
+        L["Uncheck if you prefer to place SC Chat freely anywhere else on screen. You can also drag SC Chat anytime while unlocked or use '...' -> Snap back to Official Chat (and undo it anytime from the same menu slot via Revert to Previous Position)."]
     )
 
     local qrLockLbl = nf:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
@@ -3698,21 +3698,21 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
     qrFadeDurLbl:SetText(L["Seconds before SC Chat background turns transparent (0s = Always):"])
     HelpBtn(
         nf, qrFadeDurLbl, L["Help: Quick Reply Transparency Delay"],
-        L["Sets how many seconds SC Chat waits without interaction before turning transparent (0s = Always Transparent immediately when unfocused, 15s by default)."],
+        L["Sets how many seconds SC Chat waits without interaction before turning transparent (0s = Always Transparent immediately when unfocused, 5s by default)."],
         L["You can also select Always Transparent, 5s-120s presets, or Always Opaque from the '...' button -> Visibility & Transparency in the SC Chat header."]
     )
 
     Search.SetPendingMeta(
         L["Seconds before SC Chat background turns transparent (0s = Always):"],
         L["Help: Quick Reply Transparency Delay"],
-        L["Sets how many seconds SC Chat waits without interaction before turning transparent (0s = Always Transparent immediately when unfocused, 15s by default)."],
+        L["Sets how many seconds SC Chat waits without interaction before turning transparent (0s = Always Transparent immediately when unfocused, 5s by default)."],
         L["You can also select Always Transparent, 5s-120s presets, or Always Opaque from the '...' button -> Visibility & Transparency in the SC Chat header."]
     )
     local qrFadeDurStep = CreateStepperRow(
         nf, qrFadeDurLbl, -4, 0, 120, "s",
         function()
             local v = ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyFadeDelay)
-            return (v ~= nil) and v or 15
+            return (v ~= nil) and v or 5
         end,
         function(val)
             if ns.db and ns.db.settings then
@@ -5207,12 +5207,13 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
                 s.msgPreviewAnchor = "minimap"
                 s.quickReplyEnabled = true
                 s.quickReplyDockToChat = true
+                s.quickReplyPreSnapLayout = nil
                 s.quickReplyLocked = false
                 s.quickReplyLockMode = "unlocked"
                 s.quickReplyEnterOpen = true
                 s.quickReplyIdleFade = true
-                s.quickReplyFadeDelay = 15
-                s.quickReplyActiveAlpha = 100
+                s.quickReplyFadeDelay = 5
+                s.quickReplyActiveAlpha = 35
                 s.quickReplyInactiveAlpha = -1
                 s.quickReplyAutoClose = false
                 s.quickReplyAutoCloseDelay = 10
@@ -8481,7 +8482,7 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         gn, L["Exclusive Chat Mode"], chromieGuideRow, -10,
         L["Help: Exclusive Chat Mode"],
         L["Forces an exclusive choice between SocialCentral Chat (Quick Reply & Conversations, hiding Blizzard Official Chat) or Official WoW Chat (hiding and disabling all addon chat)."],
-        L["Right-click the Minimap or chat emblem icon at any time to switch modes instantly without reloading."]
+        L["Right-click the Minimap or chat emblem icon at any time to switch modes instantly without reloading. When switching back to SocialCentral Chat, you can pick your preferred chat design unless 'Remember choice' is checked."]
     )
     local chatModeRow = CreateChoiceRow(gn, chatModeHeader, -6, {
         { value = "addon", label = L["SocialCentral Chat (Quick Reply)"], width = 230 },
@@ -8497,8 +8498,30 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
         end
     end)
 
+    Search.SetPendingMeta(nil, nil, nil, nil, "remember chat design ask prompt switch official woW sc chat")
+    local chatDesignRememberCb = CreateCheckbox(
+        gn, L["Remember SC Chat design when switching from Official Chat"], chatModeRow, -6,
+        function()
+            if ns.Minimap and ns.Minimap.IsChatDesignRemembered then
+                return ns.Minimap:IsChatDesignRemembered()
+            end
+            return ns.db and ns.db.settings and ns.db.settings.chatDesignRememberChoice == true
+        end,
+        function(checked)
+            if ns.Minimap and ns.Minimap.SetChatDesignRemembered then
+                ns.Minimap:SetChatDesignRemembered(checked)
+            elseif ns.db and ns.db.settings then
+                ns.db.settings.chatDesignRememberChoice = (checked == true)
+            end
+            NotifySettingChanged("CHAT_UPDATED")
+        end,
+        L["Help: Remember SC Chat Design Choice"],
+        L["When checked, switching from Official WoW Chat back to SocialCentral Chat activates SC Chat immediately using your saved Chat Design. When unchecked, SocialCentral asks which chat design you want each time you activate SC Chat."],
+        L["Check or uncheck here anytime, inside '...' -> Chat Design in SC Chat, or right inside the SC Chat design prompt when switching from Official Chat."]
+    )
+
     local minimapClickHeader = CreateFieldLabel(
-        gn, L["Minimap Left-Click behavior"], chatModeRow, -10,
+        gn, L["Minimap Left-Click behavior"], chatDesignRememberCb, -10,
         L["Help: Minimap Left-Click"],
         L["Chooses what happens when you left-click the Minimap or Official Chat shortcut buttons (by default Left-Click opens Quick Reply directly on any unread message and Shift+Click toggles the Main Window)."],
         L["'Quick Reply (Shift+Click: Main)' opens Quick Reply directly on unread messages on Left-Click and toggles the Main Window on Shift+Click."]
@@ -8711,6 +8734,7 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
             local s = ns.db and ns.db.settings
             if s then
                 s.chatUiMode = "addon"
+                s.chatDesignRememberChoice = false
                 s.minimapLeftClickAction = "quick_reply"
                 s.tooltipItemAlts = true
                 s.tooltipRecipeAlts = true
