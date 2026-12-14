@@ -9344,7 +9344,7 @@ function SocialPanels:CreateChatPanel(parent)
                 {
                     title = L["Help: Conversations & Private Rooms"],
                     tag = "3/4 · " .. L["Messages"],
-                    text = L["Read clean history with timestamps, item links, **formatting**, Checklists, and Room Polls. Double-click any bubble to quote reply, right-click for reactions or pins, or click 'Lv.?' to inspect unknown senders via safe /who."],
+                    text = L["Read clean history in Official WoW inline lines, Inline Modern, or Speech Bubbles (switch anytime in Manage -> Chat Design). Double-click any message to quote reply, right-click for reactions or pins, or click 'Lv.?' to inspect unknown senders via safe /who."],
                     target = function() return panel._rightCard or panel end,
                 },
                 {
@@ -9370,7 +9370,7 @@ function SocialPanels:CreateChatPanel(parent)
                 {
                     title = L["Manage Menu & Conversation List"],
                     tag = "2/6 · " .. L["Threads"],
-                    text = L["Manage lets you create Private Rooms, organize Chat Folders, or open Starred and Archived items. Below, search threads or pick any chat from the sidebar (Personal Notes stays pinned at the top, pinned threads drag to reorder, and right-click opens per-chat options)."],
+                    text = L["Manage lets you switch Chat Design (Official WoW, Inline Modern, Speech Bubbles), filter or mark all read, or open Starred and Archived items. Below, search threads or pick any chat from the sidebar (Personal Notes stays pinned at top; right-click for per-chat options and folders)."],
                     target = function()
                         local t = {}
                         if panel._btnManageMenu then
@@ -9383,7 +9383,7 @@ function SocialPanels:CreateChatPanel(parent)
                 {
                     title = L["Header Identity, Character Filter & Notes Tools"],
                     tag = "3/6 · " .. L["Chat Header"],
-                    text = L["Shows the active conversation's portrait, live presence badge, Lv.? lookup button, character history filter, and tab filters for General (Clean Players Only vs NPCs), Loot, [SC], and World. Personal Notes shows quick reminder and clear tools here."],
+                    text = L["Shows the active conversation's portrait, live presence badge, Lv.? lookup button, character history filter ('This char' or alts), and tab filters for General (Clean Players Only vs NPCs), Loot, [SC], and World. Empty or filtered tabs also include direct clickable links in the chat area to reveal messages or switch characters. Personal Notes shows quick reminder and clear tools here."],
                     target = function()
                         local cw = panel._cw
                         local t = {}
@@ -9432,7 +9432,7 @@ function SocialPanels:CreateChatPanel(parent)
                 {
                     title = L["Pinned Banner, Sticky Header & Message Stream"],
                     tag = "5/6 · " .. L["Messages"],
-                    text = L["Cycle pinned messages from the top banner, click the Sticky group/day bar to jump straight to that block's start (or right-click a group bar), double-click any bubble to quote reply, right-click for reactions and actions, and use the bottom pill to return after scrolling up."],
+                    text = L["Cycle pinned messages from the top banner, click the Sticky group/day bar to jump straight to that block's start, double-click any line or bubble to quote reply, right-click for reactions and actions, and use the bottom pill to return after scrolling up."],
                     target = function()
                         local cw = panel._cw
                         local t = {}
@@ -9495,6 +9495,37 @@ function SocialPanels:CreateChatPanel(parent)
         local activeThread = activeKey and ns.Chat.threads and ns.Chat.threads[activeKey]
         MenuUtil.CreateContextMenu(selfBtn, function(_, root)
             root:CreateTitle(L["Manage Conversations"])
+            local styleSub = root:CreateButton(L["Chat Design"])
+            if styleSub then
+                local addStyleRadio = styleSub.CreateRadio or styleSub.CreateCheckbox
+                local styleOpts = {
+                    { id = "official", label = L["Official WoW (Minimalist)"] },
+                    { id = "compact", label = L["Inline Modern"] },
+                    { id = "bubbles", label = L["Speech Bubbles"] },
+                }
+                for _, sOpt in ipairs(styleOpts) do
+                    if addStyleRadio then
+                        addStyleRadio(styleSub, sOpt.label, function()
+                            return (Theme.GetChatVisualStyle and Theme:GetChatVisualStyle() or "official") == sOpt.id
+                        end, function()
+                            if Theme.SetChatVisualStyle then
+                                Theme:SetChatVisualStyle(sOpt.id)
+                            elseif ns.db and ns.db.settings then
+                                ns.db.settings.chatVisualStyle = sOpt.id
+                                ns:Emit("CHAT_UPDATED")
+                            end
+                            panel:Refresh(true)
+                        end)
+                    else
+                        styleSub:CreateButton(sOpt.label, function()
+                            if Theme.SetChatVisualStyle then
+                                Theme:SetChatVisualStyle(sOpt.id)
+                            end
+                            panel:Refresh(true)
+                        end)
+                    end
+                end
+            end
             root:CreateButton(L["Mark All Read"], function()
                 ns.Chat:MarkAllRead()
             end)
@@ -10042,7 +10073,7 @@ function SocialPanels:CreateChatPanel(parent)
                                         ns.Theme:NotifyElementHiddenByChromie({
                                             key = "hidden_world_tab",
                                             title = L["World Tab"],
-                                            howText = L["To bring the dedicated 'World' tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate world logs into 'World' tab, or re-enable it in Settings -> General & Tools."],
+                                            howText = L["To bring the dedicated 'World' tab back anytime, click the top filter bar (or open '...') -> Separate world logs into 'World' tab, or re-enable it in Settings -> General & Tools."],
                                             settingsTab = "general",
                                             settingsSection = "official",
                                             isStillHidden = function()
@@ -10072,7 +10103,7 @@ function SocialPanels:CreateChatPanel(parent)
                                         ns.Theme:NotifyElementHiddenByChromie({
                                             key = "hidden_loot_tab",
                                             title = L["Loot Tab"],
-                                            howText = L["To bring the dedicated 'Loot' tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate all loot into 'Loot' tab, or re-enable it in Settings -> General & Tools."],
+                                            howText = L["To bring the dedicated 'Loot' tab back anytime, click the top filter bar (or open '...') -> Separate all loot into 'Loot' tab, or re-enable it in Settings -> General & Tools."],
                                             settingsTab = "general",
                                             settingsSection = "official",
                                             isStillHidden = function()
@@ -10096,7 +10127,7 @@ function SocialPanels:CreateChatPanel(parent)
                                         ns.Theme:NotifyElementHiddenByChromie({
                                             key = "hidden_sc_tab",
                                             title = "SocialCentral [SC]",
-                                            howText = L["To bring the dedicated [SC] icon tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate SocialCentral info into [SC] tab, or re-enable it in Settings -> General & Tools."],
+                                            howText = L["To bring the dedicated [SC] icon tab back anytime, click the top filter bar (or open '...') -> Separate SocialCentral info into [SC] tab, or re-enable it in Settings -> General & Tools."],
                                             settingsTab = "general",
                                             settingsSection = "official",
                                             isStillHidden = function()
@@ -10896,6 +10927,9 @@ function SocialPanels:CreateChatPanel(parent)
         GameTooltip:SetText(L["History by Character"] .. " · " .. activeLbl, 1.0, 0.85, 0.25)
         if sum then
             GameTooltip:AddLine(string.format(L["This character: %d · Other characters: %d"], tonumber(sum.curCount) or 0, tonumber(sum.otherCount) or 0), 0.90, 0.93, 0.96, true)
+            if (tonumber(sum.curFilteredOutCount) or 0) > 0 then
+                GameTooltip:AddLine(string.format(L["Hidden on this character by tab filters: %d"], tonumber(sum.curFilteredOutCount) or 0), 0.98, 0.78, 0.24, true)
+            end
         end
         GameTooltip:AddLine(L["Left-click: choose character history · Right-click: toggle This character / All"], 0.65, 0.72, 0.82, true)
         GameTooltip:Show()
@@ -11088,7 +11122,7 @@ function SocialPanels:CreateChatPanel(parent)
                             ns.Theme:NotifyElementHiddenByChromie({
                                 key = "hidden_world_tab",
                                 title = L["World Tab"],
-                                howText = L["To bring the dedicated 'World' tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate world logs into 'World' tab, or re-enable it in Settings -> General & Tools."],
+                                howText = L["To bring the dedicated 'World' tab back anytime, click the top filter bar (or open '...') -> Separate world logs into 'World' tab, or re-enable it in Settings -> General & Tools."],
                                 settingsTab = "general",
                                 settingsSection = "official",
                                 isStillHidden = function()
@@ -11118,7 +11152,7 @@ function SocialPanels:CreateChatPanel(parent)
                             ns.Theme:NotifyElementHiddenByChromie({
                                 key = "hidden_loot_tab",
                                 title = L["Loot Tab"],
-                                howText = L["To bring the dedicated 'Loot' tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate all loot into 'Loot' tab, or re-enable it in Settings -> General & Tools."],
+                                howText = L["To bring the dedicated 'Loot' tab back anytime, click the top filter bar (or open '...') -> Separate all loot into 'Loot' tab, or re-enable it in Settings -> General & Tools."],
                                 settingsTab = "general",
                                 settingsSection = "official",
                                 isStillHidden = function()
@@ -11141,7 +11175,7 @@ function SocialPanels:CreateChatPanel(parent)
                         ns.Theme:NotifyElementHiddenByChromie({
                             key = "hidden_sc_tab",
                             title = "SocialCentral [SC]",
-                            howText = L["To bring the dedicated [SC] icon tab back anytime, click 'General' (or the filter icon) at the top of SC Chat -> Separate SocialCentral info into [SC] tab, or re-enable it in Settings -> General & Tools."],
+                            howText = L["To bring the dedicated [SC] icon tab back anytime, click the top filter bar (or open '...') -> Separate SocialCentral info into [SC] tab, or re-enable it in Settings -> General & Tools."],
                             settingsTab = "general",
                             settingsSection = "official",
                             isStillHidden = function()
@@ -11854,6 +11888,64 @@ function SocialPanels:CreateChatPanel(parent)
         elseif link:find("addon:SCentral:sched:", 1, true) then
             local tk = link:match("addon:SCentral:sched:(.+)")
             SocialPanels:OpenScheduleMessageModal(tk)
+        elseif link:find("addon:SCentral:charhist:", 1, true) then
+            local tk, act = link:match("addon:SCentral:charhist:(.+):([^:|]+)")
+            local targetKey = (tk and tk ~= "") and tk or (ns.Chat and ns.Chat.activeThreadKey)
+            if targetKey and ns.Chat then
+                if act == "all" and ns.Chat.SetThreadCharHistoryFilter then
+                    ns.Chat:SetThreadCharHistoryFilter(targetKey, "all")
+                    panel:Refresh(false)
+                elseif act == "menu" and MenuUtil and MenuUtil.CreateContextMenu and ns.Chat.PopulateCharHistoryFilterMenu then
+                    local anchor = (panel.btnCharHistory and panel.btnCharHistory:IsShown() and panel.btnCharHistory) or msgFrame
+                    MenuUtil.CreateContextMenu(anchor, function(_, root)
+                        ns.Chat:PopulateCharHistoryFilterMenu(targetKey, root, function()
+                            panel:Refresh(false)
+                        end)
+                        if Theme and Theme.AttachMenuElevationToRoot then
+                            Theme:AttachMenuElevationToRoot(root, panel)
+                        end
+                    end)
+                end
+            end
+        elseif link:find("addon:SCentral:genfilter:", 1, true) then
+            local act = link:match("addon:SCentral:genfilter:([^:|]+)")
+            if ns.Chat then
+                if act == "all" and ns.Chat.ApplyGeneralFilterPreset then
+                    ns.Chat:ApplyGeneralFilterPreset("all")
+                    panel:Refresh(false)
+                elseif act == "menu" and MenuUtil and MenuUtil.CreateContextMenu and ns.Chat.PopulateGeneralFilterMenu then
+                    local anchor = (panel.btnGenFilter and panel.btnGenFilter:IsShown() and panel.btnGenFilter) or msgFrame
+                    MenuUtil.CreateContextMenu(anchor, function(_, root)
+                        ns.Chat:PopulateGeneralFilterMenu(root, function()
+                            panel:Refresh(false)
+                        end)
+                        if Theme and Theme.AttachMenuElevationToRoot then
+                            Theme:AttachMenuElevationToRoot(root, panel)
+                        end
+                    end)
+                end
+            end
+        elseif link:find("addon:SCentral:tabfilter:", 1, true) then
+            local tk, act = link:match("addon:SCentral:tabfilter:(.+):([^:|]+)")
+            if act == "all" and ns.Chat then
+                if tk == "ch:world" and ns.Chat.SetWorldTabFilter then
+                    ns.Chat:SetWorldTabFilter("all")
+                elseif tk == "ch:loot" and ns.Chat.SetLootTabFilter then
+                    ns.Chat:SetLootTabFilter("all")
+                end
+                panel:Refresh(false)
+            end
+        elseif link:find("addon:SCentral:thread:", 1, true) then
+            local targetTk = link:match("addon:SCentral:thread:([^|]+)")
+            if targetTk and targetTk ~= "" and ns.Chat and ns.Chat.threads and ns.Chat.SetActiveThread then
+                if (not ns.Chat.threads[targetTk]) and ns.Chat.EnsureThreadForTabNavigation then
+                    ns.Chat:EnsureThreadForTabNavigation(targetTk)
+                end
+                if ns.Chat.threads[targetTk] then
+                    ns.Chat:SetActiveThread(targetTk, false)
+                    panel:Refresh(false)
+                end
+            end
         elseif link:find("addon:SCentral:notetag:", 1, true) then
             local tagName = link:match("addon:SCentral:notetag:([^|]+)")
             SocialPanels:SetNotesTagFilter(tagName)
@@ -13146,6 +13238,61 @@ function SocialPanels:CreateChatPanel(parent)
             if sendOpts and sendOpts.replyTo then
                 panel._clearHubComposeState(true)
             end
+            if sendMode == "prefilled" or (sendMode == "slash_prefilled" and trimmedTxt:match("^/%S+%s+%S") ~= nil) then
+                local blizzActive = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
+                    or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
+                    or nil
+                local blizzFocused = (blizzActive and blizzActive.HasFocus and blizzActive:HasFocus() == true) == true
+                local blizzHasDraft = false
+                if blizzFocused then
+                    if sendMode == "slash_prefilled" then
+                        local bTxt = (blizzActive.GetText and ns.Safe and ns.Safe.String(blizzActive:GetText())) or ""
+                        blizzHasDraft = (bTxt ~= "")
+                    elseif ns.QuickReply and ns.QuickReply.VerifyOfficialEditBoxHasDraft then
+                        blizzHasDraft = ns.QuickReply:VerifyOfficialEditBoxHasDraft(blizzActive, trimmedTxt)
+                    else
+                        local bTxt = (blizzActive.GetText and ns.Safe and ns.Safe.String(blizzActive:GetText())) or ""
+                        blizzHasDraft = bTxt ~= "" and (bTxt == trimmedTxt or bTxt:find(trimmedTxt, 1, true) ~= nil)
+                    end
+                end
+                if (not blizzFocused) or (not blizzHasDraft) then
+                    panel._drafts = panel._drafts or {}
+                    panel._drafts[key] = txt
+                    if ns.Chat.SetQuickReplyDraft then
+                        ns.Chat:SetQuickReplyDraft(key, txt)
+                    end
+                    if panel.ShowTransientStatus then
+                        panel:ShowTransientStatus("|cffffb347" .. L["Combat blocked Official Chat — message kept in box."] .. "|r", 3.2)
+                    end
+                    return
+                end
+                local liveBody = (blizzActive.GetText and ns.Safe and ns.Safe.String(blizzActive:GetText())) or trimmedTxt
+                blizzActive._scDraftThreadKey = key
+                blizzActive._scLastLiveDraftKey = key
+                blizzActive._scLastLiveDraftBody = liveBody
+                blizzActive._scHadLiveDraftInSession = true
+                if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+                    blizzActive._scCombatLockedOfficialSession = true
+                end
+                panel._drafts = panel._drafts or {}
+                panel._drafts[key] = liveBody
+                if ns.Chat.SetQuickReplyDraft then
+                    ns.Chat:SetQuickReplyDraft(key, liveBody)
+                end
+                if ns.Chat.RecordSentInputHistory then
+                    ns.Chat:RecordSentInputHistory(trimmedTxt)
+                end
+                panel._replyHistIdx = nil
+                panel._replyHistDraft = nil
+                panel._suppressHubDraftSave = true
+                replyInput:SetText("")
+                panel._suppressHubDraftSave = false
+                replyInput:ClearFocus()
+                if panel.ShowTransientStatus then
+                    panel:ShowTransientStatus("|cff7aaeff" .. L["Press Enter in Official Chat"] .. "|r", 3.5)
+                end
+                return
+            end
             if ns.Chat.RecordSentInputHistory then
                 ns.Chat:RecordSentInputHistory(trimmedTxt)
             end
@@ -13164,6 +13311,15 @@ function SocialPanels:CreateChatPanel(parent)
         elseif sendMode == "not_in_group" then
             replyInput:ClearFocus()
             ShowGroupUnavailableNotice()
+        elseif ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
+            panel._drafts = panel._drafts or {}
+            panel._drafts[key] = txt
+            if ns.Chat.SetQuickReplyDraft then
+                ns.Chat:SetQuickReplyDraft(key, txt)
+            end
+            if panel.ShowTransientStatus then
+                panel:ShowTransientStatus("|cffffb347" .. L["Combat blocked Official Chat — message kept in box."] .. "|r", 3.2)
+            end
         end
     end
     do
@@ -13533,7 +13689,8 @@ function SocialPanels:CreateChatPanel(parent)
         if panel._inlineNotice and Theme and Theme.RefreshInlineNoticeOverlayTheme then
             Theme:RefreshInlineNoticeOverlayTheme(panel._inlineNotice, p)
         end
-        panel._lastThemeKey = p.key
+        local curStyle = (Theme.GetChatVisualStyle and Theme:GetChatVisualStyle()) or "official"
+        panel._lastThemeKey = tostring(p.key or "") .. ":" .. curStyle
     end
 
     local function LayoutChatPanels()
@@ -14015,6 +14172,12 @@ function SocialPanels:CreateChatPanel(parent)
                     or (ns.Chat.IsCharScopedThread and ns.Chat:IsCharScopedThread(active) and ns.Chat.GetThreadCharHistoryFilter and ns.Chat:GetThreadCharHistoryFilter(activeKey) ~= "current")
                 if needFull then
                     ns.Chat:EnsureFullHistoryHydrated(active)
+                elseif ns.Chat.IsCharScopedThread and ns.Chat:IsCharScopedThread(active) and ns.Chat.HydrateCurrentCharPrefixIfNeeded then
+                    panel._genVisIdxScratch = panel._genVisIdxScratch or {}
+                    local recentVis = ns.Chat.CollectThreadVisibleIndices and ns.Chat:CollectThreadVisibleIndices(activeKey, active.messages, 1, panel._genVisIdxScratch)
+                    if type(recentVis) == "table" and #recentVis == 0 then
+                        ns.Chat:HydrateCurrentCharPrefixIfNeeded(activeKey, 400, panel._genVisIdxScratch)
+                    end
                 end
             end
         end
@@ -14045,7 +14208,8 @@ function SocialPanels:CreateChatPanel(parent)
         local actContentRev = (ns.Chat and ns.Chat.GetThreadContentRevision)
             and ns.Chat:GetThreadContentRevision(active or activeKey)
             or ((ns.Chat and ns.Chat._contentRevision) or 0)
-        local delivSig = streamerFlag .. urlsFlag .. tostring((ns.Chat and ns.Chat._guildActionRev) or 0) .. "|CR:" .. tostring(actContentRev) .. "|GF:" .. genFilterSig .. "|NF:" .. notesFilterSig .. "|"
+        local curStyleHub = (Theme.GetChatVisualStyle and Theme:GetChatVisualStyle()) or "official"
+        local delivSig = streamerFlag .. urlsFlag .. tostring((ns.Chat and ns.Chat._guildActionRev) or 0) .. "|CS:" .. curStyleHub .. "|CR:" .. tostring(actContentRev) .. "|GF:" .. genFilterSig .. "|NF:" .. notesFilterSig .. "|"
         if active and lines and lineCount > 0 then
             local startScan = math.max(1, lineCount - 149)
             for i = startScan, lineCount do
@@ -14948,7 +15112,12 @@ function SocialPanels:CreateChatPanel(parent)
                     return AddHubDivider(txt, noticeOpts)
                 end
                 if #lines == 0 then
-                    AddHubDivider(L["No messages yet."], { r = p.textMuted[1], g = p.textMuted[2], b = p.textMuted[3] })
+                    local hubZeroTxt = isWorld and L["No world log events captured yet — loot, crafting, XP, skill-ups, and world notices appear here automatically."]
+                        or (isLoot and L["No loot events captured yet — drops, rolls, guild loot, and gold/currency appear here automatically."])
+                        or (isSc and L["No SocialCentral messages captured yet — addon alerts and command output appear here automatically."])
+                        or (isAddons and L["No addon messages or errors captured yet this session."])
+                        or L["No messages yet."]
+                    AddHubDivider(hubZeroTxt, { r = p.textMuted[1], g = p.textMuted[2], b = p.textMuted[3] })
                 else
                     local todayKey = date("%Y-%m-%d")
                     local yesterdayKey = date("%Y-%m-%d", time() - 86400)
@@ -14979,31 +15148,18 @@ function SocialPanels:CreateChatPanel(parent)
                         visIdx = ns.Chat:CollectThreadVisibleIndices(activeKey, lines, maxRenderLines, panel._genVisIdxScratch)
                         iterCount = #visIdx
                     end
-                    local hubCharOtherNotice = nil
-                    if isCharScopedAct and (not canIncrementalAppend) and qFold == "" and #lines > 0 and iterCount == 0
-                        and ns.Chat and ns.Chat.GetThreadCharHistorySummary
+                    local hubEmptyNotice = nil
+                    if (not canIncrementalAppend) and #lines > 0 and iterCount == 0
+                        and (isGeneralAct or isWorldAct or isLootAct or isCharScopedAct)
+                        and ns.Chat and ns.Chat.BuildEmptyThreadNoticeText
                     then
-                        local cSum = ns.Chat:GetThreadCharHistorySummary(activeKey)
-                        local cMode = ns.Chat.GetThreadCharHistoryFilter and ns.Chat:GetThreadCharHistoryFilter(activeKey) or "current"
-                        if cSum and (cSum.otherCount or 0) > 0 and cMode == "current" then
-                            hubCharOtherNotice = string.format(L["No messages on this character yet · %d from other characters — click the character filter above to browse."], tonumber(cSum.otherCount) or 0)
-                        end
+                        hubEmptyNotice = ns.Chat:BuildEmptyThreadNoticeText(
+                            activeKey, #lines, iterCount, isGeneralAct, isWorldAct, isLootAct, isCharScopedAct
+                        )
                     end
-                    if hubCharOtherNotice then
+                    if hubEmptyNotice then
                         panel._showingEmptyGeneralHint = true
-                        AddHubNotice("|cff9da7b5" .. hubCharOtherNotice .. "|r", { isNotice = true })
-                    elseif isGeneralAct and (not canIncrementalAppend) and #lines > 0 and iterCount == 0 then
-                        panel._showingEmptyGeneralHint = true
-                        AddHubNotice("|cff9da7b5" .. L["All current messages in General are hidden by your tab filters. Right-click the General tab to customize."] .. "|r", { isNotice = true })
-                    elseif isWorldAct and (not canIncrementalAppend) and iterCount == 0 then
-                        panel._showingEmptyGeneralHint = true
-                        AddHubNotice("|cff9da7b5" .. L["No world log events captured yet for this filter — loot, crafting, XP, skill-ups, and world notices appear here automatically."] .. "|r", { isNotice = true })
-                    elseif isLootAct and (not canIncrementalAppend) and iterCount == 0 then
-                        panel._showingEmptyGeneralHint = true
-                        AddHubNotice("|cff9da7b5" .. L["No loot events match this category filter yet — click the filter pill above or choose 'All'."] .. "|r", { isNotice = true })
-                    elseif isCharScopedAct and (not canIncrementalAppend) and qFold == "" and #lines > 0 and iterCount == 0 then
-                        panel._showingEmptyGeneralHint = true
-                        AddHubNotice("|cff9da7b5" .. L["No messages match this character filter yet."] .. "|r", { isNotice = true })
+                        AddHubNotice(hubEmptyNotice, { isNotice = true })
                     else
                         panel._showingEmptyGeneralHint = nil
                         local latestOutgoingAddonIdx = 0
@@ -15220,12 +15376,14 @@ function SocialPanels:CreateChatPanel(parent)
                             local noteSender = tostring(myDispName or entry.sender or "")
                             if cw.msgFrame._isStreamViewport and cw.msgFrame.PushChatMessage then
                                 local noteHdr = "|cffffdf85" .. noteSender .. "|r" .. ((tsBadge ~= "") and (" |cff6e7681·|r " .. tsBadge) or "")
+                                local noteInline = ts .. searchHitTag .. delLink .. "|cffffd24d" .. noteSender .. "|r: " .. bodyTxt
                                 cw.msgFrame:PushChatMessage({
                                     msgIdx = msgIdx,
                                     threadKey = active.key,
                                     ts = eTs,
                                     headerText = noteHdr,
                                     text = searchHitTag .. delLink .. bodyTxt,
+                                    inlineText = noteInline,
                                     isSelf = true,
                                     hasMention = false,
                                     senderKey = nil,
@@ -15249,6 +15407,7 @@ function SocialPanels:CreateChatPanel(parent)
                                     ts = eTs,
                                     headerText = mHdr,
                                     text = searchHitTag .. bodyTxt,
+                                    inlineText = mLine,
                                     isSelf = false,
                                     hasMention = true,
                                     senderKey = nil,
@@ -15322,7 +15481,15 @@ function SocialPanels:CreateChatPanel(parent)
                                 shortSender = Compat.MaskStreamerBNetName(shortSender)
                             end
                             local isNpcEntry = (ns.Chat and ns.Chat.IsNpcOrNonPlayerEntry and ns.Chat:IsNpcOrNonPlayerEntry(entry)) == true
-                            local hex = (not entry.incoming and "|cffffdf85")
+                            local outClsHub = nil
+                            if not entry.incoming and not isNotes then
+                                outClsHub = (entry.classFile and entry.classFile ~= "") and entry.classFile or nil
+                                if not outClsHub and _G.UnitClass then
+                                    local _, myClsHub = _G.UnitClass("player")
+                                    outClsHub = myClsHub
+                                end
+                            end
+                            local hex = (not entry.incoming and ((outClsHub and Compat.ClassHex and Compat.ClassHex(outClsHub)) or "|cffffdf85"))
                                 or (isNpcEntry and "|cffffd24d")
                                 or (entry.classFile and Compat.ClassHex(entry.classFile))
                                 or "|cffd2a8ff"
@@ -15375,6 +15542,22 @@ function SocialPanels:CreateChatPanel(parent)
                                     headerText = addonTag .. genTagPart .. senderDisp .. sepTs
                                 end
                                 local fullLineTxt = searchHitTag .. mentionPrefix .. bodyTxt .. tick
+                                local inlineTxt = (Theme and Theme.BuildOfficialChatInlineLine)
+                                    and Theme:BuildOfficialChatInlineLine({
+                                        tsPart = ts,
+                                        genTagPart = searchHitTag .. addonTag .. genTagPart,
+                                        mentionBadges = mentionPrefix,
+                                        senderLbl = senderCore,
+                                        senderSuffix = msgLvlTag,
+                                        bodyTxt = bodyTxt,
+                                        tickPart = tick,
+                                        threadKind = active.kind,
+                                        generalTag = entry.generalTag,
+                                        msgKind = entry.msgKind,
+                                        isIncoming = entry.incoming,
+                                        skipSenderBrackets = (isNotes == true),
+                                    })
+                                    or nil
                                 local pSpec = panel._pushSpecScratch
                                 if not pSpec then
                                     pSpec = {}
@@ -15385,6 +15568,7 @@ function SocialPanels:CreateChatPanel(parent)
                                 pSpec.ts = eTs
                                 pSpec.headerText = headerText
                                 pSpec.text = fullLineTxt
+                                pSpec.inlineText = inlineTxt
                                 pSpec.barColor = turnBarCol
                                 pSpec.isSelf = (not entry.incoming)
                                 pSpec.hasMention = hasMentionMatch

@@ -983,7 +983,7 @@ local function EnsureSlashAlias()
         local sub = (type(msg) == "string") and msg:lower():match("^%s*(%S*)") or ""
         if sub == "status" then
             KeepTracking:PrintStatus()
-        elseif sub == "config" or sub == "options" then
+        elseif sub == "config" or sub == "options" or sub == "settings" then
             if ns.Settings and ns.Settings.Open then
                 ns.Settings:Open("radar", "keepTracking")
             end

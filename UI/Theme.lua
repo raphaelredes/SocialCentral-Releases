@@ -1866,7 +1866,8 @@ function Theme:ApplyBackdrop(frame, kind, palette)
     local isCompactTrim = (frame._scCompactTrim == true) or (fhCur > 0 and fhCur < 36) or (fwCur > 0 and fwCur < 48)
     local isTinySurf = (fhCur > 0 and fhCur < 20) or (fwCur > 0 and fwCur < 32)
     local isChatExcl = IsChatExcludedVisual(frame)
-    local sig = resolvedKind .. ":" .. tostring(p and p.key or "dark") .. (isChatExcl and ":chat" or "") .. (isCompactTrim and ":c" or "") .. (isTinySurf and ":t" or "")
+    local isThinChatWin = (frame._scThinOfficialChatFrame == true)
+    local sig = resolvedKind .. ":" .. tostring(p and p.key or "dark") .. (isChatExcl and ":chat" or "") .. (isThinChatWin and ":thin" or "") .. (isCompactTrim and ":c" or "") .. (isTinySurf and ":t" or "")
     if frame._scBackdropSig == sig then
         return
     end
@@ -1954,7 +1955,11 @@ function Theme:ApplyBackdrop(frame, kind, palette)
             end
             if isChatExcl then
                 self:HideBlizzWindowChrome(frame)
-                ApplyBackdropSpec(frame, BLIZZ_DIALOG_BACKDROP, sc.blizzWinBg, sc.blizzWinBr, true)
+                if isThinChatWin then
+                    ApplyBackdropSpec(frame, BLIZZ_MODERN_WIN_BACKDROP, sc.blizzWinBg, { 0.24, 0.21, 0.16, 0.40 }, true)
+                else
+                    ApplyBackdropSpec(frame, BLIZZ_DIALOG_BACKDROP, sc.blizzWinBg, sc.blizzWinBr, true)
+                end
                 SyncDepthPolish(frame, "none", p, true)
             else
                 local probe = self:_ResolveBlizzFrameAtlases()
@@ -2020,7 +2025,14 @@ function Theme:ApplyBackdrop(frame, kind, palette)
     local bg, border
 
     if resolvedKind == "window" then
-        bg, border = p.windowBg, p.windowBorder
+        if isThinChatWin then
+            local brCol = p.windowBorder or { 0.24, 0.34, 0.46, 0.95 }
+            frame._scThinBr = frame._scThinBr or {}
+            frame._scThinBr[1], frame._scThinBr[2], frame._scThinBr[3], frame._scThinBr[4] = brCol[1], brCol[2], brCol[3], 0.38
+            bg, border = p.windowBg, frame._scThinBr
+        else
+            bg, border = p.windowBg, p.windowBorder
+        end
     elseif resolvedKind == "header" then
         bg, border = p.headerBg, p.surfaceBorder
     elseif resolvedKind == "surface" then
@@ -2601,6 +2613,7 @@ local function ApplyButtonColors(btn, hovered)
     local hasIco = (btn.ico ~= nil)
     local bgOp = (btn._scBgOpacity ~= nil) and math.max(0, math.min(1, btn._scBgOpacity)) or 1.0
     local brOp = (btn._scBorderOpacity ~= nil) and math.max(0, math.min(1, btn._scBorderOpacity)) or bgOp
+    local ghostSig = (variant == "ghost" and btn._scGhostSig) or ""
 
     if btn._scBtnColorClean
         and btn._scThemeKey == p.key
@@ -2620,6 +2633,7 @@ local function ApplyButtonColors(btn, hovered)
         and btn._scColIcoKeep == icoKeep
         and btn._scColIcoR == icoR and btn._scColIcoG == icoG and btn._scColIcoB == icoB and btn._scColIcoA == icoA
         and btn._scColBgOp == bgOp and btn._scColBrOp == brOp
+        and btn._scColGhostSig == ghostSig
     then
         Theme:SyncButtonLayers(btn)
         return
@@ -2643,6 +2657,7 @@ local function ApplyButtonColors(btn, hovered)
     btn._scColIcoR, btn._scColIcoG, btn._scColIcoB, btn._scColIcoA = icoR, icoG, icoB, icoA
     btn._scColBgOp = bgOp
     btn._scColBrOp = brOp
+    btn._scColGhostSig = ghostSig
 
     local isBlizz = Theme:IsBlizzard(p)
     btn._scThemeKey = p.key
@@ -3082,6 +3097,10 @@ local function ApplyButtonColors(btn, hovered)
                 bg = sc.clearCol
                 border = sc.clearCol
                 textColor = hovered and sc.helpHovTxt or sc.helpTxt
+            elseif btn._scGhostSig and btn._scGhostSig ~= "" then
+                bg = (hovered and btn._scGhostHovBg) or btn._scGhostBg or (hovered and (isBlizz and sc.ghostHovBlizzBg or p.rowHoverBg) or sc.clearCol)
+                border = (hovered and btn._scGhostHovBr) or btn._scGhostBr or (hovered and (isBlizz and sc.ghostHovBlizzBr or p.surfaceBorder) or sc.clearCol)
+                textColor = (hovered and btn._scGhostHovText) or btn._scGhostText or (hovered and (isBlizz and sc.ghostHovBlizzTxt or p.text) or p.textMuted)
             else
                 bg = hovered and (isBlizz and sc.ghostHovBlizzBg or p.rowHoverBg) or sc.clearCol
                 border = hovered and (isBlizz and sc.ghostHovBlizzBr or p.surfaceBorder) or sc.clearCol
@@ -3925,6 +3944,31 @@ function Theme:SetButtonText(btn, text)
     end
 end
 
+--- Configure optional custom resting/hover colors for a "ghost" button (e.g. minimalist chat tabs).
+function Theme:SetGhostAppearance(btn, opts)
+    if not btn then
+        return
+    end
+    if type(opts) == "table" then
+        btn._scGhostBg = opts.bg
+        btn._scGhostHovBg = opts.hovBg
+        btn._scGhostBr = opts.br
+        btn._scGhostHovBr = opts.hovBr
+        btn._scGhostText = opts.text
+        btn._scGhostHovText = opts.hovText
+        btn._scGhostSig = tostring(opts.sig or "custom")
+    else
+        btn._scGhostBg = nil
+        btn._scGhostHovBg = nil
+        btn._scGhostBr = nil
+        btn._scGhostHovBr = nil
+        btn._scGhostText = nil
+        btn._scGhostHovText = nil
+        btn._scGhostSig = ""
+    end
+    btn._scBtnColorClean = nil
+end
+
 --- Update active toggle state on a tab or filter button.
 function Theme:SetButtonActive(btn, active, variant)
     if not btn then
@@ -4622,6 +4666,34 @@ function Theme:ShowHyperlinkTooltip(owner, link)
         GameTooltip:ClearLines()
         GameTooltip:AddLine(L["Scheduled Message"], 0.40, 0.78, 1.0, true)
         GameTooltip:AddLine(L["Click to send this scheduled message now."], 0.78, 0.84, 0.92, true)
+        GameTooltip:Show()
+        return true
+    elseif link:find("addon:SCentral:charhist:", 1, true) then
+        GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["History by Character"], 1.0, 0.85, 0.25, true)
+        GameTooltip:AddLine(L["Click to switch character history."], 0.78, 0.84, 0.92, true)
+        GameTooltip:Show()
+        return true
+    elseif link:find("addon:SCentral:genfilter:", 1, true) then
+        GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["Filter General"], 1.0, 0.85, 0.25, true)
+        GameTooltip:AddLine(L["Click to adjust visible messages in General."], 0.78, 0.84, 0.92, true)
+        GameTooltip:Show()
+        return true
+    elseif link:find("addon:SCentral:tabfilter:", 1, true) then
+        GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["Filter"], 1.0, 0.85, 0.25, true)
+        GameTooltip:AddLine(L["Click to reset this tab's category filter."], 0.78, 0.84, 0.92, true)
+        GameTooltip:Show()
+        return true
+    elseif link:find("addon:SCentral:thread:", 1, true) then
+        GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["Open Tab"], 0.45, 0.82, 1.0, true)
+        GameTooltip:AddLine(L["Click to jump straight to this tab."], 0.78, 0.84, 0.92, true)
         GameTooltip:Show()
         return true
     elseif link:find("^addon:") or link:find("^player") or link:find("^BNplayer") or link:find("^channel:") then
@@ -11116,7 +11188,9 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
                     row:SetPoint("TOPLEFT", viewport, "TOPLEFT", 0, y)
                     row:SetPoint("TOPRIGHT", viewport, "TOPRIGHT", 0, y)
                 end
-                Theme:ApplyBackdrop(row, (dataIdx % 2 == 1) and "row" or "rowAlt", p)
+                if not row._scCustomBackdrop then
+                    Theme:ApplyBackdrop(row, (dataIdx % 2 == 1) and "row" or "rowAlt", p)
+                end
                 updateRowFn(row, item, dataIdx, p)
                 if not row:IsShown() then
                     row:Show()
@@ -11201,7 +11275,11 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
 
     viewport:SetScript("OnMouseWheel", function(_, delta)
         local step = list.rowHeight * 2
-        list.offset = math.max(0, math.min(GetMaxOffset(), list.offset - delta * step))
+        local newOffset = math.max(0, math.min(GetMaxOffset(), list.offset - delta * step))
+        if newOffset == list.offset then
+            return
+        end
+        list.offset = newOffset
         list:Render()
     end)
 
@@ -11235,7 +11313,11 @@ function Theme:CreateScrollList(parent, rowHeight, createRowFn, updateRowFn)
         local _, cursorY = GetCursorPosition()
         local scale = thumb:GetEffectiveScale() or 1
         local dy = dragStartY - (cursorY / scale)
-        list.offset = math.max(0, math.min(maxOffset, dragStartOffset + (dy / travel) * maxOffset))
+        local newOffset = math.max(0, math.min(maxOffset, dragStartOffset + (dy / travel) * maxOffset))
+        if math.abs(newOffset - list.offset) < 0.5 then
+            return
+        end
+        list.offset = newOffset
         list:Render()
     end
     local function StopThumbDrag()
@@ -12378,7 +12460,11 @@ function Theme:CreateOfficialQuickButton(parent, opts)
     btn.statusDot = dot
 
     function btn:SetStatusState(state)
-        self._statusState = state or "active"
+        local nextSt = state or "active"
+        if self._statusState == nextSt then
+            return
+        end
+        self._statusState = nextSt
         if self._statusState == "off" then
             self.statusDot:SetVertexColor(0.55, 0.58, 0.64, 1.0)
             self.icon:SetDesaturated(true)
@@ -12396,17 +12482,22 @@ function Theme:CreateOfficialQuickButton(parent, opts)
 
     function btn:RefreshTheme()
         local p = Theme:GetPalette()
-        local sc = Theme._SC
-        local gold = p.textGold or p.accent or sc.quickGoldFb
-        local wbg = p.windowBg or sc.quickBgFb
-        self._solidBg:SetVertexColor(wbg[1], wbg[2], wbg[3], 1.0)
-        if self.SetBackdrop then
-            if self._scAppliedBackdrop ~= BACKDROP_SPEC then
-                self:SetBackdrop(BACKDROP_SPEC)
-                self._scAppliedBackdrop = BACKDROP_SPEC
+        local pKey = tostring(p and p.key or "dark")
+        if self._scQuickThemeKey ~= pKey or self._scHoveredBorder then
+            self._scQuickThemeKey = pKey
+            self._scHoveredBorder = nil
+            local sc = Theme._SC
+            local gold = p.textGold or p.accent or sc.quickGoldFb
+            local wbg = p.windowBg or sc.quickBgFb
+            self._solidBg:SetVertexColor(wbg[1], wbg[2], wbg[3], 1.0)
+            if self.SetBackdrop then
+                if self._scAppliedBackdrop ~= BACKDROP_SPEC then
+                    self:SetBackdrop(BACKDROP_SPEC)
+                    self._scAppliedBackdrop = BACKDROP_SPEC
+                end
+                self:SetBackdropColor(wbg[1], wbg[2], wbg[3], 1.0)
+                self:SetBackdropBorderColor(gold[1], gold[2], gold[3], 0.92)
             end
-            self:SetBackdropColor(wbg[1], wbg[2], wbg[3], 1.0)
-            self:SetBackdropBorderColor(gold[1], gold[2], gold[3], 0.92)
         end
         if type(opts.getStatusState) == "function" then
             self:SetStatusState(opts.getStatusState())
@@ -12419,6 +12510,7 @@ function Theme:CreateOfficialQuickButton(parent, opts)
         local p = Theme:GetPalette()
         local gold = p.textGold or p.accent or { 0.95, 0.78, 0.35 }
         if selfBtn.SetBackdropBorderColor then
+            selfBtn._scHoveredBorder = true
             selfBtn:SetBackdropBorderColor(1.0, 0.88, 0.42, 1.0)
         end
         if not GameTooltip then return end
@@ -13342,6 +13434,86 @@ if ns.RegisterEvent then
     end)
 end
 
+function Theme:GetChatVisualStyle()
+    local raw = ns and ns.db and ns.db.settings and ns.db.settings.chatVisualStyle
+    if raw == "bubbles" or raw == "compact" or raw == "official" then
+        return raw
+    end
+    return "official"
+end
+
+function Theme:IsOfficialChatVisualStyle()
+    return self:GetChatVisualStyle() == "official"
+end
+
+function Theme:SetChatVisualStyle(styleKey)
+    local nextStyle = (styleKey == "bubbles" and "bubbles")
+        or (styleKey == "compact" and "compact")
+        or "official"
+    if ns and ns.db and ns.db.settings then
+        ns.db.settings.chatVisualStyle = nextStyle
+    end
+    self:NotifyChanged()
+    if ns and ns.Emit then
+        ns:Emit("SETTINGS_UPDATED")
+        ns:Emit("CHAT_UPDATED")
+    end
+end
+
+function Theme:BuildOfficialChatInlineLine(opts)
+    if type(opts) ~= "table" then
+        return ""
+    end
+    local tsPart = tostring(opts.tsPart or "")
+    local genTag = tostring(opts.genTagPart or "")
+    local delLink = tostring(opts.delLink or "")
+    local mentionBadges = tostring(opts.mentionBadges or "")
+    local senderLbl = tostring(opts.senderLbl or "")
+    local senderSuffix = tostring(opts.senderSuffix or "")
+    local bodyTxt = tostring(opts.bodyTxt or "")
+    local tickPart = tostring(opts.tickPart or "")
+    local tKind = opts.threadKind
+    local gTag = tostring(opts.generalTag or "")
+
+    local bodyHex = "|cffffffff"
+    if tKind == "WHISPER" then
+        bodyHex = opts.isIncoming and "|cffff80ff" or "|cffffaaff"
+    elseif tKind == "BN_WHISPER" then
+        bodyHex = opts.isIncoming and "|cff4cebff" or "|cff9cf4ff"
+    elseif tKind == "PARTY" or tKind == "INSTANCE_CHAT" then
+        bodyHex = "|cffaaaaff"
+    elseif tKind == "RAID" then
+        bodyHex = "|cffff7f00"
+    elseif tKind == "GUILD" then
+        bodyHex = "|cff40ff40"
+    elseif tKind == "OFFICER" then
+        bodyHex = "|cff40c040"
+    elseif tKind == "ALLIANCE" or tKind == "ROOM" then
+        bodyHex = "|cffc9a6ff"
+    elseif tKind == "LOCAL_YELL" or opts.msgKind == "LOCAL_YELL" or opts.msgKind == "YELL" then
+        bodyHex = "|cffff4040"
+    elseif opts.msgKind == "EMOTE" then
+        bodyHex = "|cffff8040"
+    elseif tKind == "GENERAL" and gTag ~= "" then
+        local tagCol = gTag:match("^(|c%x%x%x%x%x%x%x%x)")
+        if tagCol and tagCol ~= "|cff6e7681" and tagCol ~= "|cff8b949e" and tagCol ~= "|cff7f8a9c" then
+            bodyHex = tagCol
+        end
+    end
+    local coloredBody = (ns.Chat and ns.Chat.WrapColorPreservingResets)
+        and ns.Chat:WrapColorPreservingResets(bodyTxt, bodyHex)
+        or bodyTxt
+    local senderFormatted
+    if opts.skipSenderBrackets or tKind == "NOTES" or senderLbl == "" then
+        senderFormatted = senderLbl .. senderSuffix
+    else
+        senderFormatted = bodyHex .. "[|r" .. senderLbl .. bodyHex .. "]|r" .. senderSuffix
+    end
+
+    local sepColon = (senderFormatted ~= "") and (bodyHex .. ": |r") or ""
+    return tsPart .. genTag .. delLink .. mentionBadges .. senderFormatted .. sepColon .. coloredBody .. tickPart
+end
+
 do
     local STREAM_TEXT_X_HEAD = 11
     local STREAM_TEXT_X_CONT = 11
@@ -13360,6 +13532,46 @@ do
     local BUBBLE_RIM_TEX = "Interface\\AddOns\\SocialCentral\\Media\\bubble-rim-corner"
     local BUBBLE_TAIL_TEX = "Interface\\AddOns\\SocialCentral\\Media\\bubble-tail"
     local EMPTY_DIV_OPTS = {}
+
+    local function ResolveStreamStyleMetrics(styleKey)
+        if styleKey == "official" then
+            -- padTop, padBot, lineGap, headerGap, turnGap, textX, padRight, isInline, useBubbles
+            return 1, 1, 1, 1, 2, 4, 4, true, false
+        elseif styleKey == "compact" then
+            return 4, 4, 2, 2, 5, 10, 8, true, false
+        end
+        return STREAM_TURN_PAD_TOP, STREAM_TURN_PAD_BOT, STREAM_LINE_GAP, STREAM_HEADER_GAP, STREAM_TURN_GAP, STREAM_TEXT_X_HEAD, STREAM_TEXT_PAD_RIGHT, false, true
+    end
+
+    local function SetBubbleChromeShown(c, show)
+        if not c or c._scChromeShown == show then
+            return
+        end
+        c._scChromeShown = show
+        local fn = show and "Show" or "Hide"
+        if c.fills then
+            for i = 1, 3 do
+                if c.fills[i] and c.fills[i][fn] then c.fills[i][fn](c.fills[i]) end
+            end
+        end
+        if c.edges then
+            for i = 1, 4 do
+                if c.edges[i] and c.edges[i][fn] then c.edges[i][fn](c.edges[i]) end
+            end
+        end
+        if c.rimCorners then
+            for i = 1, 4 do
+                if c.rimCorners[i] and c.rimCorners[i][fn] then c.rimCorners[i][fn](c.rimCorners[i]) end
+            end
+        end
+        if c.cornerFills then
+            for i = 1, 4 do
+                if c.cornerFills[i] and c.cornerFills[i][fn] then c.cornerFills[i][fn](c.cornerFills[i]) end
+            end
+        end
+        if c.tailTex and c.tailTex[fn] then c.tailTex[fn](c.tailTex) end
+        if c.sheenStrip and c.sheenStrip[fn] then c.sheenStrip[fn](c.sheenStrip) end
+    end
 
     local function ReleaseStreamItem(vp, it)
         if type(it) ~= "table" then return end
@@ -13660,23 +13872,82 @@ do
         return fr, fg, fb, sr, sg, sb, br, bg, bb, borderA, sheenA
     end
 
-    local function ApplyDarkTurnBlockFade(block, item, bAlpha, cAlpha, palette, isHovering)
-        local fr, fg, fb, sr, sg, sb, br, bg, bb, borderA, sheenA = ResolveBubbleColors(item, palette, isHovering)
+    local function ApplyDarkTurnBlockFade(block, item, bAlpha, cAlpha, palette, isHovering, streamStyle)
+        local effStyle = streamStyle or (Theme.GetChatVisualStyle and Theme:GetChatVisualStyle()) or "official"
+        local isInlineStyle = (effStyle == "official" or effStyle == "compact")
         local c = block.bubbleChrome
-        if c then
-            local fillA = ((bAlpha >= 0.99) and 0.96 or 0.76) * bAlpha
-            local effBorderA = (borderA or 0.24) * bAlpha
-            local effSheenA = (sheenA or 0.14) * bAlpha
-            for i = 1, 3 do
-                c.fills[i]:SetVertexColor(fr, fg, fb, fillA)
+        if isInlineStyle then
+            if c then
+                SetBubbleChromeShown(c, false)
             end
-            for i = 1, 4 do
-                c.edges[i]:SetVertexColor(br, bg, bb, effBorderA)
-                c.rimCorners[i]:SetVertexColor(br, bg, bb, effBorderA)
-                c.cornerFills[i]:SetVertexColor(fr, fg, fb, fillA)
+            local isFlashing = item and item._flashUntil and ((GetTime and GetTime() or 0) < item._flashUntil)
+            local hasMention = item and (item.hasMention == true)
+            local pal = palette or Theme:GetPalette()
+            local barCol = item and item.barColor
+            local ar, ag, ab
+            if isFlashing then
+                ar, ag, ab = 1.0, 0.85, 0.32
+            elseif hasMention then
+                ar, ag, ab = 0.96, 0.74, 0.26
+            elseif barCol and barCol[1] then
+                ar, ag, ab = barCol[1], barCol[2] or 0.72, barCol[3] or 0.30
+            else
+                local acc = (pal and pal.accent) or { 0.78, 0.64, 0.32 }
+                ar, ag, ab = acc[1] or 0.78, acc[2] or 0.64, acc[3] or 0.32
             end
-            c.tailTex:SetVertexColor(fr, fg, fb, fillA)
-            c.sheenStrip:SetVertexColor(sr, sg, sb, effSheenA)
+            if block.inlineWash then
+                if effStyle == "official" then
+                    if isFlashing or hasMention or isHovering then
+                        local wCol = (pal and pal.surfaceBg) or { 0.14, 0.14, 0.16 }
+                        local wr = isFlashing and 0.42 or (hasMention and 0.32 or (wCol[1] + 0.08))
+                        local wg = isFlashing and 0.34 or (hasMention and 0.24 or (wCol[2] + 0.08))
+                        local wb = isFlashing and 0.12 or (hasMention and 0.08 or (wCol[3] + 0.10))
+                        local washA = (isFlashing and 0.22 or (hasMention and 0.15 or 0.11)) * math.max(0.28, bAlpha)
+                        block.inlineWash:SetVertexColor(wr, wg, wb, washA)
+                        block.inlineWash:Show()
+                    else
+                        block.inlineWash:Hide()
+                    end
+                else
+                    local fr, fg, fb = ResolveBubbleColors(item, pal, isHovering)
+                    local washA = (isFlashing and 0.36 or (hasMention and 0.28 or (isHovering and 0.26 or 0.18))) * math.max(0.18, bAlpha)
+                    block.inlineWash:SetVertexColor(fr, fg, fb, washA)
+                    block.inlineWash:Show()
+                end
+            end
+            if block.inlineAccent then
+                if effStyle == "official" then
+                    if isFlashing or hasMention or isHovering then
+                        block.inlineAccent:SetVertexColor(ar, ag, ab, (isFlashing and 0.96 or 0.78) * math.max(0.32, bAlpha))
+                        block.inlineAccent:Show()
+                    else
+                        block.inlineAccent:Hide()
+                    end
+                else
+                    block.inlineAccent:SetVertexColor(ar, ag, ab, (isHovering and 0.92 or 0.70) * math.max(0.25, bAlpha))
+                    block.inlineAccent:Show()
+                end
+            end
+        else
+            if block.inlineWash then block.inlineWash:Hide() end
+            if block.inlineAccent then block.inlineAccent:Hide() end
+            local fr, fg, fb, sr, sg, sb, br, bg, bb, borderA, sheenA = ResolveBubbleColors(item, palette, isHovering)
+            if c then
+                SetBubbleChromeShown(c, true)
+                local fillA = ((bAlpha >= 0.99) and 0.96 or 0.76) * bAlpha
+                local effBorderA = (borderA or 0.24) * bAlpha
+                local effSheenA = (sheenA or 0.14) * bAlpha
+                for i = 1, 3 do
+                    c.fills[i]:SetVertexColor(fr, fg, fb, fillA)
+                end
+                for i = 1, 4 do
+                    c.edges[i]:SetVertexColor(br, bg, bb, effBorderA)
+                    c.rimCorners[i]:SetVertexColor(br, bg, bb, effBorderA)
+                    c.cornerFills[i]:SetVertexColor(fr, fg, fb, fillA)
+                end
+                c.tailTex:SetVertexColor(fr, fg, fb, fillA)
+                c.sheenStrip:SetVertexColor(sr, sg, sb, effSheenA)
+            end
         end
         if block.hoverTimePill and block.hoverTimePill:IsShown() then
             block.hoverTimePill:SetAlpha(cAlpha)
@@ -13731,11 +14002,14 @@ do
         local tw = math.max(38, math.ceil((pill.fs:GetStringWidth() or 32) + 10))
         pill:SetWidth(tw)
         pill:ClearAllPoints()
+        local isInlineStyle = (vp and (vp._streamStyle == "official" or vp._streamStyle == "compact")) == true
         local blockW = (block.GetWidth and block:GetWidth()) or 0
         local bubbleW = (block.bubbleBox and block.bubbleBox.GetWidth and block.bubbleBox:GetWidth()) or blockW
         local gutterW = blockW - bubbleW - (STREAM_BUBBLE_MARGIN_X + 6)
-        local isSelf = (block._item and block._item.isSelf == true)
-        if block.bubbleBox and gutterW >= (tw + 4) then
+        local isSelf = (not isInlineStyle) and (block._item and block._item.isSelf == true)
+        if isInlineStyle then
+            pill:SetPoint("TOPRIGHT", lineFrame, "TOPRIGHT", -2, 0)
+        elseif block.bubbleBox and gutterW >= (tw + 4) then
             if isSelf then
                 pill:SetPoint("RIGHT", block.bubbleBox, "LEFT", -4, 0)
             else
@@ -13780,6 +14054,8 @@ do
         vp._onWheelScroll = opts.onWheelScroll
         vp._dragScrollEnabled = (opts.dragScroll == true)
         vp._onDragScrollUpdate = opts.onDragScrollUpdate
+        vp._fixedStreamStyle = opts.streamStyle
+        vp._streamStyle = opts.streamStyle or Theme:GetChatVisualStyle()
         vp._palette = self:GetPalette()
 
         local baseFontObj = opts.fontObj
@@ -13830,7 +14106,14 @@ do
             end
         end
 
+        local function GetActiveStreamStyle()
+            return vp._fixedStreamStyle or Theme:GetChatVisualStyle()
+        end
+
         local function GetStreamInnerWidths()
+            local styleKey = GetActiveStreamStyle()
+            vp._streamStyle = styleKey
+            local _, _, _, _, _, textX, padRight, isInline = ResolveStreamStyleMetrics(styleKey)
             local rawVpW = vp:GetWidth()
             local hasRealWidth = (rawVpW ~= nil and rawVpW >= 60)
             if not hasRealWidth then
@@ -13840,15 +14123,17 @@ do
             -- Turn blocks and divider rows are inset +1/-1 inside vp (blockW = vpW - 2).
             local vpW = math.max(120, math.floor(rawVpW or 380))
             local blockW = math.max(100, vpW - 2)
-            local maxBubbleW = math.max(110, math.min(math.floor(blockW * 0.80), blockW - 24))
-            local headTextW = math.max(80, maxBubbleW - STREAM_TEXT_X_HEAD - STREAM_TEXT_PAD_RIGHT)
+            local maxBubbleW = isInline and blockW or math.max(110, math.min(math.floor(blockW * 0.80), blockW - 24))
+            local headTextW = math.max(80, maxBubbleW - textX - padRight)
             local contTextW = headTextW
-            local divTextW = math.max(80, blockW - STREAM_TEXT_X_HEAD - 4)
+            local divTextW = math.max(80, blockW - textX - 4)
             return vpW, headTextW, contTextW, divTextW, blockW, hasRealWidth
         end
 
         local function MeasureTurnItem(item, headTextW, _contTextW)
-            local yAcc = STREAM_TURN_PAD_TOP
+            local styleKey = GetActiveStreamStyle()
+            local padTop, padBot, lineGap, headerGap, _, textX, padRight, isInline = ResolveStreamStyleMetrics(styleKey)
+            local yAcc = padTop
             local lineCount = #item.lines
             local maxLineW = 24
             local bodyFontSize = vp._fontSize or 12
@@ -13858,7 +14143,7 @@ do
             for li = 1, lineCount do
                 local ln = item.lines[li]
                 local useSize = ln.isHeader and hdrFontSize or bodyFontSize
-                local mBucketKey = fontSig .. ":" .. tostring(useSize) .. ":" .. tostring(maxW)
+                local mBucketKey = fontSig .. ":" .. styleKey .. ":" .. tostring(useSize) .. ":" .. tostring(maxW)
                 local bucket = vp._measureCache and vp._measureCache[mBucketKey]
                 local hit = bucket and bucket[ln.text or ""]
                 local lh, wrappedRows, effW
@@ -13877,23 +14162,32 @@ do
                     maxLineW = effW
                 end
                 ln.isContinuation = (li > 1)
-                ln.xOffset = STREAM_TEXT_X_HEAD
+                ln.xOffset = textX
                 ln.naturalTextW = effW
                 ln.yOffset = yAcc
                 ln.height = lh
                 ln.wrappedRows = wrappedRows
                 yAcc = yAcc + lh
                 if li < lineCount then
-                    yAcc = yAcc + (ln.isHeader and STREAM_HEADER_GAP or STREAM_LINE_GAP)
+                    yAcc = yAcc + (ln.isHeader and headerGap or lineGap)
                 end
             end
-            local bubbleTextW = math.min(headTextW, maxLineW)
-            for li = 1, lineCount do
-                item.lines[li].textWidth = bubbleTextW
+            if isInline then
+                for li = 1, lineCount do
+                    item.lines[li].textWidth = maxW
+                end
+                item.bubbleTextW = maxW
+                item.bubbleW = maxW + textX + padRight
+                item.height = math.max(14, yAcc + padBot)
+            else
+                local bubbleTextW = math.min(headTextW, maxLineW)
+                for li = 1, lineCount do
+                    item.lines[li].textWidth = bubbleTextW
+                end
+                item.bubbleTextW = bubbleTextW
+                item.bubbleW = bubbleTextW + textX + padRight
+                item.height = math.max(20, yAcc + padBot)
             end
-            item.bubbleTextW = bubbleTextW
-            item.bubbleW = bubbleTextW + STREAM_TEXT_X_HEAD + STREAM_TEXT_PAD_RIGHT
-            item.height = math.max(20, yAcc + STREAM_TURN_PAD_BOT)
         end
 
         local function MeasureDividerItem(item, divTextW)
@@ -13909,11 +14203,12 @@ do
             local y = 0
             local items = vp._items
             local total = #items
+            local _, _, _, _, turnGap = ResolveStreamStyleMetrics(GetActiveStreamStyle())
             for i = 1, total do
                 local it = items[i]
                 it.yTop = y
                 it.yBottom = y + (it.height or 16)
-                local gap = (i < total) and ((it.kind == "TURN" and items[i + 1].kind == "TURN") and STREAM_TURN_GAP or STREAM_DIVIDER_GAP) or 0
+                local gap = (i < total) and ((it.kind == "TURN" and items[i + 1].kind == "TURN") and turnGap or STREAM_DIVIDER_GAP) or 0
                 y = it.yBottom + gap
             end
             vp._totalHeight = y
@@ -14066,7 +14361,7 @@ do
             lf:SetScript("OnHyperlinkClick", ForwardHyperlinkClick)
             lf:HookScript("OnEnter", function(selfLine)
                 block._isHovering = true
-                ApplyDarkTurnBlockFade(block, block._item, vp._backdropAlpha, vp._contentAlpha, vp._palette, true)
+                ApplyDarkTurnBlockFade(block, block._item, vp._backdropAlpha, vp._contentAlpha, vp._palette, true, vp._streamStyle)
                 SyncDarkHoverTimePill(vp, block, selfLine, true, vp._palette)
                 if type(vp._onHoverUpdate) == "function" then
                     vp._onHoverUpdate(true)
@@ -14074,7 +14369,7 @@ do
             end)
             lf:HookScript("OnLeave", function(selfLine)
                 block._isHovering = false
-                ApplyDarkTurnBlockFade(block, block._item, vp._backdropAlpha, vp._contentAlpha, vp._palette, false)
+                ApplyDarkTurnBlockFade(block, block._item, vp._backdropAlpha, vp._contentAlpha, vp._palette, false, vp._streamStyle)
                 SyncDarkHoverTimePill(vp, block, selfLine, false, vp._palette)
                 if type(vp._onHoverUpdate) == "function" then
                     vp._onHoverUpdate(false)
@@ -14127,6 +14422,20 @@ do
             block = CreateFrame("Frame", nil, vp)
             block:EnableMouse(vp._mouseEnabled ~= false)
 
+            local inlineWash = block:CreateTexture(nil, "BACKGROUND", nil, 0)
+            inlineWash:SetAllPoints(block)
+            inlineWash:SetTexture(WHITE8X8)
+            inlineWash:Hide()
+            block.inlineWash = inlineWash
+
+            local inlineAccent = block:CreateTexture(nil, "ARTWORK", nil, 1)
+            inlineAccent:SetWidth(2)
+            inlineAccent:SetPoint("TOPLEFT", block, "TOPLEFT", 1, -1)
+            inlineAccent:SetPoint("BOTTOMLEFT", block, "BOTTOMLEFT", 1, 1)
+            inlineAccent:SetTexture(WHITE8X8)
+            inlineAccent:Hide()
+            block.inlineAccent = inlineAccent
+
             local bubbleBox = CreateFrame("Frame", nil, block)
             bubbleBox:EnableMouse(false)
             if bubbleBox.SetClipsChildren then bubbleBox:SetClipsChildren(false) end
@@ -14156,10 +14465,12 @@ do
 
             block.linePool = {}
             block:HookScript("OnEnter", function()
-                local overBubble = (not block.bubbleBox) or (block.bubbleBox.IsMouseOver and block.bubbleBox:IsMouseOver() == true)
+                local effStyle = GetActiveStreamStyle()
+                local isInlineHover = (effStyle == "official" or effStyle == "compact")
+                local overBubble = isInlineHover or (not block.bubbleBox) or (block.bubbleBox.IsMouseOver and block.bubbleBox:IsMouseOver() == true)
                 block._isHovering = overBubble
                 if overBubble then
-                    ApplyDarkTurnBlockFade(block, block._item, vp._backdropAlpha, vp._contentAlpha, vp._palette, true)
+                    ApplyDarkTurnBlockFade(block, block._item, vp._backdropAlpha, vp._contentAlpha, vp._palette, true, effStyle)
                 end
                 if type(vp._onHoverUpdate) == "function" then
                     vp._onHoverUpdate(true)
@@ -14168,7 +14479,7 @@ do
             block:HookScript("OnLeave", function()
                 block._isHovering = false
                 if block.hoverTimePill then block.hoverTimePill:Hide() end
-                ApplyDarkTurnBlockFade(block, block._item, vp._backdropAlpha, vp._contentAlpha, vp._palette, false)
+                ApplyDarkTurnBlockFade(block, block._item, vp._backdropAlpha, vp._contentAlpha, vp._palette, false, vp._streamStyle)
                 if type(vp._onHoverUpdate) == "function" then
                     vp._onHoverUpdate(false)
                 end
@@ -14352,25 +14663,41 @@ do
                         end
                         block._item = it
 
-                        local isSelfTurn = (it.isSelf == true)
-                        local bubbleH = math.max(20, it.height or 20)
-                        local bubbleW = math.max(44, math.min(blockW - (STREAM_BUBBLE_MARGIN_X * 2), it.bubbleW or blockW))
-                        local bubbleAnchorTarget = block.bubbleBox or block
+                        local styleKey = GetActiveStreamStyle()
+                        local padTop, _, _, _, _, textX, padRight, isInline = ResolveStreamStyleMetrics(styleKey)
+                        local isSelfTurn = (not isInline) and (it.isSelf == true)
+                        local bubbleH = math.max(isInline and 14 or 20, it.height or 20)
+                        local bubbleW = isInline and blockW or math.max(44, math.min(blockW - (STREAM_BUBBLE_MARGIN_X * 2), it.bubbleW or blockW))
+                        local bubbleAnchorTarget = isInline and block or (block.bubbleBox or block)
                         if block.bubbleBox then
-                            local bubbleSig = (isSelfTurn and "R:" or "L:") .. tostring(bubbleW) .. ":" .. tostring(bubbleH)
-                            if block._scBubbleSig ~= bubbleSig then
-                                block._scBubbleSig = bubbleSig
-                                block.bubbleBox:ClearAllPoints()
-                                if isSelfTurn then
-                                    block.bubbleBox:SetPoint("TOPRIGHT", block, "TOPRIGHT", -STREAM_BUBBLE_MARGIN_X, 0)
-                                    block.bubbleBox:SetPoint("BOTTOMRIGHT", block, "BOTTOMRIGHT", -STREAM_BUBBLE_MARGIN_X, 0)
-                                else
-                                    block.bubbleBox:SetPoint("TOPLEFT", block, "TOPLEFT", STREAM_BUBBLE_MARGIN_X, 0)
-                                    block.bubbleBox:SetPoint("BOTTOMLEFT", block, "BOTTOMLEFT", STREAM_BUBBLE_MARGIN_X, 0)
+                            if isInline then
+                                if block._scBubbleSig ~= "INLINE" then
+                                    block._scBubbleSig = "INLINE"
+                                    block.bubbleBox:Hide()
+                                    if block.bubbleChrome then
+                                        SetBubbleChromeShown(block.bubbleChrome, false)
+                                    end
                                 end
-                                block.bubbleBox:SetWidth(bubbleW)
-                                if block.bubbleChrome then
-                                    LayoutChatBubbleChrome(block.bubbleChrome, block.bubbleBox, bubbleW, bubbleH, isSelfTurn)
+                            else
+                                if not block.bubbleBox:IsShown() then
+                                    block.bubbleBox:Show()
+                                end
+                                local bubbleSig = (isSelfTurn and "R:" or "L:") .. tostring(bubbleW) .. ":" .. tostring(bubbleH)
+                                if block._scBubbleSig ~= bubbleSig then
+                                    block._scBubbleSig = bubbleSig
+                                    block.bubbleBox:ClearAllPoints()
+                                    if isSelfTurn then
+                                        block.bubbleBox:SetPoint("TOPRIGHT", block, "TOPRIGHT", -STREAM_BUBBLE_MARGIN_X, 0)
+                                        block.bubbleBox:SetPoint("BOTTOMRIGHT", block, "BOTTOMRIGHT", -STREAM_BUBBLE_MARGIN_X, 0)
+                                    else
+                                        block.bubbleBox:SetPoint("TOPLEFT", block, "TOPLEFT", STREAM_BUBBLE_MARGIN_X, 0)
+                                        block.bubbleBox:SetPoint("BOTTOMLEFT", block, "BOTTOMLEFT", STREAM_BUBBLE_MARGIN_X, 0)
+                                    end
+                                    block.bubbleBox:SetWidth(bubbleW)
+                                    if block.bubbleChrome then
+                                        SetBubbleChromeShown(block.bubbleChrome, true)
+                                        LayoutChatBubbleChrome(block.bubbleChrome, block.bubbleBox, bubbleW, bubbleH, isSelfTurn)
+                                    end
                                 end
                             end
                         end
@@ -14394,14 +14721,16 @@ do
                             lf._threadKey = ln.threadKey
                             lf._wrappedRows = ln.wrappedRows or 1
                             lf._hoverTimeStr = (not ln.isHeader and ln.ts and ln.ts > 0) and date("%H:%M:%S", ln.ts) or nil
-                            local lineYOff = ln.yOffset or STREAM_TURN_PAD_TOP
+                            local lineYOff = ln.yOffset or padTop
                             local lineH = ln.height or 14
-                            if lf._scYOff ~= lineYOff or lf._scAnchorTarget ~= bubbleAnchorTarget then
+                            local anchorSig = styleKey .. ":" .. tostring(textX) .. ":" .. tostring(padRight)
+                            if lf._scYOff ~= lineYOff or lf._scAnchorTarget ~= bubbleAnchorTarget or lf._scAnchorStyleSig ~= anchorSig then
                                 lf._scYOff = lineYOff
                                 lf._scAnchorTarget = bubbleAnchorTarget
+                                lf._scAnchorStyleSig = anchorSig
                                 lf:ClearAllPoints()
-                                lf:SetPoint("TOPLEFT", bubbleAnchorTarget, "TOPLEFT", STREAM_TEXT_X_HEAD, -lineYOff)
-                                lf:SetPoint("TOPRIGHT", bubbleAnchorTarget, "TOPRIGHT", -STREAM_TEXT_PAD_RIGHT, -lineYOff)
+                                lf:SetPoint("TOPLEFT", bubbleAnchorTarget, "TOPLEFT", textX, -lineYOff)
+                                lf:SetPoint("TOPRIGHT", bubbleAnchorTarget, "TOPRIGHT", -padRight, -lineYOff)
                             end
                             if lf._scLineH ~= lineH then
                                 lf._scLineH = lineH
@@ -14453,10 +14782,11 @@ do
                                 block.linePool[li]:Hide()
                             end
                         end
-                        local bubbleHovered = checkHover and block.bubbleBox and block.bubbleBox.IsMouseOver and (block.bubbleBox:IsMouseOver() == true)
+                        local boxHoverTarget = isInline and block or block.bubbleBox
+                        local bubbleHovered = checkHover and boxHoverTarget and boxHoverTarget.IsMouseOver and (boxHoverTarget:IsMouseOver() == true)
                         block._isHovering = (hoveredLine ~= nil) or (bubbleHovered == true)
                         SyncDarkHoverTimePill(self, block, hoveredLine, hoveredLine ~= nil, pal)
-                        ApplyDarkTurnBlockFade(block, it, self._backdropAlpha, self._contentAlpha, pal, block._isHovering)
+                        ApplyDarkTurnBlockFade(block, it, self._backdropAlpha, self._contentAlpha, pal, block._isHovering, styleKey)
                         if not block:IsShown() then
                             block:Show()
                         end
@@ -14484,6 +14814,13 @@ do
                         end
                         row._item = it
                         if row.fs then
+                            local _, _, _, _, _, divTextX = ResolveStreamStyleMetrics(GetActiveStreamStyle())
+                            if row._scDivTextX ~= divTextX then
+                                row._scDivTextX = divTextX
+                                row.fs:ClearAllPoints()
+                                row.fs:SetPoint("TOPLEFT", row, "TOPLEFT", divTextX, -2)
+                                row.fs:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -4, 2)
+                            end
                             if row.fs._scFontSig ~= self._fontSig then
                                 row.fs._scFontSig = self._fontSig
                                 row.fs:SetFont(self._fontPath, self._fontSize, self._fontFlags)
@@ -14567,22 +14904,23 @@ do
                 dividerPool[i]:Hide()
             end
             if needHeightRepair and canRepair then
+                local padTop, padBot, lineGap, headerGap = ResolveStreamStyleMetrics(GetActiveStreamStyle())
                 for idx = 1, #items do
                     local it = items[idx]
                     if it and it._needsTurnRelayout then
                         it._needsTurnRelayout = nil
                         if it.kind == "TURN" and it.lines then
-                            local yAcc = STREAM_TURN_PAD_TOP
+                            local yAcc = padTop
                             local lc = #it.lines
                             for li = 1, lc do
                                 local ln = it.lines[li]
                                 ln.yOffset = yAcc
                                 yAcc = yAcc + (ln.height or 14)
                                 if li < lc then
-                                    yAcc = yAcc + (ln.isHeader and STREAM_HEADER_GAP or STREAM_LINE_GAP)
+                                    yAcc = yAcc + (ln.isHeader and headerGap or lineGap)
                                 end
                             end
-                            it.height = math.max(12, yAcc + STREAM_TURN_PAD_BOT)
+                            it.height = math.max(12, yAcc + padBot)
                         end
                     end
                 end
@@ -14721,11 +15059,14 @@ do
 
         function vp:PushChatMessage(spec)
             if type(spec) ~= "table" then return 0 end
+            local styleKey = GetActiveStreamStyle()
+            local padTop, padBot, lineGap, headerGap, turnGap, textX, padRight, isInline = ResolveStreamStyleMetrics(styleKey)
             local vpW, headTextW, contTextW, _, _, hasRealWidth = GetStreamInnerWidths()
             if hasRealWidth then
                 self._lastMeasureWidth = vpW
             end
-            local rawTxt = tostring(spec.text or "")
+            local isOfficialInline = (styleKey == "official") and (type(spec.inlineText) == "string") and (spec.inlineText ~= "")
+            local rawTxt = isOfficialInline and spec.inlineText or tostring(spec.text or "")
             local lineEntry = table.remove(self._lineEntryPool) or {}
             lineEntry.isHeader = nil
             lineEntry.msgIdx = spec.msgIdx
@@ -14734,18 +15075,17 @@ do
             lineEntry.text = rawTxt
             local items = self._items
             local lastItem = items[#items]
-            if spec.appendToLastTurn and lastItem and lastItem.kind == "TURN" then
+            if (not isOfficialInline) and spec.appendToLastTurn and lastItem and lastItem.kind == "TURN" then
                 local oldH = lastItem.height or 18
                 local prevLine = lastItem.lines[#lastItem.lines]
-                local gap = (prevLine and prevLine.isHeader) and STREAM_HEADER_GAP or STREAM_LINE_GAP
-                local newY = prevLine and ((prevLine.yOffset or STREAM_TURN_PAD_TOP) + (prevLine.height or 14) + gap) or STREAM_TURN_PAD_TOP
+                local gap = (prevLine and prevLine.isHeader) and headerGap or lineGap
+                local newY = prevLine and ((prevLine.yOffset or padTop) + (prevLine.height or 14) + gap) or padTop
                 local maxW = math.max(80, math.floor(headTextW or 80))
-                local mBucketKey = (self._fontSig or "") .. ":" .. tostring(self._fontSize or 12) .. ":" .. tostring(maxW)
+                local mBucketKey = (self._fontSig or "") .. ":" .. styleKey .. ":" .. tostring(self._fontSize or 12) .. ":" .. tostring(maxW)
                 local lh, wrappedRows, effW = ComputeStreamLineMetrics(self._measureFs, rawTxt, headTextW, self._fontSize, self._measureCache, mBucketKey)
-                local maxLineW = math.max(lastItem.bubbleTextW or 24, effW or 24)
-                local bubbleTextW = math.min(headTextW, maxLineW)
+                local bubbleTextW = isInline and maxW or math.min(headTextW, math.max(lastItem.bubbleTextW or 24, effW or 24))
                 lineEntry.isContinuation = true
-                lineEntry.xOffset = STREAM_TEXT_X_HEAD
+                lineEntry.xOffset = textX
                 lineEntry.naturalTextW = effW
                 lineEntry.textWidth = bubbleTextW
                 lineEntry.yOffset = newY
@@ -14754,14 +15094,14 @@ do
                 lastItem.lines[#lastItem.lines + 1] = lineEntry
                 if bubbleTextW > (lastItem.bubbleTextW or 0) then
                     lastItem.bubbleTextW = bubbleTextW
-                    lastItem.bubbleW = bubbleTextW + STREAM_TEXT_X_HEAD + STREAM_TEXT_PAD_RIGHT
+                    lastItem.bubbleW = bubbleTextW + textX + padRight
                     for li = 1, #lastItem.lines do
                         lastItem.lines[li].textWidth = bubbleTextW
                     end
                 end
                 if spec.hasMention then lastItem.hasMention = true end
                 if not lastItem.barColor and spec.barColor then lastItem.barColor = spec.barColor end
-                local newH = math.max(18, newY + lh + STREAM_TURN_PAD_BOT)
+                local newH = math.max(isInline and 14 or 18, newY + lh + padBot)
                 lastItem.height = newH
                 lastItem.yBottom = (lastItem.yTop or 0) + newH
                 self._totalHeight = (self._totalHeight or 0) + (newH - oldH)
@@ -14770,7 +15110,7 @@ do
 
             local linesArr = table.remove(self._linesArrPool) or {}
             local bodyIdx = 1
-            if type(spec.headerText) == "string" and spec.headerText ~= "" then
+            if (not isOfficialInline) and type(spec.headerText) == "string" and spec.headerText ~= "" then
                 local hdrEntry = table.remove(self._lineEntryPool) or {}
                 hdrEntry.isHeader = true
                 hdrEntry.msgIdx = spec.msgIdx
@@ -14793,7 +15133,7 @@ do
             local prevIdx = #items
             if prevIdx > 0 then
                 local prev = items[prevIdx]
-                local gap = (prev.kind == "TURN") and STREAM_TURN_GAP or STREAM_DIVIDER_GAP
+                local gap = (prev.kind == "TURN") and turnGap or STREAM_DIVIDER_GAP
                 item.yTop = (prev.yBottom or 0) + gap
             else
                 item.yTop = 0
@@ -15044,8 +15384,18 @@ do
 
         function vp:SetThemePalette(pal)
             self._palette = pal or Theme:GetPalette()
+            local nextStyle = self._fixedStreamStyle or Theme:GetChatVisualStyle()
+            local styleChanged = (self._streamStyle ~= nextStyle)
+            self._streamStyle = nextStyle
+            if styleChanged and self._measureCache then
+                wipe(self._measureCache)
+            end
             if #(self._items or {}) > 0 then
-                self:RenderVisible()
+                if styleChanged then
+                    self:ReflowAllWidths()
+                else
+                    self:RenderVisible()
+                end
             end
         end
 
@@ -15057,10 +15407,11 @@ do
             end
             self._backdropAlpha = bA
             self._contentAlpha = cA
+            local styleKey = GetActiveStreamStyle()
             for i = 1, #self._turnPool do
                 local blk = self._turnPool[i]
                 if blk:IsShown() then
-                    ApplyDarkTurnBlockFade(blk, blk._item, bA, cA, self._palette, blk._isHovering)
+                    ApplyDarkTurnBlockFade(blk, blk._item, bA, cA, self._palette, blk._isHovering, styleKey)
                 end
             end
             for i = 1, #self._dividerPool do

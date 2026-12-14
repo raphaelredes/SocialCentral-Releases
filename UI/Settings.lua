@@ -3556,47 +3556,50 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         end,
         L["Help: Quick Reply Popup"],
         L["When enabled, clicking the Minimap or Official Chat shortcut jumps directly to your newest unread message (or toggles Quick Reply when caught up). Clicking chat tabs keeps your keys free; press ENTER or click the typing field to start typing, and sending a message releases focus automatically just like Official Chat."],
-        L["You can drag Quick Reply anywhere while unlocked, lock its position with the Padlock, place it over Official Chat with the Map button, and reopen straight to your last sent chat using ENTER even during combat."]
+        L["You can drag SC Chat anywhere while unlocked, lock it anytime via '...' -> Lock & Position (or the Padlock), snap it over Official Chat via '...' -> Snap back to Official Chat, and reopen straight to your last sent chat using ENTER even during combat."]
     )
 
     local qrStyleLbl = nf:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     qrStyleLbl:SetPoint("TOPLEFT", qrMasterCb, "BOTTOMLEFT", 0, -8)
-    qrStyleLbl:SetText(L["Quick Reply Visual Style:"])
+    qrStyleLbl:SetText(L["Chat Design:"])
     HelpBtn(
-        nf, qrStyleLbl, L["Help: Quick Reply Visual Style"],
-        L["Quickly switch between a clean minimalist Quick Reply (hiding the bottom phrase strip and accessing saved phrases from '...' in the input box) or the classic layout with the quick phrase strip always visible."],
-        L["Choose 'Minimalist (More Chat Space)' for maximum message room, or 'Classic (With Phrases Bar)' to keep saved 1-click phrase buttons pinned above the input box."]
+        nf, qrStyleLbl, L["Help: Chat Design"],
+        L["Choose how messages and toolbars look across SC Chat and Conversations: 'Official WoW (Minimalist)' matches Blizzard's classic inline chat, compact tabs, and clean idle window; 'Inline Modern' keeps inline text with full header bars; 'Speech Bubbles' restores the classic rounded bubble messenger layout."],
+        L["Switch anytime without /reload directly from SC Chat's '...' menu, Conversations -> Manage, or right here."]
     )
 
     Search.SetPendingMeta(
-        L["Quick Reply Visual Style:"],
-        L["Help: Quick Reply Visual Style"],
-        L["Quickly switch between a clean minimalist Quick Reply (hiding the bottom phrase strip and accessing saved phrases from '...' in the input box) or the classic layout with the quick phrase strip always visible."],
-        L["Choose 'Minimalist (More Chat Space)' for maximum message room, or 'Classic (With Phrases Bar)' to keep saved 1-click phrase buttons pinned above the input box."]
+        L["Chat Design:"],
+        L["Help: Chat Design"],
+        L["Choose how messages and toolbars look across SC Chat and Conversations: 'Official WoW (Minimalist)' matches Blizzard's classic inline chat, compact tabs, and clean idle window; 'Inline Modern' keeps inline text with full header bars; 'Speech Bubbles' restores the classic rounded bubble messenger layout."],
+        L["Switch anytime without /reload directly from SC Chat's '...' menu, Conversations -> Manage, or right here."],
+        "chat design style official wow minimalist inline bubbles classic"
     )
     local qrStyleRow = CreateChoiceRow(
         nf, qrStyleLbl, -4,
         {
-            { value = "minimalist", label = L["Minimalist (More Chat Space)"], width = 220 },
-            { value = "classic", label = L["Classic (With Phrases Bar)"], width = 220 },
+            { value = "official", label = L["Official WoW (Minimalist)"], width = 186 },
+            { value = "compact", label = L["Inline Modern"], width = 148 },
+            { value = "bubbles", label = L["Speech Bubbles"], width = 152 },
         },
         function()
-            if ns.db and ns.db.settings and ns.db.settings.quickReplyShowPingsBar == false then
-                return "minimalist"
+            if ns.Theme and ns.Theme.GetChatVisualStyle then
+                return ns.Theme:GetChatVisualStyle()
             end
-            return "classic"
+            return (ns.db and ns.db.settings and ns.db.settings.chatVisualStyle) or "official"
         end,
         function(val)
             if not (ns.db and ns.db.settings) then return end
-            if val == "minimalist" then
-                ns.db.settings.quickReplyShowPingsBar = false
-                ns.db.settings.quickReplyIdleFade = true
+            if ns.Theme and ns.Theme.SetChatVisualStyle then
+                ns.Theme:SetChatVisualStyle(val)
             else
-                ns.db.settings.quickReplyShowPingsBar = true
+                ns.db.settings.chatVisualStyle = val
             end
             if ns.QuickReply and ns.QuickReply.ApplyCombatFadeStep then
                 ns.QuickReply._lastOpaqueActivityAt = (GetTime and GetTime()) or 0
+                ns.QuickReply._forceMsgRebuild = true
                 ns.QuickReply:ApplyCombatFadeStep(0, true)
+                ns.QuickReply:Refresh()
             end
             NotifySettingChanged("CHAT_UPDATED")
         end
@@ -3619,23 +3622,16 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         end,
         L["Help: Dock Quick Reply Over Official Chat"],
         L["Automatically places the Quick Reply window directly on top of Blizzard's main chat window, matching its exact current width and height."],
-        L["Uncheck if you prefer to place Quick Reply freely anywhere else on screen. You can also drag Quick Reply anytime while unlocked or click the Place over Official Chat button in its title bar."]
+        L["Uncheck if you prefer to place SC Chat freely anywhere else on screen. You can also drag SC Chat anytime while unlocked or use '...' -> Snap back to Official Chat."]
     )
 
-    local qrLockCb = CreateCheckbox(
-        nf, L["Lock Quick Reply window position"], qrDockChatCb, -6,
-        function() return ns.db and ns.db.settings and ns.db.settings.quickReplyLocked == true end,
-        function(checked)
-            ns.db.settings.quickReplyLocked = checked == true
-            ns.db.settings.quickReplyLockMode = checked and "pos_locked" or "unlocked"
-            if ns.QuickReply and ns.QuickReply.ApplyLockState then
-                ns.QuickReply:ApplyLockState()
-            end
-            NotifySettingChanged("CHAT_UPDATED")
-        end,
-        L["Help: Lock Quick Reply Position"],
-        L["Prevents moving the Quick Reply window accidentally when dragging or clicking near its edges."],
-        L["You can also cycle Unlocked / Position Locked (Resizable) / Fully Locked directly from the padlock button in the Quick Reply title bar."]
+    local qrLockLbl = nf:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    qrLockLbl:SetPoint("TOPLEFT", qrDockChatCb, "BOTTOMLEFT", 0, -8)
+    qrLockLbl:SetText(L["Quick Reply Padlock Mode"])
+    HelpBtn(
+        nf, qrLockLbl, L["Help: Lock Quick Reply Position"],
+        L["Choose whether the Quick Reply padlock unlocks everything, locks position while still allowing vertical/horizontal resizing, or locks both movement and resizing."],
+        L["Click 'Position Locked (Resizable)' to prevent accidental dragging while still resizing the chat taller or wider anytime."]
     )
 
     Search.SetPendingMeta(
@@ -3646,7 +3642,7 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         "quick reply lock padlock resize vertical horizontal"
     )
     local qrLockModeRow = CreateChoiceRow(
-        nf, qrLockCb, -4,
+        nf, qrLockLbl, -4,
         {
             { value = "unlocked", label = L["Unlocked"], width = 110 },
             { value = "pos_locked", label = L["Position Locked (Resizable)"], width = 200 },
@@ -3879,7 +3875,7 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         end,
         L["Help: Show Quick Replies Bar"],
         L["Shows or hides the 1-click quick-reply phrase strip above the Quick Reply input box."],
-        L["Uncheck to gain extra vertical space for chat messages; you can still open the '...' menu or toggle this anytime from Conversation Options."]
+        L["Uncheck to gain extra vertical space for chat messages; you can still click the speech-bubble button inside the input bar or open '...' -> Show Quick Replies Bar anytime."]
     )
 
     local qrWhisperCb = CreateCheckbox(
@@ -3988,13 +3984,13 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         nf, L["Quick Reply message font size:"], qrSayNotifyCb, -8,
         L["Help: Quick Reply Font Size"],
         L["Adjusts the text size inside the floating SC Chat / Quick Reply message stream independently from Blizzard's chat font."],
-        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 20pt for crisp readability. You can also switch this anytime from the Quick Reply gear menu."]
+        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 20pt for crisp readability. You can also switch this anytime from '...' -> Window Text Size (or the Gear bar in Inline/Bubbles)."]
     )
     Search.SetPendingMeta(
         L["Quick Reply message font size:"],
         L["Help: Quick Reply Font Size"],
         L["Adjusts the text size inside the floating SC Chat / Quick Reply message stream independently from Blizzard's chat font."],
-        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 20pt for crisp readability. You can also switch this anytime from the Quick Reply gear menu."],
+        L["Pick 'Default' to follow your game's standard chat font, or choose 11pt through 20pt for crisp readability. You can also switch this anytime from '...' -> Window Text Size (or the Gear bar in Inline/Bubbles)."],
         "quick reply fonte font size texto tamanho letra"
     )
     local qrFontRow = CreateChoiceRow(nf, qrFontLbl, -6, {
@@ -4021,8 +4017,8 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
         NotifySettingChanged("CHAT_UPDATED")
     end)
 
-    AddDeps(deps.chat, qrMasterCb, qrStyleLbl, qrStyleRow, qrDockChatCb, qrLockCb, qrLockModeRow, qrEnterOpenCb, qrIdleFadeCb, qrFadeDurLbl, qrFadeDurStep, qrAutoCloseCb, qrAutoCloseDurLbl, qrAutoCloseDurStep, qrCombatFadeCb, qrDungeonAutoCb, qrSlashOpenCb, qrCtrlWCb, qrPingsBarCb, qrWhisperCb, qrBNetCb, qrPartyCb, qrRaidCb, qrGuildCb, qrRecordSayCb, qrSayNotifyCb, qrFontLbl, qrFontRow)
-    AddDeps(deps.qrActive, qrStyleLbl, qrStyleRow, qrDockChatCb, qrLockCb, qrLockModeRow, qrEnterOpenCb, qrIdleFadeCb, qrFadeDurLbl, qrFadeDurStep, qrAutoCloseCb, qrAutoCloseDurLbl, qrAutoCloseDurStep, qrCombatFadeCb, qrDungeonAutoCb, qrSlashOpenCb, qrCtrlWCb, qrPingsBarCb, qrWhisperCb, qrBNetCb, qrPartyCb, qrRaidCb, qrGuildCb, qrRecordSayCb, qrSayNotifyCb, qrFontLbl, qrFontRow)
+    AddDeps(deps.chat, qrMasterCb, qrStyleLbl, qrStyleRow, qrDockChatCb, qrLockLbl, qrLockModeRow, qrEnterOpenCb, qrIdleFadeCb, qrFadeDurLbl, qrFadeDurStep, qrAutoCloseCb, qrAutoCloseDurLbl, qrAutoCloseDurStep, qrCombatFadeCb, qrDungeonAutoCb, qrSlashOpenCb, qrCtrlWCb, qrPingsBarCb, qrWhisperCb, qrBNetCb, qrPartyCb, qrRaidCb, qrGuildCb, qrRecordSayCb, qrSayNotifyCb, qrFontLbl, qrFontRow)
+    AddDeps(deps.qrActive, qrStyleLbl, qrStyleRow, qrDockChatCb, qrLockLbl, qrLockModeRow, qrEnterOpenCb, qrIdleFadeCb, qrFadeDurLbl, qrFadeDurStep, qrAutoCloseCb, qrAutoCloseDurLbl, qrAutoCloseDurStep, qrCombatFadeCb, qrDungeonAutoCb, qrSlashOpenCb, qrCtrlWCb, qrPingsBarCb, qrWhisperCb, qrBNetCb, qrPartyCb, qrRaidCb, qrGuildCb, qrRecordSayCb, qrSayNotifyCb, qrFontLbl, qrFontRow)
     AddDeps(deps.qrFade, qrFadeDurLbl, qrFadeDurStep)
     AddDeps(deps.qrAutoClose, qrAutoCloseDurLbl, qrAutoCloseDurStep)
     AddDeps(deps.qrSayOn, qrSayNotifyCb)
@@ -5224,7 +5220,8 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
                 s.quickReplyDungeonAutoMode = true
                 s.quickReplySlashOpen = true
                 s.quickReplyCtrlWCloseTab = true
-                s.quickReplyShowPingsBar = true
+                s.quickReplyShowPingsBar = false
+                s.chatVisualStyle = "official"
                 s.quickReplyNotifyWhisper = true
                 s.quickReplyNotifyBNet = true
                 s.quickReplyNotifyParty = true

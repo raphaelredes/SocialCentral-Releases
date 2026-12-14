@@ -272,6 +272,7 @@ end
 
 local function QueueClanEmit(delay)
     Clan._trustedBdDirty = true
+    Clan._lfgListRev = (Clan._lfgListRev or 0) + 1
     if Clan._clanEmitQueued then return end
     Clan._clanEmitQueued = true
     local waitSec = tonumber(delay) or 0.8
@@ -284,6 +285,11 @@ local function QueueClanEmit(delay)
         Clan._clanEmitQueued = false
         ns:Emit("CLAN_UPDATED")
     end
+end
+
+function Clan:InvalidateLfgListCache()
+    self._trustedBdDirty = true
+    self._lfgListRev = (self._lfgListRev or 0) + 1
 end
 
 function Clan:SyncOfficialLfgEvents()
@@ -1253,7 +1259,7 @@ local DUNGEON_EXACT_WORDS = {
     carcere = true, urzal = true, escarlate = true, armaria = true, armeria = true,
     cemiterio = true, cementerio = true, submerso = true, gladio = true,
     rocha = true, minas = true, bastilha = true, profundezas = true, cavernas = true,
-    digsite = true, wetlands = true, afogada = true, drowned = true, sumergida = true,
+    digsite = true, excavation = true, wetlands = true, afogada = true, drowned = true, sumergida = true,
     kroldok = true, alcaz = true, blackmaw = true, bocanera = true, shapers = true,
     moldador = true, moldeador = true, barrow = true, dalaran = true, hyjal = true,
 }
@@ -1263,10 +1269,10 @@ local DUNGEON_LITERALS = {
     "strath", "heroic", "mitic", "masmorra", "mazmorra",
     "hall of thanes", "salao dos thanes",
     "ruins of lordaeron", "ruinas de lordaeron",
-    "digsite: wetlands", "sitio de escavacao",
+    "digsite: wetlands", "excavation site", "sitio de escavacao",
     "drowned city", "cidade afogada", "ciudad sumergida",
-    "krol dok", "kroldok", "alcaz island", "blackmaw", "bocanera",
-    "shapers terrace", "terraco do moldador", "terraza del moldeador",
+    "krol dok", "kroldok", "krol'dok", "alcaz island", "alcaz prison", "blackmaw", "bocanera",
+    "shapers terrace", "shaper's terrace", "terraco do moldador", "terraza del moldeador",
     "barrow deeps", "city of dalaran", "hyjal summit",
     "cavernas igneas", "caverna ululante", "minas mortas",
     "presa negra", "profundezas negras", "o carcere",
@@ -7071,7 +7077,7 @@ local KNOWN_ACTIVITY_LEVELS = {
     { key = "ragefire",     minL = 13, maxL = 18 },
     { key = "cavernas igneas", minL = 13, maxL = 18 },
     { key = "simas igneas", minL = 13, maxL = 18 },
-    { key = "thanes",       minL = 13, maxL = 18 },
+    { key = "thanes",       minL = 13, maxL = 20 },
     { key = "lordaeron",    minL = 15, maxL = 22 },
     { key = "wailing caverns", minL = 15, maxL = 24 },
     { key = "caverna ululante", minL = 15, maxL = 24 },
@@ -7079,47 +7085,51 @@ local KNOWN_ACTIVITY_LEVELS = {
     { key = "deadmines",    minL = 17, maxL = 26 },
     { key = "minas mortas", minL = 17, maxL = 26 },
     { key = "minas de la muerte", minL = 17, maxL = 26 },
-    { key = "shadowfang",   minL = 22, maxL = 30 },
-    { key = "presa negra",  minL = 22, maxL = 30 },
-    { key = "colmillo oscuro", minL = 22, maxL = 30 },
+    { key = "shadowfang",   minL = 20, maxL = 30 },
+    { key = "presa negra",  minL = 20, maxL = 30 },
+    { key = "colmillo oscuro", minL = 20, maxL = 30 },
     { key = "blackfathom",  minL = 24, maxL = 32 },
     { key = "profundezas negras", minL = 24, maxL = 32 },
     { key = "cavernas de brazanegra", minL = 24, maxL = 32 },
     { key = "stockade",     minL = 24, maxL = 32 },
     { key = "carcere",      minL = 24, maxL = 32 },
     { key = "mazmorras de ventormenta", minL = 24, maxL = 32 },
-    { key = "sitio de escavacao", minL = 24, maxL = 33 },
-    { key = "digsite: wetlands", minL = 24, maxL = 33 },
-    { key = "excavacion",   minL = 24, maxL = 33 },
-    { key = "cemiterio",    minL = 28, maxL = 36 },
-    { key = "graveyard",    minL = 28, maxL = 36 },
-    { key = "cementerio",   minL = 28, maxL = 36 },
+    { key = "excavation site", minL = 26, maxL = 33 },
+    { key = "sitio de escavacao", minL = 26, maxL = 33 },
+    { key = "digsite: wetlands", minL = 26, maxL = 33 },
+    { key = "excavacion",   minL = 26, maxL = 33 },
+    { key = "city of dalaran", minL = 28, maxL = 35 },
+    { key = "cidade de dalaran", minL = 28, maxL = 35 },
+    { key = "ciudad de dalaran", minL = 28, maxL = 35 },
+    { key = "cemiterio",    minL = 30, maxL = 38 },
+    { key = "graveyard",    minL = 30, maxL = 38 },
+    { key = "cementerio",   minL = 30, maxL = 38 },
     { key = "gnomeregan",   minL = 29, maxL = 38 },
     { key = "razorfen kraul", minL = 29, maxL = 38 },
     { key = "urzal dos tuscos", minL = 29, maxL = 38 },
     { key = "horado rajacieno", minL = 29, maxL = 38 },
-    { key = "biblioteca",   minL = 32, maxL = 39 },
-    { key = "library",      minL = 32, maxL = 39 },
-    { key = "libreria",     minL = 32, maxL = 39 },
-    { key = "cidade afogada", minL = 35, maxL = 40 },
-    { key = "drowned city", minL = 35, maxL = 40 },
-    { key = "ciudad sumergida", minL = 35, maxL = 40 },
-    { key = "armaria",      minL = 35, maxL = 42 },
-    { key = "armory",       minL = 35, maxL = 42 },
-    { key = "armeria",      minL = 35, maxL = 42 },
-    { key = "catedral",     minL = 37, maxL = 45 },
-    { key = "cathedral",    minL = 37, maxL = 45 },
-    { key = "scarlet monastery", minL = 28, maxL = 45 },
-    { key = "monasterio escarlate", minL = 28, maxL = 45 },
+    { key = "biblioteca",   minL = 33, maxL = 41 },
+    { key = "library",      minL = 33, maxL = 41 },
+    { key = "libreria",     minL = 33, maxL = 41 },
+    { key = "cidade afogada", minL = 35, maxL = 42 },
+    { key = "drowned city", minL = 35, maxL = 42 },
+    { key = "ciudad sumergida", minL = 35, maxL = 42 },
+    { key = "armaria",      minL = 36, maxL = 44 },
+    { key = "armory",       minL = 36, maxL = 44 },
+    { key = "armeria",      minL = 36, maxL = 44 },
+    { key = "catedral",     minL = 38, maxL = 46 },
+    { key = "cathedral",    minL = 38, maxL = 46 },
+    { key = "scarlet monastery", minL = 30, maxL = 46 },
+    { key = "monasterio escarlate", minL = 30, maxL = 46 },
     { key = "razorfen downs", minL = 37, maxL = 46 },
     { key = "urzal dos mortos", minL = 37, maxL = 46 },
     { key = "zahurda rajacieno", minL = 37, maxL = 46 },
-    { key = "kroldok",      minL = 40, maxL = 45 },
-    { key = "krol dok",     minL = 40, maxL = 45 },
+    { key = "kroldok",      minL = 40, maxL = 47 },
+    { key = "krol dok",     minL = 40, maxL = 47 },
     { key = "uldaman",      minL = 41, maxL = 51 },
     { key = "zulfarrak",    minL = 44, maxL = 54 },
     { key = "maraudon",     minL = 46, maxL = 55 },
-    { key = "alcaz",        minL = 48, maxL = 53 },
+    { key = "alcaz",        minL = 48, maxL = 55 },
     { key = "sunken temple", minL = 50, maxL = 60 },
     { key = "templo submerso", minL = 50, maxL = 60 },
     { key = "atalhakkar",   minL = 50, maxL = 60 },
@@ -7129,17 +7139,17 @@ local KNOWN_ACTIVITY_LEVELS = {
     { key = "lower blackrock", minL = 55, maxL = 60 },
     { key = "rocha negra inferior", minL = 55, maxL = 60 },
     { key = "rocanegra inferior", minL = 55, maxL = 60 },
-    { key = "dire maul",    minL = 56, maxL = 60 },
-    { key = "gladio cruel", minL = 56, maxL = 60 },
-    { key = "la masacre",   minL = 56, maxL = 60 },
-    { key = "upper blackrock", minL = 58, maxL = 60 },
-    { key = "rocha negra superior", minL = 58, maxL = 60 },
-    { key = "rocanegra superior", minL = 58, maxL = 60 },
+    { key = "dire maul",    minL = 54, maxL = 60 },
+    { key = "gladio cruel", minL = 54, maxL = 60 },
+    { key = "la masacre",   minL = 54, maxL = 60 },
+    { key = "upper blackrock", minL = 59, maxL = 60 },
+    { key = "rocha negra superior", minL = 59, maxL = 60 },
+    { key = "rocanegra superior", minL = 59, maxL = 60 },
     { key = "stratholme",   minL = 58, maxL = 60 },
     { key = "scholomance",  minL = 58, maxL = 60 },
     { key = "scolomantia",  minL = 58, maxL = 60 },
-    { key = "bocanera",     minL = 58, maxL = 60 },
-    { key = "blackmaw",     minL = 58, maxL = 60 },
+    { key = "bocanera",     minL = 55, maxL = 60 },
+    { key = "blackmaw",     minL = 55, maxL = 60 },
     { key = "terraco do moldador", minL = 58, maxL = 60 },
     { key = "shapers terrace", minL = 58, maxL = 60 },
     { key = "terraza del moldeador", minL = 58, maxL = 60 },
@@ -7428,6 +7438,9 @@ function Clan:SearchOfficialLfg(catKind, specificActivityIds, forceIgnoreCooldow
     end
 
     local prevKind = self._lastOfficialSearchKind
+    self._officialChunkScanActive = false
+    self._pendingSweepAfterScan = false
+    self._officialScanToken = (self._officialScanToken or 0) + 1
     self._lastOfficialSearchAt = now
     self._lastOfficialSearchKind = targetKind
     self._lastOfficialSearchActivityIds = actIds
@@ -7506,6 +7519,10 @@ function Clan:AdvanceOfficialAllSweep()
     end
     if self._queuedOfficialSearch ~= nil or not IsClanOrLFGVisible() then
         self._allSweepQueue = nil
+        return false
+    end
+    if self._officialChunkScanActive then
+        self._pendingSweepAfterScan = true
         return false
     end
     if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
@@ -7681,6 +7698,7 @@ local function InspectOfficialGroupMembers(self, resId, info, leaderLk, leaderDi
     local searchParts = inspectSearchPartsScratch
     local totalMembers = math.min(math.max(1, Safe.Number(info and info.numMembers) or 1), 40)
     local leaderAdded = false
+    local nowTs = time()
 
     local leaderInfo = (C_LFGList and C_LFGList.GetSearchResultLeaderInfo) and Safe.Call(C_LFGList.GetSearchResultLeaderInfo, resId) or nil
     if type(leaderInfo) == "table" then
@@ -7761,7 +7779,7 @@ local function InspectOfficialGroupMembers(self, resId, info, leaderLk, leaderDi
             local mGood, mAvoid, mEnemy, mAddon = false, false, false, false
             if mLk and not isMe then
                 mClan, mAllied, mFriend, mWatch, mGuild = self:GetPlayerRelationshipFlags(mLk, disp)
-                NoteCachedLfgPlayerInfo(self, disp, mLk, mLvl, mClass, mArea or out.areaName, mGuild, time())
+                NoteCachedLfgPlayerInfo(self, disp, mLk, mLvl, mClass, mArea or out.areaName, mGuild, nowTs)
                 local sMeta = Store and (Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(mLk) or (Store.GetSocialMeta and Store:GetSocialMeta(mLk)))
                 local comp = Store and Store.GetRecentCompanion and Store:GetRecentCompanion(mLk)
                 if (sMeta and sMeta.flag == "GOOD") or comp ~= nil then
@@ -7850,8 +7868,18 @@ local function InspectOfficialGroupMembers(self, resId, info, leaderLk, leaderDi
         end
     end
 
-    if C_LFGList and C_LFGList.GetSearchResultPlayerInfo then
-        for mIdx = 1, totalMembers do
+    local skipSoloPlayerScan = (totalMembers == 1)
+        and (type(leaderInfo) == "table")
+        and (out.leaderLvl > 0)
+        and (out.leaderClass ~= nil and out.leaderClass ~= "")
+        and (out.areaName ~= nil and out.areaName ~= "")
+        and (out.soloRoles ~= nil)
+        and (leaderDisp ~= nil and leaderDisp ~= L["Official LFG"])
+    local memberLoopLimit = ((out.numGuildMates + out.numBNetFriends + out.numCharFriends) > 0)
+        and totalMembers
+        or math.min(totalMembers, 20)
+    if (not skipSoloPlayerScan) and C_LFGList and C_LFGList.GetSearchResultPlayerInfo then
+        for mIdx = 1, memberLoopLimit do
             local mi = Safe.Call(C_LFGList.GetSearchResultPlayerInfo, resId, mIdx)
             if type(mi) == "table" then
                 if totalMembers == 1 and not out.areaName then
@@ -7908,9 +7936,18 @@ local function InspectOfficialGroupMembers(self, resId, info, leaderLk, leaderDi
     return out
 end
 
-local function RemoveOfficialCacheByResId(cache, resId)
+local function RemoveOfficialCacheByResId(self, cache, resId)
     if type(cache) ~= "table" or not resId then return false end
     local removed = false
+    local byRes = self and self._officialByResId
+    if type(byRes) == "table" then
+        local mapped = byRes[resId]
+        if type(mapped) == "table" and mapped.lookupKey and cache[mapped.lookupKey] == mapped then
+            cache[mapped.lookupKey] = nil
+            removed = true
+        end
+        byRes[resId] = nil
+    end
     local fallbackKey = "official_" .. tostring(resId)
     if cache[fallbackKey] ~= nil then
         cache[fallbackKey] = nil
@@ -7925,10 +7962,10 @@ local function RemoveOfficialCacheByResId(cache, resId)
     return removed
 end
 
-local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, scannedKind, hasActiveSelf, freshKeys)
+local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, scannedKind, hasActiveSelf, freshKeys, forceInspect)
     local info = resId and Safe.Call(C_LFGList.GetSearchResultInfo, resId)
     if type(info) ~= "table" or Safe.Value(info.isDelisted) == true then
-        if RemoveOfficialCacheByResId(self.officialLfgCache, resId) then
+        if RemoveOfficialCacheByResId(self, self.officialLfgCache, resId) then
             return true
         end
         return false
@@ -7951,7 +7988,27 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
             end
         end
     end
+    local rawTitleStr = Safe.String(info.name) or ""
+    local rawCommentStr = Safe.String(info.comment) or ""
+    local rawPartyGuid = Safe.String(info.partyGUID)
     local numRawMembers = math.min(math.max(1, Safe.Number(info.numMembers) or 1), 15)
+    local byResMap = self._officialByResId
+    local byResRec = byResMap and byResMap[resId] or nil
+    if (not leaderRaw or leaderRaw == "")
+        and (not forceInspect)
+        and type(byResRec) == "table"
+        and byResRec._resId == resId
+        and byResRec.isUnknownLeader ~= true
+        and (now - (byResRec.updatedAt or 0)) < 45
+        and (byResRec.numMembers or 1) == (Safe.Number(info.numMembers) or 1)
+        and byResRec._rawTitle == rawTitleStr
+        and byResRec._rawComment == rawCommentStr
+        and ((not rawPartyGuid or rawPartyGuid == "") or byResRec.partyGUID == rawPartyGuid)
+        and byResRec.displayName and byResRec.displayName ~= "" and byResRec.displayName ~= L["Official LFG"]
+    then
+        leaderRaw = byResRec.displayName
+        rawSecretLeader = nil
+    end
     if (not leaderRaw or leaderRaw == "") and C_LFGList.GetSearchResultPlayerInfo then
         local fallbackCand = nil
         for slotIdx = 1, numRawMembers do
@@ -8040,7 +8097,7 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
         end
     end
 
-    local customTitle = Safe.String(info.name) or ""
+    local customTitle = rawTitleStr
     local actDisplay = ""
     if #actNames == 1 then
         actDisplay = actNames[1]
@@ -8054,7 +8111,7 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
         minActLvl, maxActLvl = self:ResolveActivityLevelRange(nil, actDisplay, catKind)
     end
 
-    local comment = Safe.String(info.comment) or ""
+    local comment = rawCommentStr
     if customTitle ~= "" and customTitle ~= actDisplay and customTitle:lower() ~= actDisplay:lower() then
         comment = (comment ~= "") and (customTitle .. " - " .. comment) or customTitle
     end
@@ -8109,7 +8166,7 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
     local partyGuidStr = Safe.String(info.partyGUID)
     local ageSec = Safe.Number(info.age) or 0
 
-    local scanSig = ("%s|%s|%d|%d|%d|%d|%d|%d|%d|%s|%s"):format(
+    local scanSig = ("%s|%s|%d|%d|%d|%d|%d|%d|%s|%s"):format(
         tostring(resId),
         leaderDisp,
         numMembers,
@@ -8117,30 +8174,38 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
         filledH,
         filledD,
         filledNoRole,
-        Safe.Number(searchOrder) or 0,
         generalPlaystyle or 0,
         actDisplay,
         comment
     )
     local prevRec = self.officialLfgCache[leaderLk]
-    if type(prevRec) == "table" and prevRec._scanSig == scanSig and (now - (prevRec.updatedAt or 0)) < 12
+    if (not forceInspect) and type(prevRec) == "table" and prevRec._scanSig == scanSig and (now - (prevRec.updatedAt or 0)) < 45
         and prevRec.isUnknownLeader ~= true and prevRec.displayName ~= L["Official LFG"]
     then
         prevRec.updatedAt = now
+        if searchOrder then prevRec.searchOrder = searchOrder end
         if freshKeys then freshKeys[leaderLk] = true end
         return false
     end
 
     local fallbackKey = "official_" .. tostring(resId)
     if leaderLk == fallbackKey then
-        for _, existingRec in pairs(self.officialLfgCache) do
-            if type(existingRec) == "table" and existingRec._resId == resId and existingRec._scanSig == scanSig and (now - (existingRec.updatedAt or 0)) < 12
-                and existingRec.isUnknownLeader ~= true and existingRec.displayName ~= L["Official LFG"]
-            then
-                existingRec.updatedAt = now
-                if freshKeys and existingRec.lookupKey then freshKeys[existingRec.lookupKey] = true end
-                return false
+        local existingRec = byResRec
+        if (not existingRec) and not byResMap then
+            for _, candRec in pairs(self.officialLfgCache) do
+                if type(candRec) == "table" and candRec._resId == resId then
+                    existingRec = candRec
+                    break
+                end
             end
+        end
+        if (not forceInspect) and type(existingRec) == "table" and existingRec._resId == resId and existingRec._scanSig == scanSig and (now - (existingRec.updatedAt or 0)) < 45
+            and existingRec.isUnknownLeader ~= true and existingRec.displayName ~= L["Official LFG"]
+        then
+            existingRec.updatedAt = now
+            if searchOrder then existingRec.searchOrder = searchOrder end
+            if freshKeys and existingRec.lookupKey then freshKeys[existingRec.lookupKey] = true end
+            return false
         end
     end
     local mbrMeta = InspectOfficialGroupMembers(self, resId, info, leaderLk, leaderDisp)
@@ -8162,7 +8227,7 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
                 leaderLk = pLk
                 leaderDisp = pDisp
                 rawSecretLeader = nil
-                scanSig = ("%s|%s|%d|%d|%d|%d|%d|%d|%d|%s|%s"):format(
+                scanSig = ("%s|%s|%d|%d|%d|%d|%d|%d|%s|%s"):format(
                     tostring(resId),
                     leaderDisp,
                     numMembers,
@@ -8170,7 +8235,6 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
                     filledH,
                     filledD,
                     filledNoRole,
-                    Safe.Number(searchOrder) or 0,
                     generalPlaystyle or 0,
                     actDisplay,
                     comment
@@ -8214,6 +8278,8 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
     local rec = {
         _resId = resId,
         _scanSig = scanSig,
+        _rawTitle = rawTitleStr,
+        _rawComment = rawCommentStr,
         lookupKey = leaderLk,
         displayName = leaderDisp,
         secretLeaderName = rawSecretLeader,
@@ -8280,6 +8346,8 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
         self.officialLfgCache[fallbackKey] = nil
     end
     self.officialLfgCache[leaderLk] = rec
+    self._officialByResId = self._officialByResId or {}
+    self._officialByResId[resId] = rec
     NoteCachedLfgPlayerInfo(self, leaderDisp, leaderLk, leaderLvl, mbrMeta.leaderClass, mbrMeta.areaName, resolvedGuild, now)
     if freshKeys then freshKeys[leaderLk] = true end
     local notifiedClan = false
@@ -8402,6 +8470,71 @@ function Clan:GetCachedLfgPlayerInfo(lookupKey, displayName)
     return nil
 end
 
+local function FinalizeOfficialScanResults(self, skipPruningEmpty, resultCount, now, scannedKind, freshKeys, didChange)
+    if (not skipPruningEmpty) and resultCount > 0 then
+        local scopedSet = (self._lastOfficialSearchScoped and type(self._lastOfficialSearchActivitySet) == "table") and self._lastOfficialSearchActivitySet or nil
+        local byRes = self._officialByResId
+        for k, oldRec in pairs(self.officialLfgCache) do
+            if not freshKeys[k] then
+                if (now - (oldRec and oldRec.updatedAt or 0)) > 180 then
+                    self.officialLfgCache[k] = nil
+                    if byRes and oldRec and oldRec._resId and byRes[oldRec._resId] == oldRec then
+                        byRes[oldRec._resId] = nil
+                    end
+                    didChange = true
+                elseif scopedSet then
+                    local overlaps = false
+                    if type(oldRec and oldRec.activityIds) == "table" then
+                        for _, aid in ipairs(oldRec.activityIds) do
+                            if scopedSet[aid] then
+                                overlaps = true
+                                break
+                            end
+                        end
+                    end
+                    if overlaps then
+                        self.officialLfgCache[k] = nil
+                        if byRes and oldRec and oldRec._resId and byRes[oldRec._resId] == oldRec then
+                            byRes[oldRec._resId] = nil
+                        end
+                        didChange = true
+                    end
+                elseif (scannedKind and oldRec and oldRec.categoryKind == scannedKind) or (not scannedKind) then
+                    self.officialLfgCache[k] = nil
+                    if byRes and oldRec and oldRec._resId and byRes[oldRec._resId] == oldRec then
+                        byRes[oldRec._resId] = nil
+                    end
+                    didChange = true
+                end
+            end
+        end
+    else
+        PruneAndBoundByTimestamp(self.officialLfgCache, 120, 240, now)
+        if type(self._officialByResId) == "table" then
+            for rid, cached in pairs(self._officialByResId) do
+                if type(cached) ~= "table" or self.officialLfgCache[cached.lookupKey] ~= cached then
+                    self._officialByResId[rid] = nil
+                end
+            end
+        end
+    end
+    if didChange then
+        self:InvalidateLfgListCache()
+    end
+    if didChange or not skipPruningEmpty then
+        QueueClanEmit(self._allSweepQueue and 0.32 or 0.2)
+    end
+    if didChange and ns.RequestIdleGcStep then
+        ns:RequestIdleGcStep(250, 1.5)
+    end
+    if self._pendingSweepAfterScan and not self._officialChunkScanActive then
+        self._pendingSweepAfterScan = false
+        if self.AdvanceOfficialAllSweep then
+            self:AdvanceOfficialAllSweep()
+        end
+    end
+end
+
 function Clan:ScanOfficialLfgResults(skipPruningEmpty, specificResIds)
     if not IsGlobalLfgListenerActive() then
         return
@@ -8420,17 +8553,21 @@ function Clan:ScanOfficialLfgResults(skipPruningEmpty, specificResIds)
 
     if type(specificResIds) == "table" and next(specificResIds) ~= nil then
         for resId in pairs(specificResIds) do
-            if ScanSingleOfficialSearchResult(self, resId, nil, now, scannedKind, hasActiveSelf, nil) then
+            if ScanSingleOfficialSearchResult(self, resId, nil, now, scannedKind, hasActiveSelf, nil, true) then
                 didChange = true
             end
         end
         PruneAndBoundByTimestamp(self.officialLfgCache, 120, 240, now)
         if didChange then
+            self:InvalidateLfgListCache()
             QueueClanEmit(0.25)
         end
         return
     end
 
+    if skipPruningEmpty and self._officialChunkScanActive then
+        return
+    end
     if skipPruningEmpty and not uiVisible and (monoNow - (self._lastOfficialFullScanAt or 0)) < 2.0 then
         return
     end
@@ -8461,50 +8598,68 @@ function Clan:ScanOfficialLfgResults(skipPruningEmpty, specificResIds)
     else
         wipe(freshKeys)
     end
+    self._officialScanToken = (self._officialScanToken or 0) + 1
+    local myToken = self._officialScanToken
+    self._officialChunkScanActive = false
+
     local limit = math.min(#results, 120)
-    for i = 1, limit do
+    local firstChunkEnd = (C_Timer and C_Timer.After and limit > 24) and 24 or limit
+    for i = 1, firstChunkEnd do
         local resId = results[i]
         if resId and ScanSingleOfficialSearchResult(self, resId, i, now, scannedKind, hasActiveSelf, freshKeys) then
             didChange = true
         end
     end
 
-    if (not skipPruningEmpty) and #results > 0 then
-        local scopedSet = (self._lastOfficialSearchScoped and type(self._lastOfficialSearchActivitySet) == "table") and self._lastOfficialSearchActivitySet or nil
-        for k, oldRec in pairs(self.officialLfgCache) do
-            if not freshKeys[k] then
-                if (now - (oldRec and oldRec.updatedAt or 0)) > 180 then
-                    self.officialLfgCache[k] = nil
-                    didChange = true
-                elseif scopedSet then
-                    local overlaps = false
-                    if type(oldRec and oldRec.activityIds) == "table" then
-                        for _, aid in ipairs(oldRec.activityIds) do
-                            if scopedSet[aid] then
-                                overlaps = true
-                                break
-                            end
-                        end
-                    end
-                    if overlaps then
-                        self.officialLfgCache[k] = nil
-                        didChange = true
-                    end
-                elseif (scannedKind and oldRec and oldRec.categoryKind == scannedKind) or (not scannedKind) then
-                    self.officialLfgCache[k] = nil
-                    didChange = true
-                end
+    if firstChunkEnd >= limit then
+        FinalizeOfficialScanResults(self, skipPruningEmpty, limit, now, scannedKind, freshKeys, didChange)
+        return
+    end
+
+    local queueIds = self._officialScanQueueResults
+    if not queueIds then
+        queueIds = {}
+        self._officialScanQueueResults = queueIds
+    else
+        wipe(queueIds)
+    end
+    for i = firstChunkEnd + 1, limit do
+        queueIds[i] = results[i]
+    end
+    self._officialChunkScanActive = true
+    if didChange then
+        self:InvalidateLfgListCache()
+        QueueClanEmit(0.32)
+    end
+    local nextIdx = firstChunkEnd + 1
+    local function StepChunk()
+        if Clan._officialScanToken ~= myToken or not IsGlobalLfgListenerActive() then
+            if Clan._officialScanToken == myToken then
+                Clan._officialChunkScanActive = false
+            end
+            return
+        end
+        local batchEnd = math.min(limit, nextIdx + 19)
+        local batchChanged = false
+        for i = nextIdx, batchEnd do
+            local resId = queueIds[i]
+            if resId and ScanSingleOfficialSearchResult(Clan, resId, i, now, scannedKind, hasActiveSelf, freshKeys) then
+                didChange = true
+                batchChanged = true
             end
         end
-    else
-        PruneAndBoundByTimestamp(self.officialLfgCache, 120, 240, now)
+        if batchChanged then
+            Clan:InvalidateLfgListCache()
+        end
+        nextIdx = batchEnd + 1
+        if nextIdx <= limit then
+            C_Timer.After(0.02, StepChunk)
+        else
+            Clan._officialChunkScanActive = false
+            FinalizeOfficialScanResults(Clan, skipPruningEmpty, limit, now, scannedKind, freshKeys, didChange)
+        end
     end
-    if didChange or not skipPruningEmpty then
-        QueueClanEmit(0.2)
-    end
-    if didChange and ns.RequestIdleGcStep then
-        ns:RequestIdleGcStep(250, 1.5)
-    end
+    C_Timer.After(0.02, StepChunk)
 end
 
 local function MapPlaystyleToOfficialEnums(styleId)
@@ -8701,18 +8856,39 @@ end
 
 function Clan:GetPlayerRelationshipFlags(lookupKey, rawName, guid, rawGuild)
     local key = lookupKey
-    if (not key or key == "") and rawName and rawName ~= "" and Compat.ParseCharacterName then
-        local parsed = Compat.ParseCharacterName(rawName)
-        key = parsed and parsed.lookupKey
+    local firstName = rawName
+    local hasSurname = false
+    if rawName and rawName ~= "" then
+        if Compat.ParseCharacterFields then
+            local pLk, pFirst, _, pSurname = Compat.ParseCharacterFields(rawName)
+            if (not key or key == "") and pLk then
+                key = pLk
+            end
+            if pFirst and pFirst ~= "" then
+                firstName = pFirst
+            end
+            hasSurname = (pSurname ~= nil)
+        elseif Compat.ParseCharacterName then
+            local parsed = Compat.ParseCharacterName(rawName)
+            if parsed then
+                if (not key or key == "") and parsed.lookupKey then
+                    key = parsed.lookupKey
+                end
+                if parsed.firstName and parsed.firstName ~= "" then
+                    firstName = parsed.firstName
+                end
+                hasSurname = (parsed.surname ~= nil)
+            end
+        end
     end
     local cleanGuid = Safe.String(guid)
-    local parsedName = (rawName and rawName ~= "" and Compat.ParseCharacterName) and Compat.ParseCharacterName(rawName) or nil
-    local firstName = (parsedName and parsedName.firstName) or rawName
-    local hasSurname = (parsedName and parsedName.surname ~= nil) or false
     local isClan, isAllied, isFriend, isWatchlist = false, false, false, false
     local resolvedGuild = (type(rawGuild) == "string" and rawGuild ~= "") and rawGuild or nil
 
-    local myGuildName = (Store.guildInfo and Store.guildInfo.name) or Safe.String(Safe.Call(GetGuildInfo, "player")) or ""
+    local myGuildName = (Store.guildInfo and Store.guildInfo.name) or ""
+    if myGuildName == "" and IsInGuild and IsInGuild() then
+        myGuildName = Safe.String(Safe.Call(GetGuildInfo, "player")) or ""
+    end
     local myNormGuild = NormalizeGuildKey(myGuildName)
 
     if Compat.IsGuildMember and Compat.IsGuildMember(firstName, cleanGuid, rawName) then
@@ -8838,7 +9014,76 @@ local function MergeOfficialCacheFields(item, off)
     end
 end
 
+local clanSortInGroup = false
+
+local function SortClanLfgComparator(a, b)
+    local aSelf, bSelf = (a.isSelf == true), (b.isSelf == true)
+    if aSelf ~= bSelf then return aSelf end
+    local aOn, bOn = (a.online == true), (b.online == true)
+    if aOn ~= bOn then return aOn end
+    local aWarn = (not aSelf) and ((a.hasAvoidSignup == true) or (a.isEnemyGuild == true) or (a._isAvoidFlag == true))
+    local bWarn = (not bSelf) and ((b.hasAvoidSignup == true) or (b.isEnemyGuild == true) or (b._isAvoidFlag == true))
+    if aWarn ~= bWarn then return not aWarn end
+    local aTrusted = (a.isClan or a.isAllied or a.isFriend or a.isWatchlist or a.hasFriendOrWatchlistSignup or a.hasGoodPartnerSignup or a.isCompanion or a._isGoodFlag) and 1 or 0
+    local bTrusted = (b.isClan or b.isAllied or b.isFriend or b.isWatchlist or b.hasFriendOrWatchlistSignup or b.hasGoodPartnerSignup or b.isCompanion or b._isGoodFlag) and 1 or 0
+    if aTrusted ~= bTrusted then return aTrusted > bTrusted end
+    local aRel = (a.isFriend or a.isWatchlist or a.hasFriendOrWatchlistSignup) and 1 or 0
+    local bRel = (b.isFriend or b.isWatchlist or b.hasFriendOrWatchlistSignup) and 1 or 0
+    if aRel ~= bRel then return aRel > bRel end
+    local aClan, bClan = (a.isClan == true), (b.isClan == true)
+    if aClan ~= bClan then return aClan end
+    local aAllied, bAllied = (a.isAllied == true), (b.isAllied == true)
+    if aAllied ~= bAllied then return aAllied end
+    local aBonus = ((a.hasGoodPartnerSignup or a._isGoodFlag) and 3 or 0) + (a.isCompanion and 2 or 0) + (a.hasAddon and 1 or 0)
+    local bBonus = ((b.hasGoodPartnerSignup or b._isGoodFlag) and 3 or 0) + (b.isCompanion and 2 or 0) + (b.hasAddon and 1 or 0)
+    if aBonus ~= bBonus then return aBonus > bBonus end
+    local aSolo = (a.mode == "LFG")
+    local bSolo = (b.mode == "LFG")
+    if aSolo ~= bSolo then
+        if clanSortInGroup then
+            return aSolo
+        else
+            return not aSolo
+        end
+    end
+    if not aSolo then
+        local aM = a.numMembers or 0
+        local bM = b.numMembers or 0
+        if aM ~= bM then return aM > bM end
+    end
+    local aHasOrder = (a.searchOrder ~= nil)
+    local bHasOrder = (b.searchOrder ~= nil)
+    if aHasOrder ~= bHasOrder then
+        return aHasOrder
+    end
+    if aHasOrder and a.searchOrder ~= b.searchOrder then
+        return a.searchOrder < b.searchOrder
+    end
+    return (a.updatedAt or 0) > (b.updatedAt or 0)
+end
+
 function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
+    local filterMode = (type(sourceFilter) == "string" and sourceFilter:upper()) or "ALL"
+    if filterMode ~= "CLAN" and filterMode ~= "ALLY" and filterMode ~= "FRIENDS" and filterMode ~= "PUBLIC_CHAT" and filterMode ~= "TRUSTED" and filterMode ~= "SC_USERS" and filterMode ~= "OFFICIAL" then
+        filterMode = "ALL"
+    end
+    local cleanRoleFilter = (type(roleFilter) == "string" and roleFilter:upper()) or "ALL"
+    if cleanRoleFilter ~= "TANK" and cleanRoleFilter ~= "HEALER" and cleanRoleFilter ~= "DPS" and cleanRoleFilter ~= "MINE" then
+        cleanRoleFilter = "ALL"
+    end
+    local q = (type(query) == "string" and query ~= "") and query:lower() or nil
+    local inGrp = (Compat.IsInGroup and Compat.IsInGroup()) == true
+    local curRev = self._lfgListRev or 0
+    local nowClock = (GetTime and GetTime()) or 0
+    local cacheKey = filterMode .. "|" .. cleanRoleFilter .. "|" .. (dungeonsOnly and "1" or "0") .. "|" .. (inGrp and "1" or "0") .. "|" .. (q or "")
+    local lfgCache = self._lfgListCache
+    if lfgCache then
+        local hit = lfgCache[cacheKey]
+        if hit and hit.rev == curRev and (nowClock - (hit.at or 0)) < 2.0 then
+            return hit.rows
+        end
+    end
+
     local bucket = Store:GetClanScopeData()
     local liveByLookup = Store.socialByLookup
     if not liveByLookup then
@@ -8852,21 +9097,12 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
         end
     end
 
-    local filterMode = (type(sourceFilter) == "string" and sourceFilter:upper()) or "ALL"
-    if filterMode ~= "CLAN" and filterMode ~= "ALLY" and filterMode ~= "FRIENDS" and filterMode ~= "PUBLIC_CHAT" and filterMode ~= "TRUSTED" and filterMode ~= "SC_USERS" and filterMode ~= "OFFICIAL" then
-        filterMode = "ALL"
-    end
-    local cleanRoleFilter = (type(roleFilter) == "string" and roleFilter:upper()) or "ALL"
-    if cleanRoleFilter ~= "TANK" and cleanRoleFilter ~= "HEALER" and cleanRoleFilter ~= "DPS" and cleanRoleFilter ~= "MINE" then
-        cleanRoleFilter = "ALL"
-    end
     local myRecRoles = (cleanRoleFilter == "MINE" and self.GetRecommendedRolesForCharacter)
         and (self:GetRecommendedRolesForCharacter().recommended)
         or nil
 
     local out = {}
     local seen = {}
-    local q = (type(query) == "string" and query ~= "") and query:lower() or nil
     local now = time()
 
     local function PushItem(item)
@@ -9365,52 +9601,25 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
         end
     end
 
-    local inGrp = (Compat.IsInGroup and Compat.IsInGroup()) == true
-    table.sort(out, function(a, b)
-        local aSelf, bSelf = (a.isSelf == true), (b.isSelf == true)
-        if aSelf ~= bSelf then return aSelf end
-        local aOn, bOn = (a.online == true), (b.online == true)
-        if aOn ~= bOn then return aOn end
-        local aWarn = (not aSelf) and ((a.hasAvoidSignup == true) or (a.isEnemyGuild == true) or (a._isAvoidFlag == true))
-        local bWarn = (not bSelf) and ((b.hasAvoidSignup == true) or (b.isEnemyGuild == true) or (b._isAvoidFlag == true))
-        if aWarn ~= bWarn then return not aWarn end
-        local aTrusted = (a.isClan or a.isAllied or a.isFriend or a.isWatchlist or a.hasFriendOrWatchlistSignup or a.hasGoodPartnerSignup or a.isCompanion or a._isGoodFlag) and 1 or 0
-        local bTrusted = (b.isClan or b.isAllied or b.isFriend or b.isWatchlist or b.hasFriendOrWatchlistSignup or b.hasGoodPartnerSignup or b.isCompanion or b._isGoodFlag) and 1 or 0
-        if aTrusted ~= bTrusted then return aTrusted > bTrusted end
-        local aRel = (a.isFriend or a.isWatchlist or a.hasFriendOrWatchlistSignup) and 1 or 0
-        local bRel = (b.isFriend or b.isWatchlist or b.hasFriendOrWatchlistSignup) and 1 or 0
-        if aRel ~= bRel then return aRel > bRel end
-        local aClan, bClan = (a.isClan == true), (b.isClan == true)
-        if aClan ~= bClan then return aClan end
-        local aAllied, bAllied = (a.isAllied == true), (b.isAllied == true)
-        if aAllied ~= bAllied then return aAllied end
-        local aBonus = ((a.hasGoodPartnerSignup or a._isGoodFlag) and 3 or 0) + (a.isCompanion and 2 or 0) + (a.hasAddon and 1 or 0)
-        local bBonus = ((b.hasGoodPartnerSignup or b._isGoodFlag) and 3 or 0) + (b.isCompanion and 2 or 0) + (b.hasAddon and 1 or 0)
-        if aBonus ~= bBonus then return aBonus > bBonus end
-        local aSolo = (a.mode == "LFG")
-        local bSolo = (b.mode == "LFG")
-        if aSolo ~= bSolo then
-            if inGrp then
-                return aSolo
-            else
-                return not aSolo
-            end
-        end
-        if not aSolo then
-            local aM = a.numMembers or 0
-            local bM = b.numMembers or 0
-            if aM ~= bM then return aM > bM end
-        end
-        local aHasOrder = (a.searchOrder ~= nil)
-        local bHasOrder = (b.searchOrder ~= nil)
-        if aHasOrder ~= bHasOrder then
-            return aHasOrder
-        end
-        if aHasOrder and a.searchOrder ~= b.searchOrder then
-            return a.searchOrder < b.searchOrder
-        end
-        return (a.updatedAt or 0) > (b.updatedAt or 0)
-    end)
+    clanSortInGroup = inGrp
+    table.sort(out, SortClanLfgComparator)
+    lfgCache = self._lfgListCache
+    if not lfgCache then
+        lfgCache = {}
+        self._lfgListCache = lfgCache
+        self._lfgListCacheCount = 0
+    elseif (self._lfgListCacheCount or 0) >= 8 then
+        wipe(lfgCache)
+        self._lfgListCacheCount = 0
+    end
+    if not lfgCache[cacheKey] then
+        self._lfgListCacheCount = (self._lfgListCacheCount or 0) + 1
+    end
+    lfgCache[cacheKey] = {
+        rev = curRev,
+        at = nowClock,
+        rows = out,
+    }
     return out
 end
 
@@ -11478,7 +11687,7 @@ local LFG_EXACT_WORDS = {
     procuro = true, busco = true, falta = true, faltam = true, faltan = true,
     preciso = true, precisa = true, precisamos = true, precisando = true, necesita = true, necesitamos = true,
     -- Forever & Classic dungeon/raid calls
-    thanes = true, lordaeron = true, digsite = true, drowned = true, afogada = true, sumergida = true,
+    thanes = true, lordaeron = true, digsite = true, excavation = true, drowned = true, afogada = true, sumergida = true,
     kroldok = true, alcaz = true, blackmaw = true, bocanera = true, shapers = true, moldador = true, moldeador = true,
     barrow = true, hyjal = true, ragefire = true, deadmines = true, deadmine = true, wailing = true,
     shadowfang = true, blackfathom = true, stockade = true, gnomer = true, gnomeregan = true,
@@ -11681,19 +11890,19 @@ local CHAT_ACTIVITY_MATCHERS = {
     -- Forever custom + Classic 5-man Dungeons
     { kind = "DUNGEONS", maxM = 5, name = "Hall of Thanes",        tokens = { "thanes", "hall of thanes", "salao dos thanes" } },
     { kind = "DUNGEONS", maxM = 5, name = "Ruins of Lordaeron",    tokens = { "lordaeron", "ruins of lordaeron", "ruinas de lordaeron" } },
-    { kind = "DUNGEONS", maxM = 5, name = "Digsite: Wetlands",     tokens = { "digsite", "sitio de escavacao", "wetlands digsite" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Excavation Site: Wetlands", tokens = { "excavation site", "digsite", "sitio de escavacao", "wetlands digsite" } },
     { kind = "DUNGEONS", maxM = 5, name = "The Drowned City",      tokens = { "drowned city", "cidade afogada", "ciudad sumergida" } },
-    { kind = "DUNGEONS", maxM = 5, name = "Krol Dok",              tokens = { "kroldok", "krol dok" } },
-    { kind = "DUNGEONS", maxM = 5, name = "Alcaz",                 tokens = { "alcaz", "alcaz island" } },
-    { kind = "DUNGEONS", maxM = 5, name = "Blackmaw",              tokens = { "blackmaw", "bocanera" } },
-    { kind = "DUNGEONS", maxM = 5, name = "Shapers Terrace",       tokens = { "shapers terrace", "terraco do moldador", "terraza del moldeador" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Krol'dok Stronghold",   tokens = { "kroldok", "krol dok", "krol'dok" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Alcaz Prison",          tokens = { "alcaz", "alcaz island", "alcaz prison" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Blackmaw Hold",         tokens = { "blackmaw", "bocanera" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Shaper's Terrace",      tokens = { "shapers terrace", "shaper's terrace", "terraco do moldador", "terraza del moldeador" } },
     { kind = "DUNGEONS", maxM = 5, name = "Barrow Deeps",          tokens = { "barrow deeps" } },
     { kind = "DUNGEONS", maxM = 5, name = "City of Dalaran",       tokens = { "city of dalaran" } },
     { kind = "DUNGEONS", maxM = 5, name = "Hyjal Summit",          tokens = { "hyjal summit" } },
     { kind = "DUNGEONS", maxM = 5, name = "Ragefire Chasm",        tokens = { "rfc", "ragefire", "cavernas igneas", "simas igneas" } },
     { kind = "DUNGEONS", maxM = 5, name = "Wailing Caverns",       tokens = { "wc", "wailing", "caverna ululante", "cuevas de los lamentos" } },
     { kind = "DUNGEONS", maxM = 5, name = "Dire Maul",             tokens = { "dme", "dmw", "dmn", "dmt", "dire maul", "dm east", "dm west", "dm north", "dm este", "dm trib", "dm tribute", "dm tributo", "dm jump", "dm buff", "gladio cruel", "la masacre" } },
-    { kind = "DUNGEONS", maxM = 5, name = "The Deadmines",         tokens = { "deadmines", "deadmine", "dm", "minas mortas", "minas de la muerte" } },
+    { kind = "DUNGEONS", maxM = 5, name = "Deadmines",             tokens = { "deadmines", "deadmine", "dm", "minas mortas", "minas de la muerte" } },
     { kind = "DUNGEONS", maxM = 5, name = "Shadowfang Keep",       tokens = { "sfk", "shadowfang", "presa negra", "colmillo oscuro" } },
     { kind = "DUNGEONS", maxM = 5, name = "Blackfathom Deeps",     tokens = { "bfd", "blackfathom", "profundezas negras", "brazanegra" } },
     { kind = "DUNGEONS", maxM = 5, name = "The Stockade",          tokens = { "stocks", "stockade", "stockades", "carcere", "mazmorras de ventormenta" } },
@@ -11855,8 +12064,8 @@ function Clan:ClassifyChatLfgMessage(low)
         local entry = CHAT_ACTIVITY_MATCHERS[i]
         for ti = 1, #entry.tokens do
             local tok = entry.tokens[ti]
-            -- Disambiguate "dm" (Deadmines Lv17-26 vs Dire Maul Lv56-60)
-            if tok == "dm" and entry.name == "The Deadmines" and wordsSet["dm"] then
+            -- Disambiguate "dm" (Deadmines Lv17-26 vs Dire Maul Lv54-60)
+            if tok == "dm" and entry.name == "Deadmines" and wordsSet["dm"] then
                 if wordsSet["60"] or wordsSet["58"] or wordsSet["59"] or wordsSet["57"] or wordsSet["56"]
                     or wordsSet["trib"] or wordsSet["tribute"] or wordsSet["tributo"] or wordsSet["jump"]
                     or wordsSet["north"] or wordsSet["east"] or wordsSet["west"] or wordsSet["buff"]
@@ -11879,7 +12088,7 @@ function Clan:ClassifyChatLfgMessage(low)
             or wordsSet["eh"] or wordsSet["ta"] or wordsSet["pode"] or wordsSet["faz"] or wordsSet["sabe"]
             or folded:find("vc dps", 1, true) or folded:find("vc heal", 1, true) or folded:find("vc tank", 1, true)
         if not isPtPronoun and (hasRecruit or hasLfg) then
-            meta.activityName = L["The Deadmines"] or "The Deadmines"
+            meta.activityName = L["Deadmines"] or "Deadmines"
             meta.categoryKind = "DUNGEONS"
             meta.maxMembers = 5
         end
@@ -11933,65 +12142,118 @@ function Clan:ClassifyChatLfgMessage(low)
     return msgMode, roleHint, meta
 end
 
-function Clan:_matchSavedLockoutImpl(itemOrText, cachedLocks)
-    local hay
-    if type(itemOrText) == "table" then
-        hay = ((itemOrText.activity or "") .. " " .. (itemOrText.activityAllNames or "")):lower()
-    elseif type(itemOrText) == "string" then
-        hay = itemOrText:lower()
-    else
-        return nil
-    end
-    if #hay < 2 then return nil end
-    local locks = type(cachedLocks) == "table" and cachedLocks or self:GetSavedLockouts(true)
-    if type(locks) ~= "table" or #locks == 0 then
-        return nil
-    end
-    local hayFolded = FoldChatAscii(hay)
-    local hayWords = {}
-    for w in hayFolded:gmatch("[%w']+") do
-        hayWords[w] = true
-    end
-    local function FindMatcherForText(foldedStr, wordsTbl)
-        for i = 1, #CHAT_ACTIVITY_MATCHERS do
-            local entry = CHAT_ACTIVITY_MATCHERS[i]
-            local enLow = FoldChatAscii(entry.name)
-            local locLow = FoldChatAscii(L[entry.name] or entry.name)
-            if foldedStr:find(enLow, 1, true) or foldedStr:find(locLow, 1, true) then
-                return entry.name
-            end
-            if wordsTbl then
-                for ti = 1, #entry.tokens do
-                    if MatchChatToken(foldedStr, wordsTbl, entry.tokens[ti]) then
-                        return entry.name
-                    end
-                end
-            end
+local function FindLockoutMatcherForText(foldedStr, wordsTbl)
+    for i = 1, #CHAT_ACTIVITY_MATCHERS do
+        local entry = CHAT_ACTIVITY_MATCHERS[i]
+        local enLow = entry._enLowFolded
+        if enLow == nil then
+            enLow = FoldChatAscii(entry.name)
+            entry._enLowFolded = enLow
+            entry._locLowFolded = FoldChatAscii(L[entry.name] or entry.name)
         end
-        return nil
-    end
-    local hayCanon = FindMatcherForText(hayFolded, hayWords)
-    for _, lk in ipairs(locks) do
-        if type(lk) == "table" and (lk.locked or lk.extended) then
-            local inst = lk.name and tostring(lk.name):lower()
-            if inst and #inst >= 4 then
-                if hay:find(inst, 1, true) then
-                    return lk
-                end
-                local shortInst = inst:gsub("^the ", ""):gsub("^o ", ""):gsub("^a ", ""):gsub("^el ", ""):gsub("^os ", ""):gsub("^as ", ""):gsub("^las? ", ""):gsub("^los ", "")
-                if #shortInst >= 4 and hay:find(shortInst, 1, true) then
-                    return lk
-                end
-                if hayCanon then
-                    local lkCanon = FindMatcherForText(FoldChatAscii(inst), nil)
-                    if lkCanon and lkCanon == hayCanon then
-                        return lk
-                    end
+        local locLow = entry._locLowFolded
+        if foldedStr:find(enLow, 1, true) or foldedStr:find(locLow, 1, true) then
+            return entry.name
+        end
+        if wordsTbl then
+            for ti = 1, #entry.tokens do
+                if MatchChatToken(foldedStr, wordsTbl, entry.tokens[ti]) then
+                    return entry.name
                 end
             end
         end
     end
     return nil
+end
+
+function Clan:_matchSavedLockoutImpl(itemOrText, cachedLocks)
+    local locks = type(cachedLocks) == "table" and cachedLocks or self:GetSavedLockouts(true)
+    if type(locks) ~= "table" or #locks == 0 then
+        return nil
+    end
+    local actA, actB = "", ""
+    if type(itemOrText) == "table" then
+        actA = itemOrText.activity or ""
+        actB = itemOrText.activityAllNames or ""
+        if #actA + #actB < 2 then return nil end
+    elseif type(itemOrText) == "string" then
+        if #itemOrText < 2 then return nil end
+        actA = itemOrText
+    else
+        return nil
+    end
+
+    local memo = self._lockoutMatchMemo
+    if not memo or memo.locksRef ~= locks or memo.count > 300 then
+        memo = { locksRef = locks, map = {}, count = 0 }
+        self._lockoutMatchMemo = memo
+    end
+    local memoKey = actA .. "|" .. actB
+    local cachedHit = memo.map[memoKey]
+    if cachedHit ~= nil then
+        return (cachedHit ~= false) and cachedHit or nil
+    end
+
+    local hay = (actB ~= "" and (actA .. " " .. actB) or actA):lower()
+    if #hay < 2 then
+        memo.map[memoKey] = false
+        memo.count = memo.count + 1
+        return nil
+    end
+
+    local hayFolded = nil
+    local hayCanon = nil
+    local hayCanonComputed = false
+    local matchedLk = nil
+
+    for i = 1, #locks do
+        local lk = locks[i]
+        if type(lk) == "table" and (lk.locked or lk.extended) then
+            local inst = lk._instLower
+            if inst == nil and lk.name then
+                inst = tostring(lk.name):lower()
+                lk._instLower = inst
+                lk._shortInst = (#inst >= 4)
+                    and inst:gsub("^the ", ""):gsub("^o ", ""):gsub("^a ", ""):gsub("^el ", ""):gsub("^os ", ""):gsub("^as ", ""):gsub("^las? ", ""):gsub("^los ", "")
+                    or ""
+            end
+            if inst and #inst >= 4 then
+                if hay:find(inst, 1, true) then
+                    matchedLk = lk
+                    break
+                end
+                local shortInst = lk._shortInst
+                if shortInst and #shortInst >= 4 and hay:find(shortInst, 1, true) then
+                    matchedLk = lk
+                    break
+                end
+                if not hayCanonComputed then
+                    hayCanonComputed = true
+                    hayFolded = FoldChatAscii(hay)
+                    local hayWords = {}
+                    for w in hayFolded:gmatch("[%w']+") do
+                        hayWords[w] = true
+                    end
+                    hayCanon = FindLockoutMatcherForText(hayFolded, hayWords)
+                end
+                if hayCanon then
+                    local lkCanon = lk._canonName
+                    if lkCanon == nil then
+                        lkCanon = FindLockoutMatcherForText(FoldChatAscii(inst), nil) or false
+                        lk._canonName = lkCanon
+                    end
+                    if lkCanon and lkCanon == hayCanon then
+                        matchedLk = lk
+                        break
+                    end
+                end
+            end
+        end
+    end
+
+    memo.map[memoKey] = matchedLk or false
+    memo.count = memo.count + 1
+    return matchedLk
 end
 
 function Clan:GetSuggestedContextActivity()
@@ -12036,12 +12298,12 @@ function Clan:GetSuggestedContextActivity()
     local zoneMap = self._zoneDungeonMap
     if not zoneMap then
         zoneMap = {
-            { pat = "westfall", cat = "DUNGEONS", name = "The Deadmines", minL = 14, maxL = 26 },
-            { pat = "silverpine", cat = "DUNGEONS", name = "Shadowfang Keep", minL = 17, maxL = 28 },
-            { pat = "barrens", cat = "DUNGEONS", name = "Wailing Caverns", minL = 14, maxL = 26 },
-            { pat = "ashenvale", cat = "DUNGEONS", name = "Blackfathom Deeps", minL = 19, maxL = 32 },
-            { pat = "loch modan", cat = "DUNGEONS", name = "Hall of Thanes", minL = 12, maxL = 22 },
-            { pat = "wetlands", cat = "DUNGEONS", name = "Digsite: Wetlands", minL = 20, maxL = 32 },
+            { pat = "westfall", cat = "DUNGEONS", name = "Deadmines", minL = 17, maxL = 26 },
+            { pat = "silverpine", cat = "DUNGEONS", name = "Shadowfang Keep", minL = 20, maxL = 30 },
+            { pat = "barrens", cat = "DUNGEONS", name = "Wailing Caverns", minL = 15, maxL = 24 },
+            { pat = "ashenvale", cat = "DUNGEONS", name = "Blackfathom Deeps", minL = 24, maxL = 32 },
+            { pat = "loch modan", cat = "DUNGEONS", name = "Hall of Thanes", minL = 13, maxL = 20 },
+            { pat = "wetlands", cat = "DUNGEONS", name = "Excavation Site: Wetlands", minL = 26, maxL = 33 },
             { pat = "tirisfal", cat = "DUNGEONS", name = "Scarlet Monastery", minL = 26, maxL = 44 },
             { pat = "badlands", cat = "DUNGEONS", name = "Uldaman", minL = 35, maxL = 47 },
             { pat = "tanaris", cat = "DUNGEONS", name = "Zul'Farrak", minL = 41, maxL = 52 },
@@ -12456,6 +12718,7 @@ local function OnExternalChatPassive(_, eventName, text, sender, ...)
         row.updatedAt = nowTs
         Clan.globalChatLFG[senderLk] = row
         PruneAndBoundByTimestamp(Clan.globalChatLFG, Clan.MAX_GLOBAL_CHAT_LFG or 35, 600, nowTs)
+        Clan:InvalidateLfgListCache()
         Clan:MaybeTriggerLfgWatcher(row, "PUBLIC_CHAT")
         if IsClanOrLFGVisible() then
             QueueClanEmit(1.2)
@@ -13089,9 +13352,25 @@ function Clan:Init()
             QueueClanEmit(0.8)
         end
     end)
+    ns:On("CLAN_UPDATED", function()
+        Clan:InvalidateLfgListCache()
+    end)
+    ns:On("CLAN_DIPLOMACY_UPDATED", function()
+        Clan:InvalidateLfgListCache()
+    end)
+    ns:On("SOCIAL_UPDATED", function()
+        Clan:InvalidateLfgListCache()
+    end)
+    ns:On("WATCHLIST_UPDATED", function()
+        Clan:InvalidateLfgListCache()
+    end)
+    ns:On("GROUP_UPDATED", function()
+        Clan:InvalidateLfgListCache()
+    end)
     ns.RegisterEvent(self, "PLAYER_LEVEL_UP", function()
         if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         Clan._officialActivitiesCache = nil
+        Clan:InvalidateLfgListCache()
         if IsClanOrLFGVisible() then
             QueueClanEmit(0.5)
         end
@@ -13259,6 +13538,7 @@ function Clan:Init()
     for _, grpEv in ipairs({ "GROUP_ROSTER_UPDATE", "PARTY_MEMBERS_CHANGED", "RAID_ROSTER_UPDATE", "ROLE_CHANGED_INFORM" }) do
         ns.RegisterEvent(self, grpEv, function()
             if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+            Clan:InvalidateLfgListCache()
             if C_Timer and C_Timer.After and not Clan._autoCloseLfgQueued then
                 Clan._autoCloseLfgQueued = true
                 C_Timer.After(2.0, function()

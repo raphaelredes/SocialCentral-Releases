@@ -3910,15 +3910,14 @@ local function OpenRowMenu(row, item, tabOverride)
         end
 
         if tab == "watchlist" then
-            local isManualWl = (not item.isNativeFriendSync and not item.isFavoriteSync)
-                or (ns.Watchlist and ns.Watchlist.IsWatched and ns.Watchlist:IsWatched(item.id) == true)
             local isCharFriend = (item.isNativeFriendSync == true)
                 or (item.isGameFriend == true)
                 or (charKey ~= nil and Compat and Compat.IsCharacterFriend and Compat.IsCharacterFriend(targetName or charKey, item.guid) == true)
-            if isManualWl or isCharFriend then
+            local removeTargetId = item.id or charKey or targetName
+            if removeTargetId or isCharFriend then
                 root:CreateDivider()
             end
-            if isManualWl then
+            if removeTargetId then
                 root:CreateButton(L["Remove from Watchlist"], function()
                     UI:OpenConfirmModal({
                         title = L["Remove from Watchlist"],
@@ -3926,7 +3925,7 @@ local function OpenRowMenu(row, item, tabOverride)
                         confirmText = L["Remove"],
                         onConfirm = function()
                             if ns.Watchlist then
-                                ns.Watchlist:Remove(item.id)
+                                ns.Watchlist:Remove(removeTargetId)
                             end
                         end,
                     })
@@ -15941,14 +15940,33 @@ local function InstallEmbeddedTooltipGuard()
         if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
             return false
         end
-        if not tip or not HasAnyActiveEmbeddedHost() then
+        local mapSup = UI._mapCoex and UI._mapCoex.suppressed
+        local hasMapSup = (type(mapSup) == "table" and next(mapSup) ~= nil) == true
+        local hasMinimapSup = (ns.Minimap and ns.Minimap._hasSuppressedOfficialSurfaces == true) == true
+        local toastOrig = ns.Social and ns.Social._blizzardToastMouseOrig
+        local hasToastSup = (type(toastOrig) == "table" and next(toastOrig) ~= nil) == true
+        if not tip or (not HasAnyActiveEmbeddedHost() and not hasMapSup and not hasMinimapSup and not hasToastSup) then
             return false
         end
         local blocked, rootPane, recHost = IsSuppressedHostFrameOrDescendant(owner)
+        if not blocked and (hasMapSup or hasMinimapSup or hasToastSup) and UI._ShouldBlockFriendsTooltipNode then
+            local blkOther, rootOther = UI:_ShouldBlockFriendsTooltipNode(owner)
+            if blkOther then
+                blocked = true
+                rootPane = rootOther or owner
+            end
+        end
         if not blocked and allowRecentBlocked and (not owner) and tip._scBlockedOwner ~= nil then
             local nowT = (GetTime and GetTime()) or 0
             if (nowT - (tip._scBlockedOwnerAt or 0)) <= 0.15 then
                 blocked, rootPane, recHost = IsSuppressedHostFrameOrDescendant(tip._scBlockedOwner)
+                if not blocked and (hasMapSup or hasMinimapSup or hasToastSup) and UI._ShouldBlockFriendsTooltipNode then
+                    local blkRecent, rootRecent = UI:_ShouldBlockFriendsTooltipNode(tip._scBlockedOwner)
+                    if blkRecent then
+                        blocked = true
+                        rootPane = rootRecent or tip._scBlockedOwner
+                    end
+                end
                 if blocked then
                     owner = tip._scBlockedOwner
                 end
@@ -15960,10 +15978,25 @@ local function InstallEmbeddedTooltipGuard()
         if blocked then
             tip._scBlockedOwner = owner or rootPane or recHost
             tip._scBlockedOwnerAt = (GetTime and GetTime()) or 0
-            if owner then
-                SuppressOwnerAncestryAndSubtree(owner, rootPane, recHost)
-            elseif rootPane then
-                SuppressHostSubtreeMouse(rootPane, recHost or embeddedState.host, 10, rootPane)
+            if recHost or embeddedState.active then
+                if owner then
+                    SuppressOwnerAncestryAndSubtree(owner, rootPane, recHost)
+                elseif rootPane then
+                    SuppressHostSubtreeMouse(rootPane, recHost or embeddedState.host, 10, rootPane)
+                end
+            else
+                local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+                if not inCombatNow and owner and IsSafeHostObj(owner, false) and owner ~= _G.UIParent and owner ~= _G.WorldFrame then
+                    local oName = (owner.GetName and owner:GetName()) or ""
+                    if not (oName ~= "" and oName:find("SocialCentral", 1, true)) then
+                        if owner.IsMouseEnabled and owner:IsMouseEnabled() and owner.EnableMouse then
+                            pcall(owner.EnableMouse, owner, false)
+                        end
+                        if owner.IsMouseWheelEnabled and owner:IsMouseWheelEnabled() and owner.EnableMouseWheel then
+                            pcall(owner.EnableMouseWheel, owner, false)
+                        end
+                    end
+                end
             end
             if tip.ClearLines then
                 pcall(tip.ClearLines, tip)
@@ -16000,7 +16033,9 @@ local function InstallEmbeddedTooltipGuard()
             end)
         end
     end
-    if _G.FriendsTooltip and _G.FriendsTooltip.HookScript and not _G.FriendsTooltip._scGuardHooked then
+    if UI and UI.EnsureFriendsTooltipGuard then
+        UI:EnsureFriendsTooltipGuard()
+    elseif _G.FriendsTooltip and _G.FriendsTooltip.HookScript and not _G.FriendsTooltip._scGuardHooked then
         _G.FriendsTooltip._scGuardHooked = true
         _G.FriendsTooltip:HookScript("OnShow", function(selfTip)
             if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
@@ -16105,7 +16140,7 @@ local function SuppressSocialHostPanes(hostFrame)
             if sub.SetAlpha and (sub:GetAlpha() or 1) > 0 then
                 pcall(sub.SetAlpha, sub, 0)
             end
-            SuppressHostSubtreeMouse(sub, hostFrame, 8, sub, visited)
+            SuppressHostSubtreeMouse(sub, hostFrame, 12, sub, visited)
         end
     end
     return true
@@ -16152,7 +16187,7 @@ local function HideCharacterHostSubframes(hostFrame, _)
                 if sub.SetAlpha then
                     pcall(sub.SetAlpha, sub, 0)
                 end
-                SuppressHostSubtreeMouse(sub, hostFrame, 8, sub, visited)
+                SuppressHostSubtreeMouse(sub, hostFrame, 12, sub, visited)
                 if name == "PaperDollFrame" then
                     HideModelIfShown(_G.CharacterModelFrame)
                     HideModelIfShown(_G.CharacterModelScene)
@@ -16232,7 +16267,7 @@ local function HideCharacterHostSubframes(hostFrame, _)
     elseif hostFrame == _G.WorldMapFrame then
         for _, sub in pairs({ hostFrame.ScrollContainer, hostFrame.NavBar, _G.QuestMapFrame }) do
             if IsSafeHostObj(sub) then
-                SuppressHostSubtreeMouse(sub, hostFrame, 8, sub, visited)
+                SuppressHostSubtreeMouse(sub, hostFrame, 12, sub, visited)
                 if sub.IsShown and sub:IsShown() and sub.Hide then
                     AppendUniqueItem(hiddenWorldMapSubframes, sub)
                     pcall(sub.Hide, sub)
@@ -16242,7 +16277,7 @@ local function HideCharacterHostSubframes(hostFrame, _)
     elseif hostFrame == _G.LFGParentFrame then
         for _, sub in pairs({ _G.LFGListingFrame, _G.LFGBrowseFrame, _G.LFGWhoListFrame }) do
             if sub and IsSafeHostObj(sub) then
-                SuppressHostSubtreeMouse(sub, hostFrame, 8, sub, visited)
+                SuppressHostSubtreeMouse(sub, hostFrame, 12, sub, visited)
                 if sub.IsShown and sub:IsShown() and sub.Hide then
                     pcall(sub.Hide, sub)
                 end
@@ -16860,17 +16895,29 @@ function MapCoex.CollectMouseChildren(obj, depth, visited, outList)
     if not obj or (depth or 0) <= 0 or visited[obj] then
         return
     end
-    if not IsSafeHostObj(obj, false) then
+    if not IsSafeHostObj(obj, true) then
         return
     end
     visited[obj] = true
-    outList[#outList + 1] = obj
+    if IsSafeHostObj(obj, false) then
+        outList[#outList + 1] = obj
+    end
     if obj.GetChildren then
         local okC, children = pcall(function() return { obj:GetChildren() } end)
         if okC and type(children) == "table" then
             for i = 1, #children do
                 MapCoex.CollectMouseChildren(children[i], depth - 1, visited, outList)
             end
+        end
+    end
+    if (depth or 0) > 1 and type(obj) == "table" then
+        local okSb, sb = pcall(function() return obj.ScrollBox end)
+        if okSb and sb and sb ~= obj and not visited[sb] then
+            MapCoex.CollectMouseChildren(sb, depth - 1, visited, outList)
+        end
+        local okSt, st = pcall(function() return obj.ScrollTarget end)
+        if okSt and st and st ~= obj and not visited[st] then
+            MapCoex.CollectMouseChildren(st, depth - 1, visited, outList)
         end
     end
 end
@@ -16941,22 +16988,22 @@ function MapCoex.SetHostMouseTree(host, disableMouse, rec)
     if disableMouse then
         local targets = {}
         local visited = {}
-        MapCoex.CollectMouseChildren(host, 4, visited, targets)
+        MapCoex.CollectMouseChildren(host, 10, visited, targets)
         if frame and (embeddedState.host == host or (frame.GetParent and frame:GetParent() == host)) then
-            MapCoex.CollectMouseChildren(frame, 4, visited, targets)
+            MapCoex.CollectMouseChildren(frame, 6, visited, targets)
         end
         if type(embedContainers) == "table" then
             for _, c in pairs(embedContainers) do
                 if c and (c._host == host or (c.GetParent and c:GetParent() == host)) then
-                    MapCoex.CollectMouseChildren(c, 4, visited, targets)
+                    MapCoex.CollectMouseChildren(c, 6, visited, targets)
                 end
             end
         end
         if host == _G.LFGParentFrame and _G.SocialCentralLFGSubPanel then
-            MapCoex.CollectMouseChildren(_G.SocialCentralLFGSubPanel, 4, visited, targets)
+            MapCoex.CollectMouseChildren(_G.SocialCentralLFGSubPanel, 6, visited, targets)
         end
         MapCoex.ForEachOwnedOverlay(host, function(ov)
-            MapCoex.CollectMouseChildren(ov, 4, visited, targets)
+            MapCoex.CollectMouseChildren(ov, 6, visited, targets)
         end)
         for i = 1, #targets do
             local obj = targets[i]
@@ -17101,6 +17148,10 @@ function MapCoex.ApplySuppress(host)
         HideNativeHostTooltips()
     else
         MapCoex.pendingAfterCombat = true
+        HideNativeHostTooltips()
+    end
+    if UI and UI.EnsureFriendsTooltipGuard then
+        UI:EnsureFriendsTooltipGuard()
     end
 end
 
@@ -17371,15 +17422,215 @@ function MapCoex.AttachHooks()
     if frame then
         MapCoex.HookHost(frame)
     end
+    if UI and UI.EnsureFriendsTooltipGuard then
+        UI:EnsureFriendsTooltipGuard()
+    end
+end
+
+function UI:_ShouldBlockFriendsTooltipNode(cand)
+    if not cand or not IsSafeHostObj(cand, true) then
+        return false, nil
+    end
+    local alphaSoc = embeddedState and embeddedState.alphaHiddenSocialFrames
+    local cur = cand
+    local hitZeroAlpha = false
+    local hitSocialOrChatRoot = false
+    local suppressOwnerHost = nil
+    for _ = 1, 20 do
+        if not cur or cur == _G.UIParent or cur == _G.WorldFrame or not IsSafeHostObj(cur, true) then
+            break
+        end
+        if cur == frame or IsAnyEmbedContainer(cur) then
+            return false, nil
+        end
+        local curName = (cur.GetName and cur:GetName()) or ""
+        if curName ~= "" and curName:find("SocialCentral", 1, true) then
+            return false, nil
+        end
+        if IsSuppressedHostFrameOrDescendant(cur) then
+            return true, cur
+        end
+        if MapCoex and MapCoex.suppressed and MapCoex.suppressed[cur] then
+            return true, cur
+        end
+        if alphaSoc and alphaSoc[cur] ~= nil then
+            return true, cur
+        end
+        if ns.Minimap and ns.Minimap.IsSuppressedOfficialChatNode and ns.Minimap:IsSuppressedOfficialChatNode(cur) then
+            return true, cur
+        end
+        if cur == _G.BNToastFrame and ns.db and ns.db.settings and ns.db.settings.hideBlizzardBNetToasts == true then
+            return true, cur
+        end
+        if IsSocialHostFrame(cur)
+            or cur == _G.FriendsListFrame
+            or cur == _G.IgnoreListFrame
+            or cur == _G.WhoFrame
+            or cur == _G.QuickJoinFrame
+            or cur == _G.QuickJoinToastButton
+            or cur == _G.FriendsMicroButton
+            or cur == _G.ChatAlertFrame
+            or cur == _G.BNToastFrame
+            or (curName ~= "" and (curName:find("^ChatFrame%d+$") ~= nil or curName:find("^FriendsList") ~= nil or curName:find("^SocialUI") ~= nil))
+        then
+            hitSocialOrChatRoot = true
+            suppressOwnerHost = suppressOwnerHost or cur
+        end
+        if not hitZeroAlpha then
+            local aVal = nil
+            if cur.GetAlpha then
+                local okA, rawA = pcall(cur.GetAlpha, cur)
+                if okA then
+                    aVal = (Safe and Safe.Number) and Safe.Number(rawA) or nil
+                end
+            end
+            local effVal = nil
+            if cur.GetEffectiveAlpha then
+                local okE, rawE = pcall(cur.GetEffectiveAlpha, cur)
+                if okE then
+                    effVal = (Safe and Safe.Number) and Safe.Number(rawE) or nil
+                end
+            end
+            if (aVal ~= nil and aVal <= 0.01) or (effVal ~= nil and effVal <= 0.01) then
+                hitZeroAlpha = true
+            end
+        end
+        cur = cur.GetParent and cur:GetParent() or nil
+    end
+    if hitZeroAlpha and hitSocialOrChatRoot then
+        return true, suppressOwnerHost or cand
+    end
+    return false, nil
+end
+
+function UI:ShouldBlockFriendsTooltip(selfTip)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false, nil
+    end
+    if embeddedState.active and IsSocialHostFrame(embeddedState.host) then
+        return true, embeddedState.host
+    end
+    if not selfTip or not IsSafeHostObj(selfTip, true) then
+        return false, nil
+    end
+    local candidates = {}
+    local function addCand(obj)
+        if obj and IsSafeHostObj(obj, true) then
+            for i = 1, #candidates do
+                if candidates[i] == obj then return end
+            end
+            candidates[#candidates + 1] = obj
+        end
+    end
+    local okBtn, tipBtn = pcall(function() return selfTip.button end)
+    if okBtn and tipBtn then
+        addCand(tipBtn)
+    end
+    if selfTip.GetOwner then
+        local okOwn, own = pcall(selfTip.GetOwner, selfTip)
+        if okOwn and own then
+            addCand(own)
+        end
+    end
+    if selfTip.GetNumPoints and selfTip.GetPoint then
+        local okN, rawNumP = pcall(selfTip.GetNumPoints, selfTip)
+        local numP = (okN and Safe and Safe.Number) and Safe.Number(rawNumP) or nil
+        local nPts = numP and math.min(numP, 4) or 0
+        for pi = 1, nPts do
+            local okP, _, relTo = pcall(selfTip.GetPoint, selfTip, pi)
+            if okP and relTo then
+                addCand(relTo)
+            end
+        end
+    end
+    if type(_G.GetMouseFoci) == "function" then
+        local okF, foci = pcall(_G.GetMouseFoci)
+        if okF and type(foci) == "table" then
+            for fi = 1, math.min(#foci, 4) do
+                addCand(foci[fi])
+            end
+        end
+    elseif type(_G.GetMouseFocus) == "function" then
+        local okF, foc = pcall(_G.GetMouseFocus)
+        if okF and foc then
+            addCand(foc)
+        end
+    end
+    for i = 1, #candidates do
+        local blocked, rootRef = self:_ShouldBlockFriendsTooltipNode(candidates[i])
+        if blocked then
+            return true, candidates[i], rootRef
+        end
+    end
+    return false, nil
+end
+
+function UI:EnsureFriendsTooltipGuard()
+    local ft = _G.FriendsTooltip
+    if ft and IsSafeHostObj(ft, true) then
+        local function HandleFriendsTooltipGuard(selfTip)
+            local blocked, badCand, rootRef = UI:ShouldBlockFriendsTooltip(selfTip)
+            if blocked then
+                pcall(selfTip.Hide, selfTip)
+                local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+                if not inCombatNow and badCand and IsSafeHostObj(badCand, false) then
+                    if embeddedState.active and IsSocialHostFrame(embeddedState.host) then
+                        SuppressHostSubtreeMouse(badCand, embeddedState.host, 4, rootRef or badCand)
+                    elseif rootRef and MapCoex and MapCoex.suppressed and MapCoex.suppressed[rootRef] then
+                        MapCoex.SetHostMouseTree(rootRef, true, MapCoex.suppressed[rootRef])
+                    elseif badCand ~= _G.UIParent and badCand ~= _G.WorldFrame then
+                        local name = (badCand.GetName and badCand:GetName()) or ""
+                        if not (name ~= "" and name:find("SocialCentral", 1, true)) then
+                            if badCand.IsMouseEnabled and badCand:IsMouseEnabled() and badCand.EnableMouse then
+                                pcall(badCand.EnableMouse, badCand, false)
+                            end
+                            if badCand.IsMouseWheelEnabled and badCand:IsMouseWheelEnabled() and badCand.EnableMouseWheel then
+                                pcall(badCand.EnableMouseWheel, badCand, false)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if ft.HookScript and not ft._scGuardHooked then
+            ft._scGuardHooked = true
+            ft:HookScript("OnShow", HandleFriendsTooltipGuard)
+        end
+        if hooksecurefunc and type(ft.Show) == "function" and not ft._scGuardShowHooked then
+            ft._scGuardShowHooked = true
+            hooksecurefunc(ft, "Show", HandleFriendsTooltipGuard)
+        end
+        if hooksecurefunc and type(ft.SetPoint) == "function" and not ft._scGuardSetPointHooked then
+            ft._scGuardSetPointHooked = true
+            hooksecurefunc(ft, "SetPoint", function(selfTip)
+                if selfTip and selfTip.IsShown and selfTip:IsShown() then
+                    HandleFriendsTooltipGuard(selfTip)
+                end
+            end)
+        end
+    end
+    if hooksecurefunc and type(_G.FriendsFrameTooltip_Show) == "function" and not self._friendsTooltipFnHooked then
+        self._friendsTooltipFnHooked = true
+        hooksecurefunc("FriendsFrameTooltip_Show", function()
+            if _G.FriendsTooltip and IsSafeHostObj(_G.FriendsTooltip, true) and _G.FriendsTooltip.IsShown and _G.FriendsTooltip:IsShown() then
+                local blocked = UI:ShouldBlockFriendsTooltip(_G.FriendsTooltip)
+                if blocked then
+                    pcall(_G.FriendsTooltip.Hide, _G.FriendsTooltip)
+                end
+            end
+        end)
+    end
 end
 
 function UI:InstallWorldMapCoexistenceHooks()
     if self._worldMapCoexInstalled then
         MapCoex.AttachHooks()
+        self:EnsureFriendsTooltipGuard()
         return
     end
     self._worldMapCoexInstalled = true
     MapCoex.AttachHooks()
+    self:EnsureFriendsTooltipGuard()
     if hooksecurefunc then
         if type(_G.UpdateUIPanelPositions) == "function" then
             hooksecurefunc("UpdateUIPanelPositions", function()
@@ -17493,6 +17744,10 @@ function UI:CloseEmbeddedIfHost(hostFrame)
         if ns.RequestIdleGcStep then
             ns:RequestIdleGcStep(250, 0.8)
         end
+    elseif (not embeddedState.active) and hostFrame and IsSocialHostFrame(hostFrame)
+        and type(embeddedState.alphaHiddenSocialFrames) == "table" and next(embeddedState.alphaHiddenSocialFrames) ~= nil
+    then
+        self:RestoreEmbeddedHostUI(hostFrame)
     end
 end
 
@@ -17753,6 +18008,7 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
             frame:SetFrameLevel(overlayLvl)
             SuppressSocialHostPanes(hostFrame)
             if not self:_SyncCombatOverlayRect(frame, hostFrame, ovLeftPad, ovRightPad, ovTopPad, ovBottomPad) then
+                self:RestoreEmbeddedHostUI(hostFrame)
                 embeddedState.active = false
                 embeddedState.combatOverlay = nil
                 embeddedState.host = nil
@@ -18177,7 +18433,10 @@ local function PrefillCommandInActiveChat(cmdText)
     if type(cmdText) ~= "string" or cmdText == "" then
         return false
     end
-    if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.frame.inputBox then
+    if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown()
+        and ns.QuickReply.frame.inputBox and ns.QuickReply.frame.inputBox:IsShown()
+        and not (ns.QuickReply.IsOfficialOnlyThread and ns.QuickReply:IsOfficialOnlyThread())
+    then
         local eb = ns.QuickReply.frame.inputBox
         eb:SetText(cmdText)
         if eb.SetCursorPosition then eb:SetCursorPosition(#cmdText) end
@@ -18814,6 +19073,8 @@ function UI:OpenCommandsModal(tabKey, addonFilter)
     end
     if type(addonFilter) == "string" and addonFilter ~= "" then
         m._addonFilter = addonFilter
+    else
+        m._addonFilter = "all"
     end
     Theme:PrepareTopOverlayModal(m, 855, { aboveShownModals = true })
     m:ApplyTheme()

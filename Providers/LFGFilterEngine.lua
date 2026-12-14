@@ -66,7 +66,14 @@ local function CountBoolSet(tbl)
 end
 
 local function EmitBrowseChanged()
+    LFG._filterStateRev = (LFG._filterStateRev or 0) + 1
+    LFG._filterSnap = nil
     ns:Emit("LFG_BROWSE_STATE_CHANGED")
+end
+
+function LFG:MarkFilterDirty()
+    self._filterStateRev = (self._filterStateRev or 0) + 1
+    self._filterSnap = nil
 end
 
 function LFG:GetCharState()
@@ -201,6 +208,9 @@ function LFG:GetLanguageLabel(code)
 end
 
 function LFG:GetAvailableLanguages()
+    if self._cachedAvailLangs and #self._cachedAvailLangs > 0 then
+        return self._cachedAvailLangs
+    end
     local out, seen = {}, {}
     if not (C_LFGList and C_LFGList.GetAvailableLanguageSearchFilter) then
         return out
@@ -216,10 +226,16 @@ function LFG:GetAvailableLanguages()
             out[#out + 1] = c
         end
     end
+    if #out > 0 then
+        self._cachedAvailLangs = out
+    end
     return out
 end
 
 function LFG:GetLockedLanguages()
+    if self._cachedLockedLangs and next(self._cachedLockedLangs) ~= nil then
+        return self._cachedLockedLangs
+    end
     local locked = {}
     if not (C_LFGList and C_LFGList.GetDefaultLanguageSearchFilter) then
         return locked
@@ -231,6 +247,9 @@ function LFG:GetLockedLanguages()
                 locked[code] = true
             end
         end
+    end
+    if next(locked) ~= nil then
+        self._cachedLockedLangs = locked
     end
     return locked
 end
@@ -368,6 +387,11 @@ local function FavoriteKeyFor(key, officialId)
         return key, nil
     end
     return nil, nil
+end
+
+function LFG:HasAnyFavoriteActivities()
+    local favs = self:GetCharState().favoriteActivities
+    return type(favs) == "table" and next(favs) ~= nil
 end
 
 function LFG:IsFavoriteActivity(key, officialId)
@@ -829,59 +853,137 @@ local function PassesGroupRoleFilter(want, filled, need, dpsCap, isRaidGroup, ha
     return true
 end
 
-function LFG:MatchesAdvancedFilters(item)
-    if not item then return false end
-    if item.isSelf then return true end
+function LFG:GetFilterSnapshot()
     local st = self:GetCharState()
-    local isSolo = (item.mode == "LFG" and item.sourceType ~= "EVENT")
-
-    if st.listingType == "GROUPS" and isSolo then
-        return false
-    elseif st.listingType == "SOLO" and not isSolo then
-        return false
-    end
-
-    local rs = st.roleStates
-    if isSolo then
+    local rev = self._filterStateRev or 0
+    local snap = self._filterSnap
+    if not snap or snap.rev ~= rev or snap.st ~= st then
+        local rs = st.roleStates
         local sr = st.soloRoles or { TANK = true, HEALER = true, DPS = true }
         local allowT = (sr.TANK ~= false)
         local allowH = (sr.HEALER ~= false)
         local allowD = (sr.DPS ~= false)
-        if not (allowT and allowH and allowD) then
-            if not (allowT or allowH or allowD) then
+        local allSoloRoles = (allowT and allowH and allowD)
+        local anySoloRole = (allowT or allowH or allowD)
+        local totalCls = #LFG.CLASSIC_CLASSES
+        local sClsCnt = CountSelectedSoloClasses()
+        local exCnt = CountBoolSet(st.groupExcludedClasses)
+        local psCnt = CountBoolSet(st.playstyles)
+        local minL = st.soloMinLevel or 0
+        local maxL = st.soloMaxLevel or 0
+        if minL > 0 and maxL > 0 and minL > maxL then minL = maxL end
+        local advCount = 0
+        if st.listingType ~= "ALL" then advCount = advCount + 1 end
+        local roles = LFG._ROLE_ORDER
+        if not roles then
+            roles = { "TANK", "HEALER", "DPS" }
+            LFG._ROLE_ORDER = roles
+        end
+        for _, rk in ipairs(roles) do
+            if (rs[rk] or 0) > 0 then advCount = advCount + 1 end
+        end
+        if (st._smartQuickMode == "MY_FIT" or st._smartQuickMode == "FILL_PARTY")
+            and (rs.TANK or 0) == 0 and (rs.HEALER or 0) == 0 and (rs.DPS or 0) == 0
+        then
+            advCount = advCount + 1
+        end
+        if exCnt > 0 and exCnt < totalCls then advCount = advCount + 1 end
+        if not allSoloRoles then advCount = advCount + 1 end
+        if sClsCnt < totalCls then advCount = advCount + 1 end
+        if (st.soloMinLevel or 0) > 0 or (st.soloMaxLevel or 0) > 0 then advCount = advCount + 1 end
+        if psCnt > 0 and psCnt < #LFG.PLAYSTYLES then advCount = advCount + 1 end
+        local hasLangFilter = (self:BuildLanguageSearchFilter() ~= nil)
+        if hasLangFilter then advCount = advCount + 1 end
+        local isAllDefault = (st.listingType == "ALL")
+            and (rs.TANK or 0) == 0 and (rs.HEALER or 0) == 0 and (rs.DPS or 0) == 0
+            and st._smartQuickMode == nil
+            and allSoloRoles
+            and sClsCnt == totalCls
+            and minL == 0 and maxL == 0
+            and (exCnt == 0 or exCnt >= totalCls)
+            and (psCnt == 0 or psCnt >= #LFG.PLAYSTYLES)
+        snap = {
+            rev = rev,
+            st = st,
+            listingType = st.listingType,
+            rsT = rs.TANK or 0,
+            rsH = rs.HEALER or 0,
+            rsD = rs.DPS or 0,
+            smartQuickMode = st._smartQuickMode,
+            allowT = allowT,
+            allowH = allowH,
+            allowD = allowD,
+            allSoloRoles = allSoloRoles,
+            anySoloRole = anySoloRole,
+            totalCls = totalCls,
+            sClsCnt = sClsCnt,
+            minL = minL,
+            maxL = maxL,
+            exCnt = exCnt,
+            exclSet = st.groupExcludedClasses,
+            psCnt = psCnt,
+            psLimit = #LFG.PLAYSTYLES,
+            psSet = st.playstyles,
+            advCount = advCount,
+            isAllDefault = isAllDefault,
+        }
+        self._filterSnap = snap
+    end
+    if snap.smartQuickMode == "MY_FIT" then
+        snap.myRoles = self:GetMyDesiredRoles()
+    end
+    return snap
+end
+
+function LFG:MatchesAdvancedFilters(item, preSnap)
+    if not item then return false end
+    if item.isSelf then return true end
+    local snap = preSnap or self:GetFilterSnapshot()
+    if snap.isAllDefault then
+        return true
+    end
+    local isSolo = (item.mode == "LFG" and item.sourceType ~= "EVENT")
+
+    if snap.listingType == "GROUPS" and isSolo then
+        return false
+    elseif snap.listingType == "SOLO" and not isSolo then
+        return false
+    end
+
+    if isSolo then
+        if not snap.allSoloRoles then
+            if not snap.anySoloRole then
                 return false
             end
             local okRole = false
-            if allowT and SoloOffersRole(item, "TANK") then okRole = true end
-            if not okRole and allowH and SoloOffersRole(item, "HEALER") then okRole = true end
-            if not okRole and allowD and SoloOffersRole(item, "DPS") then okRole = true end
+            if snap.allowT and SoloOffersRole(item, "TANK") then okRole = true end
+            if not okRole and snap.allowH and SoloOffersRole(item, "HEALER") then okRole = true end
+            if not okRole and snap.allowD and SoloOffersRole(item, "DPS") then okRole = true end
             if not okRole then return false end
         end
 
-        local sClsCnt = CountSelectedSoloClasses()
-        if sClsCnt == 0 then
+        if snap.sClsCnt == 0 then
             return false
-        elseif sClsCnt < #LFG.CLASSIC_CLASSES and item.classFile and item.classFile ~= "" then
+        elseif snap.sClsCnt < snap.totalCls and item.classFile and item.classFile ~= "" then
             if not self:IsSoloClassSelected(item.classFile) then
                 return false
             end
         end
 
-        local minL = st.soloMinLevel or 0
-        local maxL = st.soloMaxLevel or 0
-        if minL > 0 and maxL > 0 and minL > maxL then minL = maxL end
-        local pLvl = Safe.Number(item.level)
-        if pLvl and pLvl > 0 then
-            if minL > 0 and pLvl < minL then return false end
-            if maxL > 0 and pLvl > maxL then return false end
+        if snap.minL > 0 or snap.maxL > 0 then
+            local pLvl = Safe.Number(item.level)
+            if pLvl and pLvl > 0 then
+                if snap.minL > 0 and pLvl < snap.minL then return false end
+                if snap.maxL > 0 and pLvl > snap.maxL then return false end
+            end
         end
     else
         local maxM = Safe.Number(item.maxMembers) or ((item.categoryKind == "RAIDS") and 40 or 5)
         local isRaidGroup = maxM > 5
         local hasStructuredCounts = (item.filledT ~= nil or item.filledH ~= nil or item.filledD ~= nil)
         local hasNeeds = (item.needT ~= nil or item.needH ~= nil or item.needD ~= nil)
-        if st._smartQuickMode == "MY_FIT" and (rs.TANK or 0) == 0 and (rs.HEALER or 0) == 0 and (rs.DPS or 0) == 0 then
-            local myRoles = self:GetMyDesiredRoles()
+        if snap.smartQuickMode == "MY_FIT" and snap.rsT == 0 and snap.rsH == 0 and snap.rsD == 0 then
+            local myRoles = snap.myRoles or self:GetMyDesiredRoles()
             if myRoles then
                 local numM = Safe.Number(item.numMembers) or 0
                 if numM > 0 and maxM > 0 and numM >= maxM then
@@ -900,34 +1002,33 @@ function LFG:MatchesAdvancedFilters(item)
                 end
             end
         else
-            if not PassesGroupRoleFilter(rs.TANK or 0, item.filledT, item.needT, 1, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
+            if not PassesGroupRoleFilter(snap.rsT, item.filledT, item.needT, 1, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
                 return false
             end
-            if not PassesGroupRoleFilter(rs.HEALER or 0, item.filledH, item.needH, 1, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
+            if not PassesGroupRoleFilter(snap.rsH, item.filledH, item.needH, 1, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
                 return false
             end
-            if not PassesGroupRoleFilter(rs.DPS or 0, item.filledD, item.needD, 3, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
+            if not PassesGroupRoleFilter(snap.rsD, item.filledD, item.needD, 3, isRaidGroup, hasNeeds, hasStructuredCounts, item.numMembers, maxM) then
                 return false
             end
         end
 
-        local exCnt = CountBoolSet(st.groupExcludedClasses)
-        if exCnt > 0 and exCnt < #LFG.CLASSIC_CLASSES then
+        if snap.exCnt > 0 and snap.exCnt < snap.totalCls then
+            local exclSet = snap.exclSet
             if type(item.memberClassSet) == "table" and next(item.memberClassSet) ~= nil then
-                for cf, excluded in pairs(st.groupExcludedClasses) do
+                for cf, excluded in pairs(exclSet) do
                     if excluded and item.memberClassSet[cf] == true then
                         return false
                     end
                 end
-            elseif item.classFile and item.classFile ~= "" and st.groupExcludedClasses[item.classFile] == true then
+            elseif item.classFile and item.classFile ~= "" and exclSet[item.classFile] == true then
                 return false
             end
         end
     end
 
-    local psCnt = CountBoolSet(st.playstyles)
-    if psCnt > 0 and psCnt < #LFG.PLAYSTYLES and item.playstyleKey and item.playstyleKey ~= "" then
-        if st.playstyles[item.playstyleKey] ~= true then
+    if snap.psCnt > 0 and snap.psCnt < snap.psLimit and item.playstyleKey and item.playstyleKey ~= "" then
+        if snap.psSet[item.playstyleKey] ~= true then
             return false
         end
     end
@@ -936,34 +1037,7 @@ function LFG:MatchesAdvancedFilters(item)
 end
 
 function LFG:CountActiveAdvancedFilters()
-    local st = self:GetCharState()
-    local n = 0
-    if st.listingType ~= "ALL" then n = n + 1 end
-    local roles = LFG._ROLE_ORDER
-    if not roles then
-        roles = { "TANK", "HEALER", "DPS" }
-        LFG._ROLE_ORDER = roles
-    end
-    for _, rk in ipairs(roles) do
-        if (st.roleStates[rk] or 0) > 0 then n = n + 1 end
-    end
-    if (st._smartQuickMode == "MY_FIT" or st._smartQuickMode == "FILL_PARTY")
-        and (st.roleStates.TANK or 0) == 0 and (st.roleStates.HEALER or 0) == 0 and (st.roleStates.DPS or 0) == 0
-    then
-        n = n + 1
-    end
-    local exCnt = CountBoolSet(st.groupExcludedClasses)
-    if exCnt > 0 and exCnt < #LFG.CLASSIC_CLASSES then n = n + 1 end
-    local sr = st.soloRoles or {}
-    local srCount = (sr.TANK ~= false and 1 or 0) + (sr.HEALER ~= false and 1 or 0) + (sr.DPS ~= false and 1 or 0)
-    if srCount < 3 then n = n + 1 end
-    local scCnt = CountSelectedSoloClasses()
-    if scCnt < #LFG.CLASSIC_CLASSES then n = n + 1 end
-    if (st.soloMinLevel or 0) > 0 or (st.soloMaxLevel or 0) > 0 then n = n + 1 end
-    local psCnt = CountBoolSet(st.playstyles)
-    if psCnt > 0 and psCnt < #LFG.PLAYSTYLES then n = n + 1 end
-    if self:BuildLanguageSearchFilter() ~= nil then n = n + 1 end
-    return n
+    return self:GetFilterSnapshot().advCount
 end
 
 function LFG:GetActiveFilterChips()
@@ -1188,54 +1262,59 @@ local function ItemRelationWeight(item)
     return 50
 end
 
-function LFG:SortRows(rows)
-    if type(rows) ~= "table" or #rows <= 1 then return rows end
-    local soloOrder = self:GetSoloSortOrder()
-    table.sort(rows, function(a, b)
-        local wa, wb = ItemRelationWeight(a), ItemRelationWeight(b)
-        if wa ~= wb then return wa < wb end
-        local aSolo = (a.mode == "LFG" and a.sourceType ~= "EVENT")
-        local bSolo = (b.mode == "LFG" and b.sourceType ~= "EVENT")
-        if aSolo ~= bSolo then
-            return not aSolo
-        end
-        local sa, sb = (a._scSmartScore or 0), (b._scSmartScore or 0)
-        if sa ~= sb then
-            return sa > sb
-        end
-        if aSolo and bSolo then
-            if soloOrder == "oldest" then
-                local oa, ob = a.searchOrder or 0, b.searchOrder or 0
-                if oa ~= ob then return oa > ob end
-                local ua, ub = a.updatedAt or 0, b.updatedAt or 0
-                if ua ~= ub then return ua < ub end
-            elseif soloOrder == "level_desc" then
-                local la, lb = a.level or 0, b.level or 0
-                if la ~= lb then return la > lb end
-                local ua, ub = a.updatedAt or 0, b.updatedAt or 0
-                if ua ~= ub then return ua > ub end
-            elseif soloOrder == "level_asc" then
-                local la, lb = a.level or 999, b.level or 999
-                if la ~= lb then return la < lb end
-                local ua, ub = a.updatedAt or 0, b.updatedAt or 0
-                if ua ~= ub then return ua > ub end
-            elseif soloOrder == "class" then
-                local ca, cb = a.classFile or "ZZZ", b.classFile or "ZZZ"
-                if ca ~= cb then return ca < cb end
-                local la, lb = a.level or 0, b.level or 0
-                if la ~= lb then return la > lb end
-            else
-                local oa, ob = a.searchOrder or 999999, b.searchOrder or 999999
-                if oa ~= ob then return oa < ob end
-                local ua, ub = a.updatedAt or 0, b.updatedAt or 0
-                if ua ~= ub then return ua > ub end
-            end
+local activeSoloSortOrder = "newest"
+
+local function SortBrowseRowsComparator(a, b)
+    local wa, wb = ItemRelationWeight(a), ItemRelationWeight(b)
+    if wa ~= wb then return wa < wb end
+    local aSolo = (a.mode == "LFG" and a.sourceType ~= "EVENT")
+    local bSolo = (b.mode == "LFG" and b.sourceType ~= "EVENT")
+    if aSolo ~= bSolo then
+        return not aSolo
+    end
+    local sa, sb = (a._scSmartScore or 0), (b._scSmartScore or 0)
+    if sa ~= sb then
+        return sa > sb
+    end
+    if aSolo and bSolo then
+        if activeSoloSortOrder == "oldest" then
+            local oa, ob = a.searchOrder or 0, b.searchOrder or 0
+            if oa ~= ob then return oa > ob end
+            local ua, ub = a.updatedAt or 0, b.updatedAt or 0
+            if ua ~= ub then return ua < ub end
+        elseif activeSoloSortOrder == "level_desc" then
+            local la, lb = a.level or 0, b.level or 0
+            if la ~= lb then return la > lb end
+            local ua, ub = a.updatedAt or 0, b.updatedAt or 0
+            if ua ~= ub then return ua > ub end
+        elseif activeSoloSortOrder == "level_asc" then
+            local la, lb = a.level or 999, b.level or 999
+            if la ~= lb then return la < lb end
+            local ua, ub = a.updatedAt or 0, b.updatedAt or 0
+            if ua ~= ub then return ua > ub end
+        elseif activeSoloSortOrder == "class" then
+            local ca, cb = a.classFile or "ZZZ", b.classFile or "ZZZ"
+            if ca ~= cb then return ca < cb end
+            local la, lb = a.level or 0, b.level or 0
+            if la ~= lb then return la > lb end
         else
+            local oa, ob = a.searchOrder or 999999, b.searchOrder or 999999
+            if oa ~= ob then return oa < ob end
             local ua, ub = a.updatedAt or 0, b.updatedAt or 0
             if ua ~= ub then return ua > ub end
         end
-        return tostring(a.displayName or "") < tostring(b.displayName or "")
-    end)
+    else
+        local ua, ub = a.updatedAt or 0, b.updatedAt or 0
+        if ua ~= ub then return ua > ub end
+    end
+    return (type(a.displayName) == "string" and a.displayName or tostring(a.displayName or ""))
+        < (type(b.displayName) == "string" and b.displayName or tostring(b.displayName or ""))
+end
+
+function LFG:SortRows(rows)
+    if type(rows) ~= "table" or #rows <= 1 then return rows end
+    activeSoloSortOrder = self:GetSoloSortOrder()
+    table.sort(rows, SortBrowseRowsComparator)
     return rows
 end
 
@@ -2606,6 +2685,17 @@ local function Utf8ShortTag(text, maxChars)
     return text:sub(1, math.max(1, i - 1))
 end
 
+local function GetDrawerClassShortTag(classFile)
+    local fullName = LFG:GetClassName(classFile)
+    if classFile == "WARRIOR" or classFile == "WARLOCK" then
+        local low = (type(fullName) == "string") and fullName:lower() or ""
+        if low:sub(1, 3) == "war" then
+            return (classFile == "WARRIOR") and "Warr" or "Lock"
+        end
+    end
+    return Utf8ShortTag(fullName, 3)
+end
+
 local function SetDrawerRoleIcon(tex, roleId)
     if not tex then return end
     tex:SetTexture("Interface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES")
@@ -2786,9 +2876,13 @@ local function SelectDrawerMode(drawer, modeKey)
     drawer._activeTab = (modeKey == "social") and "social" or "official"
     if drawer.officialTab then drawer.officialTab:SetShown(drawer._activeTab == "official") end
     if drawer.socialTab then drawer.socialTab:SetShown(drawer._activeTab == "social") end
-    if Theme and Theme.StyleButton and drawer.navTabBtns then
+    if drawer.navTabBtns then
         for key, btn in pairs(drawer.navTabBtns) do
-            Theme:StyleButton(btn, (key == drawer._activeTab) and "primary" or "default")
+            if Theme and Theme.SetButtonActive then
+                Theme:SetButtonActive(btn, key == drawer._activeTab, "default")
+            elseif Theme and Theme.StyleButton then
+                Theme:StyleButton(btn, (key == drawer._activeTab) and "primary" or "default")
+            end
         end
     end
 end
@@ -3160,7 +3254,7 @@ local function BuildDrawerOfficialMode(drawer, parent)
         local tagFs = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         tagFs:SetPoint("BOTTOM", cb, "BOTTOM", 0, 3)
         tagFs:SetJustifyH("CENTER")
-        tagFs:SetText(Utf8ShortTag(LFG:GetClassName(cf), 3))
+        tagFs:SetText(GetDrawerClassShortTag(cf))
         cb.TagFs = tagFs
         cb:SetScript("OnClick", function()
             LFG:ToggleSoloClass(cf)
@@ -3518,7 +3612,8 @@ end
 local function RefreshDrawerOfficialMode(d, tab)
     local Theme = ns.Theme
     local pKey = (Theme and Theme.GetThemeName and Theme:GetThemeName()) or "blizzard"
-    if d._lastOfficialThemeKey ~= pKey then
+    local themeChanged = (d._lastOfficialThemeKey ~= pKey)
+    if themeChanged then
         d._lastOfficialThemeKey = pKey
         if Theme and Theme.ApplyBackdrop then
             for _, card in ipairs({ d.goalCard, d.compCard, d.recruitCard, d.miscCard }) do
@@ -3534,21 +3629,44 @@ local function RefreshDrawerOfficialMode(d, tab)
             Theme:StyleButton(d.resetBtn, "danger")
             Theme:StyleButton(d.roleCheckBtn, "default")
         end
-    end
-    local curType = LFG:GetListingType()
-    if Theme and Theme.StyleButton then
-        for _, ib in ipairs(d.intentBtns or {}) do
-            Theme:StyleButton(ib, (ib._typeId == curType) and "primary" or "default")
+        if Theme and Theme.StyleEditBox then
+            Theme:StyleEditBox(d.soloMinBox)
+            Theme:StyleEditBox(d.soloMaxBox)
         end
-        Theme:StyleButton(d.preBtn, "default")
-        Theme:SetButtonText(d.preBtn, (#LFG:GetPresets() > 0) and (L["Presets"] .. " (" .. #LFG:GetPresets() .. ")") or L["Presets"])
+    end
+    local gQuests = (ns.Clan and ns.Clan.GetActiveGroupQuests) and ns.Clan:GetActiveGroupQuests() or {}
+    local inGroup = Compat.IsInGroup and Compat.IsInGroup()
+    local canLead = inGroup and ((Compat.IsGroupLeader and Compat.IsGroupLeader("player")) or (Compat.IsGroupAssistant and Compat.IsGroupAssistant("player")))
+    local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    local myLvl = Safe.Number(Safe.Call(UnitLevel, "player")) or 60
+    local presetCnt = #LFG:GetPresets()
+    local suitLvl = (tab and tab.suitableLevelOnly == true) and 1 or 0
+    local offSig = pKey .. "|" .. tostring(LFG._filterStateRev or 0) .. "|" .. tostring(presetCnt) .. "|" .. tostring(#gQuests)
+        .. "|" .. tostring(suitLvl) .. "|" .. tostring(myLvl)
+        .. (canLead and ":L" or ":") .. (inCombat and ":C" or ":")
+    if (not themeChanged) and d._lastOffRenderSig == offSig then
+        return
+    end
+    d._lastOffRenderSig = offSig
+    local curType = LFG:GetListingType()
+    local presetLabel = (presetCnt > 0) and (L["Presets"] .. " (" .. presetCnt .. ")") or L["Presets"]
+    if Theme and Theme.SetButtonActive then
+        for _, ib in ipairs(d.intentBtns or {}) do
+            Theme:SetButtonActive(ib, ib._typeId == curType, "default")
+        end
+        if d.preBtn and d.preBtn._scPresetThemeTxt ~= (pKey .. ":" .. presetLabel) then
+            d.preBtn._scPresetThemeTxt = pKey .. ":" .. presetLabel
+            Theme:StyleButton(d.preBtn, "default")
+            Theme:SetButtonText(d.preBtn, presetLabel)
+        end
     end
 
-    local gQuests = (ns.Clan and ns.Clan.GetActiveGroupQuests) and ns.Clan:GetActiveGroupQuests() or {}
     if d.questBtn then
         if #gQuests > 0 then
-            if Theme then
-                Theme:SetButtonText(d.questBtn, L["Quests (%d)"]:format(#gQuests))
+            local qTxt = L["Quests (%d)"]:format(#gQuests)
+            if Theme and d.questBtn._scQuestSig ~= (pKey .. ":" .. qTxt) then
+                d.questBtn._scQuestSig = pKey .. ":" .. qTxt
+                Theme:SetButtonText(d.questBtn, qTxt)
                 Theme:StyleButton(d.questBtn, "default")
             end
             d.questBtn:Show()
@@ -3561,10 +3679,12 @@ local function RefreshDrawerOfficialMode(d, tab)
         local stVal = LFG:GetRoleState(rc._roleId)
         for _, sb in ipairs(rc.segBtns or {}) do
             local isSel = (sb._segVal == stVal)
-            if Theme and Theme.StyleButton then
+            if Theme and Theme.SetButtonActive then
+                Theme:SetButtonActive(sb, isSel, "default")
+            elseif Theme and Theme.StyleButton then
                 Theme:StyleButton(sb, isSel and "primary" or "default")
             end
-            if sb.SetBackdropBorderColor and isSel then
+            if sb.SetBackdropBorderColor and isSel and not (Theme and Theme.IsBlizzard and Theme:IsBlizzard()) then
                 if stVal == 1 then
                     sb:SetBackdropBorderColor(0.28, 0.92, 0.50, 0.98)
                 elseif stVal == 2 then
@@ -3582,7 +3702,7 @@ local function RefreshDrawerOfficialMode(d, tab)
             local myLoc = (myCf ~= "") and LFG:GetClassName(myCf) or ""
             local avTxt = (myLoc ~= "") and L["No My Class (%s)"]:format(myLoc) or L["No My Class"]
             Theme:SetButtonText(d.avoidMyClsBtn, avTxt)
-            Theme:StyleButton(d.avoidMyClsBtn, exclMine and "danger" or "default")
+            Theme:SetButtonActive(d.avoidMyClsBtn, exclMine, exclMine and "danger" or "default")
         end
         if d.exclDropBtn then
             local eLbl = L["Exclude Other Classes..."]
@@ -3592,18 +3712,18 @@ local function RefreshDrawerOfficialMode(d, tab)
                 eLbl = L["No %d classes"]:format(exCnt)
             end
             Theme:SetButtonText(d.exclDropBtn, eLbl)
-            Theme:StyleButton(d.exclDropBtn, (exCnt > 0 and exCnt < #LFG.CLASSIC_CLASSES) and "danger" or "default")
+            local isExclAny = (exCnt > 0 and exCnt < #LFG.CLASSIC_CLASSES)
+            Theme:SetButtonActive(d.exclDropBtn, isExclAny, isExclAny and "danger" or "default")
         end
     end
 
     for _, rb in ipairs(d.soloRoleBtns or {}) do
-        if Theme and Theme.StyleButton then
-            Theme:StyleButton(rb, LFG:GetSoloRoleAllowed(rb._roleId) and "primary" or "default")
+        if Theme and Theme.SetButtonActive then
+            Theme:SetButtonActive(rb, LFG:GetSoloRoleAllowed(rb._roleId), "default")
         end
     end
 
     local minL, maxL = LFG:GetSoloLevelRange()
-    local myLvl = Safe.Number(Safe.Call(UnitLevel, "player")) or 60
     for _, lb in ipairs(d.lvlChipBtns or {}) do
         local active = false
         if lb._delta == 0 then
@@ -3611,13 +3731,9 @@ local function RefreshDrawerOfficialMode(d, tab)
         else
             active = (minL == math.max(1, myLvl - lb._delta)) and (maxL == math.min(255, myLvl + lb._delta))
         end
-        if Theme and Theme.StyleButton then
-            Theme:StyleButton(lb, active and "primary" or "default")
+        if Theme and Theme.SetButtonActive then
+            Theme:SetButtonActive(lb, active, "default")
         end
-    end
-    if Theme and Theme.StyleEditBox then
-        Theme:StyleEditBox(d.soloMinBox)
-        Theme:StyleEditBox(d.soloMaxBox)
     end
     if d.soloMinBox and d.soloMinBox.HasFocus and not d.soloMinBox:HasFocus() then
         d.soloMinBox._scSyncing = true
@@ -3649,16 +3765,19 @@ local function RefreshDrawerOfficialMode(d, tab)
                 end
             end
         end
-        if Theme and Theme.StyleButton then
-            Theme:StyleButton(ab, isArch and "primary" or "default")
+        if Theme and Theme.SetButtonActive then
+            Theme:SetButtonActive(ab, isArch, "default")
         end
     end
 
     for _, cb in ipairs(d.classCrests or {}) do
         local cf = cb._classFile
         local isSel = LFG:IsSoloClassSelected(cf)
-        if Theme and Theme.ApplyBackdrop then
-            Theme:ApplyBackdrop(cb, "inset")
+        if cb._scCrestThemeKey ~= pKey then
+            cb._scCrestThemeKey = pKey
+            if Theme and Theme.ApplyBackdrop then
+                Theme:ApplyBackdrop(cb, "inset")
+            end
         end
         if cb.Icon then
             cb.Icon:SetDesaturated(not isSel)
@@ -3685,9 +3804,9 @@ local function RefreshDrawerOfficialMode(d, tab)
         end
     end
 
-    if Theme and Theme.StyleButton then
+    if Theme and Theme.SetButtonActive then
         for _, pb in ipairs(d.playBtns or {}) do
-            Theme:StyleButton(pb, LFG:IsPlaystyleSelected(pb._playKey) and "primary" or "default")
+            Theme:SetButtonActive(pb, LFG:IsPlaystyleSelected(pb._playKey), "default")
         end
         local langs = LFG:GetAvailableLanguages()
         local locked = LFG:GetLockedLanguages()
@@ -3696,25 +3815,26 @@ local function RefreshDrawerOfficialMode(d, tab)
             if (not locked[c]) and LFG:IsLanguageSelected(c) then langCnt = langCnt + 1 end
         end
         Theme:SetButtonText(d.langBtn, (langCnt > 0) and (L["Languages"] .. " (" .. langCnt .. ")") or L["Languages"])
-        Theme:StyleButton(d.langBtn, (langCnt > 0) and "primary" or "default")
+        Theme:SetButtonActive(d.langBtn, langCnt > 0, "default")
 
         local curSort = LFG:GetSoloSortOrder()
-        for _, ord in ipairs(LFG.SOLO_SORT_ORDERS) do
-            if ord.id == curSort then
-                Theme:SetButtonText(d.soloSortBtn, L[ord.labelKey])
-                break
+        local sortSig = pKey .. ":" .. tostring(curSort)
+        if d.soloSortBtn._scSortSig ~= sortSig then
+            d.soloSortBtn._scSortSig = sortSig
+            for _, ord in ipairs(LFG.SOLO_SORT_ORDERS) do
+                if ord.id == curSort then
+                    Theme:SetButtonText(d.soloSortBtn, L[ord.labelKey])
+                    break
+                end
             end
+            Theme:StyleButton(d.soloSortBtn, "default")
         end
-        Theme:StyleButton(d.soloSortBtn, "default")
 
         local sCfg = ns.db and ns.db.settings
-        Theme:StyleButton(d.hideFullBtn, ((not sCfg) or sCfg.lfgHideFullGroups ~= false) and "primary" or "default")
-        Theme:StyleButton(d.suitLevelBtn, (tab and tab.suitableLevelOnly == true) and "primary" or "default")
+        Theme:SetButtonActive(d.hideFullBtn, (not sCfg) or sCfg.lfgHideFullGroups ~= false, "default")
+        Theme:SetButtonActive(d.suitLevelBtn, tab and tab.suitableLevelOnly == true, "default")
     end
 
-    local inGroup = Compat.IsInGroup and Compat.IsInGroup()
-    local canLead = inGroup and ((Compat.IsGroupLeader and Compat.IsGroupLeader("player")) or (Compat.IsGroupAssistant and Compat.IsGroupAssistant("player")))
-    local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
     d.roleCheckBtn:SetEnabled((canLead == true) and (not inCombat))
     if d.compCard then
         d.compCard:SetAlpha((curType == "SOLO") and 0.58 or 1.0)
@@ -3727,7 +3847,8 @@ end
 local function RefreshDrawerSocialMode(d, tab)
     local Theme = ns.Theme
     local pKey = (Theme and Theme.GetThemeName and Theme:GetThemeName()) or "blizzard"
-    if d._lastSocialThemeKey ~= pKey then
+    local themeChanged = (d._lastSocialThemeKey ~= pKey)
+    if themeChanged then
         d._lastSocialThemeKey = pKey
         if Theme and Theme.ApplyBackdrop then
             if d.socialBanner then Theme:ApplyBackdrop(d.socialBanner, "inset") end
@@ -3735,18 +3856,45 @@ local function RefreshDrawerSocialMode(d, tab)
                 if card then Theme:ApplyBackdrop(card, "surface") end
             end
         end
+        if Theme and Theme.StyleButton then
+            Theme:StyleButton(d.favManageBtn, "default")
+            Theme:StyleButton(d.tplModalBtn, "default")
+            Theme:StyleButton(d.openRatingsBtn, "default")
+        end
     end
     local curSrc = (tab and tab.sourceFilter) or "ALL"
-    if Theme and Theme.StyleButton then
-        for _, sb in ipairs(d.srcBtns or {}) do
-            Theme:StyleButton(sb, (sb._srcId == curSrc) and "primary" or "default")
-        end
-        Theme:StyleButton(d.favManageBtn, "default")
-        Theme:StyleButton(d.tplModalBtn, "default")
-        Theme:StyleButton(d.openRatingsBtn, "default")
-    end
-
     local cat = (tab and tab.categoryFilter) or "ALL"
+    local sCfg = ns.db and ns.db.settings
+    local isSplit = (not sCfg) or sCfg.lfgSplitGroupsAndPlayers ~= false
+    local isBull = (not sCfg) or sCfg.lfgBulletinMode ~= false
+    local orgSig = (isSplit and "1" or "0")
+        .. (isBull and "1" or "0")
+        .. ((sCfg and sCfg.lfgHideSavedLockouts == true) and "1" or "0")
+        .. ((sCfg and sCfg.lfgHideAvoidEnemy == true) and "1" or "0")
+        .. (((not sCfg) or sCfg.lfgShowClassIconsOnRows ~= false) and "1" or "0")
+        .. (((not sCfg) or sCfg.lfgAutoOpenOnList ~= false) and "1" or "0")
+    local selFavCnt = 0
+    local fkSum = 0
+    if tab and type(tab.browseActivityFilter) == "table" then
+        for fk in pairs(tab.browseActivityFilter) do
+            selFavCnt = selFavCnt + 1
+            local sk = tostring(fk)
+            for ci = 1, #sk do
+                fkSum = fkSum + sk:byte(ci) * ci
+            end
+        end
+    end
+    local socialSig = pKey .. "|" .. tostring(LFG._filterStateRev or 0) .. "|" .. tostring(LFG._socialMetaRev or 0)
+        .. "|" .. tostring(curSrc) .. "|" .. tostring(cat) .. "|" .. tostring(selFavCnt) .. ":" .. tostring(fkSum) .. "|" .. orgSig
+    if (not themeChanged) and d._lastSocialRenderSig == socialSig then
+        return
+    end
+    d._lastSocialRenderSig = socialSig
+    if Theme and Theme.SetButtonActive then
+        for _, sb in ipairs(d.srcBtns or {}) do
+            Theme:SetButtonActive(sb, sb._srcId == curSrc, "default")
+        end
+    end
     local favOpts, seenFav = {}, {}
     if tab and tab.GetBrowseActivityOptions then
         local catsToScan = (cat ~= "ALL") and { cat } or { "DUNGEONS", "RAIDS", "QUESTS", "PVP", "CUSTOM" }
@@ -3774,26 +3922,30 @@ local function RefreshDrawerSocialMode(d, tab)
                 lbl = cut .. ".."
             end
             Theme:SetButtonText(fb, STAR_TEX .. " " .. lbl)
-            Theme:StyleButton(fb, isSel and "primary" or "default")
-            fb:SetScript("OnClick", function()
-                if not tab then return end
-                tab._hasSearchedThisSession = true
-                if tab.browseActivityFilter[opt.key] then
-                    tab.browseActivityFilter[opt.key] = nil
-                else
-                    tab.browseActivityFilter[opt.key] = opt
-                end
-                LFG:NotifySideDrawerChange(true)
-            end)
+            Theme:SetButtonActive(fb, isSel, "default")
+            fb._scFavTab = tab
+            fb._scFavOpt = opt
+            if not fb._scFavClickHooked then
+                fb._scFavClickHooked = true
+                fb:SetScript("OnClick", function(selfBtn)
+                    local tRef = selfBtn._scFavTab
+                    local oRef = selfBtn._scFavOpt
+                    if not (tRef and oRef) then return end
+                    tRef._hasSearchedThisSession = true
+                    if tRef.browseActivityFilter[oRef.key] then
+                        tRef.browseActivityFilter[oRef.key] = nil
+                    else
+                        tRef.browseActivityFilter[oRef.key] = oRef
+                    end
+                    LFG:NotifySideDrawerChange(true)
+                end)
+            end
             fb:Show()
         elseif fb then
             fb:Hide()
         end
     end
 
-    local sCfg = ns.db and ns.db.settings
-    local isSplit = (not sCfg) or sCfg.lfgSplitGroupsAndPlayers ~= false
-    local isBull = (not sCfg) or sCfg.lfgBulletinMode ~= false
     local orgActive = {
         sep = isSplit,
         bul = isBull,
@@ -3802,9 +3954,9 @@ local function RefreshDrawerSocialMode(d, tab)
         cls = ((not sCfg) or sCfg.lfgShowClassIconsOnRows ~= false),
         autoopen = ((not sCfg) or sCfg.lfgAutoOpenOnList ~= false),
     }
-    if Theme and Theme.StyleButton then
+    if Theme and Theme.SetButtonActive then
         for _, ob in ipairs(d.orgBtns or {}) do
-            Theme:StyleButton(ob, orgActive[ob._orgId] and "primary" or "default")
+            Theme:SetButtonActive(ob, orgActive[ob._orgId] == true, "default")
         end
     end
 
@@ -3957,6 +4109,7 @@ function LFG:PositionSideDrawer(hostTab)
     local uiW = (_G.UIParent and _G.UIParent.GetWidth and _G.UIParent:GetWidth()) or 1280
     local hostLeft = (anchorHost.GetLeft and anchorHost:GetLeft()) or 0
     local hostRight = (anchorHost.GetRight and anchorHost:GetRight()) or 0
+    local hostTop = (anchorHost.GetTop and anchorHost:GetTop()) or 0
     local spaceRight = uiW - (hostRight + rightGap) - 8
     local spaceLeft = hostLeft - 12
     local flipLeft = (spaceRight < DRAWER_W) and (spaceLeft > spaceRight)
@@ -3966,6 +4119,19 @@ function LFG:PositionSideDrawer(hostTab)
         drawScale = math.max(0.76, math.min(1.0, (bestSpace - 4) / DRAWER_W))
     end
 
+    local strata = (anchorHost.GetFrameStrata and anchorHost:GetFrameStrata()) or "MEDIUM"
+    local baseBodyLvl = (tab and tab.controls and tab.controls.body and tab.controls.body.GetFrameLevel and tab.controls.body:GetFrameLevel())
+        or ((anchorHost.GetFrameLevel and anchorHost:GetFrameLevel()) or 10)
+    local targetLvl = math.min(4500, baseBodyLvl + 20)
+    local posSig = tostring(math.floor(hostLeft + 0.5)) .. ":" .. tostring(math.floor(hostRight + 0.5)) .. ":" .. tostring(math.floor(hostTop + 0.5))
+        .. ":" .. tostring(rightGap) .. ":" .. tostring(topOff) .. ":" .. (flipLeft and "L:" or "R:")
+        .. string.format("%.2f", drawScale) .. ":" .. tostring(strata) .. ":" .. tostring(targetLvl)
+    if d._scLastAnchorHost == anchorHost and d._scLastPosSig == posSig then
+        return true
+    end
+    d._scLastAnchorHost = anchorHost
+    d._scLastPosSig = posSig
+
     d:ClearAllPoints()
     d:SetScale(drawScale)
     d:SetSize(DRAWER_W, DRAWER_H)
@@ -3974,11 +4140,8 @@ function LFG:PositionSideDrawer(hostTab)
     else
         d:SetPoint("TOPLEFT", anchorHost, "TOPRIGHT", rightGap, topOff)
     end
-    local strata = (anchorHost.GetFrameStrata and anchorHost:GetFrameStrata()) or "MEDIUM"
     d:SetFrameStrata(strata)
-    local baseBodyLvl = (tab and tab.controls and tab.controls.body and tab.controls.body.GetFrameLevel and tab.controls.body:GetFrameLevel())
-        or ((anchorHost.GetFrameLevel and anchorHost:GetFrameLevel()) or 10)
-    d:SetFrameLevel(math.min(4500, baseBodyLvl + 20))
+    d:SetFrameLevel(targetLvl)
     return true
 end
 
@@ -3989,22 +4152,33 @@ function LFG:RefreshSideDrawer(hostTab)
     local tab = hostTab or self._sideDrawerHost or ns.LFGFrameTab
     self._sideDrawerHost = tab
 
-    local p = Theme and Theme.GetPalette and Theme:GetPalette() or nil
-    if d._solidOpaqueBg then
-        local wBg = (p and p.windowBg) or { 0.08, 0.075, 0.07, 1.0 }
-        d._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
-    end
-    if Theme and Theme.ApplyBackdrop then
-        Theme:ApplyBackdrop(d, "window", p)
-    end
-    if d.titleFs then
-        local gc = (p and (p.textGold or p.accent)) or { 1.0, 0.82, 0.25 }
-        d.titleFs:SetTextColor(gc[1], gc[2], gc[3])
+    local pKey = (Theme and Theme.GetThemeName and Theme:GetThemeName()) or "blizzard"
+    local activeTabMode = (d._activeTab == "social") and "social" or "official"
+    if d._lastDrawerThemeSig ~= pKey then
+        d._lastDrawerThemeSig = pKey
+        local p = Theme and Theme.GetPalette and Theme:GetPalette() or nil
+        if d._solidOpaqueBg then
+            local wBg = (p and p.windowBg) or { 0.08, 0.075, 0.07, 1.0 }
+            d._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
+        end
+        if Theme and Theme.ApplyBackdrop then
+            Theme:ApplyBackdrop(d, "window", p)
+        end
+        if d.titleFs then
+            local gc = (p and (p.textGold or p.accent)) or { 1.0, 0.82, 0.25 }
+            d.titleFs:SetTextColor(gc[1], gc[2], gc[3])
+        end
+        if Theme and Theme.StyleButton then
+            Theme:StyleButton(d.closeBtn, "default")
+        end
+        if d.helpBtn and d.helpBtn.RefreshTheme then d.helpBtn:RefreshTheme() end
     end
     local advCnt = self:CountActiveAdvancedFilters()
-    if d.badgeFs then
+    local curSrc = (tab and tab.sourceFilter) or "ALL"
+    local hdrSig = curSrc .. ":" .. tostring(advCnt)
+    if d.badgeFs and d._lastDrawerBadgeSig ~= hdrSig then
+        d._lastDrawerBadgeSig = hdrSig
         local bParts = {}
-        local curSrc = (tab and tab.sourceFilter) or "ALL"
         if curSrc ~= "ALL" then
             local srcName = curSrc
             if curSrc == "TRUSTED" then srcName = L["Trusted Network"]
@@ -4021,17 +4195,24 @@ function LFG:RefreshSideDrawer(hostTab)
         end
         d.badgeFs:SetText(table.concat(bParts, "  ·  "))
     end
-    if Theme and Theme.StyleButton then
-        Theme:StyleButton(d.closeBtn, "default")
+    local modeSig = pKey .. ":" .. activeTabMode
+    if d._lastDrawerModeSig ~= modeSig then
+        d._lastDrawerModeSig = modeSig
+        SelectDrawerMode(d, activeTabMode)
     end
-    if d.helpBtn and d.helpBtn.RefreshTheme then d.helpBtn:RefreshTheme() end
-    SelectDrawerMode(d, d._activeTab or "official")
 
-    RefreshDrawerOfficialMode(d, tab)
-    RefreshDrawerSocialMode(d, tab)
+    if activeTabMode == "social" then
+        RefreshDrawerSocialMode(d, tab)
+    else
+        RefreshDrawerOfficialMode(d, tab)
+    end
 
-    if Theme and Theme.SyncSubtreeLayers then
-        Theme:SyncSubtreeLayers(d, 10)
+    local layerSig = tostring(d.GetFrameStrata and d:GetFrameStrata() or "") .. ":" .. tostring(d.GetFrameLevel and d:GetFrameLevel() or 0)
+    if d._lastDrawerLayerSig ~= layerSig then
+        d._lastDrawerLayerSig = layerSig
+        if Theme and Theme.SyncSubtreeLayers then
+            Theme:SyncSubtreeLayers(d, 10)
+        end
     end
 end
 
@@ -4039,6 +4220,7 @@ function LFG:ShowSideDrawer(hostTab)
     local d = self:GetSideDrawer()
     if not d then return end
     self._sideDrawerHost = hostTab or self._sideDrawerHost or ns.LFGFrameTab
+    d._scLastPosSig = nil
     if not self:PositionSideDrawer(self._sideDrawerHost) then
         return
     end
@@ -4086,11 +4268,20 @@ function LFG:Init()
         end)
     end
     if ns.On then
+        ns:On("SOCIAL_UPDATED", function()
+            LFG._socialMetaRev = (LFG._socialMetaRev or 0) + 1
+            if LFG:IsSideDrawerShown() then
+                LFG:RefreshSideDrawer()
+            end
+        end)
         ns:On("SETTINGS_UPDATED", function()
+            LFG:MarkFilterDirty()
             if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
                 or (Compat and Compat.IsWindowIntegrationEnabled and not Compat.IsWindowIntegrationEnabled("I"))
             then
                 LFG:HideSideDrawer(true)
+            elseif LFG:IsSideDrawerShown() then
+                LFG:RefreshSideDrawer()
             end
         end)
     end

@@ -2172,10 +2172,52 @@ local function ApplyBlizzardToastSuppressionToFrame(hideNow)
     if not CanAccessBlizzardToastFrame(bf) then
         return
     end
+    Social._blizzardToastMouseOrig = Social._blizzardToastMouseOrig or setmetatable({}, { __mode = "k" })
+    local savedMouse = Social._blizzardToastMouseOrig
+    local inCombatNow = IsSocialInCombatNow()
     if hideNow then
         if bf.SetAlpha then
             pcall(bf.SetAlpha, bf, 0)
             touchedBlizzardToastFrames[bf] = true
+        end
+        if not inCombatNow then
+            local function SuppressToastMouseNode(node)
+                if not CanAccessBlizzardToastFrame(node) then return end
+                local isProtNode = false
+                if node.IsProtected then
+                    local okP, prot = pcall(node.IsProtected, node)
+                    if okP and prot == true then isProtNode = true end
+                end
+                if isProtNode then return end
+                if savedMouse[node] == nil then
+                    local mOn, wOn = nil, nil
+                    if node.IsMouseEnabled then
+                        local okM, rawM = pcall(node.IsMouseEnabled, node)
+                        if okM then mOn = (rawM == true or rawM == 1) end
+                    end
+                    if node.IsMouseWheelEnabled then
+                        local okW, rawW = pcall(node.IsMouseWheelEnabled, node)
+                        if okW then wOn = (rawW == true or rawW == 1) end
+                    end
+                    savedMouse[node] = { m = mOn, w = wOn }
+                end
+                if node.EnableMouse then
+                    pcall(node.EnableMouse, node, false)
+                end
+                if node.EnableMouseWheel then
+                    pcall(node.EnableMouseWheel, node, false)
+                end
+            end
+            SuppressToastMouseNode(bf)
+            if bf.GetChildren then
+                local function SuppressToastChildrenVararg(...)
+                    local n = select("#", ...)
+                    for ci = 1, n do
+                        SuppressToastMouseNode(select(ci, ...))
+                    end
+                end
+                pcall(function() SuppressToastChildrenVararg(bf:GetChildren()) end)
+            end
         end
         local isProt = false
         if bf.IsProtected then
@@ -2183,10 +2225,10 @@ local function ApplyBlizzardToastSuppressionToFrame(hideNow)
             if okP and prot == true then isProt = true end
         end
         local shown = (bf.IsShown and bf:IsShown()) == true
-        if (not IsSocialInCombatNow()) and (not isProt) and shown and bf.Hide then
+        if (not inCombatNow) and (not isProt) and shown and bf.Hide then
             pcall(bf.Hide, bf)
             Social._pendingToastFrameHide = nil
-        elseif shown then
+        elseif shown or inCombatNow then
             Social._pendingToastFrameHide = true
         end
     else
@@ -2196,6 +2238,21 @@ local function ApplyBlizzardToastSuppressionToFrame(hideNow)
             if bf.SetAlpha then
                 pcall(bf.SetAlpha, bf, 1)
             end
+        end
+        if not inCombatNow then
+            for node, rec in pairs(savedMouse) do
+                if CanAccessBlizzardToastFrame(node) and type(rec) == "table" then
+                    if rec.m ~= nil and node.EnableMouse then
+                        pcall(node.EnableMouse, node, rec.m)
+                    end
+                    if rec.w ~= nil and node.EnableMouseWheel then
+                        pcall(node.EnableMouseWheel, node, rec.w)
+                    end
+                end
+                savedMouse[node] = nil
+            end
+        else
+            Social._pendingToastFrameHide = true
         end
     end
 end
@@ -2513,6 +2570,9 @@ function Social:Init()
 
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
         if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+            if Social._pendingToastFrameHide or (type(Social._blizzardToastMouseOrig) == "table" and next(Social._blizzardToastMouseOrig) ~= nil) then
+                Social:SyncBlizzardToastSuppression()
+            end
             Social._pendingRosterRequest = nil
             Social._pendingToastCVarSync = nil
             Social._pendingToastFrameHide = nil

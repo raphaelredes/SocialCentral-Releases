@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.56"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.56" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.57"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.57" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -294,7 +294,9 @@ local DEFAULTS = {
         quickReplyDungeonAutoMode = true, -- auto-open persistent Quick Reply (over Official Chat or dragged spot) in Dungeons & Raids
         quickReplySlashOpen = true, -- auto-open/switch Quick Reply when typing /p, /g, /o, /ra, /i, /al, /r, /w (+ Space)
         quickReplyCtrlWCloseTab = true, -- close active unpinned Quick Reply tab with Ctrl+W when CTRL-W has no external keybind
-        quickReplyShowPingsBar = true,  -- show/hide the bottom 1-click Quick Replies chip bar inside Quick Reply
+        quickReplyShowPingsBar = false, -- minimalist default: hide bottom 1-click Quick Replies strip (1-click '...' icon inside input stays active)
+        chatVisualStyle = "official",   -- "official" (Blizzard Official inline minimalist) | "compact" (Inline Modern) | "bubbles" (Classic Speech Bubbles)
+        chatOfficialMinimalV1Migrated = false, -- one-time upgrade introducing the Official WoW minimalist chat design
         uiFontSize = 0,                 -- SocialCentral window text size (0 = Auto sync with Official Chat; 11..22 = explicit pt)
         quickReplyFontSize = 0,         -- chat viewport font size override (0 = inherit ChatFontNormal default; 11..16 = explicit pt)
         chatHubFontSize = 0,            -- Conversations hub chat viewport font size override (0 = inherit ChatFontNormal; 11..16 = explicit pt)
@@ -476,6 +478,7 @@ local DEFAULTS = {
     accountTutorials = {},           -- [tutorialKey] = true account-wide one-time tutorial completion flags (never repeated on alts)
     accountIgnores = {},             -- [lookupKey] = { name, reason, note, addedAt, expiresAt, hideChat } unlimited account-wide ignores (zero BattleTag/Real ID)
     watchlist = {},                -- [scopeKey] = { [id] = entry }
+    watchlistExcluded = {},        -- [scopeKey] = { [lookupKey] = true } per-character opt-out from passive Friend/Favorite Watchlist sync
     alts = {},                     -- [charKey] = snapshot
     itemCatalog = {},              -- [itemID] = "name\ticon\tquality\tclassID\tsubClassID" shared across all alts
     flightTimes = {},              -- [srcNodeID][dstNodeID] = recorded base flight seconds (account-wide, zero personal data)
@@ -763,7 +766,7 @@ ns.SLASH_COMMAND_CATALOG = {
     { cmd = "/sc bar", sub = "bar", aliases = { "quickbar", "barra" }, descKey = "Quick Access Bar", takesArgs = true, helpCmd = "/sc bar [config|rotate]" },
     { cmd = "/sc combo", sub = "combo", aliases = { "combos", "combinar", "fusao", "macro" }, descKey = "Skill Combiner & Class Advisor", takesArgs = true, helpCmd = "/sc combo [suggest|bar]" },
     { cmd = "/sc talents", sub = "talents", aliases = { "talent", "talentos", "talento", "spec", "build" }, descKey = "Chromie's Talent Guide", takesArgs = true, helpCmd = "/sc talents [intro|menu]" },
-    { cmd = "/sc add", sub = "add", aliases = {}, descKey = "Add to Watchlist", takesArgs = true, playerArgs = true, mod = "watchlist", helpCmd = "/sc add <name>" },
+    { cmd = "/sc add", sub = "add", aliases = {}, descKey = "Add to Watchlist", takesArgs = true, requiredArgs = true, playerArgs = true, mod = "watchlist", helpCmd = "/sc add <name>" },
     { cmd = "/sc check", sub = "check", aliases = { "who" }, descKey = "Check Watchlist character", takesArgs = true, playerArgs = true, mod = "watchlist", helpCmd = "/sc check [name]" },
     { cmd = "/sc ignore", sub = "ignore", aliases = { "block" }, descKey = "Account Ignore", takesArgs = true, playerArgs = true, helpCmd = "/sc ignore [name]" },
     { cmd = "/sc avoid", sub = "avoid", aliases = { "evitar" }, descKey = "Avoid List", takesArgs = true, playerArgs = true, helpCmd = "/sc avoid [name]" },
@@ -777,7 +780,7 @@ ns.SLASH_COMMAND_CATALOG = {
     { cmd = "/sc off", sub = "off", aliases = { "disable", "desativar" }, descKey = "Disable SocialCentral in-game", helpCmd = "/sc off" },
     { cmd = "/sc update", sub = "update", aliases = { "version" }, descKey = "Update", helpCmd = "/sc update" },
     { cmd = "/sc resetpos", sub = "resetpos", aliases = { "reset" }, descKey = "Reset Window Positions", helpCmd = "/sc resetpos" },
-    { cmd = "/sc al", sub = "al", aliases = { "alliance" }, descKey = "Alliance / Clan Chat", takesArgs = true, mod = "clan", helpCmd = "/al <msg>" },
+    { cmd = "/sc al", sub = "al", aliases = { "alliance", "ali", "ally", "alianca", "aliança", "alianza" }, descKey = "Alliance / Clan Chat", takesArgs = true, mod = "clan", helpCmd = "/al <msg>" },
     { cmd = "/sc toast", sub = "toast", aliases = { "test", "notify" }, descKey = "Test Notification Toast", takesArgs = true, lowPriority = true, helpCmd = "/sc toast [invite|friend|watchlist|avoid|queue|clear]" },
     { cmd = "/sc preview", sub = "preview", aliases = { "msgpreview" }, descKey = "Test Minimap Preview", takesArgs = true, mod = "chat", lowPriority = true, helpCmd = "/sc preview [whisper|bnet|group|guild|room|queue|setup|clear]" },
     { cmd = "/sc demo", sub = "demo", aliases = { "showcase", "cleardemo" }, descKey = "Populate or clear hypothetical demo data across all windows", takesArgs = true, lowPriority = true, helpCmd = "/sc demo [clear]" },
@@ -826,13 +829,22 @@ local function HandleSlash(raw)
         return
     end
 
-    if cmd == "add" and rest ~= "" then
+    if cmd == "add" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("watchlist") then
             ns:PrintDisabledModuleNotice("overview", "windows")
             return
         end
-        if ns.Watchlist and ns.Watchlist.Add then
-            ns.Watchlist:Add(rest)
+        local addTarget = (rest ~= "") and rest or nil
+        if (not addTarget) and UnitExists and UnitIsPlayer and UnitExists("target") and UnitIsPlayer("target") then
+            local resolved = ns.Compat and ns.Compat.ResolveUnitFullName and ns.Compat.ResolveUnitFullName("target", nil, nil, true)
+            addTarget = (resolved and resolved.fullName) or (UnitName and ns.Safe and ns.Safe.String(ns.Safe.Call(UnitName, "target")))
+        end
+        if addTarget and addTarget ~= "" then
+            if ns.Watchlist and ns.Watchlist.Add then
+                ns.Watchlist:Add(addTarget)
+            end
+        else
+            ns:Print("%s: |cffffd200/sc add <%s>|r", L["Add to Watchlist"], L["Name"])
         end
     elseif (cmd == "check" or cmd == "who") and rest ~= "" then
         if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("watchlist") then
@@ -855,6 +867,9 @@ local function HandleSlash(raw)
             ns.UI:OpenUpdateModal()
         end
     elseif cmd == "chat" or cmd == "rooms" then
+        if cmd == "rooms" and ns.UI and ns.UI.SetChatNavigation then
+            ns.UI:SetChatNavigation({ chatFilter = "rooms" })
+        end
         if ns.LFGFrameTab and ns.LFGFrameTab.OpenOfficialModule then
             ns.LFGFrameTab:OpenOfficialModule(cmd)
         elseif ns.UI and ns.UI.OpenTab then
@@ -883,7 +898,7 @@ local function HandleSlash(raw)
             altAllAlts = true,
             altSearch = rest or "",
         })
-    elseif cmd == "al" or cmd == "alliance" then
+    elseif cmd == "al" or cmd == "alliance" or cmd == "ali" or cmd == "ally" or cmd == "alianca" or cmd == "aliança" or cmd == "alianza" then
         if ns.Compat and ns.Compat.IsModuleEnabled and (not ns.Compat.IsModuleEnabled("clan") or not ns.Compat.IsModuleEnabled("chat")) then
             if ns.Compat.IsModuleEnabled("clan") and ns.Compat.IsOfficialChatMode and ns.Compat.IsOfficialChatMode() then
                 ns:Print("%s %s", L["SocialCentral Chat is switched to Official WoW Chat mode in Settings -> General."], ns.BuildSettingsLink and ns:BuildSettingsLink("general", "theme") or "")
@@ -1001,7 +1016,12 @@ local function HandleSlash(raw)
             ns.LootRoll:RunPreviewSimulation("")
         end
     elseif cmd == "roll" or cmd == "lootroll" or cmd == "needroll" then
-        local sub = type(rest) == "string" and rest:lower():match("^%s*(%S*)") or ""
+        local sub, subRest = "", ""
+        if type(rest) == "string" then
+            local s0, r0 = rest:match("^%s*(%S*)%s*(.-)%s*$")
+            sub = (s0 or ""):lower()
+            subRest = r0 or ""
+        end
         if sub == "" or sub == "results" or sub == "history" or sub == "res" then
             if ns.LootRollUI and ns.LootRollUI.OpenResultsWindow then
                 ns.LootRollUI:OpenResultsWindow()
@@ -1012,7 +1032,7 @@ local function HandleSlash(raw)
             end
         elseif sub == "preview" or sub == "test" or sub == "sim" then
             if ns.LootRoll and ns.LootRoll.RunPreviewSimulation then
-                ns.LootRoll:RunPreviewSimulation("")
+                ns.LootRoll:RunPreviewSimulation(subRest)
             end
         elseif ns.LootRoll and ns.LootRoll.RunPreviewSimulation then
             ns.LootRoll:RunPreviewSimulation(rest)
@@ -1063,6 +1083,8 @@ local function HandleSlash(raw)
             if ns.Settings and ns.Settings.Open then
                 ns.Settings:Open("radar", "keepTracking")
             end
+        elseif sub == "help" or sub == "?" then
+            ns:Print("/sc tracking [status|config]")
         elseif ns.KeepTracking and ns.KeepTracking.TogglePicker then
             ns.KeepTracking:TogglePicker()
         end
@@ -1547,6 +1569,13 @@ ns.RegisterEvent(boot, "ADDON_LOADED", function(_, _, loaded)
         end
         SocialCentralDB.settings.quickReplyFade15Migrated = true
     end
+    if SocialCentralDB.settings and SocialCentralDB.settings.chatOfficialMinimalV1Migrated ~= true then
+        if SocialCentralDB.settings.chatVisualStyle == nil then
+            SocialCentralDB.settings.chatVisualStyle = "official"
+        end
+        SocialCentralDB.settings.quickReplyShowPingsBar = false
+        SocialCentralDB.settings.chatOfficialMinimalV1Migrated = true
+    end
     if SocialCentralDB.settings and SocialCentralDB.settings.lfgFilterCenterRoleResetV1 ~= true then
         if SocialCentralDB.settings.lfgBrowseRole == "MINE" then
             SocialCentralDB.settings.lfgBrowseRole = "ALL"
@@ -1633,6 +1662,13 @@ ns.RegisterEvent(boot, "ADDON_LOADED", function(_, _, loaded)
                     SocialCentralCharDB.settings.quickReplyFadeDelay = 15
                 end
                 SocialCentralCharDB.settings.quickReplyFade15Migrated = true
+            end
+            if SocialCentralCharDB.settings.chatOfficialMinimalV1Migrated ~= true then
+                if SocialCentralCharDB.settings.chatVisualStyle == nil then
+                    SocialCentralCharDB.settings.chatVisualStyle = "official"
+                end
+                SocialCentralCharDB.settings.quickReplyShowPingsBar = false
+                SocialCentralCharDB.settings.chatOfficialMinimalV1Migrated = true
             end
             if SocialCentralCharDB.settings.lfgFilterCenterRoleResetV1 ~= true then
                 if SocialCentralCharDB.settings.lfgBrowseRole == "MINE" then
@@ -1733,6 +1769,7 @@ function ns:ResetCurrentSettingsToDefaults()
     fresh.historyLimitsExpandedV2Migrated = true
     fresh.lootRollHideOfficialV1Migrated = true
     fresh.minimapQuickReplyDefaultV1Migrated = true
+    fresh.chatOfficialMinimalV1Migrated = true
     fresh.welcomeMenuShown = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("welcomeMenuShown")) and true or false
     if SocialCentralDB and type(SocialCentralDB.settings) == "table" then
         SocialCentralDB.settings.tutorialDismissAll = false
@@ -1797,6 +1834,9 @@ ns.RegisterEvent(boot, "PLAYER_LOGIN", function()
     SLASH_SOCIALCENTRAL_AL1 = "/al"
     SLASH_SOCIALCENTRAL_AL2 = "/ali"
     SLASH_SOCIALCENTRAL_AL3 = "/ally"
+    SLASH_SOCIALCENTRAL_AL4 = "/alianca"
+    SLASH_SOCIALCENTRAL_AL5 = "/aliança"
+    SLASH_SOCIALCENTRAL_AL6 = "/alianza"
     SlashCmdList.SOCIALCENTRAL_AL = function(msg)
         local text = msg and msg:match("^%s*(.-)%s*$") or ""
         HandleSlash("al " .. text)
@@ -1809,6 +1849,41 @@ ns.RegisterEvent(boot, "PLAYER_LOGIN", function()
     SlashCmdList.SOCIALCENTRAL_SCHED = function(msg)
         local text = msg and msg:match("^%s*(.-)%s*$") or ""
         HandleSlash("schedule " .. text)
+    end
+
+    SLASH_SOCIALCENTRAL_LEAVEGROUP1 = "/leaveparty"
+    SLASH_SOCIALCENTRAL_LEAVEGROUP2 = "/leavegroup"
+    SLASH_SOCIALCENTRAL_LEAVEGROUP3 = "/sairgrupo"
+    SLASH_SOCIALCENTRAL_LEAVEGROUP4 = "/salirgrupo"
+    SlashCmdList.SOCIALCENTRAL_LEAVEGROUP = function()
+        if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+            return
+        end
+        if ns.Compat and ns.Compat.IsInGroup and not ns.Compat.IsInGroup() then
+            ns:Print("%s", L["You are not in a group."])
+            return
+        end
+        if ns.Compat and ns.Compat.LeaveGroup then
+            ns.Compat.LeaveGroup()
+        end
+    end
+
+    if not (_G.hash_SlashCmdList and _G.hash_SlashCmdList["/COMANDOS"]) then
+        SLASH_SOCIALCENTRAL_COMMANDS1 = "/comandos"
+        SlashCmdList.SOCIALCENTRAL_COMMANDS = function()
+            HandleSlash("commands")
+        end
+    end
+
+    if not (_G.hash_SlashCmdList and _G.hash_SlashCmdList["/RL"]) then
+        SLASH_SOCIALCENTRAL_RL1 = "/rl"
+        SlashCmdList.SOCIALCENTRAL_RL = function()
+            if _G.ReloadUI then
+                _G.ReloadUI()
+            elseif _G.C_UI and _G.C_UI.Reload then
+                _G.C_UI.Reload()
+            end
+        end
     end
 
     if ns.Settings and ns.Settings.Register then

@@ -146,7 +146,8 @@ Chat._knownOfficialSlashKeys = {
     INSPECT = true, DUEL = true, FORFEIT = true, LOGOUT = true, CAMP = true, EXIT = true,
     QUIT = true, TIME = true, PLAYED = true, MACRO = true, KEYBIND = true, EQUIP_SET = true,
     SAVE_SET = true, ASSIST = true, PVP = true, WARGAME = true, VOICE = true, PING = true,
-    PET_DISMISS = true, LEAVE_PARTY = true, TARGET = true, FOCUS = true, CLEARFOCUS = true,
+    PET_DISMISS = true, LEAVE = true, CHAT_LEAVE = true, JOIN = true, CHAT_JOIN = true,
+    TARGET = true, FOCUS = true, CLEARFOCUS = true,
     CLEARTARGET = true, SHAREQUEST = true, ACHIEVEMENTUI = true, MOUNTJOURNAL = true,
     TOYBOX = true, HEIRLOOM = true, COLLECTIONS = true, LFG = true, DUNGEONS = true,
     RAIDBROWSER = true, TICKET = true, BUG = true, SUGGEST = true, CLEAR = true,
@@ -235,6 +236,21 @@ function Chat:GetCommandsCatalog()
         local aliases = Chat._CleanSlashAliasList(spec.slashGlobal, spec.aliases)
         local primary = spec.cmd or aliases[1]
         if not primary then return end
+        if not spec.alwaysInclude and (_G.hash_SlashCmdList or _G.hash_SecureCmdList) then
+            local isLive = (type(spec.slashGlobal) == "string" and spec.slashGlobal ~= "" and type(_G["SLASH_" .. spec.slashGlobal:upper() .. "1"]) == "string")
+            if not isLive then
+                for _, al in ipairs(aliases) do
+                    local up = al:upper()
+                    if (_G.hash_SlashCmdList and _G.hash_SlashCmdList[up] ~= nil)
+                        or (_G.hash_SecureCmdList and _G.hash_SecureCmdList[up] ~= nil)
+                    then
+                        isLive = true
+                        break
+                    end
+                end
+            end
+            if not isLive then return end
+        end
         local lowPrimary = primary:lower()
         if seenOff[lowPrimary] then return end
         seenOff[lowPrimary] = true
@@ -268,14 +284,15 @@ function Chat:GetCommandsCatalog()
         { cmd = "/rw", slashGlobal = "RAID_WARNING", aliases = { "/rw" }, desc = L["Broadcast a prominent Raid Warning alert (leaders/assists)."], category = "chat", catLabel = L["Chat"], takesArgs = true },
         { cmd = "/i", slashGlobal = "INSTANCE_CHAT", aliases = { "/i", "/instance", "/instancia", "/bg" }, desc = L["Send a message to Dungeon Finder or Battleground group chat."], category = "chat", catLabel = L["Chat"], takesArgs = true },
         { cmd = "/e", slashGlobal = "EMOTE", aliases = { "/e", "/em", "/emote", "/me" }, desc = L["Perform a custom text action emote (/e waves warmly)."], category = "chat", catLabel = L["Chat"], takesArgs = true },
-        { cmd = "/1", aliases = { "/1", "/2", "/3", "/4", "/chat" }, desc = L["Switch to numbered public channels (General, Trade, World, LFG)."], category = "chat", catLabel = L["Chat"], takesArgs = true },
+        { cmd = "/1", aliases = { "/1", "/2", "/3", "/4", "/chat" }, desc = L["Switch to numbered public channels (General, Trade, World, LFG)."], category = "chat", catLabel = L["Chat"], takesArgs = true, alwaysInclude = true },
+        { cmd = "/join", slashGlobal = "JOIN", aliases = { "/join", "/chatjoin", "/channel" }, desc = L["Join or create a numbered or custom chat channel (/join Trade)."], category = "chat", catLabel = L["Chat"], takesArgs = true },
+        { cmd = "/leave", slashGlobal = "LEAVE", aliases = { "/leave", "/chatleave", "/chatexit" }, desc = L["Leave a numbered or custom chat channel (/leave 2 or /leave Trade)."], category = "chat", catLabel = L["Chat"], takesArgs = true },
 
         -- Group & Social
         { cmd = "/who", slashGlobal = "WHO", aliases = { "/who", "/quem", "/quien" }, desc = L["Search online players by name, zone, guild, class, or level."], category = "group", catLabel = L["Group"], takesArgs = true },
         { cmd = "/inv", slashGlobal = "INVITE", aliases = { "/inv", "/invite", "/convidar", "/invitar" }, desc = L["Invite a player to your Party or Raid (/inv Name)."], category = "group", catLabel = L["Group"], takesArgs = true },
         { cmd = "/roll", slashGlobal = "RANDOM", aliases = { "/roll", "/random", "/rnd", "/dados" }, desc = L["Roll random dice from 1 to 100 (or /roll 1-20)."], category = "group", catLabel = L["Group"], takesArgs = false },
         { cmd = "/readycheck", slashGlobal = "READYCHECK", aliases = { "/readycheck", "/rc" }, desc = L["Start a Ready Check confirmation for your Party or Raid."], category = "group", catLabel = L["Group"], takesArgs = false },
-        { cmd = "/leave", slashGlobal = "LEAVE_PARTY", aliases = { "/leave", "/leaveparty" }, desc = L["Leave your current Party or Raid group."], category = "group", catLabel = L["Group"], takesArgs = false },
         { cmd = "/follow", slashGlobal = "FOLLOW", aliases = { "/follow", "/f", "/seguir" }, desc = L["Follow your current friendly target automatically."], category = "group", catLabel = L["Group"], takesArgs = false },
         { cmd = "/trade", slashGlobal = "TRADE", aliases = { "/trade", "/negociar", "/comerciar" }, desc = L["Open a trade window with your nearby friendly target."], category = "group", catLabel = L["Group"], takesArgs = false },
         { cmd = "/inspect", slashGlobal = "INSPECT", aliases = { "/inspect", "/inspecionar", "/inspeccionar" }, desc = L["Inspect your current target's equipped gear and talents."], category = "group", catLabel = L["Group"], takesArgs = false },
@@ -431,12 +448,31 @@ function Chat:GetCommandsCatalog()
                     addonName = "SocialCentral",
                     isSocialCentral = true,
                     takesArgs = def.takesArgs == true,
-                    canExec = ((not def.takesArgs) or (def.cmd == "/sc") or (def.cmd == "/sc combo") or (def.cmd == "/sc bar")) and Chat._IsSafeDirectExecutableSlash(def.cmd),
+                    canExec = (not def.lowPriority) and (not def.requiredArgs) and Chat._IsSafeDirectExecutableSlash(def.cmd),
                     subArg = def.sub or "",
                 }
             end
         end
     end
+
+    addons[#addons + 1] = {
+        cmd = "/leave",
+        baseCmd = "/leave",
+        insert = "/leave",
+        aliases = { "/leave", "/leaveparty", "/leavegroup", "/sairgrupo", "/salirgrupo" },
+        desc = L["Leave your current Party or Raid group."],
+        addonName = "SocialCentral",
+        isSocialCentral = false,
+        slashFn = function()
+            if ns.Group and ns.Group.LeaveGroup then
+                ns.Group:LeaveGroup()
+            elseif Compat and Compat.LeaveGroup then
+                Compat.LeaveGroup()
+            end
+        end,
+        takesArgs = false,
+        canExec = true,
+    }
 
     -- 2B. Live installed/loaded third-party addons via SlashCmdList + issecurevariable
     local seenFn = {}
@@ -444,6 +480,7 @@ function Chat:GetCommandsCatalog()
         for cmdKey, fn in pairs(_G.SlashCmdList) do
             if type(cmdKey) == "string" and type(fn) == "function"
                 and not cmdKey:find("SOCIALCENTRAL", 1, true)
+                and cmdKey ~= "SCKEEPTRACKING"
                 and cmdKey ~= "HELP"
                 and cmdKey ~= "CHAT_HELP"
             then
@@ -5957,8 +5994,24 @@ function Chat:GetThreadCharHistorySummary(threadKey)
         curName = curName,
         curClass = curCls,
         curCount = 0,
+        curFilteredOutCount = 0,
+        curGenCatHidden = 0,
+        curCatFilterHidden = 0,
+        curLootSepHidden = 0,
+        curSepWorld = 0,
+        curSepLoot = 0,
+        curSepSc = 0,
+        curSepAddons = 0,
         totalCount = 0,
         otherCount = 0,
+        otherFilteredOutCount = 0,
+        otherGenCatHidden = 0,
+        otherCatFilterHidden = 0,
+        otherLootSepHidden = 0,
+        otherSepWorld = 0,
+        otherSepLoot = 0,
+        otherSepSc = 0,
+        otherSepAddons = 0,
         legacyCount = 0,
         others = {},
     }
@@ -5980,14 +6033,69 @@ function Chat:GetThreadCharHistorySummary(threadKey)
         and (isWorld or threadKey == "ch:party" or threadKey == "ch:raid" or threadKey == "ch:instance" or threadKey == "ch:guild")
     local byOtherKey = {}
     local function TallyCharHistoryEntry(m)
-        if type(m) == "table" and m.text
-            and ((not isGen) or self:IsGeneralEntryVisible(m))
-            and ((not isWorld) or self:IsWorldEntryVisible(m))
-            and ((not isLoot) or self:IsLootEntryVisible(m))
-            and ((not isLootSuppressedChan) or not self:_IsEntryLootRelated(m))
-        then
-            res.totalCount = res.totalCount + 1
+        if type(m) == "table" and m.text then
             local oKey, oName, oCls = self:GetEntryOwnerChar(m, t)
+            local sepKind = nil
+            local hiddenByGenCat = false
+            local hiddenByTabCat = false
+            local hiddenByLootSep = false
+            if isGen then
+                local cat = self:ClassifyGeneralEntry(m)
+                if self:IsAddonTabSeparated() and (cat == "otherAddons" or cat == "addonErrors") then
+                    sepKind = "addons"
+                elseif self:IsLootTabSeparated() and cat == "loot" then
+                    sepKind = "loot"
+                elseif self:IsScTabSeparated() and cat == "sc_system" then
+                    sepKind = "sc"
+                elseif self:IsWorldTabSeparated() and (cat == "loot" or cat == "achievement" or cat == "system") then
+                    sepKind = "world"
+                else
+                    local effCat = (cat == "sc_system") and "system" or cat
+                    if not self:IsGeneralCategoryEnabled(effCat) then
+                        hiddenByGenCat = true
+                    end
+                end
+            elseif isWorld then
+                if self:IsLootTabSeparated() and self:_IsEntryLootRelated(m) then
+                    hiddenByLootSep = true
+                    sepKind = "loot"
+                elseif not self:IsWorldEntryVisible(m) then
+                    hiddenByTabCat = true
+                end
+            elseif isLoot then
+                if not self:IsLootEntryVisible(m) then
+                    hiddenByTabCat = true
+                end
+            elseif isLootSuppressedChan and self:_IsEntryLootRelated(m) then
+                hiddenByLootSep = true
+                sepKind = "loot"
+            end
+
+            if sepKind or hiddenByGenCat or hiddenByTabCat or hiddenByLootSep then
+                if oKey == curKey then
+                    res.curFilteredOutCount = res.curFilteredOutCount + 1
+                    if hiddenByGenCat then res.curGenCatHidden = res.curGenCatHidden + 1 end
+                    if hiddenByTabCat then res.curCatFilterHidden = res.curCatFilterHidden + 1 end
+                    if hiddenByLootSep then res.curLootSepHidden = res.curLootSepHidden + 1 end
+                    if sepKind == "world" then res.curSepWorld = res.curSepWorld + 1
+                    elseif sepKind == "loot" then res.curSepLoot = res.curSepLoot + 1
+                    elseif sepKind == "sc" then res.curSepSc = res.curSepSc + 1
+                    elseif sepKind == "addons" then res.curSepAddons = res.curSepAddons + 1
+                    end
+                else
+                    res.otherFilteredOutCount = res.otherFilteredOutCount + 1
+                    if hiddenByGenCat then res.otherGenCatHidden = res.otherGenCatHidden + 1 end
+                    if hiddenByTabCat then res.otherCatFilterHidden = res.otherCatFilterHidden + 1 end
+                    if hiddenByLootSep then res.otherLootSepHidden = res.otherLootSepHidden + 1 end
+                    if sepKind == "world" then res.otherSepWorld = res.otherSepWorld + 1
+                    elseif sepKind == "loot" then res.otherSepLoot = res.otherSepLoot + 1
+                    elseif sepKind == "sc" then res.otherSepSc = res.otherSepSc + 1
+                    elseif sepKind == "addons" then res.otherSepAddons = res.otherSepAddons + 1
+                    end
+                end
+                return
+            end
+            res.totalCount = res.totalCount + 1
             if oKey == curKey then
                 res.curCount = res.curCount + 1
             elseif oKey == "__legacy__" then
@@ -6041,6 +6149,257 @@ function Chat:GetThreadCharHistorySummary(threadKey)
         return (a.name or "") < (b.name or "")
     end)
     return res
+end
+
+function Chat:HydrateCurrentCharPrefixIfNeeded(threadKey, maxKeep, visScratch)
+    local t = threadKey and self.threads and self.threads[threadKey] or nil
+    if not (t and t._unhydratedPrefixCount and t._unhydratedPrefixCount > 0 and self.EnsureFullHistoryHydrated) then
+        return false
+    end
+    if not (self:IsCharScopedThread(threadKey) and self:GetThreadCharHistoryFilter(threadKey) == "current") then
+        return false
+    end
+    local curKey = self:GetCurrentOwnerCharInfo()
+    local emptySig = tostring(t._unhydratedPrefixCount)
+        .. "|" .. tostring(curKey or "")
+        .. "|" .. self:GetGeneralFilterSignature()
+        .. "|" .. tostring(self:IsLootTabSeparated() and "1" or "0")
+        .. "|" .. tostring(self:GetWorldTabFilter())
+        .. "|" .. tostring(self:GetLootTabFilter())
+    if t._unhydratedPrefixEmptySig == emptySig then
+        return false
+    end
+    local storageKey = t._unhydratedStorageKey or (self:IsGuildHistoryKey(t.key) and self:GetGuildStorageKey(t.key) or t.key)
+    local hist = GetHistoryScopeTable()
+    local saved = hist and storageKey and hist[storageKey]
+    local foundMatch = false
+    if type(saved) == "table" and type(saved.lines) == "table" then
+        local takeEnd = math.min(tonumber(t._unhydratedPrefixCount) or 0, #saved.lines)
+        for i = 1, takeEnd do
+            if self:IsThreadEntryVisible(threadKey, saved.lines[i]) then
+                foundMatch = true
+                break
+            end
+        end
+    end
+    if foundMatch then
+        t._unhydratedPrefixEmptySig = nil
+        self:EnsureFullHistoryHydrated(t)
+        local newMsgs = self:GetThreadMessages(threadKey) or t.messages or {}
+        if self.CollectThreadVisibleIndices then
+            self:CollectThreadVisibleIndices(threadKey, newMsgs, maxKeep, visScratch)
+        end
+        return true
+    end
+    t._unhydratedPrefixEmptySig = emptySig
+    return false
+end
+
+function Chat:_JoinSeparatedTabLinks(worldCnt, lootCnt, scCnt, addonsCnt, prefixLinks, suffixLinks)
+    local out = self._sepLinksBuf
+    if not out then
+        out = {}
+        self._sepLinksBuf = out
+    else
+        wipe(out)
+    end
+    if type(prefixLinks) == "string" and prefixLinks ~= "" then
+        out[#out + 1] = prefixLinks
+    end
+    if (tonumber(worldCnt) or 0) > 0 then
+        out[#out + 1] = "|Haddon:SCentral:thread:ch:world|h|cff58a6ff[" .. L["Open World tab"] .. "]|r|h"
+    end
+    if (tonumber(lootCnt) or 0) > 0 then
+        out[#out + 1] = "|Haddon:SCentral:thread:ch:loot|h|cff58a6ff[" .. L["Open Loot tab"] .. "]|r|h"
+    end
+    if (tonumber(scCnt) or 0) > 0 then
+        out[#out + 1] = "|Haddon:SCentral:thread:ch:sc|h|cff58a6ff[" .. L["Open [SC] tab"] .. "]|r|h"
+    end
+    if (tonumber(addonsCnt) or 0) > 0 then
+        out[#out + 1] = "|Haddon:SCentral:thread:ch:addons|h|cff58a6ff[" .. L["Open Addons tab"] .. "]|r|h"
+    end
+    if type(suffixLinks) == "string" and suffixLinks ~= "" then
+        out[#out + 1] = suffixLinks
+    end
+    return table.concat(out, " · ")
+end
+
+function Chat:EnsureThreadForTabNavigation(threadKey)
+    if type(threadKey) ~= "string" or threadKey == "" then
+        return nil
+    end
+    if threadKey == "ch:world" and self.EnsureWorldThread then
+        return self:EnsureWorldThread()
+    elseif threadKey == "ch:loot" and self.EnsureLootThread then
+        return self:EnsureLootThread()
+    elseif threadKey == "ch:sc" and self.EnsureScThread then
+        return self:EnsureScThread()
+    elseif threadKey == "ch:addons" and self.EnsureAddonsThread then
+        return self:EnsureAddonsThread()
+    elseif self.EnsureStaticChannelThread then
+        return self:EnsureStaticChannelThread(threadKey)
+    end
+    return self.threads and self.threads[threadKey] or nil
+end
+
+function Chat:BuildEmptyThreadNoticeText(threadKey, msgCount, iterCount, isGeneral, isWorld, isLoot, isCharScoped)
+    if (tonumber(iterCount) or 0) > 0 then
+        return nil
+    end
+    local hasLines = (tonumber(msgCount) or 0) > 0
+    if (not hasLines) and (not isWorld) and (not isLoot) then
+        return nil
+    end
+    local safeKey = tostring(threadKey or ""):gsub("[|%c]", "")
+    local linkShowAllChars = "|Haddon:SCentral:charhist:" .. safeKey .. ":all|h|cff58a6ff[" .. L["Show all characters"] .. "]|r|h"
+    local linkPickChar = "|Haddon:SCentral:charhist:" .. safeKey .. ":menu|h|cffffd24d[" .. L["Choose character..."] .. "]|r|h"
+    local linkGenAllMsgs = "|Haddon:SCentral:genfilter:all|h|cff58a6ff[" .. L["Show All Messages"] .. "]|r|h"
+    local linkGenCustom = "|Haddon:SCentral:genfilter:menu|h|cffffd24d[" .. L["Customize filters..."] .. "]|r|h"
+    local linkTabAll = "|Haddon:SCentral:tabfilter:" .. safeKey .. ":all|h|cff58a6ff[" .. L["Show All"] .. "]|r|h"
+    local linkLootTab = "|Haddon:SCentral:thread:ch:loot|h|cff58a6ff[" .. L["Open Loot tab"] .. "]|r|h"
+
+    if isCharScoped and hasLines then
+        local cMode = self:GetThreadCharHistoryFilter(threadKey)
+        local cSum = self:GetThreadCharHistorySummary(threadKey)
+        local curHidden = (cSum and tonumber(cSum.curFilteredOutCount)) or 0
+        local otherCnt = (cSum and tonumber(cSum.otherCount)) or 0
+        local otherHid = (cSum and tonumber(cSum.otherFilteredOutCount)) or 0
+        if cMode == "current" and cSum then
+            if curHidden > 0 then
+                if isGeneral then
+                    local curGenHid = tonumber(cSum.curGenCatHidden) or 0
+                    local othSuffix = (otherCnt > 0)
+                        and ("|Haddon:SCentral:charhist:" .. safeKey .. ":all|h|cff9da7b5["
+                            .. ((otherCnt == 1) and L["1 message from other characters"] or string.format(L["%d messages from other characters"], otherCnt))
+                            .. "]|r|h")
+                        or nil
+                    if curGenHid > 0 then
+                        local base = (curGenHid == 1)
+                            and L["1 message on this character is hidden by your General filters."]
+                            or string.format(L["%d messages on this character are hidden by your General filters."], curGenHid)
+                        local act = linkGenAllMsgs .. " · " .. linkGenCustom .. (othSuffix and (" · " .. othSuffix) or "")
+                        return "|cff9da7b5" .. base .. "|r\n" .. act
+                    end
+                    local base = (curHidden == 1)
+                        and L["1 message on this character is in dedicated tabs."]
+                        or string.format(L["%d messages on this character are in dedicated tabs."], curHidden)
+                    local suffix = othSuffix and (linkGenCustom .. " · " .. othSuffix) or linkGenCustom
+                    local act = self:_JoinSeparatedTabLinks(cSum.curSepWorld, cSum.curSepLoot, cSum.curSepSc, cSum.curSepAddons, nil, suffix)
+                    return "|cff9da7b5" .. base .. "|r\n" .. act
+                elseif isWorld then
+                    local curCatHid = tonumber(cSum.curCatFilterHidden) or 0
+                    local curLootSep = tonumber(cSum.curLootSepHidden) or 0
+                    if curCatHid > 0 then
+                        local base = (curCatHid == 1)
+                            and L["1 event on this character is hidden by your category filter."]
+                            or string.format(L["%d events on this character are hidden by your category filter."], curCatHid)
+                        local act = linkTabAll
+                            .. ((curLootSep > 0) and (" · " .. linkLootTab) or "")
+                            .. ((otherCnt > 0) and (" · " .. linkShowAllChars) or "")
+                        return "|cff9da7b5" .. base .. "|r\n" .. act
+                    elseif curLootSep > 0 then
+                        local base = (curLootSep == 1)
+                            and L["1 loot entry on this character is shown in the Loot tab."]
+                            or string.format(L["%d loot entries on this character are shown in the Loot tab."], curLootSep)
+                        local act = linkLootTab .. ((otherCnt > 0) and (" · " .. linkShowAllChars) or "")
+                        return "|cff9da7b5" .. base .. "|r\n" .. act
+                    end
+                elseif isLoot then
+                    local base = (curHidden == 1)
+                        and L["1 event on this character is hidden by your category filter."]
+                        or string.format(L["%d events on this character are hidden by your category filter."], curHidden)
+                    local act = linkTabAll .. ((otherCnt > 0) and (" · " .. linkShowAllChars) or "")
+                    return "|cff9da7b5" .. base .. "|r\n" .. act
+                else
+                    local base = (curHidden == 1)
+                        and L["1 loot entry on this character is shown in the Loot tab."]
+                        or string.format(L["%d loot entries on this character are shown in the Loot tab."], curHidden)
+                    local act = linkLootTab .. ((otherCnt > 0) and (" · " .. linkShowAllChars) or "")
+                    return "|cff9da7b5" .. base .. "|r\n" .. act
+                end
+            elseif otherCnt > 0 then
+                local base = (otherCnt == 1)
+                    and L["No messages on this character yet · 1 message from other characters."]
+                    or string.format(L["No messages on this character yet · %d messages from other characters."], otherCnt)
+                return "|cff9da7b5" .. base .. "|r\n" .. linkShowAllChars .. " · " .. linkPickChar
+            elseif otherHid > 0 then
+                local base = (otherHid == 1)
+                    and L["No messages on this character yet · 1 hidden message on other characters."]
+                    or string.format(L["No messages on this character yet · %d hidden messages on other characters."], otherHid)
+                if isGeneral then
+                    if (cSum.otherGenCatHidden or 0) > 0 then
+                        return "|cff9da7b5" .. base .. "|r\n" .. linkShowAllChars .. " · " .. linkGenAllMsgs .. " · " .. linkGenCustom
+                    end
+                    local act = self:_JoinSeparatedTabLinks(cSum.otherSepWorld, cSum.otherSepLoot, cSum.otherSepSc, cSum.otherSepAddons, linkShowAllChars, linkGenCustom)
+                    return "|cff9da7b5" .. base .. "|r\n" .. act
+                elseif isWorld then
+                    if (cSum.otherCatFilterHidden or 0) > 0 then
+                        return "|cff9da7b5" .. base .. "|r\n" .. linkShowAllChars .. " · " .. linkTabAll
+                    end
+                    return "|cff9da7b5" .. base .. "|r\n" .. linkShowAllChars .. " · " .. linkLootTab
+                elseif isLoot then
+                    return "|cff9da7b5" .. base .. "|r\n" .. linkShowAllChars .. " · " .. linkTabAll
+                end
+                return "|cff9da7b5" .. base .. "|r\n" .. linkShowAllChars .. " · " .. linkLootTab
+            end
+        elseif cMode ~= "current" then
+            local anyGenHid = cSum and ((tonumber(cSum.curGenCatHidden) or 0) + (tonumber(cSum.otherGenCatHidden) or 0)) or 0
+            local anySepW = cSum and ((tonumber(cSum.curSepWorld) or 0) + (tonumber(cSum.otherSepWorld) or 0)) or 0
+            local anySepL = cSum and ((tonumber(cSum.curSepLoot) or 0) + (tonumber(cSum.otherSepLoot) or 0)) or 0
+            local anySepS = cSum and ((tonumber(cSum.curSepSc) or 0) + (tonumber(cSum.otherSepSc) or 0)) or 0
+            local anySepA = cSum and ((tonumber(cSum.curSepAddons) or 0) + (tonumber(cSum.otherSepAddons) or 0)) or 0
+            local anySepTot = anySepW + anySepL + anySepS + anySepA
+            if isGeneral then
+                if cMode == "all" then
+                    if anyGenHid > 0 then
+                        return "|cff9da7b5" .. L["All current messages in General are hidden by your tab filters."] .. "|r\n" .. linkGenAllMsgs .. " · " .. linkGenCustom
+                    elseif anySepTot > 0 then
+                        local act = self:_JoinSeparatedTabLinks(anySepW, anySepL, anySepS, anySepA, nil, linkGenCustom)
+                        return "|cff9da7b5" .. L["All current messages in General are in dedicated tabs."] .. "|r\n" .. act
+                    end
+                    return "|cff9da7b5" .. L["All current messages in General are hidden by your tab filters."] .. "|r\n" .. linkGenCustom
+                end
+                if anyGenHid > 0 then
+                    return "|cff9da7b5" .. L["No messages match this character filter and active General filters yet."] .. "|r\n" .. linkShowAllChars .. " · " .. linkGenAllMsgs
+                end
+                local extraCustom = (anySepTot > 0) and (" · " .. linkGenCustom) or ""
+                return "|cff9da7b5" .. L["No messages match this character filter yet."] .. "|r\n" .. linkShowAllChars .. " · " .. linkPickChar .. extraCustom
+            elseif isWorld then
+                if self:GetWorldTabFilter() ~= "all" then
+                    return "|cff9da7b5" .. L["No world log events match this category filter yet."] .. "|r\n" .. linkTabAll .. ((cMode ~= "all") and (" · " .. linkShowAllChars) or "")
+                elseif self:IsLootTabSeparated() and ((cSum and ((tonumber(cSum.curLootSepHidden) or 0) + (tonumber(cSum.otherLootSepHidden) or 0)) or 0) > 0) then
+                    return "|cff9da7b5" .. L["All loot events are shown in the Loot tab."] .. "|r\n" .. linkLootTab .. ((cMode ~= "all") and (" · " .. linkShowAllChars) or "")
+                end
+                return "|cff9da7b5" .. L["No messages match this character filter yet."] .. "|r\n" .. linkShowAllChars .. " · " .. linkPickChar
+            elseif isLoot then
+                if self:GetLootTabFilter() ~= "all" then
+                    return "|cff9da7b5" .. L["No loot events match this category filter yet."] .. "|r\n" .. linkTabAll .. ((cMode ~= "all") and (" · " .. linkShowAllChars) or "")
+                end
+                return "|cff9da7b5" .. L["No messages match this character filter yet."] .. "|r\n" .. linkShowAllChars .. " · " .. linkPickChar
+            elseif self:IsLootTabSeparated() and cSum and (((tonumber(cSum.curLootSepHidden) or 0) + (tonumber(cSum.otherLootSepHidden) or 0)) > 0) and (cMode == "all" or (tonumber(cSum.totalCount) or 0) == 0) then
+                if cMode == "all" then
+                    return "|cff9da7b5" .. L["All loot events are shown in the Loot tab."] .. "|r\n" .. linkLootTab
+                end
+                return "|cff9da7b5" .. L["No messages match this character filter yet."] .. "|r\n" .. linkShowAllChars .. " · " .. linkPickChar .. " · " .. linkLootTab
+            end
+            return "|cff9da7b5" .. L["No messages match this character filter yet."] .. "|r\n" .. linkShowAllChars .. " · " .. linkPickChar
+        end
+    end
+
+    if isGeneral and hasLines then
+        return "|cff9da7b5" .. L["All current messages in General are hidden by your tab filters."] .. "|r\n" .. linkGenAllMsgs .. " · " .. linkGenCustom
+    elseif isWorld then
+        if hasLines then
+            return "|cff9da7b5" .. L["No world log events match this category filter yet."] .. "|r\n" .. linkTabAll
+        end
+        return "|cff9da7b5" .. L["No world log events captured yet — loot, crafting, XP, skill-ups, and world notices appear here automatically."] .. "|r"
+    elseif isLoot then
+        if hasLines then
+            return "|cff9da7b5" .. L["No loot events match this category filter yet."] .. "|r\n" .. linkTabAll
+        end
+        return "|cff9da7b5" .. L["No loot events captured yet — drops, rolls, guild loot, and gold/currency appear here automatically."] .. "|r"
+    end
+    return nil
 end
 
 function Chat:GetCharHistoryFilterButtonLabel(threadKey, compactMode)
@@ -17265,6 +17624,8 @@ function Chat:GetScheduledDispatchFailureMessage(reason)
         return L["Silent send works in verified Direct Addon chats."]
     elseif reason == "too_long" then
         return L["Message exceeds maximum allowed length."]
+    elseif reason == "combat_blocked" then
+        return L["Combat blocked Official Chat — scheduled message kept."]
     elseif reason == "hardware_only" then
         return L["Click Send Now directly to dispatch this message."]
     end
@@ -17286,6 +17647,18 @@ function Chat:DispatchDueScheduledMessage(schedId, isHardwareEvent)
     end
     local okSent, sendMode = self:SendOrOpenReply(rec.threadKey, rec.text, true, { silent = rec.silent })
     if okSent ~= false then
+        if sendMode == "prefilled" then
+            local blizzActive = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
+                or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
+                or nil
+            local blizzFocused = (blizzActive and blizzActive.HasFocus and blizzActive:HasFocus() == true) == true
+            local bTxt = (blizzActive and blizzActive.GetText and Safe.String(blizzActive:GetText())) or ""
+            local trimmedRec = (Compat.Trim and Compat.Trim(tostring(rec.text or ""))) or tostring(rec.text or "")
+            local hasBody = trimmedRec == "" or (bTxt ~= "" and bTxt:find(trimmedRec, 1, true) ~= nil)
+            if (not blizzFocused) or (not hasBody) then
+                return false, "combat_blocked"
+            end
+        end
         local nextTs = self:_ComputeNextRepeatTs(rec.repeatRule, math.max(time(), tonumber(rec.dueAt) or time()), rec)
         if nextTs and rec.repeatRule ~= "none" then
             rec.status = "pending"
@@ -19599,6 +19972,7 @@ function Chat._ext.TagOfficialCombatDraftContext(threadKey, optionalDraft)
         or nil
     if not activeEb then return nil end
     activeEb._scDraftThreadKey = threadKey
+    activeEb._scLastLiveDraftKey = threadKey
     local inCombatNow = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
     if inCombatNow then
         activeEb._scCombatLockedOfficialSession = true
@@ -19694,7 +20068,9 @@ function Chat:OpenOfficialChatForThread(threadKey, optionalDraft, isHardwareEven
     end
 
     if t.kind == "BN_WHISPER" then
-        Compat.BNetWhisper(t.bnetName, t.targetName, clean)
+        if not Compat.BNetWhisper(t.bnetName, t.targetName, clean) then
+            return false
+        end
         Chat._ext.TagOfficialCombatDraftContext(threadKey, clean)
         return true, "prefilled"
     end
@@ -19704,18 +20080,23 @@ function Chat:OpenOfficialChatForThread(threadKey, optionalDraft, isHardwareEven
         local redir = ResolveBNetRedirectForWhisper(t)
         if redir and redir.bnetName then
             local prefill = (clean ~= "") and (redir.isAltSwitch and FormatBNetRedirectMessage(redir.targetDisplay, clean) or clean) or ""
-            Compat.BNetWhisper(redir.bnetName, redir.targetDisplay or t.title, prefill)
-            Chat._ext.TagOfficialCombatDraftContext(threadKey, prefill)
-            return true, "prefilled"
+            if Compat.BNetWhisper(redir.bnetName, redir.targetDisplay or t.title, prefill) then
+                Chat._ext.TagOfficialCombatDraftContext(threadKey, prefill)
+                return true, "prefilled"
+            end
         end
         local altRedir = ResolveAltWhisperRedirect(t)
         if altRedir then
             local prefill = (clean ~= "") and FormatBNetRedirectMessage(altRedir.targetDisplay, clean) or ""
-            Compat.Whisper(altRedir.altDisplay, prefill)
+            if not Compat.Whisper(altRedir.altDisplay, prefill) then
+                return false
+            end
             Chat._ext.TagOfficialCombatDraftContext(threadKey, prefill)
             return true, "prefilled"
         end
-        Compat.Whisper(t.targetName, clean)
+        if not Compat.Whisper(t.targetName, clean) then
+            return false
+        end
         Chat._ext.TagOfficialCombatDraftContext(threadKey, clean)
         return true, "prefilled"
     elseif threadKey == "ch:general" then
@@ -22341,10 +22722,29 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
     end
 
     local slashKey = leadSlash:upper()
+    local slashLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(leadSlash)) or leadSlash:lower()
 
     if slashKey == "/SIL" or slashKey == "/SILENT" or slashKey == "/SILENCIOSO" then
         self:NotifyChatInlineFeedback(L["Usage: /sil <message> (verified SocialCentral 1-on-1 chats only)."])
         return false, "slash_blocked"
+    end
+
+    local trimmedRest = Compat.Trim and Compat.Trim(rest) or rest
+    local restLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(trimmedRest)) or trimmedRest:lower()
+    local isGroupLeaveCmd = (slashKey == "/LEAVEPARTY" or slashKey == "/LEAVEGROUP" or slashKey == "/SAIRGRUPO" or slashKey == "/SALIRGRUPO")
+        or (slashKey == "/LEAVE" and (restLow == "" or restLow == "party" or restLow == "group" or restLow == "grupo"
+            or restLow == "raid" or restLow == "raide" or restLow == "banda"
+            or restLow == "instance" or restLow == "instancia" or restLow == "instância" or restLow == "bg"))
+    if isGroupLeaveCmd then
+        if not (Compat and Compat.IsInGroup and Compat.IsInGroup()) then
+            return false, "not_in_group"
+        end
+        if Compat and Compat.LeaveGroup and Compat.LeaveGroup() then
+            return true, "slash_executed"
+        end
+        return false, "slash_blocked"
+    elseif slashKey == "/LEAVE" and trimmedRest ~= "" and self.activeTempChannel and self.activeTempChannel:lower() == restLow then
+        self.activeTempChannel = nil
     end
 
     if slashKey == "/SCHEDULE" or slashKey == "/AGENDAR" or slashKey == "/REMINDER" or slashKey == "/LEMBRETE" then
@@ -22372,12 +22772,14 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
     if slashKey == "/AJUDA" or slashKey == "/HELP" or slashKey == "/?" or slashKey == "/AYUDA" or slashKey == "/COMANDOS" then
         local s = ns.db and ns.db.settings
         local wantWindow = (not s) or (s.slashHelpWindowEnabled ~= false)
-        local trimmedRest = Compat.Trim and Compat.Trim(rest) or rest
-        if (slashKey == "/COMANDOS") or (wantWindow and trimmedRest:lower() ~= "chat" and not (IsShiftKeyDown and IsShiftKeyDown())) then
+        if (slashKey == "/COMANDOS") or (wantWindow and restLow ~= "chat" and not (IsShiftKeyDown and IsShiftKeyDown())) then
             if ns.UI and ns.UI.OpenCommandsModal then
                 ns.UI:OpenCommandsModal("official")
                 return true, "slash_executed"
             end
+        else
+            self:RunClassicBlizzardHelpInChat()
+            return true, "slash_executed"
         end
     end
 
@@ -22430,6 +22832,11 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
 
     if (_G.hash_SecureCmdList and _G.hash_SecureCmdList[slashKey] ~= nil)
         or slashKey == "/CUSTOMSET" or slashKey == "/OUTFIT"
+        or slashKey == "/FRIENDS" or slashKey == "/WHO_UI"
+        or slashKey == "/LFG" or slashKey == "/DUNGEONS" or slashKey == "/RAIDBROWSER"
+        or slashKey == "/ACH" or slashKey == "/ACHIEVEMENTUI"
+        or slashKey == "/COLLECTIONS" or slashKey == "/MOUNTJOURNAL" or slashKey == "/TOYBOX" or slashKey == "/HEIRLOOM"
+        or slashKey == "/MACRO" or slashKey == "/M" or slashKey == "/CALENDAR" or slashKey == "/KEYBIND" or slashKey == "/KB"
     then
         OpenBlizzardChatPrefill(trimmed)
         return true, "slash_prefilled"
@@ -22444,7 +22851,8 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
                     if type(alias) ~= "string" then
                         break
                     end
-                    if alias:upper() == slashKey then
+                    local alLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(alias)) or alias:lower()
+                    if alias:upper() == slashKey or alLow == slashLow then
                         slashFn = fn
                         break
                     end
@@ -22479,7 +22887,6 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
     local lastActiveWin = (ns.Theme and ns.Theme.GetLastActiveWindow) and ns.Theme:GetLastActiveWindow() or nil
     local hubShown = hubVisible and (hubFocused or (not qrVisible) or lastActiveWin == "main_hub")
     local qrShown = (not hubShown) and qrVisible
-    local slashLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(leadSlash)) or leadSlash:lower()
     local safeChanKey = ({
         ["/G"] = "ch:guild",
         ["/GUILD"] = "ch:guild",
@@ -22550,7 +22957,13 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
             if okSent then
                 self:MarkQuickReplyThreadOpened(safeChanKey)
                 if qrShown then
-                    ns.QuickReply:OpenThread(safeChanKey, false)
+                    if openMode == "prefilled" then
+                        ns.QuickReply._preservingSlashPrefillEb = true
+                        ns.QuickReply:OpenThread(safeChanKey, false)
+                        ns.QuickReply._preservingSlashPrefillEb = false
+                    else
+                        ns.QuickReply:OpenThread(safeChanKey, false)
+                    end
                 elseif hubShown then
                     self:SetActiveThread(safeChanKey)
                     ns:Emit("CHAT_UPDATED")
@@ -22666,7 +23079,13 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
             local okSent, openMode = self:SendOrOpenReply(wKey, wRest, true)
             if okSent ~= false then
                 if qrShown then
-                    ns.QuickReply:OpenThread(wKey, false)
+                    if openMode == "prefilled" then
+                        ns.QuickReply._preservingSlashPrefillEb = true
+                        ns.QuickReply:OpenThread(wKey, false)
+                        ns.QuickReply._preservingSlashPrefillEb = false
+                    else
+                        ns.QuickReply:OpenThread(wKey, false)
+                    end
                 elseif hubShown then
                     self:SetActiveThread(wKey)
                     ns:Emit("CHAT_UPDATED")
@@ -28952,8 +29371,8 @@ function Chat:GetSlashSuggestions(rawText, threadKey, maxResults)
         local cmdUp = cmdRaw:upper()
         local isWhisperCmd = (cmdUp == "/W" or cmdUp == "/WHISPER" or cmdUp == "/T" or cmdUp == "/TELL"
             or cmdUp == "/SUSSURRO" or cmdUp == "/SUSURRAR")
-        local isInviteCmd = (cmdUp == "/INV" or cmdUp == "/INVITE")
-        local isWhoCmd = (cmdUp == "/WHO")
+        local isInviteCmd = (cmdUp == "/INV" or cmdUp == "/INVITE" or cmdUp == "/CONVIDAR" or cmdUp == "/INVITAR")
+        local isWhoCmd = (cmdUp == "/WHO" or cmdUp == "/QUEM" or cmdUp == "/QUIEN")
         if isWhisperCmd or isInviteCmd or isWhoCmd then
             local baseSlash = (isWhisperCmd and "/w ") or (isInviteCmd and "/inv ") or "/who "
             local modeLbl = isWhisperCmd and L["Whisper"] or (isInviteCmd and L["Invite"] or "/who")
@@ -29028,21 +29447,21 @@ function Chat:GetSlashSuggestions(rawText, threadKey, maxResults)
         { cmd = "/g", insert = "/g ", desc = L["Guild Chat"], tag = L["Chat"], aliases = { "/g", "/guild", "/guilda", "/h", "/hermandad" }, available = inGuild, isChannelSwitch = true, baseWeight = 95, color = { 0.30, 0.92, 0.45 } },
         { cmd = "/al", insert = "/al ", desc = L["Alliance Chat"], tag = L["Chat"], aliases = { "/al", "/ali", "/ally", "/alianca", "/aliança", "/alianza" }, available = canAlly, isChannelSwitch = true, baseWeight = 93, color = { 0.25, 0.85, 0.60 } },
         { cmd = "/ra", insert = "/ra ", desc = L["Raid"], tag = L["Chat"], aliases = { "/ra", "/raid", "/raide", "/banda" }, available = inRaid, isChannelSwitch = true, baseWeight = 92, color = { 1.0, 0.54, 0.20 } },
-        { cmd = "/i", insert = "/i ", desc = L["Instance"], tag = L["Chat"], aliases = { "/i", "/instance", "/instancia", "/bg" }, available = inInst, isChannelSwitch = true, baseWeight = 91, color = { 1.0, 0.66, 0.30 } },
+        { cmd = "/i", insert = "/i ", desc = L["Instance"], tag = L["Chat"], aliases = { "/i", "/instance", "/instancia", "/instância", "/bg" }, available = inInst, isChannelSwitch = true, baseWeight = 91, color = { 1.0, 0.66, 0.30 } },
         { cmd = "/o", insert = "/o ", desc = L["Officer"], tag = L["Chat"], aliases = { "/o", "/officer", "/oficial" }, available = isOfficer, isChannelSwitch = true, baseWeight = 89, color = { 0.30, 0.84, 0.48 } },
         { cmd = "/rw", insert = "/rw ", desc = L["Raid Warning"], tag = L["Chat"], aliases = { "/rw" }, available = inRaid, takesArgs = true, baseWeight = 88, color = { 1.0, 0.46, 0.28 } },
         { cmd = "/s", insert = "/s ", desc = L["Say"], tag = L["Chat"], aliases = { "/s", "/say", "/dizer", "/decir" }, available = true, isChannelSwitch = true, baseWeight = 87, color = { 0.94, 0.96, 1.0 } },
         { cmd = "/y", insert = "/y ", desc = L["Yell"], tag = L["Chat"], aliases = { "/y", "/yell", "/gritar" }, available = true, isChannelSwitch = true, baseWeight = 86, color = { 1.0, 0.36, 0.36 } },
         { cmd = "/e", insert = "/e ", desc = L["Emote"], tag = L["Chat"], aliases = { "/e", "/em", "/emote", "/me" }, available = true, takesArgs = true, baseWeight = 84, color = { 1.0, 0.72, 0.38 } },
-        { cmd = "/who", insert = "/who ", desc = L["Search player (/who)"], tag = L["Game"], aliases = { "/who" }, available = true, takesArgs = true, baseWeight = 85, color = { 0.98, 0.84, 0.38 } },
-        { cmd = "/inv", insert = "/inv ", desc = L["Invite to Group"], tag = L["Group"], aliases = { "/inv", "/invite" }, available = true, takesArgs = true, baseWeight = 84, color = { 0.48, 0.68, 1.0 } },
-        { cmd = "/roll", insert = "/roll", desc = L["Roll 1-100"], tag = L["Group"], aliases = { "/roll", "/random" }, available = true, baseWeight = 83, color = { 0.98, 0.84, 0.38 } },
+        { cmd = "/who", insert = "/who ", desc = L["Search player (/who)"], tag = L["Game"], aliases = { "/who", "/quem", "/quien" }, available = true, takesArgs = true, baseWeight = 85, color = { 0.98, 0.84, 0.38 } },
+        { cmd = "/inv", insert = "/inv ", desc = L["Invite to Group"], tag = L["Group"], aliases = { "/inv", "/invite", "/convidar", "/invitar" }, available = true, takesArgs = true, baseWeight = 84, color = { 0.48, 0.68, 1.0 } },
+        { cmd = "/roll", insert = "/roll", desc = L["Roll 1-100"], tag = L["Group"], aliases = { "/roll", "/random", "/rnd", "/dados" }, available = true, baseWeight = 83, color = { 0.98, 0.84, 0.38 } },
         { cmd = "/schedule", insert = "/schedule ", desc = L["Open reminders & scheduled messages"], tag = L["Notes"], aliases = { "/schedule", "/reminder", "/agendar", "/lembrete" }, available = true, takesArgs = true, baseWeight = 82, color = { 0.35, 0.82, 1.0 } },
         { cmd = "/reload", insert = "/reload", desc = L["Reload UI"], tag = L["Game"], aliases = { "/reload", "/rl" }, available = true, baseWeight = 80, color = { 0.78, 0.84, 0.92 } },
         { cmd = "/ajuda", insert = "/ajuda", desc = L["Open Commands & Addons Guide"], tag = L["Game"], aliases = { "/ajuda", "/help", "/?", "/ayuda", "/comandos" }, available = true, baseWeight = 81, color = { 1.0, 0.84, 0.30 } },
         { cmd = "/afk", insert = "/afk", desc = L["Toggle Away (/afk)"], tag = L["Game"], aliases = { "/afk", "/ausente" }, available = true, baseWeight = 78, color = { 0.78, 0.84, 0.92 } },
         { cmd = "/dnd", insert = "/dnd", desc = L["Do Not Disturb"], tag = L["Game"], aliases = { "/dnd", "/ocupado" }, available = true, baseWeight = 77, color = { 0.78, 0.84, 0.92 } },
-        { cmd = "/leave", insert = "/leave", desc = L["Leave current group"], tag = L["Group"], aliases = { "/leave", "/leaveparty" }, available = inGroup, baseWeight = 75, color = { 1.0, 0.56, 0.48 } },
+        { cmd = "/leave", insert = "/leave", desc = L["Leave current group"], tag = L["Group"], aliases = { "/leave", "/leaveparty", "/leavegroup", "/sairgrupo", "/salirgrupo" }, available = inGroup, baseWeight = 75, color = { 1.0, 0.56, 0.48 } },
     }
     for _, item in ipairs(staticList) do
         PushEntry(item)
@@ -29835,6 +30254,9 @@ function Chat:Init()
         RemoveOptimisticEntry(t, rec.optimisticEntry)
         Chat.pendingDraftText = rec.text
         Chat.pendingDraftThreadKey = rec.threadKey
+        if Chat.SetQuickReplyDraft and rec.threadKey and rec.threadKey:sub(1, 3) ~= "bn:" then
+            Chat:SetQuickReplyDraft(rec.threadKey, rec.text or "")
+        end
         local notice
         if reasonTag == "ignored" then
             notice = string.format(L["Not delivered — %s appears to be ignoring your whispers. Draft restored."], t.title or rec.targetStr or "?")

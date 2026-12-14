@@ -64,6 +64,10 @@ function Store:GetWatchlistTable()
     return self:EnsureScopedBucket(ns.db and ns.db.watchlist, "watchlist")
 end
 
+function Store:GetWatchlistExcludedTable()
+    return self:EnsureScopedBucket(ns.db and ns.db.watchlistExcluded, "watchlistExcluded")
+end
+
 local CLAN_PEER_TTL = 12 * 3600
 local CLAN_EVENT_TTL = 14 * 86400
 local normalizedClanBuckets = setmetatable({}, { __mode = "k" })
@@ -2217,6 +2221,25 @@ function Store:ToggleSocialFavorite(rawNameOrKey)
     return self:SetSocialFavorite(key, not self:IsSocialFavorite(key))
 end
 
+function Store:IsWatchlistExcluded(rawNameOrKey)
+    local key = NormalizeMetaKey(rawNameOrKey)
+    if not key then return false end
+    local tbl = self:GetWatchlistExcludedTable()
+    return tbl[key] == true
+end
+
+function Store:SetWatchlistExcluded(rawNameOrKey, excluded)
+    local key = NormalizeMetaKey(rawNameOrKey)
+    if not key then return false end
+    local tbl = self:GetWatchlistExcludedTable()
+    local val = (excluded == true) and true or nil
+    if tbl[key] == val then
+        return val == true
+    end
+    tbl[key] = val
+    return val == true
+end
+
 --- Reconcile and recover all legacy/cross-table favorites idempotently without losing user data across updates.
 function Store:MigrateLegacyFavorites()
     if not ns.db then return 0 end
@@ -3316,7 +3339,7 @@ function Store:NormalizeLegacyRealmScopes()
     end
 
     local scopedKeys = {
-        "watchlist", "socialMeta", "friendPresence", "recentCompanions",
+        "watchlist", "watchlistExcluded", "socialMeta", "friendPresence", "recentCompanions",
         "socialMemory", "tradeHistory",
         "observedAlts", "locationShareAllow", "chatHistory", "chatRooms", "addonPeers",
     }
@@ -3797,6 +3820,9 @@ function Store:ImportSocialDataString(rawStr)
                     if (not skipWatch) and not (Compat.IsMe and Compat.IsMe(disp)) then
                         local parsed = Compat.ParseCharacterName(disp)
                         if parsed and parsed.lookupKey then
+                            if self.SetWatchlistExcluded then
+                                self:SetWatchlistExcluded(parsed.lookupKey, false)
+                            end
                             local existing = wlTbl[parsed.lookupKey]
                             if not existing then
                                 wlTbl[parsed.lookupKey] = {

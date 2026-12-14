@@ -594,6 +594,9 @@ function Watchlist:Add(rawName, note, opts)
     if not parsed or #(parsed.firstName or "") < 2 then return false, "invalid" end
 
     opts = type(opts) == "table" and opts or {}
+    if Store and Store.SetWatchlistExcluded then
+        Store:SetWatchlistExcluded(parsed.lookupKey, false)
+    end
     local list = Store:GetWatchlistTable()
     if list[parsed.lookupKey] then
         if opts.watchAllAlts and not list[parsed.lookupKey].watchAllAlts then
@@ -855,6 +858,10 @@ function Watchlist:AddBNetAccount(bnetItem)
             for _, altRec in ipairs(Store:GetAllLinkedCharacters(primaryKey)) do
                 if altRec and altRec.lookupKey and list[altRec.lookupKey] then
                     local altEntry = list[altRec.lookupKey]
+                    if Store and Store.SetWatchlistExcluded then
+                        Store:SetWatchlistExcluded(altRec.lookupKey, false)
+                        Store:SetWatchlistExcluded(primaryKey, false)
+                    end
                     altEntry.watchAllAlts = true
                     LinkKnownCharsPairwise(altRec.lookupKey, bnetItem.knownChars)
                     Store:RecordObservedAltPair(altRec.lookupKey, primaryKey)
@@ -1072,14 +1079,58 @@ function Watchlist:Remove(id)
     end
     local list = Store:GetWatchlistTable()
     local entry = list[id] or self:GetEntry(id)
-    if not entry then return false end
-    local realId = entry.id or id
-    local displayName = entry.displayName or realId
-    list[realId] = nil
-    list[id] = nil
+    local rawTarget = (entry and (entry.id or entry.displayName)) or id
+    local parsed = (type(rawTarget) == "string" and Compat and Compat.ParseCharacterName) and Compat.ParseCharacterName(rawTarget) or nil
+    local normKey = (parsed and parsed.lookupKey)
+        or (type(rawTarget) == "string" and not rawTarget:find("#", 1, true) and not rawTarget:find("|K", 1, true) and not rawTarget:find("@", 1, true) and rawTarget:lower())
+        or nil
+    local dirRow = (normKey and Store and Store.socialDirectoryByLookup) and Store.socialDirectoryByLookup[normKey] or nil
+    local dispName = (entry and entry.displayName)
+        or (dirRow and dirRow.displayName)
+        or (parsed and parsed.displayName)
+        or (entry and entry.id)
+        or (type(rawTarget) == "string" and rawTarget)
+        or nil
+    local entryGuid = entry and entry.guid or nil
+
+    if entry then
+        local realId = entry.id or id
+        list[realId] = nil
+        list[id] = nil
+        if normKey then list[normKey] = nil end
+        for k, v in pairs(list) do
+            if v == entry then
+                list[k] = nil
+            end
+        end
+    end
+
+    local isFavSync = normKey ~= nil and Store and Store.IsSocialFavorite and Store:IsSocialFavorite(normKey) == true
+    local isFriendSync = (entry and entry.isGameFriend == true)
+        or (dirRow ~= nil and dirRow.sources ~= nil and dirRow.sources.friend == true)
+        or (dispName ~= nil and Compat and Compat.IsCharacterFriend and Compat.IsCharacterFriend(dispName, entryGuid) == true)
+
+    if not entry then
+        local canExcludeSynced = normKey ~= nil
+            and (isFavSync or isFriendSync)
+            and Store and Store.IsWatchlistExcluded and not Store:IsWatchlistExcluded(normKey)
+        if not canExcludeSynced then
+            return false
+        end
+    end
+
+    if (isFavSync or isFriendSync) and normKey and Store and Store.SetWatchlistExcluded then
+        Store:SetWatchlistExcluded(normKey, true)
+    end
     Watchlist._wlIndexDirty = true
     if Store and Store.InvalidateWatchlistIndex then Store:InvalidateWatchlistIndex() end
-    ns:Print(L["Removed %s from your Watchlist."]:format(displayName))
+    if ns.Spotter and ns.Spotter.UntrackPlayer and ns.Spotter.manualTrackedStance then
+        local trackKey = normKey or (entry and entry.id) or id
+        if trackKey and ns.Spotter.manualTrackedStance[trackKey] == "WATCHLIST" then
+            ns.Spotter:UntrackPlayer(dispName or trackKey, entryGuid)
+        end
+    end
+    ns:Print(L["Removed %s from your Watchlist."]:format(dispName or normKey or id))
     ns:Emit("WATCHLIST_UPDATED")
     return true
 end
@@ -1313,6 +1364,7 @@ local function BuildSyncedFriendAndFavoriteEntries(seenIds, now)
         local meta = Store and ((Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(lk)) or (Store.GetSocialMeta and Store:GetSocialMeta(lk))) or nil
         if meta and meta.flag == "AVOID" then return true end
         if Store and Store.IsAccountIgnored and Store:IsAccountIgnored(lk) then return true end
+        if Store and Store.IsWatchlistExcluded and Store:IsWatchlistExcluded(lk) then return true end
         return false
     end
 
@@ -1528,11 +1580,17 @@ function Watchlist:GetEntries(groupFilter, sortBy)
         end
         return true
     end
-    for _, entry in pairs(list) do
-        local eid = entry and entry.id
-        if eid then seenIds[eid] = true end
-        if PassesGroupFilter(entry) then
-            table.insert(out, entry)
+    for k, entry in pairs(list) do
+        if type(entry) == "table" then
+            if not entry.id and type(k) == "string" then
+                entry.id = k
+            end
+            local eid = entry.id or (type(k) == "string" and k or nil)
+            if eid then seenIds[eid] = true end
+            if type(k) == "string" then seenIds[k] = true end
+            if PassesGroupFilter(entry) then
+                table.insert(out, entry)
+            end
         end
     end
     local synced = BuildSyncedFriendAndFavoriteEntries(seenIds, time())
@@ -1602,14 +1660,18 @@ function Watchlist:GetStats()
     self:ExpireStaleOnlineEntries(true)
     local online, offline, unknown = 0, 0, 0
     local seenIds = {}
-    for _, entry in pairs(Store:GetWatchlistTable()) do
-        if entry and entry.id then seenIds[entry.id] = true end
-        if entry.status == "online" then
-            online = online + 1
-        elseif entry.status == "offline" then
-            offline = offline + 1
-        else
-            unknown = unknown + 1
+    for k, entry in pairs(Store:GetWatchlistTable()) do
+        if type(entry) == "table" then
+            local eid = entry.id or (type(k) == "string" and k or nil)
+            if eid then seenIds[eid] = true end
+            if type(k) == "string" then seenIds[k] = true end
+            if entry.status == "online" then
+                online = online + 1
+            elseif entry.status == "offline" then
+                offline = offline + 1
+            else
+                unknown = unknown + 1
+            end
         end
     end
     local synced = BuildSyncedFriendAndFavoriteEntries(seenIds, time())

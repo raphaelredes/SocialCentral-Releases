@@ -1766,18 +1766,28 @@ local function InsertDraftIntoActiveChatBox(draftText)
     local draft = (Compat.CleanChatMessage and Compat.CleanChatMessage(draftText)) or Compat.CleanInput(draftText)
     if not draft or draft == "" then return true end
     local eb = GetActiveEditableChatBox()
-    if eb and eb.IsShown and eb:IsShown() and eb.Insert and eb.GetText then
-        local cur = eb:GetText() or ""
-        if cur == "" or cur:match("^/%S+%s*$") then
-            local ok = pcall(eb.Insert, eb, draft)
-            if ok then
-                local after = eb:GetText() or ""
-                if after:find(draft, 1, true) then
-                    if eb.SetCursorPosition then
-                        pcall(eb.SetCursorPosition, eb, #after)
-                    end
-                    return true
+    if eb and eb.IsShown and eb:IsShown() and eb.GetText then
+        local cur = Safe.String(eb:GetText()) or ""
+        if cur == draft or cur:find(draft, 1, true) then
+            if eb.SetCursorPosition then
+                pcall(eb.SetCursorPosition, eb, #cur)
+            end
+            return true
+        end
+        if cur == "" or cur:match("^/%S+%s*$") or cur:match("^/%S+%s+%S+%s*$") then
+            if eb.Insert then
+                pcall(eb.Insert, eb, draft)
+            end
+            local after = Safe.String(eb:GetText()) or ""
+            if (not after:find(draft, 1, true)) and cur == "" and eb.SetText then
+                pcall(eb.SetText, eb, draft)
+                after = Safe.String(eb:GetText()) or ""
+            end
+            if after:find(draft, 1, true) then
+                if eb.SetCursorPosition then
+                    pcall(eb.SetCursorPosition, eb, #after)
                 end
+                return true
             end
         end
     end
@@ -1801,7 +1811,9 @@ end
 function Compat.Whisper(target, draftText)
     local clean = Compat.FormatForeverTarget(target)
     if not clean then return false end
+    local parsedTarget = ParseCharInternal(clean)
     local slashName = clean:gsub("%s+", "-")
+    local tellArg = clean:find("%s") and slashName or clean
     local draft = (Compat.CleanChatMessage and Compat.CleanChatMessage(draftText)) or Compat.CleanInput(draftText)
     local hasDraft = (draft and draft ~= "") and true or false
     local combatRedirecting = (ns.QuickReply and ns.QuickReply._redirectingBlizzCombatChat == true)
@@ -1810,19 +1822,40 @@ function Compat.Whisper(target, draftText)
     end
     BeginIntentionalOfficialTell()
 
-    local function VerifyOrForceWhisperEditBox(forceParse)
+    local function NormalizeTellCompare(rawTell)
+        if type(rawTell) ~= "string" or rawTell == "" then
+            return ""
+        end
+        local norm = Compat.FormatForeverTarget(rawTell) or rawTell
+        return (Compat.LowerUtf8 and Compat.LowerUtf8(norm)) or norm:lower()
+    end
+
+    local wantTellNorm = NormalizeTellCompare(clean)
+    local surnameLow = (parsedTarget and parsedTarget.surname and parsedTarget.surname ~= "")
+        and ((Compat.LowerUtf8 and Compat.LowerUtf8(parsedTarget.surname)) or parsedTarget.surname:lower())
+        or nil
+
+    local function VerifyOrForceWhisperEditBox(forceParse, parseLine)
         local activeEb = GetActiveEditableChatBox()
         if not activeEb then return false end
         local curType = activeEb.GetChatType and Safe.String(activeEb:GetChatType())
             or (activeEb.GetAttribute and Safe.String(activeEb:GetAttribute("chatType")))
             or nil
-        if curType ~= "WHISPER" then
+        local curTell = activeEb.GetTellTarget and Safe.String(activeEb:GetTellTarget())
+            or (activeEb.GetAttribute and Safe.String(activeEb:GetAttribute("tellTarget")))
+            or nil
+        local curTxt = Safe.String(activeEb.GetText and activeEb:GetText() or nil) or ""
+        local curTrimLow = (Compat.LowerUtf8 and Compat.LowerUtf8(Compat.Trim(curTxt))) or Compat.Trim(curTxt):lower()
+        local isSplitResidue = surnameLow ~= nil and curTrimLow == surnameLow
+        local hasUnparsedSlash = curTxt:match("^%s*/%S+%s+") ~= nil
+        local tellMismatch = (wantTellNorm ~= "") and (NormalizeTellCompare(curTell) ~= wantTellNorm)
+
+        if curType ~= "WHISPER" or tellMismatch or isSplitResidue or hasUnparsedSlash then
+            local isProt = (activeEb.IsProtected and activeEb:IsProtected()) == true
             if forceParse then
-                -- Parse only "/w <target> " first so InsertDraftIntoActiveChatBox can
-                -- insert draft safely without failing its empty/command guard.
-                local wLine = "/w " .. slashName .. " "
-                if activeEb.SetText then
-                    pcall(activeEb.SetText, activeEb, wLine)
+                local lineToParse = parseLine or ("/w " .. slashName .. " ")
+                if activeEb.SetText and not isProt then
+                    pcall(activeEb.SetText, activeEb, lineToParse)
                 end
                 if type(activeEb.ParseText) == "function" then
                     pcall(activeEb.ParseText, activeEb, 0)
@@ -1834,8 +1867,14 @@ function Compat.Whisper(target, draftText)
                 curType = activeEb.GetChatType and Safe.String(activeEb:GetChatType())
                     or (activeEb.GetAttribute and Safe.String(activeEb:GetAttribute("chatType")))
                     or nil
+                curTell = activeEb.GetTellTarget and Safe.String(activeEb:GetTellTarget())
+                    or (activeEb.GetAttribute and Safe.String(activeEb:GetAttribute("tellTarget")))
+                    or nil
+                curTxt = Safe.String(activeEb.GetText and activeEb:GetText() or nil) or ""
+                tellMismatch = (wantTellNorm ~= "") and (NormalizeTellCompare(curTell) ~= wantTellNorm)
+                hasUnparsedSlash = curTxt:match("^%s*/%S+%s+") ~= nil
             end
-            if curType ~= "WHISPER" and not (activeEb.IsProtected and activeEb:IsProtected()) then
+            if (curType ~= "WHISPER" or tellMismatch) and not isProt then
                 if type(activeEb.SetChatType) == "function" then
                     pcall(activeEb.SetChatType, activeEb, "WHISPER")
                     if type(activeEb.SetTellTarget) == "function" then
@@ -1844,6 +1883,11 @@ function Compat.Whisper(target, draftText)
                 elseif activeEb.SetAttribute then
                     pcall(activeEb.SetAttribute, activeEb, "chatType", "WHISPER")
                     pcall(activeEb.SetAttribute, activeEb, "tellTarget", clean)
+                end
+                if hasUnparsedSlash and not parseLine and activeEb.SetText then
+                    pcall(activeEb.SetText, activeEb, "")
+                elseif isSplitResidue and activeEb.SetText then
+                    pcall(activeEb.SetText, activeEb, "")
                 end
                 if type(activeEb.UpdateHeader) == "function" then
                     pcall(activeEb.UpdateHeader, activeEb)
@@ -1859,7 +1903,7 @@ function Compat.Whisper(target, draftText)
 
     local handled = false
     if ChatFrameUtil and ChatFrameUtil.SendTell then
-        local ok = pcall(ChatFrameUtil.SendTell, clean)
+        local ok = pcall(ChatFrameUtil.SendTell, tellArg)
         if ok then
             VerifyOrForceWhisperEditBox(true)
             if (not hasDraft) or InsertDraftIntoActiveChatBox(draft) then
@@ -1871,7 +1915,7 @@ function Compat.Whisper(target, draftText)
         end
     end
     if (not handled) and ChatFrame_SendTell then
-        local ok = pcall(ChatFrame_SendTell, clean)
+        local ok = pcall(ChatFrame_SendTell, tellArg)
         if ok then
             VerifyOrForceWhisperEditBox(true)
             if (not hasDraft) or InsertDraftIntoActiveChatBox(draft) then
@@ -1887,21 +1931,25 @@ function Compat.Whisper(target, draftText)
         if ChatFrameUtil and ChatFrameUtil.OpenChat then
             local ok = pcall(ChatFrameUtil.OpenChat, line)
             if ok then
-                VerifyOrForceWhisperEditBox(true)
-                if ns.QuickReply and ns.QuickReply.ShowActiveOfficialEditBox then
-                    ns.QuickReply:ShowActiveOfficialEditBox()
+                VerifyOrForceWhisperEditBox(true, line)
+                if (not hasDraft) or InsertDraftIntoActiveChatBox(draft) then
+                    if ns.QuickReply and ns.QuickReply.ShowActiveOfficialEditBox then
+                        ns.QuickReply:ShowActiveOfficialEditBox()
+                    end
+                    handled = true
                 end
-                handled = true
             end
         end
         if (not handled) and ChatFrame_OpenChat then
             local ok = pcall(ChatFrame_OpenChat, line)
             if ok then
-                VerifyOrForceWhisperEditBox(true)
-                if ns.QuickReply and ns.QuickReply.ShowActiveOfficialEditBox then
-                    ns.QuickReply:ShowActiveOfficialEditBox()
+                VerifyOrForceWhisperEditBox(true, line)
+                if (not hasDraft) or InsertDraftIntoActiveChatBox(draft) then
+                    if ns.QuickReply and ns.QuickReply.ShowActiveOfficialEditBox then
+                        ns.QuickReply:ShowActiveOfficialEditBox()
+                    end
+                    handled = true
                 end
-                handled = true
             end
         end
     end
@@ -1924,6 +1972,8 @@ function Compat.BNetWhisper(bnetName, fallbackTarget, draftText)
     if not cleanBNet and not cleanFallback then
         return false
     end
+    local draft = (Compat.CleanChatMessage and Compat.CleanChatMessage(draftText)) or Compat.CleanInput(draftText)
+    local hasDraft = (draft and draft ~= "") and true or false
     if (not (ns.QuickReply and ns.QuickReply._redirectingBlizzCombatChat == true))
         and ns.QuickReply and ns.QuickReply.PrepareTemporaryOfficialEditBox
     then
@@ -1934,8 +1984,7 @@ function Compat.BNetWhisper(bnetName, fallbackTarget, draftText)
         local handled = false
         if ChatFrameUtil and ChatFrameUtil.SendBNetTell then
             local ok = pcall(ChatFrameUtil.SendBNetTell, cleanBNet)
-            if ok then
-                InsertDraftIntoActiveChatBox(draftText)
+            if ok and ((not hasDraft) or InsertDraftIntoActiveChatBox(draft)) then
                 if ns.QuickReply and ns.QuickReply.ShowActiveOfficialEditBox then
                     ns.QuickReply:ShowActiveOfficialEditBox()
                 end
@@ -1944,8 +1993,7 @@ function Compat.BNetWhisper(bnetName, fallbackTarget, draftText)
         end
         if (not handled) and ChatFrame_SendBNetTell then
             local ok = pcall(ChatFrame_SendBNetTell, cleanBNet)
-            if ok then
-                InsertDraftIntoActiveChatBox(draftText)
+            if ok and ((not hasDraft) or InsertDraftIntoActiveChatBox(draft)) then
                 if ns.QuickReply and ns.QuickReply.ShowActiveOfficialEditBox then
                     ns.QuickReply:ShowActiveOfficialEditBox()
                 end
@@ -2350,6 +2398,15 @@ end
 function Compat.IsInGroup()
     if IsInGroup then
         local ok, val = pcall(IsInGroup)
+        if ok and Safe.Value(val) == true then
+            return true
+        end
+        if _G.LE_PARTY_CATEGORY_INSTANCE then
+            local okInst, valInst = pcall(IsInGroup, _G.LE_PARTY_CATEGORY_INSTANCE)
+            if okInst and Safe.Value(valInst) == true then
+                return true
+            end
+        end
         if ok and Safe.Value(val) ~= nil then
             return Safe.Value(val) == true
         end
@@ -3858,15 +3915,15 @@ Compat._LOC_ZONE_TO_EN = {
     ["salón de los thanes"] = "Hall of Thanes",
     ["ruínas de lordaeron"] = "Ruins of Lordaeron",
     ["ruinas de lordaeron"] = "Ruins of Lordaeron",
-    ["terraço do moldador"] = "Shapers Terrace",
-    ["terraza del moldeador"] = "Shapers Terrace",
-    ["bocanera"] = "Blackmaw",
+    ["terraço do moldador"] = "Shaper's Terrace",
+    ["terraza del moldeador"] = "Shaper's Terrace",
+    ["bocanera"] = "Blackmaw Hold",
     ["caverna ululante"] = "Wailing Caverns",
     ["cavernas ululantes"] = "Wailing Caverns",
     ["cuevas de los lamentos"] = "Wailing Caverns",
-    ["minas mortas"] = "The Deadmines",
-    ["as minas mortas"] = "The Deadmines",
-    ["las minas de la muerte"] = "The Deadmines",
+    ["minas mortas"] = "Deadmines",
+    ["as minas mortas"] = "Deadmines",
+    ["las minas de la muerte"] = "Deadmines",
     ["baía da angra do butim"] = "Booty Bay",
     ["bahía del botín"] = "Booty Bay",
     ["bastilha da presagris"] = "Shadowfang Keep",
