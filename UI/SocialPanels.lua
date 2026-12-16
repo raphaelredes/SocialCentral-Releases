@@ -34,6 +34,70 @@ local PROF_LABELS = {
 }
 SocialPanels.PROF_LABELS = PROF_LABELS
 
+SocialPanels._trackedModals = SocialPanels._trackedModals or {}
+
+function SocialPanels._IsForbidden(obj)
+    if not (obj and obj.IsForbidden) then
+        return false
+    end
+    local okF, forb = pcall(obj.IsForbidden, obj)
+    return (not okF) or (forb == true)
+end
+
+function SocialPanels._RefreshModalSubtreeTheme(root, p, depth)
+    if (not root) or (depth <= 0) or SocialPanels._IsForbidden(root) then
+        return
+    end
+    if not root.GetChildren then
+        return
+    end
+    local children = { root:GetChildren() }
+    for i = 1, #children do
+        local child = children[i]
+        if child and (not SocialPanels._IsForbidden(child)) then
+            if child._scIsHelpBtn and child.RefreshTheme then
+                child:RefreshTheme()
+            elseif child._scIsCloseButton and Theme and Theme.StyleButton then
+                Theme:StyleButton(child, "default")
+            elseif child._scHooksInstalled and child._scVariant and Theme and Theme.StyleButton then
+                Theme:StyleButton(child, child._scVariant)
+                if child._scActive and Theme.SetButtonActive then
+                    Theme:SetButtonActive(child, true, child._scVariant)
+                end
+            elseif child.GetObjectType then
+                local oType = child:GetObjectType()
+                if oType == "EditBox" and Theme and Theme.StyleEditBox and not child._scSkipEditStyle then
+                    Theme:StyleEditBox(child)
+                elseif oType == "CheckButton" and Theme and Theme.StyleCheckbox then
+                    Theme:StyleCheckbox(child)
+                elseif oType == "ScrollFrame" and Theme and Theme.StyleScrollFrame then
+                    local sb = child.ScrollBar or (child.GetName and child:GetName() and _G[child:GetName() .. "ScrollBar"]) or nil
+                    if sb then sb._scStyledSig = nil end
+                    Theme:StyleScrollFrame(child)
+                elseif child._scBackdropSig and Theme and Theme.ApplyBackdrop then
+                    local k = tostring(child._scBackdropSig):match("^([^:]+)") or "surface"
+                    Theme:ApplyBackdrop(child, k, p)
+                end
+            end
+            if depth > 1 and (not child._scIsCloseButton) and (not child._scIsHelpBtn) then
+                SocialPanels._RefreshModalSubtreeTheme(child, p, depth - 1)
+            end
+        end
+    end
+end
+
+function SocialPanels:TrackModal(m, customRefreshFn)
+    if not m then return end
+    m._scBlizzHeaderH = m._scBlizzHeaderH or 34
+    for _, entry in ipairs(self._trackedModals) do
+        if entry.frame == m then
+            if customRefreshFn then entry.refresh = customRefreshFn end
+            return
+        end
+    end
+    self._trackedModals[#self._trackedModals + 1] = { frame = m, refresh = customRefreshFn }
+end
+
 local function AddHelp(parent, anchorTo, title, whatText, howText, point, relPoint, xOff, yOff, opts)
     if not (Theme and Theme.CreateHelpButton) then return nil end
     local h = Theme:CreateHelpButton(parent, title, whatText, howText, 18, opts)
@@ -286,6 +350,7 @@ function SocialPanels:OpenSocialMetaModal(displayName, rawKey, contextItem)
         end
 
         metaModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local meta = (allowSocialCard and Store and Store:GetSocialMeta(charKey)) or {}
@@ -724,6 +789,7 @@ function SocialPanels:OpenSocialExportImportModal(focusImport)
         m.btnRefreshExp = btnRefreshExp
 
         exportImportModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local m = exportImportModal
@@ -969,6 +1035,7 @@ function SocialPanels:OpenProfessionModal()
         end)
 
         profModal = m
+        SocialPanels:TrackModal(m)
     end
 
     if ns.Clan and ns.Clan.AutoDetectMyProfessions then
@@ -1144,6 +1211,7 @@ local function OpenCreateRoomModal()
         input:SetScript("OnEnterPressed", Commit)
 
         createRoomModal = m
+        SocialPanels:TrackModal(m)
     end
 
     Theme:PrepareTopOverlayModal(createRoomModal, 850)
@@ -1398,6 +1466,7 @@ local function OpenRoomInviteModal(roomId)
         input:SetScript("OnEnterPressed", SubmitInput)
 
         roomInviteModal = m
+        SocialPanels:TrackModal(m)
     end
 
     roomInviteModal._roomId = roomId
@@ -2697,6 +2766,7 @@ function SocialPanels:ShowDungeonLogFirstRunPrompt(runRec)
         end)
 
         dungeonLogPromptModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local m = dungeonLogPromptModal
@@ -3035,7 +3105,7 @@ local function OpenDungeonRunContextMenu(anchor, panel, rec)
         local members = rec.m or {}
         local earlyLeavers = {}
         for _, mm in ipairs(members) do
-            if mm and mm.n and mm.lv then
+            if mm and mm.n and mm.lv and not (Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(mm.n)) then
                 earlyLeavers[#earlyLeavers + 1] = mm
             end
         end
@@ -3468,18 +3538,18 @@ local function CreateDungeonRunsSubView(panel, listCard)
                 or ((bCnt == 1) and L["1 boss"] or L["%d bosses"]:format(bCnt))
             bossTag = "  |cffffd24d(" .. bkTxt .. ")|r"
         end
-        local hasEarlyLeaver = false
+        local leaverNames = {}
         for _, mm in ipairs(rec.m or {}) do
-            if mm and mm.lv then
-                hasEarlyLeaver = true
-                break
+            if mm and mm.lv and mm.n and not (Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(mm.n)) then
+                leaverNames[#leaverNames + 1] = mm.n
             end
         end
         local statusBadge = ""
         if rec.done or rec.fb or rec.ab then
             statusBadge = "  |cff3fb950[" .. L["Completed"] .. "]|r"
-        elseif hasEarlyLeaver then
-            statusBadge = "  |cffff9b42[" .. L["Left early"] .. "]|r"
+        elseif #leaverNames > 0 then
+            local leaverListTxt = (#leaverNames <= 2) and table.concat(leaverNames, ", ") or (leaverNames[1] .. " +" .. tostring(#leaverNames - 1))
+            statusBadge = "  |cffff9b42[" .. L["Left early: %s"]:format(leaverListTxt) .. "]|r"
         elseif rec.done == false then
             statusBadge = "  |cff9da7b5[" .. L["Incomplete"] .. "]|r"
         end
@@ -3515,7 +3585,7 @@ local function CreateDungeonRunsSubView(panel, listCard)
             local lim = math.min(#members, capShow)
             for i = 1, lim do
                 local mm = members[i]
-                if mm and mm.n then
+                if mm and mm.n and not (Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(mm.n)) then
                     local hex = Compat.ClassHex(mm.c)
                     local rShort = (mm.r == "TANK" and "|cff58a6ffT|r ")
                         or (mm.r == "HEALER" and "|cff3fb950H|r ")
@@ -3527,7 +3597,8 @@ local function CreateDungeonRunsSubView(panel, listCard)
                     elseif (mm.heal or 0) > 0 then
                         mStat = " |cff57d98c(+" .. FormatStatCompact(mm.heal) .. ")|r"
                     end
-                    parts[#parts + 1] = rShort .. hex .. mm.n .. "|r" .. mStat
+                    local lvTag = (mm.lv and not (rec.done or rec.fb or rec.ab)) and " |cffff9b42[" .. L["Left early"] .. "]|r" or ""
+                    parts[#parts + 1] = rShort .. hex .. mm.n .. "|r" .. mStat .. lvTag
                 end
             end
             local tail = (#members > lim) and ("  |cff9da7b5+" .. tostring(#members - lim) .. "|r") or ""
@@ -3614,13 +3685,14 @@ local function CreateGroupLfgSubView(panel, listCard)
         if not ns.LFGFrameTab then return end
         local tab = ns.LFGFrameTab
         tab._hasSearchedThisSession = true
+        if tab.ResetStableBrowseOrder then tab:ResetStableBrowseOrder() end
         if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
         if triggerOfficial and tab.TriggerOfficialBrowseSearch then
             tab:TriggerOfficialBrowseSearch(true)
         end
-        if tab.active and tab.RefreshData then tab:RefreshData() end
+        if tab.active and tab.RefreshData then tab:RefreshData(false) end
         bv._skipNextQueuedSyncAt = GetTime and GetTime() or 0
-        bv:Refresh(resetScroll == true)
+        bv:Refresh(resetScroll == true, false)
         ns:Emit("LFG_BROWSE_STATE_CHANGED")
     end
 
@@ -3746,14 +3818,16 @@ local function CreateGroupLfgSubView(panel, listCard)
         if C_Timer and C_Timer.After then
             C_Timer.After(0.12, function()
                 if bv._searchToken == tok and panel._view == "browse" and panel:IsShown() then
-                    if ns.LFGFrameTab.active and ns.LFGFrameTab.RefreshData then ns.LFGFrameTab:RefreshData() end
+                    if ns.LFGFrameTab.ResetStableBrowseOrder then ns.LFGFrameTab:ResetStableBrowseOrder() end
+                    if ns.LFGFrameTab.active and ns.LFGFrameTab.RefreshData then ns.LFGFrameTab:RefreshData(false, true) end
                     bv._skipNextQueuedSyncAt = GetTime and GetTime() or 0
                     bv:Refresh(true)
                     ns:Emit("LFG_BROWSE_STATE_CHANGED")
                 end
             end)
         else
-            if ns.LFGFrameTab.active and ns.LFGFrameTab.RefreshData then ns.LFGFrameTab:RefreshData() end
+            if ns.LFGFrameTab.ResetStableBrowseOrder then ns.LFGFrameTab:ResetStableBrowseOrder() end
+            if ns.LFGFrameTab.active and ns.LFGFrameTab.RefreshData then ns.LFGFrameTab:RefreshData(false, true) end
             bv._skipNextQueuedSyncAt = GetTime and GetTime() or 0
             bv:Refresh(true)
             ns:Emit("LFG_BROWSE_STATE_CHANGED")
@@ -3875,10 +3949,7 @@ local function CreateGroupLfgSubView(panel, listCard)
     bulletinBtn:SetPoint("RIGHT", listGroupBtn, "LEFT", -4, 0)
     bulletinBtn:SetScript("OnClick", function()
         if ns.db and ns.db.settings then
-            local curBull = (ns.db.settings.lfgSplitGroupsAndPlayers == false) and (ns.db.settings.lfgBulletinMode ~= false)
-            local targetBull = not curBull
-            ns.db.settings.lfgBulletinMode = targetBull
-            ns.db.settings.lfgSplitGroupsAndPlayers = not targetBull
+            ns.db.settings.lfgBulletinMode = not (ns.db.settings.lfgBulletinMode ~= false)
             if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
             TriggerBrowseChange(false, false)
         end
@@ -3959,11 +4030,75 @@ local function CreateGroupLfgSubView(panel, listCard)
     end
     bv.lfgScroll = lfgScroll
 
+    function bv:IsHoverFrozen()
+        if lfgScroll and lfgScroll.container and lfgScroll.container.IsMouseOver and lfgScroll.container:IsMouseOver() then
+            return true
+        end
+        if _G.Menu and _G.Menu.GetManager and ns.Safe and ns.Safe.MethodBool then
+            local mgr = _G.Menu.GetManager()
+            if mgr and ns.Safe.MethodBool(mgr, "IsAnyMenuOpen") == true then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function ScheduleSocialBrowseFlush(delaySec)
+        if not (bv._deferredBrowseRefresh and bv:IsShown() and panel._view == "browse") then
+            return
+        end
+        if bv._flushPending then return end
+        if C_Timer and C_Timer.After then
+            bv._flushPending = true
+            C_Timer.After(delaySec or 0.25, function()
+                bv._flushPending = false
+                if bv._deferredBrowseRefresh and bv:IsShown() and panel:IsShown() and panel._view == "browse" then
+                    if not bv:IsHoverFrozen() then
+                        bv._deferredBrowseRefresh = false
+                        bv:Refresh(false, true)
+                    elseif not (lfgScroll and lfgScroll.container and lfgScroll.container:IsMouseOver()) then
+                        ScheduleSocialBrowseFlush(0.8)
+                    end
+                end
+            end)
+        elseif not bv:IsHoverFrozen() then
+            bv._deferredBrowseRefresh = false
+            bv:Refresh(false, true)
+        end
+    end
+    bv.ScheduleDeferredFlush = ScheduleSocialBrowseFlush
+    SocialPanels._scheduleBrowseFlushFn = ScheduleSocialBrowseFlush
+
+    if lfgScroll.container and lfgScroll.container.HookScript then
+        lfgScroll.container:HookScript("OnLeave", function()
+            if bv._deferredBrowseRefresh then
+                ScheduleSocialBrowseFlush(0.25)
+            end
+        end)
+    end
+
+    bv:HookScript("OnShow", function()
+        SocialPanels._browseViewActive = true
+        if ns.Clan and ns.Clan.MarkLfgUiActive then
+            ns.Clan:MarkLfgUiActive()
+        end
+    end)
+
     bv:HookScript("OnHide", function()
+        SocialPanels._browseViewActive = false
+        bv._deferredBrowseRefresh = false
         if ns.LFG and ns.LFG.IsSideDrawerShown and ns.LFG:IsSideDrawerShown() then
             local subShown = ns.LFGFrameTab and ns.LFGFrameTab.subPanel and ns.LFGFrameTab.subPanel:IsShown()
             if not subShown and ns.LFG.HideSideDrawer then
                 ns.LFG:HideSideDrawer(true)
+            end
+        end
+        if not (ns.LFGFrameTab and ns.LFGFrameTab.active) then
+            if ns.LFGFrameTab and ns.LFGFrameTab.TrimBrowseCaches then
+                ns.LFGFrameTab:TrimBrowseCaches(true)
+            end
+            if ns.Clan and ns.Clan.TrimBrowseUiMemory then
+                ns.Clan:TrimBrowseUiMemory()
             end
         end
     end)
@@ -3978,7 +4113,8 @@ local function CreateGroupLfgSubView(panel, listCard)
         Theme:StyleButton(typeBtn, "default")
         Theme:StyleButton(listGroupBtn, "primary")
         Theme:StyleButton(bulletinBtn, "default")
-        local bullOn = ns.db and ns.db.settings and (ns.db.settings.lfgSplitGroupsAndPlayers == false) and (ns.db.settings.lfgBulletinMode ~= false)
+        local sBull = ns.db and ns.db.settings
+        local bullOn = (not sBull) or sBull.lfgBulletinMode ~= false
         Theme:SetIconToggle(bulletinBtn, bullOn == true, { 0.35, 0.90, 0.55 })
         Theme:StyleButton(roleCheckBtn, "default")
         Theme:StyleButton(clearChipsBtn, "danger")
@@ -3996,11 +4132,47 @@ local function CreateGroupLfgSubView(panel, listCard)
         end
     end
 
-    function bv:Refresh(resetScroll)
+    function bv:Refresh(resetScroll, isPassive)
         local tab = ns.LFGFrameTab
         if not tab then return end
         if tab.LoadSavedBrowseFilters and not tab._filtersLoadedFromDb then
             tab:LoadSavedBrowseFilters(false)
+        end
+        local nowMonoBv = (GetTime and GetTime()) or 0
+        local bwNow = math.floor((bv:GetWidth() or (panel:GetWidth() or 680)) + 0.5)
+        if bwNow <= 40 then bwNow = 680 end
+        local chNow = ns.Group and ns.Group:GetChannelName()
+        local canLeadNow = chNow and ((UnitIsGroupLeader and ns.Safe.Value(UnitIsGroupLeader("player"))) or (UnitIsGroupAssistant and ns.Safe.Value(UnitIsGroupAssistant("player"))))
+        local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+        local sCfgBv = ns.db and ns.db.settings
+        local pendOffBv = (ns.Clan and (ns.Clan._officialSearchPendingUntil or 0) > nowMonoBv) and "1" or "0"
+        local inGrpBv = (Compat and Compat.IsInGroup and Compat.IsInGroup()) and "1" or "0"
+        local myLvlBv = (ns.Safe and ns.Safe.Number(UnitLevel and UnitLevel("player"))) or 60
+        local bvSig = tostring(ns.Clan and ns.Clan._lfgListRev or 0) .. "|"
+            .. tostring(ns.LFG and ns.LFG._filterStateRev or 0) .. "|"
+            .. tostring(tab.categoryFilter or "") .. "|" .. tostring(tab.sourceFilter or "") .. "|"
+            .. tostring(tab.roleFilter or "") .. "|" .. tostring(tab.query or "") .. "|"
+            .. (tab.suitableLevelOnly and "1" or "0") .. "|" .. tostring(tab.selectedKey or "") .. "|"
+            .. tostring(bwNow) .. "|" .. (canLeadNow and "1" or "0") .. "|" .. (inCombatNow and "1" or "0") .. "|"
+            .. ((ns.LFG and ns.LFG.IsSideDrawerShown and ns.LFG:IsSideDrawerShown()) and "1" or "0") .. "|"
+            .. pendOffBv .. "|" .. inGrpBv .. "|" .. tostring(myLvlBv) .. "|"
+            .. ((sCfgBv and sCfgBv.lfgHideAvoidEnemy) and "1" or "0")
+            .. ((sCfgBv and sCfgBv.lfgHideSavedLockouts) and "1" or "0")
+            .. ((not sCfgBv or sCfgBv.lfgHideFullGroups ~= false) and "1" or "0")
+            .. ((not sCfgBv or sCfgBv.lfgSplitGroupsAndPlayers ~= false) and "1" or "0")
+            .. ((not sCfgBv or sCfgBv.lfgBulletinMode ~= false) and "1" or "0")
+            .. ((not sCfgBv or sCfgBv.lfgShowClassIconsOnRows ~= false) and "1" or "0")
+            .. ((not sCfgBv or sCfgBv.lfgShowPlayerRoles ~= false) and "1" or "0") .. "|"
+            .. tostring(ns.Clan and ns.Clan._savedLockoutsCache or "") .. "|"
+            .. tostring(ns.Clan and ns.Clan._activeGroupQuestsCache or "")
+        if isPassive and (not resetScroll) and bv._lastBrowseDataSig == bvSig then
+            if (nowMonoBv - (bv._lastBrowseRenderAt or 0)) >= 20.0 then
+                bv._lastBrowseRenderAt = nowMonoBv
+                if lfgScroll and lfgScroll.Render then
+                    lfgScroll:Render()
+                end
+            end
+            return
         end
         if tab.GetCategoryLabel then
             Theme:SetButtonText(catBtn, tab:GetCategoryLabel(tab.categoryFilter, true))
@@ -4045,7 +4217,7 @@ local function CreateGroupLfgSubView(panel, listCard)
         end
 
         local sCfg = ns.db and ns.db.settings
-        local bulOn = (sCfg ~= nil) and (sCfg.lfgSplitGroupsAndPlayers == false) and (sCfg.lfgBulletinMode ~= false)
+        local bulOn = (not sCfg) or sCfg.lfgBulletinMode ~= false
         Theme:SetIconToggle(bulletinBtn, bulOn, { 0.35, 0.90, 0.55 })
 
         local bw = math.floor((bv:GetWidth() or (panel:GetWidth() or 680)) + 0.5)
@@ -4170,9 +4342,11 @@ local function CreateGroupLfgSubView(panel, listCard)
 
         local rows, emptyMsg = {}, L["Loading..."]
         if tab.GetSharedBrowseData then
-            rows, emptyMsg = tab:GetSharedBrowseData()
+            rows, emptyMsg = tab:GetSharedBrowseData(isPassive == true)
         end
         lfgScroll:SetData(rows, emptyMsg, resetScroll)
+        bv._lastBrowseDataSig = bvSig
+        bv._lastBrowseRenderAt = nowMonoBv
         if bv._emptyResetBtn then
             local showEmptyReset = (#rows == 0) and (tab._emptyHasActiveFilters == true or hasChips)
             bv._emptyResetBtn:SetShown(showEmptyReset)
@@ -4183,7 +4357,7 @@ local function CreateGroupLfgSubView(panel, listCard)
         local rw = math.floor((w or selfFrm:GetWidth() or 0) + 0.5)
         if bv:IsShown() and rw > 0 and rw ~= bv._lastReflowW then
             bv._lastReflowW = rw
-            bv:Refresh(false)
+            bv:Refresh(false, true)
         end
     end)
 
@@ -4435,6 +4609,7 @@ function SocialPanels:CreateGroupPanel(parent)
             m.btnClose = btnClose
 
             buffAuditModal = m
+            SocialPanels:TrackModal(m)
         end
 
         local p = Theme:GetPalette()
@@ -5265,7 +5440,7 @@ function SocialPanels:CreateGroupPanel(parent)
         end
     end)
 
-    function panel:Refresh(resetScroll)
+    function panel:Refresh(resetScroll, isPassive)
         if not self:IsShown() then
             self._dirty = true
             return
@@ -5362,7 +5537,17 @@ function SocialPanels:CreateGroupPanel(parent)
             countLbl:SetText(L["Official LFG, Global Chat, Guild, Allies & Watchlist"] .. advStr .. instTag)
             countLbl:SetTextColor(p.textMuted[1], p.textMuted[2], p.textMuted[3])
             if panel.browseView and panel.browseView.Refresh then
-                panel.browseView:Refresh(resetScroll)
+                if isPassive and panel.browseView.IsHoverFrozen and panel.browseView:IsHoverFrozen() then
+                    panel.browseView._deferredBrowseRefresh = true
+                    if not (panel.browseView.lfgScroll and panel.browseView.lfgScroll.container and panel.browseView.lfgScroll.container:IsMouseOver()) then
+                        if panel.browseView.ScheduleDeferredFlush then
+                            panel.browseView:ScheduleDeferredFlush(0.8)
+                        end
+                    end
+                    return
+                end
+                panel.browseView._deferredBrowseRefresh = false
+                panel.browseView:Refresh(resetScroll, isPassive == true)
             end
             return
         elseif isRunsView then
@@ -5440,7 +5625,30 @@ function SocialPanels:CreateGroupPanel(parent)
     end
 
     local browseSyncQueued = false
-    local function QueueBrowseViewSync()
+    local browseSyncPassive = false
+    local browseSyncToken = 0
+    local function RunBrowseViewSync(expectedToken, wasPassive)
+        if expectedToken ~= nil and expectedToken ~= browseSyncToken then
+            return
+        end
+        browseSyncQueued = false
+        browseSyncPassive = false
+        if not (panel:IsShown() and panel._view == "browse" and panel.browseView and panel.browseView.Refresh) then
+            return
+        end
+        if wasPassive and panel.browseView.IsHoverFrozen and panel.browseView:IsHoverFrozen() then
+            panel.browseView._deferredBrowseRefresh = true
+            if not (panel.browseView.lfgScroll and panel.browseView.lfgScroll.container and panel.browseView.lfgScroll.container:IsMouseOver()) then
+                if panel.browseView.ScheduleDeferredFlush then
+                    panel.browseView:ScheduleDeferredFlush(0.8)
+                end
+            end
+            return
+        end
+        panel.browseView._deferredBrowseRefresh = false
+        panel.browseView:Refresh(false, wasPassive == true)
+    end
+    local function QueueBrowseViewSync(isPassive)
         if not (panel:IsShown() and panel._view == "browse" and panel.browseView and panel.browseView.Refresh) then
             return
         end
@@ -5449,22 +5657,27 @@ function SocialPanels:CreateGroupPanel(parent)
             return
         end
         if C_Timer and C_Timer.After then
-            if browseSyncQueued then return end
-            browseSyncQueued = true
-            C_Timer.After(0.06, function()
-                browseSyncQueued = false
-                if panel:IsShown() and panel._view == "browse" and panel.browseView and panel.browseView.Refresh then
-                    panel.browseView:Refresh(false)
+            if browseSyncQueued then
+                if isPassive or not browseSyncPassive then
+                    return
                 end
+            end
+            browseSyncQueued = true
+            browseSyncPassive = (isPassive == true)
+            browseSyncToken = browseSyncToken + 1
+            local tok = browseSyncToken
+            local passiveSnap = browseSyncPassive
+            C_Timer.After(passiveSnap and 1.6 or 0.06, function()
+                RunBrowseViewSync(tok, passiveSnap)
             end)
         else
-            panel.browseView:Refresh(false)
+            RunBrowseViewSync(nil, isPassive == true)
         end
     end
-    ns:On("LFG_BROWSE_STATE_CHANGED", QueueBrowseViewSync)
-    ns:On("CLAN_UPDATED", QueueBrowseViewSync)
-    ns:On("SOCIAL_UPDATED", QueueBrowseViewSync)
-    ns:On("GROUP_UPDATED", QueueBrowseViewSync)
+    ns:On("LFG_BROWSE_STATE_CHANGED", function() QueueBrowseViewSync(false) end)
+    ns:On("CLAN_UPDATED", function() QueueBrowseViewSync(true) end)
+    ns:On("SOCIAL_UPDATED", function() QueueBrowseViewSync(true) end)
+    ns:On("GROUP_UPDATED", function() QueueBrowseViewSync(true) end)
 
     panel:RefreshTheme()
     return panel
@@ -5820,6 +6033,7 @@ local function OpenNewDirectChatModal(opts)
         input:SetScript("OnEscapePressed", function() input:ClearFocus(); m:Hide() end)
 
         newChatModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local onlineList = {}
@@ -6149,6 +6363,7 @@ function SocialPanels:OpenAccountIgnoreModal(displayName, rawKey)
         end)
 
         accountIgnoreModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local m = accountIgnoreModal
@@ -6454,6 +6669,7 @@ function SocialPanels:OpenAddAvoidModal(displayName, rawKey)
         end)
 
         addAvoidModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local m = addAvoidModal
@@ -6679,6 +6895,7 @@ function SocialPanels:OpenMentionKeywordsModal()
         end)
 
         mentionKeywordsModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local m = mentionKeywordsModal
@@ -6962,6 +7179,7 @@ function SocialPanels:OpenFilteredChatModal()
         end)
 
         filteredChatModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local m = filteredChatModal
@@ -7750,6 +7968,7 @@ function SocialPanels:OpenScheduleMessageModal(threadKey, initialText, editRecOr
         end)
 
         SocialPanels._scheduleModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local m = SocialPanels._scheduleModal
@@ -7962,6 +8181,7 @@ function SocialPanels:OpenOfflineMailModal(targetName, threadKey, prefillBody)
         bodyIn:SetScript("OnEscapePressed", function() bodyIn:ClearFocus(); m:Hide() end)
 
         SocialPanels._offlineMailModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local m = SocialPanels._offlineMailModal
@@ -8122,6 +8342,7 @@ function SocialPanels:OpenForwardMessageModal(srcThreadKey, msgIdx)
         m.btnCancel = btnCancel
 
         SocialPanels._forwardModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local m = SocialPanels._forwardModal
@@ -8318,6 +8539,7 @@ function SocialPanels:OpenStarredMessagesModal(threadKeyFilter)
         end)
 
         SocialPanels._starredModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local m = SocialPanels._starredModal
@@ -8428,6 +8650,7 @@ function SocialPanels:OpenCreateChecklistModal(threadKey)
         end)
 
         SocialPanels._checklistModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local m = SocialPanels._checklistModal
@@ -8548,6 +8771,7 @@ function SocialPanels:OpenCreatePollModal(threadKey)
         end)
 
         SocialPanels._pollModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local m = SocialPanels._pollModal
@@ -8669,6 +8893,7 @@ function SocialPanels:OpenChatFolderModal(folderObj, initialThreadKey)
         nameIn:SetScript("OnEscapePressed", function() nameIn:ClearFocus(); m:Hide() end)
 
         SocialPanels._folderModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local m = SocialPanels._folderModal
@@ -9013,7 +9238,6 @@ end
 function SocialPanels:CreateChatPanel(parent)
     local panel = CreateFrame("Frame", nil, parent)
     panel:SetAllPoints()
-    panel._scIsChatWindow = true
     panel._filter = "all"
     panel._compactHideThreads = false
 
@@ -9898,6 +10122,7 @@ function SocialPanels:CreateChatPanel(parent)
             input:SetScript("OnEnterPressed", ConfirmDelete)
             btnConfirm:SetScript("OnClick", ConfirmDelete)
             deleteThreadModal = m
+            SocialPanels:TrackModal(m)
         end
 
         deleteThreadModal._threadKey = threadKey
@@ -16139,6 +16364,7 @@ local function EnsureAltRemoveModal()
         end
     end)
 
+    SocialPanels:TrackModal(m)
     Theme:ApplyBackdrop(m, "window")
     Theme:SyncSubtreeLayers(m, 8)
     altRemoveModal = m
@@ -16154,9 +16380,13 @@ local function OpenAltRemoveModal(altData, onRemoved)
     local m = EnsureAltRemoveModal()
     m._altKey = altData.key
     m._onRemoved = onRemoved
-    local hex = Compat.ClassHex(altData.classFile)
+    local hex = altData.deleted and "|cff8d98a6" or Compat.ClassHex(altData.classFile)
     local disp = hex .. (altData.fullName or altData.name or altData.key) .. "|r"
-    m.desc:SetText(L["Remove the saved local snapshot for %s?\n\nThis does not affect your character in-game, and it will be recorded again if you log in with it."]:format(disp))
+    if altData.deleted then
+        m.desc:SetText(L["Remove the historical snapshot for deleted character %s?\n\nThis removes the saved local record permanently from your SocialCentral roster."]:format(disp))
+    else
+        m.desc:SetText(L["Remove the saved local snapshot for %s?\n\nThis does not affect your character in-game, and it will be recorded again if you log in with it."]:format(disp))
+    end
     m:Show()
     if m.Raise then m:Raise() end
 end
@@ -16271,7 +16501,7 @@ local function UnpackAltItem(raw, locLabel, slotId)
 end
 
 local function GetSortedAltsList(sortBy, worldScope)
-    local raw = (Store and Store.GetAltsList and Store:GetAltsList(worldScope)) or {}
+    local raw = (Store and Store.GetAltsList and Store:GetAltsList(worldScope, true)) or {}
     local out = {}
     for i = 1, #raw do
         out[i] = raw[i]
@@ -16280,6 +16510,8 @@ local function GetSortedAltsList(sortBy, worldScope)
     local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
     if sortBy == "gold" then
         table.sort(out, function(a, b)
+            local aDel, bDel = (a.deleted == true), (b.deleted == true)
+            if aDel ~= bDel then return not aDel end
             local am, bm = tonumber(a.money) or 0, tonumber(b.money) or 0
             if am ~= bm then return am > bm end
             local an, bn = lowerFn(a.fullName or a.name or ""), lowerFn(b.fullName or b.name or "")
@@ -16288,6 +16520,8 @@ local function GetSortedAltsList(sortBy, worldScope)
         end)
     elseif sortBy == "level" then
         table.sort(out, function(a, b)
+            local aDel, bDel = (a.deleted == true), (b.deleted == true)
+            if aDel ~= bDel then return not aDel end
             local al, bl = tonumber(a.level) or 0, tonumber(b.level) or 0
             if al ~= bl then return al > bl end
             local ax = (tonumber(a.xp) or 0) / math.max(1, tonumber(a.xpMax) or 1)
@@ -16300,9 +16534,11 @@ local function GetSortedAltsList(sortBy, worldScope)
     elseif sortBy == "rested" then
         local restedByAlt = {}
         for i = 1, #out do
-            restedByAlt[out[i]] = ResolveAltRestedInfo(out[i]) or 0
+            restedByAlt[out[i]] = (not out[i].deleted and ResolveAltRestedInfo(out[i])) or 0
         end
         table.sort(out, function(a, b)
+            local aDel, bDel = (a.deleted == true), (b.deleted == true)
+            if aDel ~= bDel then return not aDel end
             local al, bl = tonumber(a.level) or 0, tonumber(b.level) or 0
             local aMax, bMax = (al >= 60), (bl >= 60)
             if aMax ~= bMax then return not aMax end
@@ -16316,6 +16552,8 @@ local function GetSortedAltsList(sortBy, worldScope)
         end)
     elseif sortBy == "mail" then
         table.sort(out, function(a, b)
+            local aDel, bDel = (a.deleted == true), (b.deleted == true)
+            if aDel ~= bDel then return not aDel end
             local am, bm = a.hasMail == true, b.hasMail == true
             if am ~= bm then return am end
             if am and (a.mailSince or 0) ~= (b.mailSince or 0) then
@@ -16334,6 +16572,8 @@ local function GetSortedAltsList(sortBy, worldScope)
             valByAlt[out[i]] = (type(locks) == "table" and #locks) or 0
         end
         table.sort(out, function(a, b)
+            local aDel, bDel = (a.deleted == true), (b.deleted == true)
+            if aDel ~= bDel then return not aDel end
             local av, bv = valByAlt[a] or 0, valByAlt[b] or 0
             if av ~= bv then return av > bv end
             local al, bl = tonumber(a.level) or 0, tonumber(b.level) or 0
@@ -16347,6 +16587,8 @@ local function GetSortedAltsList(sortBy, worldScope)
             valByAlt[out[i]] = (type(reps) == "table" and #reps) or 0
         end
         table.sort(out, function(a, b)
+            local aDel, bDel = (a.deleted == true), (b.deleted == true)
+            if aDel ~= bDel then return not aDel end
             local av, bv = valByAlt[a] or 0, valByAlt[b] or 0
             if av ~= bv then return av > bv end
             local al, bl = tonumber(a.level) or 0, tonumber(b.level) or 0
@@ -16364,6 +16606,8 @@ local function GetSortedAltsList(sortBy, worldScope)
             valByAlt[out[i]] = tot
         end
         table.sort(out, function(a, b)
+            local aDel, bDel = (a.deleted == true), (b.deleted == true)
+            if aDel ~= bDel then return not aDel end
             local av, bv = valByAlt[a] or 0, valByAlt[b] or 0
             if av ~= bv then return av > bv end
             local al, bl = tonumber(a.level) or 0, tonumber(b.level) or 0
@@ -16372,6 +16616,8 @@ local function GetSortedAltsList(sortBy, worldScope)
         end)
     elseif sortBy == "name" then
         table.sort(out, function(a, b)
+            local aDel, bDel = (a.deleted == true), (b.deleted == true)
+            if aDel ~= bDel then return not aDel end
             local an, bn = lowerFn(a.fullName or a.name or ""), lowerFn(b.fullName or b.name or "")
             if an ~= bn then return an < bn end
             return tostring(a.key or "") < tostring(b.key or "")
@@ -16387,10 +16633,22 @@ local function ShowAltTooltip(anchor, altData)
 
     local curKey = CurrentAltKey()
     local isCurrent = (altData.key == curKey)
-    local hex = Compat.ClassHex(altData.classFile)
+    local isDeleted = (altData.deleted == true)
+    local hex = isDeleted and "|cff8d98a6" or Compat.ClassHex(altData.classFile)
     local dispName = altData.fullName or altData.name or altData.key or "?"
-    local titleRight = isCurrent and ("|cff3fb950[" .. L["Current"] .. "]|r") or Compat.FormatRelativeTime(altData.lastActive, L)
+    local titleRight
+    if isCurrent then
+        titleRight = "|cff3fb950[" .. L["Current"] .. "]|r"
+    elseif isDeleted then
+        titleRight = "|cfff54747[" .. L["Deleted"] .. "]|r"
+    else
+        titleRight = Compat.FormatRelativeTime(altData.lastActive, L)
+    end
     GameTooltip:AddDoubleLine(hex .. dispName .. "|r", titleRight)
+
+    if isDeleted then
+        GameTooltip:AddLine(L["No longer found on this account (excluded from gold and mail)."], 0.96, 0.42, 0.42, true)
+    end
 
     local lvl = tonumber(altData.level) or 0
     local classLoc = altData.className or (altData.classFile and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[altData.classFile]) or altData.classFile or ""
@@ -16405,7 +16663,7 @@ local function ShowAltTooltip(anchor, altData)
     if altData.itemLevel and altData.itemLevel > 0 then
         GameTooltip:AddDoubleLine(L["Item Level"], tostring(math.floor(altData.itemLevel)), 0.75, 0.78, 0.85, 1.0, 0.85, 0.35)
     end
-    if lvl < 60 then
+    if lvl < 60 and not isDeleted then
         local xpVal = tonumber(altData.xp) or 0
         local xpMaxVal = math.max(1, tonumber(altData.xpMax) or 1)
         local xpPct = math.min(100, math.floor((xpVal / xpMaxVal) * 100 + 0.5))
@@ -16436,7 +16694,12 @@ local function ShowAltTooltip(anchor, altData)
         GameTooltip:AddDoubleLine(L["Hearthstone"], bindStr, 0.75, 0.78, 0.85, 0.65, 0.88, 1.0)
     end
 
-    GameTooltip:AddDoubleLine(L["Gold (%s)"]:format(altData.fullName or altData.name or dispName), Compat.FormatMoney(altData.money or 0), 0.75, 0.78, 0.85, 1, 1, 1)
+    local goldLabel = (altData.fullName or altData.name or dispName)
+    local goldValTxt = Compat.FormatMoney(altData.money or 0)
+    if isDeleted then
+        goldValTxt = "|cff8d98a6" .. goldValTxt .. " (" .. L["Excluded"] .. ")|r"
+    end
+    GameTooltip:AddDoubleLine(L["Gold (%s)"]:format(goldLabel), goldValTxt, 0.75, 0.78, 0.85, 1, 1, 1)
 
     local bagCap = altData.bagTotal or 0
     local bagFree = tonumber(altData.bagFree) or 0
@@ -16512,7 +16775,13 @@ end
 local function ShowGoldBreakdownTooltip(anchor, worldScope, curWorldType)
     if not GameTooltip then return end
     local scopeArg = (Compat.NormalizeWorldScope and Compat.NormalizeWorldScope(worldScope)) or ((worldScope == "all") and "all" or "pool")
-    local list = GetSortedAltsList("gold", scopeArg)
+    local rawList = GetSortedAltsList("gold", scopeArg)
+    local list = {}
+    for _, alt in ipairs(rawList) do
+        if type(alt) == "table" and not alt.deleted then
+            list[#list + 1] = alt
+        end
+    end
     local myFac = Compat.PlayerFaction and Compat.PlayerFaction() or nil
     local byFac = (Store and Store.GetTotalAltsGoldByFaction and Store:GetTotalAltsGoldByFaction(scopeArg)) or nil
     local facTot = (byFac and myFac and byFac[myFac]) or (Store and Store.GetTotalAltsGold and Store:GetTotalAltsGold(scopeArg, true)) or 0
@@ -16992,7 +17261,7 @@ function AltUI.PopulateWorldScopeMenu(root, panel)
     -- Add each distinct world/ruleset dynamically ONLY when at least 1 character record exists for it.
     if #recordedWorlds > 1 then
         for _, w in ipairs(recordedWorlds) do
-            if (w.count or 0) > 0 then
+            if (w.totalCount or w.count or 0) > 0 then
                 local wKey = w.scopeKey
                 local wLbl = string.format("%s (%d)", w.displayLabel, w.count)
                 root:CreateRadio(wLbl, function()
@@ -17228,8 +17497,8 @@ function AltUI.CreateAccountMatrixPane(panel, subArea, AddHelpFn, openAltActionM
     local helpBtn = AddHelpFn(
         topBar, topBar,
         L["Help: Account Summary Matrix"],
-        L["Compares every character across level, live estimated rested XP, professions, ready craft cooldowns, free bag slots, pending mail, lockouts, reputations, marks, and gold at a glance."],
-        L["Click any column header to sort, toggle the pocket-watch icon for Resets & Reputations, click a row to inspect that character, or right-click for Armory / remove."],
+        L["Compares every character across level, live estimated rested XP, professions, ready craft cooldowns, free bag slots, pending mail, lockouts, reputations, marks, and gold at a glance. Characters marked [Deleted] are excluded from totals."],
+        L["Click any column header to sort, toggle the pocket-watch icon for Resets & Reputations, click a row to inspect that character, or right-click for Armory / mark deleted / remove."],
         "RIGHT", "RIGHT", -2, 0
     )
 
@@ -17502,10 +17771,13 @@ function AltUI.CreateAccountMatrixPane(panel, subArea, AddHelpFn, openAltActionM
         local curKey = CurrentAltKey()
         local isCurrent = (alt.key == curKey)
         local isSelected = (alt.key == panel._selectedKey)
+        local isDeleted = (alt.deleted == true)
 
         if isSelected then
             Theme:ApplyBackdrop(row, "surface", pal)
             row.statusBar:SetColorTexture(1.0, 0.82, 0.12, 1.0)
+        elseif isDeleted then
+            row.statusBar:SetColorTexture(0.85, 0.25, 0.25, 0.72)
         elseif isCurrent then
             row.statusBar:SetColorTexture(0.24, 0.86, 0.46, 0.95)
         else
@@ -17515,19 +17787,24 @@ function AltUI.CreateAccountMatrixPane(panel, subArea, AddHelpFn, openAltActionM
         local coords = alt.classFile and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[alt.classFile]
         if coords then
             row.classIcon:SetTexCoord(coords[1] + 0.02, coords[2] - 0.02, coords[3] + 0.02, coords[4] - 0.02)
+            if row.classIcon.SetDesaturated then row.classIcon:SetDesaturated(isDeleted) end
+            row.classIcon:SetAlpha(isDeleted and 0.55 or 1.0)
             row.classIcon:Show()
         else
+            if row.classIcon.SetDesaturated then row.classIcon:SetDesaturated(false) end
+            row.classIcon:SetAlpha(1.0)
             row.classIcon:Hide()
         end
         local fac = alt.faction or (Compat.ResolveCharacterFaction and Compat.ResolveCharacterFaction(alt.fullName or alt.name or alt.key))
         local facIco = (fac and Compat.FactionIconMarkup and Compat.FactionIconMarkup(fac, 11)) or ""
-        local hex = Compat.ClassHex(alt.classFile)
+        local hex = isDeleted and "|cff8d98a6" or Compat.ClassHex(alt.classFile)
         local disp = alt.fullName or alt.name or alt.key or "?"
         local lvl = tonumber(alt.level) or 0
         local wBadge = FormatAltWorldBadge(alt, panel._worldScope == "all")
-        row.col1Top:SetText(("%s%s%s|r"):format(facIco, hex, disp))
+        local delBadge = isDeleted and (" |cfff54747[" .. L["Deleted"] .. "]|r") or ""
+        row.col1Top:SetText(("%s%s%s|r%s"):format(facIco, hex, disp, delBadge))
 
-        local lvlCol = (lvl >= 60) and "|cff3fb950" or "|cffd8dde6"
+        local lvlCol = isDeleted and "|cff8d98a6" or ((lvl >= 60) and "|cff3fb950" or "|cffd8dde6")
         local ilvlTag = (not compact and alt.itemLevel and alt.itemLevel > 0) and (" · iLvl " .. math.floor(alt.itemLevel)) or ""
         local curTag = isCurrent and (" |cff3fb950[" .. L["Current"] .. "]|r") or wBadge
         row.col1Bot:SetText(lvlCol .. L["Lv %d"]:format(lvl) .. "|r" .. ilvlTag .. curTag)
@@ -17594,7 +17871,7 @@ function AltUI.CreateAccountMatrixPane(panel, subArea, AddHelpFn, openAltActionM
             local rawXpFrac = math.max(0, math.min(1, xpVal / xpMax))
             local xpPct = math.floor(rawXpFrac * 100 + 0.5)
             local xpFrac = math.max(0.02, rawXpFrac)
-            local restPct = ResolveAltRestedInfo(alt)
+            local restPct = (not isDeleted and ResolveAltRestedInfo(alt)) or 0
             row.xpBarFill:SetColorTexture(0.56, 0.32, 0.86, 0.90)
             row.xpBarFill:SetWidth(math.max(2, math.floor(barW * xpFrac)))
             if restPct > 0 then
@@ -17607,7 +17884,9 @@ function AltUI.CreateAccountMatrixPane(panel, subArea, AddHelpFn, openAltActionM
                 row.col2Top:SetText(("%d%%"):format(xpPct))
             end
         end
-        if lockCount > 0 then
+        if isDeleted then
+            row.col2Bot:SetText("|cfff54747" .. L["Not on account"] .. "|r")
+        elseif lockCount > 0 then
             row.col2Bot:SetText("|cffff9b3d" .. ((lockCount == 1) and L["1 lockout"] or L["%d lockouts"]:format(lockCount)) .. "|r")
         else
             local seenStr = isCurrent and ("|cff3fb950" .. L["Current"] .. "|r") or Compat.FormatRelativeTime(alt.lastActive, L)
@@ -17617,7 +17896,7 @@ function AltUI.CreateAccountMatrixPane(panel, subArea, AddHelpFn, openAltActionM
 
         -- Col 3: Professions + Craft Cooldown + Free Bags + Mail
         local profStr = FormatShortProfList(alt, compact)
-        if hasReadyCraft then
+        if not isDeleted and hasReadyCraft then
             profStr = (profStr ~= "-" and (profStr .. " ") or "") .. "|cff3fb950[" .. L["Ready"] .. "]|r"
         end
         row.col3Top:SetText(profStr)
@@ -17632,9 +17911,14 @@ function AltUI.CreateAccountMatrixPane(panel, subArea, AddHelpFn, openAltActionM
         row.col3Bot:SetText(bagPart)
 
         -- Col 4: Gold + % share
-        row.col4Top:SetText(Compat.FormatMoney(alt.money or 0))
-        local pct = (matrixState.totalMoney > 0) and math.floor(((tonumber(alt.money) or 0) / matrixState.totalMoney) * 100 + 0.5) or 0
-        row.col4Bot:SetText((matrixState.totalMoney > 0) and ("|cffffd24d" .. pct .. "%|r") or "")
+        if isDeleted then
+            row.col4Top:SetText("|cff8d98a6" .. Compat.FormatMoney(alt.money or 0) .. "|r")
+            row.col4Bot:SetText("|cff8d98a6" .. L["Excluded"] .. "|r")
+        else
+            row.col4Top:SetText(Compat.FormatMoney(alt.money or 0))
+            local pct = (matrixState.totalMoney > 0) and math.floor(((tonumber(alt.money) or 0) / matrixState.totalMoney) * 100 + 0.5) or 0
+            row.col4Bot:SetText((matrixState.totalMoney > 0) and ("|cffffd24d" .. pct .. "%|r") or "")
+        end
     end)
 
     colHeader:SetPoint("TOPLEFT", kpiBar, "BOTTOMLEFT", 3, -3)
@@ -17645,13 +17929,21 @@ function AltUI.CreateAccountMatrixPane(panel, subArea, AddHelpFn, openAltActionM
 
     local function UpdateColHeadersAndTheme()
         local p = Theme:GetPalette()
-        local isBlizz = Theme:IsBlizzard(p) or (p and p.key == "native")
+        local isBlizz = Theme:IsBlizzard(p)
+        local isNative = (p and p.key == "native")
         if isBlizz then
-            colHdrBg:SetVertexColor(0.16, 0.12, 0.08, 1.0)
-            colHdrLine:SetVertexColor(0.74, 0.58, 0.24, 0.90)
+            colHdrBg:SetVertexColor(0.11, 0.10, 0.09, 1.0)
+            colHdrLine:SetVertexColor(0.68, 0.56, 0.28, 0.85)
+        elseif isNative then
+            colHdrBg:SetVertexColor(0.16, 0.13, 0.09, 1.0)
+            colHdrLine:SetVertexColor(0.78, 0.62, 0.24, 0.90)
         else
-            colHdrBg:SetVertexColor(0.11, 0.13, 0.17, 1.0)
+            colHdrBg:SetVertexColor(0.09, 0.11, 0.15, 1.0)
             colHdrLine:SetVertexColor(0.30, 0.62, 0.95, 0.65)
+        end
+        if titleLbl and p then
+            local gc = p.textGold or p.accent or { 1.0, 0.82, 0.0 }
+            titleLbl:SetTextColor(gc[1], gc[2], gc[3])
         end
         local hdrW = math.max(260, math.floor((colHeader:GetWidth() or (frame:GetWidth() or 320) - 16) + 0.5))
         local hdrChanged = (matrixState.lastHdrW == nil) or (math.abs(matrixState.lastHdrW - hdrW) >= 2)
@@ -17745,21 +18037,23 @@ function AltUI.CreateAccountMatrixPane(panel, subArea, AddHelpFn, openAltActionM
                 titleLbl:SetPoint("LEFT", topBar, "LEFT", 4, 0)
             end
             titleLbl:SetPoint("RIGHT", sortBtn, "LEFT", -6, 0)
-            titleLbl:SetText(("%s (%d)"):format(matrixMode == "resets" and L["Resets & Reputations"] or L["Account Matrix"], #list))
-
-            Theme:SetIconToggle(sortBtn, panel._sortBy ~= "recent", { 0.35, 0.78, 1.0 })
-
-            local totMoney, totFree, maxRestedCnt, readyCraftCnt = 0, 0, 0, 0
+            local activeCnt, totMoney, totFree, maxRestedCnt, readyCraftCnt = 0, 0, 0, 0, 0
             for _, alt in ipairs(list) do
-                totMoney = totMoney + (tonumber(alt.money) or 0)
-                totFree = totFree + (tonumber(alt.bagFree) or 0)
-                if (tonumber(alt.level) or 0) < 60 and ResolveAltRestedInfo(alt) >= 100 then
-                    maxRestedCnt = maxRestedCnt + 1
-                end
-                if ns.Alts and ns.Alts.HasReadyCraftCooldown and ns.Alts:HasReadyCraftCooldown(alt) then
-                    readyCraftCnt = readyCraftCnt + 1
+                if type(alt) == "table" and not alt.deleted then
+                    activeCnt = activeCnt + 1
+                    totMoney = totMoney + (tonumber(alt.money) or 0)
+                    totFree = totFree + (tonumber(alt.bagFree) or 0)
+                    if (tonumber(alt.level) or 0) < 60 and ResolveAltRestedInfo(alt) >= 100 then
+                        maxRestedCnt = maxRestedCnt + 1
+                    end
+                    if ns.Alts and ns.Alts.HasReadyCraftCooldown and ns.Alts:HasReadyCraftCooldown(alt) then
+                        readyCraftCnt = readyCraftCnt + 1
+                    end
                 end
             end
+            titleLbl:SetText(("%s (%d)"):format(matrixMode == "resets" and L["Resets & Reputations"] or L["Account Matrix"], activeCnt))
+
+            Theme:SetIconToggle(sortBtn, panel._sortBy ~= "recent", { 0.35, 0.78, 1.0 })
             matrixState.totalMoney = totMoney
             local scopeArg = AltUI.NormalizeWorldScope(panel._worldScope)
             local kpiMoney = (Store and Store.GetTotalAltsGold and Store:GetTotalAltsGold(scopeArg, true)) or totMoney
@@ -17857,8 +18151,9 @@ function SocialPanels:CreateAltsPanel(parent)
         end
         if MenuUtil and MenuUtil.CreateContextMenu then
             MenuUtil.CreateContextMenu(anchor, function(_, root)
-                local hex = Compat.ClassHex(altData.classFile)
-                root:CreateTitle(hex .. (altData.fullName or altData.name or altData.key) .. "|r")
+                local hex = altData.deleted and "|cff8d98a6" or Compat.ClassHex(altData.classFile)
+                local delTitleTag = altData.deleted and (" |cfff54747[" .. L["Deleted"] .. "]|r") or ""
+                root:CreateTitle(hex .. (altData.fullName or altData.name or altData.key) .. "|r" .. delTitleTag)
                 root:CreateButton(L["Inspect Character"], function() SelectSubTab("overview") end)
                 root:CreateButton(L["Items"], function() SelectSubTab("items") end)
                 root:CreateButton(L["Gear"], function() SelectSubTab("gear") end)
@@ -17869,7 +18164,28 @@ function SocialPanels:CreateAltsPanel(parent)
                 end)
                 root:CreateDivider()
                 root:CreateButton(L["Web Armory Link"], CopyArmory)
+                if ns.Alts and ns.Alts.VerifyAccountAltsExistence then
+                    root:CreateButton(L["Recheck Deleted Alts"], function()
+                        ns.Alts:VerifyAccountAltsExistence({ force = true, verbose = true })
+                        panel:Refresh(false)
+                    end)
+                end
                 if altData.key ~= CurrentAltKey() then
+                    if altData.deleted then
+                        root:CreateButton("|cff3fb950" .. L["Restore as Active"] .. "|r", function()
+                            if ns.Alts and ns.Alts.SetAltDeleted then
+                                ns.Alts:SetAltDeleted(altData.key, false, "manual")
+                            end
+                            panel:Refresh(false)
+                        end)
+                    else
+                        root:CreateButton("|cffffb833" .. L["Mark as Deleted"] .. "|r", function()
+                            if ns.Alts and ns.Alts.SetAltDeleted then
+                                ns.Alts:SetAltDeleted(altData.key, true, "manual")
+                            end
+                            panel:Refresh(false)
+                        end)
+                    end
                     root:CreateButton("|cfff54747" .. L["Remove Alt"] .. "|r", function()
                         OpenAltRemoveModal(altData, function()
                             panel._userPickedAlt = false
@@ -17908,8 +18224,8 @@ function SocialPanels:CreateAltsPanel(parent)
         topBar,
         topBar,
         L["Help: Select Character & Armory"],
-        L["Switches between your recorded characters and WoW Forever worlds (PvP / PvE) to inspect overview stats, gear, items, recipes, and gold."],
-        L["Select any character or click the map icon beside it to switch worlds, use the sub-tabs below for Alts, Overview, Items, Gear, and Account Matrix, or open Armory / Remove inside the character menu."],
+        L["Switches between your recorded characters and WoW Forever worlds (PvP / PvE) to inspect overview stats, gear, items, recipes, and gold. Deleted same-faction characters are tagged [Deleted] and excluded from totals."],
+        L["Select any character or click the map icon beside it to switch worlds, use the sub-tabs below for Alts, Overview, Items, Gear, and Account Matrix, or open Armory / Recheck Deleted Alts / Remove inside the character menu."],
         "RIGHT",
         "RIGHT",
         -2,
@@ -18117,10 +18433,13 @@ function SocialPanels:CreateAltsPanel(parent)
         local curKey = CurrentAltKey()
         local isCurrent = (alt.key == curKey)
         local isSelected = (alt.key == panel._selectedKey)
+        local isDeleted = (alt.deleted == true)
 
         if isSelected then
             Theme:ApplyBackdrop(row, "surface", pal)
             row.statusBar:SetColorTexture(1.0, 0.82, 0.12, 1.0)
+        elseif isDeleted then
+            row.statusBar:SetColorTexture(0.85, 0.25, 0.25, 0.72)
         elseif isCurrent then
             row.statusBar:SetColorTexture(0.24, 0.86, 0.46, 0.95)
         else
@@ -18130,47 +18449,56 @@ function SocialPanels:CreateAltsPanel(parent)
         local coords = alt.classFile and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[alt.classFile]
         if coords then
             row.classIcon:SetTexCoord(coords[1] + 0.02, coords[2] - 0.02, coords[3] + 0.02, coords[4] - 0.02)
+            if row.classIcon.SetDesaturated then row.classIcon:SetDesaturated(isDeleted) end
+            row.classIcon:SetAlpha(isDeleted and 0.55 or 1.0)
             row.classIcon:Show()
         else
+            if row.classIcon.SetDesaturated then row.classIcon:SetDesaturated(false) end
+            row.classIcon:SetAlpha(1.0)
             row.classIcon:Hide()
         end
 
         local fac = alt.faction or (Compat.ResolveCharacterFaction and Compat.ResolveCharacterFaction(alt.fullName or alt.name or alt.key))
         local facIco = (fac and Compat.FactionIconMarkup and Compat.FactionIconMarkup(fac, 12)) or ""
-        local hex = Compat.ClassHex(alt.classFile)
+        local hex = isDeleted and "|cff8d98a6" or Compat.ClassHex(alt.classFile)
         local disp = alt.fullName or alt.name or alt.key or "?"
         local lvl = tonumber(alt.level) or 0
         row.nameText:SetText(("%s%s%s|r |cffc6ceda%s|r"):format(facIco, hex, disp, L["Lv %d"]:format(lvl)))
-        row.goldText:SetText(Compat.FormatMoney(alt.money or 0))
+        local moneyStr = Compat.FormatMoney(alt.money or 0)
+        row.goldText:SetText(isDeleted and ("|cff8d98a6" .. moneyStr .. "|r") or moneyStr)
 
         local badgeParts = {}
-        if ns.Alts and ns.Alts.GetMailStatus then
-            local hasMail, ageDays = ns.Alts:GetMailStatus(alt)
-            if hasMail then
-                if ageDays >= 15 then
-                    badgeParts[#badgeParts + 1] = ("|cfff54747[%s %dd!]|r"):format(L["Mailbox"], ageDays)
-                else
-                    badgeParts[#badgeParts + 1] = "|cffffd24d[" .. L["Mailbox"] .. "]|r"
+        if isDeleted then
+            badgeParts[#badgeParts + 1] = "|cfff54747[" .. L["Deleted"] .. "]|r"
+        else
+            if ns.Alts and ns.Alts.GetMailStatus then
+                local hasMail, ageDays = ns.Alts:GetMailStatus(alt)
+                if hasMail then
+                    if ageDays >= 15 then
+                        badgeParts[#badgeParts + 1] = ("|cfff54747[%s %dd!]|r"):format(L["Mailbox"], ageDays)
+                    else
+                        badgeParts[#badgeParts + 1] = "|cffffd24d[" .. L["Mailbox"] .. "]|r"
+                    end
                 end
             end
-        end
-        if ns.Alts and ns.Alts.HasReadyCraftCooldown and ns.Alts:HasReadyCraftCooldown(alt) then
-            badgeParts[#badgeParts + 1] = "|cff3fb950[" .. L["Craft Ready"] .. "]|r"
-        end
-        if lvl < 60 then
-            local rPct, isEst = ResolveAltRestedInfo(alt)
-            if rPct > 0 then
-                local pref = isEst and "~" or ""
-                badgeParts[#badgeParts + 1] = (rPct >= 148)
-                    and ("|cff58a6ff[" .. L["150% MAX"] .. "]|r")
-                    or ("|cff58a6ff[" .. pref .. rPct .. "%]|r")
+            if ns.Alts and ns.Alts.HasReadyCraftCooldown and ns.Alts:HasReadyCraftCooldown(alt) then
+                badgeParts[#badgeParts + 1] = "|cff3fb950[" .. L["Craft Ready"] .. "]|r"
             end
-        end
-        local bagCap = alt.bagTotal or 0
-        local bagFree = tonumber(alt.bagFree) or 0
-        if bagCap > 0 and bagFree <= 3 then
-            local bCol = (bagFree <= 1) and "|cfff54747" or "|cffff9b3d"
-            badgeParts[#badgeParts + 1] = bCol .. "[" .. L["%d free"]:format(bagFree) .. "]|r"
+            if lvl < 60 then
+                local rPct, isEst = ResolveAltRestedInfo(alt)
+                if rPct > 0 then
+                    local pref = isEst and "~" or ""
+                    badgeParts[#badgeParts + 1] = (rPct >= 148)
+                        and ("|cff58a6ff[" .. L["150% MAX"] .. "]|r")
+                        or ("|cff58a6ff[" .. pref .. rPct .. "%]|r")
+                end
+            end
+            local bagCap = alt.bagTotal or 0
+            local bagFree = tonumber(alt.bagFree) or 0
+            if bagCap > 0 and bagFree <= 3 then
+                local bCol = (bagFree <= 1) and "|cfff54747" or "|cffff9b3d"
+                badgeParts[#badgeParts + 1] = bCol .. "[" .. L["%d free"]:format(bagFree) .. "]|r"
+            end
         end
         row.badgesText:SetText(table.concat(badgeParts, " "))
 
@@ -18192,10 +18520,15 @@ function SocialPanels:CreateAltsPanel(parent)
         end
         row.profText:SetText(#profParts > 0 and table.concat(profParts, " · ") or L["No professions learned"])
 
-        local lockCount = (ns.Alts and ns.Alts.GetLockouts) and #ns.Alts:GetLockouts(alt) or 0
-        local rightFoot = isCurrent and ("|cff3fb950" .. L["Current"] .. "|r") or Compat.FormatRelativeTime(alt.lastActive, L)
-        if lockCount > 0 then
-            rightFoot = ("|cffff9b3d%s|r · %s"):format((lockCount == 1) and L["1 lockout"] or L["%d lockouts"]:format(lockCount), rightFoot)
+        local lockCount = (not isDeleted and ns.Alts and ns.Alts.GetLockouts) and #ns.Alts:GetLockouts(alt) or 0
+        local rightFoot
+        if isDeleted then
+            rightFoot = "|cfff54747" .. L["Not on account"] .. "|r"
+        else
+            rightFoot = isCurrent and ("|cff3fb950" .. L["Current"] .. "|r") or Compat.FormatRelativeTime(alt.lastActive, L)
+            if lockCount > 0 then
+                rightFoot = ("|cffff9b3d%s|r · %s"):format((lockCount == 1) and L["1 lockout"] or L["%d lockouts"]:format(lockCount), rightFoot)
+            end
         end
         row.seenText:SetText(rightFoot)
     end)
@@ -18229,8 +18562,8 @@ function SocialPanels:CreateAltsPanel(parent)
         charHeader,
         charHeader,
         L["Help: Character Inspector & Actions"],
-        L["Displays the selected character's full profile and character management actions."],
-        L["Click 'Actions' to view the Web Armory link or remove an offline alt, and switch between 'Overview', 'Items', 'Gear', and 'Account' below."],
+        L["Displays the selected character's full profile and character management actions. Same-faction deleted characters are detected automatically, badged [Deleted], and excluded from gold and Mailbox totals."],
+        L["Click 'Actions' to view Armory, mark/restore a deleted character, or remove an offline alt; switch between 'Overview', 'Items', 'Gear', and 'Account' below."],
         "RIGHT",
         "RIGHT",
         -6,
@@ -18241,7 +18574,7 @@ function SocialPanels:CreateAltsPanel(parent)
                 {
                     title = L["Alts Roster & Gold Vault"],
                     tag = "1/4 · " .. L["Alts"],
-                    text = L["Select any alt on the left or hover the bottom bar for total gold."],
+                    text = L["Select any alt on the left or hover the bottom bar for total gold. Characters marked [Deleted] stay listed at the bottom without adding to your gold."],
                     target = function()
                         if rosterPane and rosterPane:IsShown() then
                             return rosterPane
@@ -18252,7 +18585,7 @@ function SocialPanels:CreateAltsPanel(parent)
                 {
                     title = L["Help: Character Inspector & Actions"],
                     tag = "2/4 · " .. L["Character"],
-                    text = L["Shows level, zone, and Armory or management menu via Actions."],
+                    text = L["Shows level, zone, and Armory, deleted status toggle, or removal via Actions."],
                     target = function()
                         return (charHeader and charHeader:IsShown() and charHeader) or inspectorPane
                     end,
@@ -18527,6 +18860,7 @@ function SocialPanels:CreateAltsPanel(parent)
             .. ":" .. tostring(type(altData.reputations) == "table" and #altData.reputations or 0)
             .. ":" .. tostring(type(altData.marks) == "table" and #altData.marks or 0)
             .. ":" .. tostring(instSt and instSt.used or 0)
+            .. ":" .. (altData.deleted and "1" or "0")
         if (not resetScroll)
             and panel._overviewSigKey == ovSig
             and panel._overviewRenderedAt
@@ -18629,6 +18963,12 @@ function SocialPanels:CreateAltsPanel(parent)
             yOff = yOff + 8
         end
 
+        -- 0. Deleted Status Banner (when character was removed from account)
+        if altData.deleted then
+            AddLine("|cfff54747" .. L["Deleted Character"] .. "|r", L["Excluded from gold and mail"], 0.96, 0.36, 0.36, 0.90, 0.65, 0.65, 19)
+            AddSep()
+        end
+
         -- 1. Experience / Live Estimated Rested Progress + Item Level
         local lvl = tonumber(altData.level) or 0
         if lvl >= 60 then
@@ -18639,7 +18979,10 @@ function SocialPanels:CreateAltsPanel(parent)
             local xpMaxVal = math.max(1, tonumber(altData.xpMax) or 1)
             local xpFrac = math.max(0, math.min(1, xpVal / xpMaxVal))
             local xpPct = math.floor(xpFrac * 100 + 0.5)
-            local restPct, isEst, etaSec, wasResting = ResolveAltRestedInfo(altData)
+            local restPct, isEst, etaSec, wasResting = 0, false, nil, false
+            if not altData.deleted then
+                restPct, isEst, etaSec, wasResting = ResolveAltRestedInfo(altData)
+            end
             local restTag = ""
             if restPct > 0 then
                 if restPct >= 148 then
@@ -18653,7 +18996,7 @@ function SocialPanels:CreateAltsPanel(parent)
             local barText = ("%s %d · %d%%%s"):format(L["Level"], lvl, xpPct, restTag)
             local subFrac = (restPct > 0) and math.min(1, xpFrac + (restPct / 100)) or nil
             AddBar(xpFrac, 0.58, 0.34, 0.88, barText, subFrac, 0.25, 0.56, 0.96)
-            if isEst or (etaSec and etaSec > 60 and restPct < 150) then
+            if (not altData.deleted) and (isEst or (etaSec and etaSec > 60 and restPct < 150)) then
                 local restDesc = wasResting and L["Inn/City Rest Estimate"] or L["Outdoors Rest Estimate"]
                 local restRight = (etaSec and etaSec > 60 and restPct < 150)
                     and L["MAX in %s"]:format(FormatDurationCompact(etaSec))
@@ -18735,6 +19078,9 @@ function SocialPanels:CreateAltsPanel(parent)
         local charGoldLabel = altData.fullName or altData.name or "?"
         local myMoney = tonumber(altData.money) or 0
         local charGold = Compat.FormatMoney(myMoney)
+        if altData.deleted then
+            charGold = "|cff8d98a6" .. charGold .. " (" .. L["Excluded"] .. ")|r"
+        end
         AddLine(L["Gold (%s)"]:format(charGoldLabel), charGold, 1.0, 0.84, 0.25, 1.0, 1.0, 1.0, 18)
         local altFac = altData.faction or true
         local scopeArg = AltUI.NormalizeWorldScope(panel._worldScope)
@@ -19686,26 +20032,35 @@ function SocialPanels:CreateAltsPanel(parent)
         end
         btnActions:SetEnabled(true)
 
+        local isDeleted = (altData.deleted == true)
         local coords = altData.classFile and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[altData.classFile]
         if coords then
             charIcon:SetTexCoord(coords[1] + 0.02, coords[2] - 0.02, coords[3] + 0.02, coords[4] - 0.02)
+            if charIcon.SetDesaturated then charIcon:SetDesaturated(isDeleted) end
+            charIcon:SetAlpha(isDeleted and 0.55 or 1.0)
             charIcon:Show()
         else
+            if charIcon.SetDesaturated then charIcon:SetDesaturated(false) end
+            charIcon:SetAlpha(1.0)
             charIcon:Hide()
         end
 
         local fac = altData.faction or (Compat.ResolveCharacterFaction and Compat.ResolveCharacterFaction(altData.fullName or altData.name or altData.key))
         local facIco = (fac and Compat.FactionIconMarkup and Compat.FactionIconMarkup(fac, 14)) or ""
-        local hex = Compat.ClassHex(altData.classFile)
+        local hex = isDeleted and "|cff8d98a6" or Compat.ClassHex(altData.classFile)
         local disp = altData.fullName or altData.name or altData.key or "?"
         local lvl = tonumber(altData.level) or 0
         local classLoc = altData.className or (altData.classFile and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[altData.classFile]) or altData.classFile or ""
         local raceLoc = altData.raceName or ""
         local rc = (raceLoc ~= "" and classLoc ~= "") and (raceLoc .. " " .. classLoc) or (classLoc ~= "" and classLoc or raceLoc)
         local wBadge = FormatAltWorldBadge(altData, AltUI.NormalizeWorldScope(panel._worldScope) ~= "pool")
-        charTitleLbl:SetText(("%s%s%s|r |cffc6ceda· %s|r"):format(facIco, hex, disp, L["Lv %d"]:format(lvl)))
+        local delBadge = isDeleted and (" |cfff54747[" .. L["Deleted"] .. "]|r") or ""
+        charTitleLbl:SetText(("%s%s%s|r |cffc6ceda· %s|r%s"):format(facIco, hex, disp, L["Lv %d"]:format(lvl), delBadge))
 
         local subParts = {}
+        if isDeleted then
+            subParts[#subParts + 1] = "|cfff54747" .. L["No longer exists on account"] .. "|r"
+        end
         if wBadge ~= "" then
             subParts[#subParts + 1] = wBadge:gsub("^%s+", "")
         end
@@ -20065,13 +20420,15 @@ function SocialPanels:CreateAltsPanel(parent)
                     root:CreateDivider()
                     root:CreateTitle(L["Select Character"])
                     for _, rec in ipairs(list) do
-                        local hex = Compat.ClassHex(rec.classFile)
-                        local mailTag = rec.hasMail and (" |cffffd24d[" .. L["Mailbox"] .. "]|r") or ""
+                        local hex = rec.deleted and "|cff8d98a6" or Compat.ClassHex(rec.classFile)
+                        local delTag = rec.deleted and (" |cfff54747[" .. L["Deleted"] .. "]|r") or ""
+                        local mailTag = (not rec.deleted and rec.hasMail) and (" |cffffd24d[" .. L["Mailbox"] .. "]|r") or ""
                         local wBadge = FormatAltWorldBadge(rec, AltUI.NormalizeWorldScope(panel._worldScope) ~= "pool")
-                        local lbl = ("%s%s|r%s |cffc6ceda(%s)|r · %s%s"):format(
+                        local lbl = ("%s%s|r%s%s |cffc6ceda(%s)|r · %s%s"):format(
                             hex,
                             rec.fullName or rec.name or rec.key,
                             wBadge,
+                            delTag,
                             L["Lv %d"]:format(tonumber(rec.level) or 0),
                             Compat.FormatMoney(rec.money or 0),
                             mailTag
@@ -20097,7 +20454,28 @@ function SocialPanels:CreateAltsPanel(parent)
                             ns.UI:OpenCopyModal(url, L["Web Armory Link"], L["Blizzard's addon sandbox prohibits external internet requests. Copy this link to open your Web Armory in a browser:"])
                         end
                     end)
+                    if ns.Alts and ns.Alts.VerifyAccountAltsExistence then
+                        root:CreateButton(L["Recheck Deleted Alts"], function()
+                            ns.Alts:VerifyAccountAltsExistence({ force = true, verbose = true })
+                            panel:Refresh(false)
+                        end)
+                    end
                     if selectedAlt.key ~= CurrentAltKey() then
+                        if selectedAlt.deleted then
+                            root:CreateButton("|cff3fb950" .. L["Restore as Active"] .. "|r", function()
+                                if ns.Alts and ns.Alts.SetAltDeleted then
+                                    ns.Alts:SetAltDeleted(selectedAlt.key, false, "manual")
+                                end
+                                panel:Refresh(false)
+                            end)
+                        else
+                            root:CreateButton("|cffffb833" .. L["Mark as Deleted"] .. "|r", function()
+                                if ns.Alts and ns.Alts.SetAltDeleted then
+                                    ns.Alts:SetAltDeleted(selectedAlt.key, true, "manual")
+                                end
+                                panel:Refresh(false)
+                            end)
+                        end
                         root:CreateButton("|cfff54747" .. L["Remove Alt"] .. "|r", function()
                             OpenAltRemoveModal(selectedAlt, function()
                                 panel._userPickedAlt = false
@@ -20244,7 +20622,13 @@ function SocialPanels:CreateAltsPanel(parent)
             Theme:SetIconToggle(panel._worldBtn, scopeArg ~= "pool", { 0.35, 0.78, 1.0 })
         end
         if (not isNarrow and not isAcct) or activeSub == "alts" then
-            rosterTitleLbl:SetText(("%s (%d)"):format(L["My Alts"], #list))
+            local activeRosterCnt = 0
+            for _, rec in ipairs(list) do
+                if type(rec) == "table" and not rec.deleted then
+                    activeRosterCnt = activeRosterCnt + 1
+                end
+            end
+            rosterTitleLbl:SetText(("%s (%d)"):format(L["My Alts"], activeRosterCnt))
             Theme:SetIconToggle(rosterSortBtn, panel._sortBy ~= "recent", { 0.35, 0.78, 1.0 })
             local totGold = (Store and Store.GetTotalAltsGold and Store:GetTotalAltsGold(scopeArg, true)) or 0
             local curFac = Compat.PlayerFaction and Compat.PlayerFaction() or nil
@@ -20439,6 +20823,11 @@ function SocialPanels:CreateAltsPanel(parent)
                     else
                         panel:Relayout()
                     end
+                end
+            end)
+            C_Timer.After(0.15, function()
+                if panel:IsShown() and ns.Alts and ns.Alts.VerifyAccountAltsExistence then
+                    ns.Alts:VerifyAccountAltsExistence()
                 end
             end)
         else
@@ -21068,6 +21457,7 @@ function SocialPanels:OpenBNetWatchlistPickerModal()
         end
 
         bnetPickerModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local p = Theme:GetPalette()
@@ -21627,6 +22017,7 @@ function SocialPanels:OpenFolderBatchModal(initialFolder)
         end)
 
         folderBatchModal = m
+        SocialPanels:TrackModal(m)
     end
 
     local p = Theme:GetPalette()
@@ -21687,4 +22078,33 @@ function SocialPanels:FlushActiveChatDraft()
     end
     local cleanTrim = (Compat and Compat.Trim and Compat.Trim(rawTxt)) or rawTxt:match("^%s*(.-)%s*$") or ""
     ns.Chat:SetQuickReplyDraft(slotKey, (cleanTrim ~= "") and rawTxt or "")
+end
+
+if Theme and Theme.RegisterListener then
+    Theme:RegisterListener(function()
+        local p = Theme:GetPalette()
+        for _, entry in ipairs(SocialPanels._trackedModals or {}) do
+            local m = entry and entry.frame
+            if m and m.IsShown and m:IsShown() then
+                if m._solidOpaqueBg and p and p.windowBg then
+                    m._solidOpaqueBg:SetVertexColor(p.windowBg[1], p.windowBg[2], p.windowBg[3], 1.0)
+                end
+                Theme:ApplyBackdrop(m, "window", p)
+                local titleObj = m.title or m._title or m.titleFs
+                if titleObj and titleObj.SetTextColor and p then
+                    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+                    titleObj:SetTextColor(gc[1], gc[2], gc[3])
+                end
+                if m.scroll and m.scroll.RefreshTheme then m.scroll:RefreshTheme() end
+                if m.list and m.list.RefreshTheme then m.list:RefreshTheme() end
+                SocialPanels._RefreshModalSubtreeTheme(m, p, 4)
+                if type(entry.refresh) == "function" then
+                    entry.refresh(m, p)
+                end
+                if Theme.SyncSubtreeLayers then
+                    Theme:SyncSubtreeLayers(m, 8)
+                end
+            end
+        end
+    end)
 end

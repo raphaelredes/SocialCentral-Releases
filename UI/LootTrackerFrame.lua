@@ -153,6 +153,10 @@ local function ShowItemTooltipSafe(owner, itemLink, itemID, itemRec)
             table.concat(rightBits, " · "),
             1, 1, 1, 0.85, 0.90, 0.96
         )
+        if itemRec.keyNote and itemRec.keyNote ~= "" then
+            local zPre = (itemRec.keyZone and itemRec.keyZone ~= "") and (tostring(itemRec.keyZone) .. ": ") or ""
+            GameTooltip:AddLine("|cffffb833" .. zPre .. tostring(itemRec.keyNote) .. "|r", 1.0, 0.78, 0.32, true)
+        end
         if itemRec.bossName and itemRec.bossName ~= "" then
             GameTooltip:AddLine("|cff9da7b5" .. tostring(itemRec.bossName) .. "|r", 0.72, 0.78, 0.86)
         end
@@ -285,19 +289,11 @@ local function OpenHeaderContextMenu(owner)
                 LootTrackerUI._needsScrollReset = true
                 LootTrackerUI:Refresh()
             end)
-            root:CreateRadio(L["Important"], function()
-                return LootTrackerUI.filterMode ~= "all"
-            end, function()
-                LootTrackerUI.filterMode = "important"
-                LootTrackerUI._needsScrollReset = true
-                LootTrackerUI:Refresh()
-            end)
-            root:CreateRadio(L["All"], function()
-                return LootTrackerUI.filterMode == "all"
-            end, function()
-                LootTrackerUI.filterMode = "all"
-                LootTrackerUI._needsScrollReset = true
-                LootTrackerUI:Refresh()
+        end
+        if ns.LootRollUI and ns.LootRollUI.OpenResultsWindow then
+            root:CreateDivider()
+            root:CreateButton(L["Open Roll Results (Dice)"], function()
+                ns.LootRollUI:OpenResultsWindow()
             end)
         end
         root:CreateDivider()
@@ -610,18 +606,6 @@ local function UpdateWindowThemeAndFonts(f)
         Theme:SetButtonActive(f.viewPlayersBtn, LootTrackerUI.viewMode == "players", "tab")
         Theme:AutoFitButton(f.viewPlayersBtn, compact and 58 or 86, padX, 170)
     end
-    if f.filterImpBtn then
-        local impLabel = compact and L["ImportantShort"] or L["Important"]
-        if Theme.SetButtonText then Theme:SetButtonText(f.filterImpBtn, impLabel) end
-        Theme:StyleButton(f.filterImpBtn, "tab")
-        Theme:SetButtonActive(f.filterImpBtn, LootTrackerUI.filterMode ~= "all", "tab")
-        Theme:AutoFitButton(f.filterImpBtn, compact and 36 or 84, padX, 160)
-    end
-    if f.filterAllBtn then
-        Theme:StyleButton(f.filterAllBtn, "tab")
-        Theme:SetButtonActive(f.filterAllBtn, LootTrackerUI.filterMode == "all", "tab")
-        Theme:AutoFitButton(f.filterAllBtn, compact and 40 or 58, padX, 120)
-    end
     if f.clearPlayerFilterBtn then
         Theme:StyleButton(f.clearPlayerFilterBtn, "danger")
         Theme:AutoFitButton(f.clearPlayerFilterBtn, 72, 12, 180)
@@ -666,17 +650,7 @@ local function ReflowTopControls(f)
 
     if f.viewItemsBtn then f.viewItemsBtn:SetHeight(btnH) end
     if f.viewPlayersBtn then f.viewPlayersBtn:SetHeight(btnH) end
-    if f.filterImpBtn then f.filterImpBtn:SetHeight(btnH) end
-    if f.filterAllBtn then f.filterAllBtn:SetHeight(btnH) end
     if f.clearPlayerFilterBtn then f.clearPlayerFilterBtn:SetHeight(btnH) end
-
-    local wItems = (f.viewItemsBtn and math.ceil(f.viewItemsBtn:GetWidth() or 60)) or 60
-    local wPlayers = (f.viewPlayersBtn and math.ceil(f.viewPlayersBtn:GetWidth() or 78)) or 78
-    local wImp = (f.filterImpBtn and math.ceil(f.filterImpBtn:GetWidth() or 42)) or 42
-    local wAll = (f.filterAllBtn and math.ceil(f.filterAllBtn:GetWidth() or 50)) or 50
-    local grpGap = compact and 3 or 4
-    local viewTotalW = wItems + grpGap + wPlayers
-    local filterTotalW = wImp + grpGap + wAll
 
     local rowBottomY = 0
     if f.viewItemsBtn then
@@ -685,30 +659,7 @@ local function ReflowTopControls(f)
     end
     if f.viewPlayersBtn and f.viewItemsBtn then
         f.viewPlayersBtn:ClearAllPoints()
-        f.viewPlayersBtn:SetPoint("LEFT", f.viewItemsBtn, "RIGHT", grpGap, 0)
-    end
-
-    if (viewTotalW + 10 + filterTotalW) <= maxW then
-        -- Single balanced segmented toolbar: Views flush-left, Filters flush-right
-        if f.filterAllBtn then
-            f.filterAllBtn:ClearAllPoints()
-            f.filterAllBtn:SetPoint("TOPRIGHT", ctrlBar, "TOPRIGHT", 0, 0)
-        end
-        if f.filterImpBtn and f.filterAllBtn then
-            f.filterImpBtn:ClearAllPoints()
-            f.filterImpBtn:SetPoint("RIGHT", f.filterAllBtn, "LEFT", -grpGap, 0)
-        end
-    else
-        -- Clean pair wrap only when extreme narrow width or large font demands it
-        rowBottomY = -(btnH + 4)
-        if f.filterImpBtn then
-            f.filterImpBtn:ClearAllPoints()
-            f.filterImpBtn:SetPoint("TOPLEFT", ctrlBar, "TOPLEFT", 0, rowBottomY)
-        end
-        if f.filterAllBtn and f.filterImpBtn then
-            f.filterAllBtn:ClearAllPoints()
-            f.filterAllBtn:SetPoint("LEFT", f.filterImpBtn, "RIGHT", grpGap, 0)
-        end
+        f.viewPlayersBtn:SetPoint("LEFT", f.viewItemsBtn, "RIGHT", compact and 3 or 4, 0)
     end
 
     if f.clearPlayerFilterBtn and f.clearPlayerFilterBtn:IsShown() then
@@ -958,7 +909,15 @@ local function UpdateLedgerRow(row, item)
     row._itemData = item
     row._itemLink = item.itemLink
     row._itemID = item.itemID
-    row.icoBtn._tex:SetTexture(item.texture or ICON_DEFAULT)
+    local tex = item.texture
+    if (not tex or tex == "" or tex == 0 or tex == ICON_DEFAULT) and item.itemID and C_Item and C_Item.GetItemIconByID then
+        local okI, liveTex = pcall(C_Item.GetItemIconByID, item.itemID)
+        if okI and liveTex and liveTex ~= 0 and liveTex ~= "" then
+            tex = liveTex
+            item.texture = liveTex
+        end
+    end
+    row.icoBtn._tex:SetTexture((tex and tex ~= 0 and tex ~= "") and tex or ICON_DEFAULT)
 
     local qtyTxt = (item.count and item.count > 1) and (" |cffffffffx" .. tostring(item.count) .. "|r") or ""
     local clsHex = (item.holderClass and Compat and Compat.ClassHex and Compat.ClassHex(item.holderClass)) or "|cffe2e8f0"
@@ -967,8 +926,8 @@ local function UpdateLedgerRow(row, item)
     if compact then
         ApplyRowGeometry(row, true)
         local flagTxt = ""
-        if item.isSpecial then
-            flagTxt = "|cffffb833*|r "
+        if item.isSpecial or item.isKey then
+            flagTxt = "|cffffb833[" .. L["Key"] .. "]|r "
         elseif item.isQuest then
             flagTxt = "|cffffea70!|r "
         elseif item.isRecipe then
@@ -992,6 +951,8 @@ local function UpdateLedgerRow(row, item)
     local flagTxt = ""
     if item.isSpecial then
         flagTxt = "|cffffb833[" .. (item.keyZone or L["Key/Piece"]) .. "]|r "
+    elseif item.isKey then
+        flagTxt = "|cffffb833[" .. L["Key"] .. "]|r "
     elseif item.isQuest then
         flagTxt = "|cffffea70[" .. L["Quest"] .. "]|r "
     elseif item.isRecipe then
@@ -1464,8 +1425,8 @@ function LootTrackerUI:EnsureWindow()
     local helpBtn = Theme:CreateHelpButton(
         hdr,
         L["Help: Group Loot & Key Item Tracker"],
-        L["Shows on screen inside dungeons/raids or during active looted groups (never closing on ESC, and auto-tucking away when solo outside instances) with every drop, chest pickup, quest piece, key & trade alongside its holder — and warns immediately on split combinable pieces."],
-        L["Use the up/down arrow (or double-click the title bar) to collapse into a small bar, '+' / '-' to switch between the compact mini-window and full searchable list, toggle 'By Item' vs 'By Player' and 'Imp' vs 'All', right-click the header for options, or right-click any drop to whisper/link."],
+        L["Appears automatically only when your group holds or picks up combinable progression items (such as Uldaman's Staff of Prehistoria), map/boss-interactive items, or dungeon/raid keys — leaving equipment and dice rolls exclusively in the Dice Roll Results window."],
+        L["Switch between By Item and By Player, hover any item to see which door or boss it activates, click Notify /p on split alerts, or right-click the header for Roll Results (Dice) and Settings."],
         15,
         {
             target = f,
@@ -1473,25 +1434,25 @@ function LootTrackerUI:EnsureWindow()
                 {
                     title = L["1. Fixed Mini-Window & Split Alerts"],
                     tag = "1/4 · " .. L["Alerts"],
-                    text = L["Automatically appears inside dungeons/raids (or active outdoor loot groups) and auto-hides when solo outside — showing each drop beside its holder plus zone-relevant alerts for split quest sets and keys."],
+                    text = L["Automatically appears only when your party holds or loots combinable progression items, map/boss-interactive items, or dungeon keys (normal gear drops stay in the Dice Roll Results window)."],
                     target = function() return (f.alertCard and f.alertCard:IsShown() and f.alertCard) or hdr end,
                 },
                 {
                     title = L["2. Views, Filters & Compact Toggle"],
                     tag = "2/4 · " .. L["Filters"],
-                    text = L["Switch between By Item and By Player, toggle Important (Quest/Keys/Recipes/Green+) vs All Drops, or click '+' in the title bar anytime to expand to the full searchable window."],
+                    text = L["Switch between By Item and By Player to see who carries each progression piece or key, or click '+' in the title bar anytime to expand to the full searchable window."],
                     target = function() return f.ctrlBar or hdr end,
                 },
                 {
                     title = L["3. Click Player or Item Actions"],
                     tag = "3/4 · " .. L["Held Loot"],
-                    text = L["Hover items for full tooltips and current holder details, Shift+Click to link in chat, or right-click any row to whisper the holder or filter to their pickups."],
+                    text = L["Hover items to inspect which dungeon door, map mechanism, or boss they trigger, Shift+Click to link in chat, or right-click any row to whisper the holder."],
                     target = function() return (f.scroll and f.scroll.container) or f end,
                 },
                 {
                     title = L["4. Lock, Clear & Fixed HUD Options"],
                     tag = "4/4 · " .. L["Settings"],
-                    text = L["Click the arrow button (or double-click the title bar) to collapse to a small bar, use the padlock to lock movement, drag the bottom-right corner to resize, or right-click the header for Clear and Settings."],
+                    text = L["Click the arrow button (or double-click the title bar) to collapse to a small bar, use the padlock to lock movement, drag the bottom-right corner to resize, or right-click the header for Roll Results (Dice), Clear, and Settings."],
                     target = hdr,
                 },
             },
@@ -1702,9 +1663,9 @@ function LootTrackerUI:EnsureWindow()
         GameTooltip:AddLine(L["Who Has What"], 1.0, 0.85, 0.30)
         local cInfo = f._collapsedCounts
         if cInfo and cInfo.isOn == false then
-            GameTooltip:AddLine(L["Group Loot Tracker is paused. Click Enable to track who picks up every drop, quest piece, and key."], 0.88, 0.92, 0.96, true)
+            GameTooltip:AddLine(L["Key & Map Item Tracker is paused. Click Enable to track progression pieces, boss items, and dungeon keys."], 0.88, 0.92, 0.96, true)
         elseif cInfo then
-            GameTooltip:AddLine(string.format(L["Tracked drops: %d important (%d total)"], cInfo.imp or 0, cInfo.total or 0), 0.90, 0.94, 0.98)
+            GameTooltip:AddLine(string.format(L["Tracked progression & key items: %d"], cInfo.total or 0), 0.90, 0.94, 0.98)
         end
         if type(f._collapsedStatuses) == "table" and #f._collapsedStatuses > 0 then
             for _, st in ipairs(f._collapsedStatuses) do
@@ -1754,7 +1715,7 @@ function LootTrackerUI:EnsureWindow()
     disabledLbl:SetPoint("RIGHT", enableNowBtn, "LEFT", -10, 0)
     disabledLbl:SetJustifyH("LEFT")
     disabledLbl:SetWordWrap(true)
-    disabledLbl:SetText(L["Group Loot Tracker is paused. Click Enable to track who picks up every drop, quest piece, and key."])
+    disabledLbl:SetText(L["Key & Map Item Tracker is paused. Click Enable to track progression pieces, boss items, and dungeon keys."])
     f.disabledCard = disabledCard
     f.enableNowBtn = enableNowBtn
     f.disabledLbl = disabledLbl
@@ -1787,22 +1748,6 @@ function LootTrackerUI:EnsureWindow()
         LootTrackerUI:Refresh()
     end)
     f.viewPlayersBtn = viewPlayersBtn
-
-    local filterImpBtn = Theme:CreateButton(ctrlBar, 82, 20, L["Important"], "tab")
-    filterImpBtn:SetScript("OnClick", function()
-        LootTrackerUI.filterMode = "important"
-        LootTrackerUI._needsScrollReset = true
-        LootTrackerUI:Refresh()
-    end)
-    f.filterImpBtn = filterImpBtn
-
-    local filterAllBtn = Theme:CreateButton(ctrlBar, 54, 20, L["All"], "tab")
-    filterAllBtn:SetScript("OnClick", function()
-        LootTrackerUI.filterMode = "all"
-        LootTrackerUI._needsScrollReset = true
-        LootTrackerUI:Refresh()
-    end)
-    f.filterAllBtn = filterAllBtn
 
     local clearPlayerFilterBtn = Theme:CreateButton(ctrlBar, 102, 20, "", "danger")
     clearPlayerFilterBtn:Hide()
@@ -1923,6 +1868,17 @@ function LootTrackerUI:EnsureWindow()
         return nil
     end
     self.frame = built
+    if (not LootTrackerUI._scThemeReg) and Theme.RegisterListener then
+        LootTrackerUI._scThemeReg = true
+        Theme:RegisterListener(function()
+            local frm = LootTrackerUI.frame
+            if frm and frm:IsShown() then
+                ApplyModeChromeAndLayer(frm)
+                UpdateWindowThemeAndFonts(frm)
+                LootTrackerUI:Refresh(false)
+            end
+        end)
+    end
     return built
 end
 
@@ -1944,9 +1900,9 @@ function LootTrackerUI:Refresh(forceResetScroll)
     local isOn = tracker and tracker.IsEnabled and tracker:IsEnabled() or false
 
     if collapsed then
-        local totalCnt, impCnt = 0, 0
+        local totalCnt = 0
         if tracker and tracker.GetCounts then
-            totalCnt, impCnt = tracker:GetCounts()
+            totalCnt = tracker:GetCounts()
         end
         local statuses = (isOn and tracker and tracker.GetSplitSetStatuses) and tracker:GetSplitSetStatuses() or {}
         local hasSplit, hasReady = false, false
@@ -1958,7 +1914,7 @@ function LootTrackerUI:Refresh(forceResetScroll)
             end
         end
         f._collapsedStatuses = statuses
-        f._collapsedCounts = { isOn = isOn, total = totalCnt or 0, imp = impCnt or 0 }
+        f._collapsedCounts = { isOn = isOn, total = totalCnt or 0 }
         if f.collapseBtn and f.collapseBtn._ico then
             if hasSplit then
                 f.collapseBtn._ico:SetVertexColor(1.0, 0.42, 0.36)
@@ -1972,9 +1928,8 @@ function LootTrackerUI:Refresh(forceResetScroll)
             if not isOn then
                 f.summaryFs:SetText("|cffff6b6b" .. L["QuickBarOffTag"] .. "|r")
             else
-                local activeCnt = (self.filterMode == "all") and totalCnt or impCnt
                 local prefix = hasSplit and "|cffff5555!|r " or (hasReady and "|cff4ade80*|r " or "")
-                f.summaryFs:SetText(prefix .. string.format("|cff9da7b5(%d)|r", activeCnt or 0))
+                f.summaryFs:SetText(prefix .. string.format("|cff9da7b5(%d)|r", totalCnt or 0))
             end
         end
         if not f._scResizing then
@@ -2010,7 +1965,7 @@ function LootTrackerUI:Refresh(forceResetScroll)
         if f.disabledLbl then
             f.disabledLbl:SetText(addonOff
                 and L["Disabled in WoW AddOns window (re-check Group Loot or click the box above to enable & reload)."]
-                or L["Group Loot Tracker is paused. Click Enable to track who picks up every drop, quest piece, and key."])
+                or L["Key & Map Item Tracker is paused. Click Enable to track progression pieces, boss items, and dungeon keys."])
         end
         if f.enableNowBtn then
             f.enableNowBtn:SetHeight(math.max(22, math.ceil(GetActiveBodyFontSize() + 9)))
@@ -2050,17 +2005,12 @@ function LootTrackerUI:Refresh(forceResetScroll)
     end
     ReflowTopControls(f)
 
-    local totalCnt, impCnt = 0, 0
+    local totalCnt = 0
     if tracker and tracker.GetCounts then
-        totalCnt, impCnt = tracker:GetCounts()
+        totalCnt = tracker:GetCounts()
     end
     if f.summaryFs then
-        if compact then
-            local activeCnt = (self.filterMode == "all") and totalCnt or impCnt
-            f.summaryFs:SetText(string.format("|cff9da7b5(%d)|r", activeCnt or 0))
-        else
-            f.summaryFs:SetText(string.format("|cff9da7b5%d / %d|r", impCnt or 0, totalCnt or 0))
-        end
+        f.summaryFs:SetText(string.format("|cff9da7b5(%d)|r", totalCnt or 0))
     end
 
     local activeQuery = compact and "" or self.searchQuery
@@ -2102,13 +2052,11 @@ function LootTrackerUI:Refresh(forceResetScroll)
             f.scroll:SetData({}, "", true)
             local emptyTxt
             if not isOn then
-                emptyTxt = L["Enable Group Loot Tracker above to record every drop, chest pickup, quest piece, and key in your group."]
+                emptyTxt = L["Enable Who Has What above to track combinable progression items, map/boss-interactive items, and keys (dice rolls appear in the Dice Roll Results window)."]
             elseif (activeQuery or "") ~= "" then
                 emptyTxt = L["No drops or players match your current filter."]
-            elseif totalCnt > 0 and self.filterMode == "important" then
-                emptyTxt = L["No quest pieces, keys, or green+ drops recorded yet in this session (click 'All' to view common white pickups too)."]
             else
-                emptyTxt = L["Waiting for group loot drops, chest pickups, or quest pieces in this session..."]
+                emptyTxt = L["No combinable progression items, map/boss-interactive items, or dungeon keys held or dropped yet (dice rolls appear in the Dice Roll Results window)."]
             end
             f.emptyLbl:SetText("|cff9da7b5" .. emptyTxt .. "|r")
             f.emptyLbl:Show()
@@ -2233,7 +2181,7 @@ function LootTrackerUI:ShowIntroPrompt(ctx)
             {
                 title = L["New Feature: Who Has Each Group Drop?"],
                 tag = tagStr,
-                text = L["Want SocialCentral to track who picked up every item, chest drop, quest piece, and dungeon key in your party — and warn you right away if split combinable pieces (like Uldaman's Shaft of Tsol + Gni'kiv Medallion) go to different players?"]
+                text = L["Want SocialCentral to track who holds combinable progression items (like Uldaman's Shaft of Tsol + Gni'kiv Medallion), map/boss-interactive items, and dungeon keys in your party — automatically appearing only when needed (while dice rolls stay in the Dice Roll Results window)?"]
                     .. "\n|cff5c4a35" .. L["You can disable this anytime in SocialCentral Settings or in WoW's Esc -> AddOns list."] .. "|r",
             },
         },

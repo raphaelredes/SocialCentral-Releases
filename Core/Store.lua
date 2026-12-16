@@ -57,6 +57,9 @@ function Store:InvalidateScopeCaches()
         ns.Watchlist._wlIndexDirty = true
     end
     self._socialFoldersCache = nil
+    self._socialMetaRev = (self._socialMetaRev or 0) + 1
+    self._resolvedMetaCache = nil
+    self._resolvedMetaCacheCount = 0
     self._linkedAltsDirty = true
 end
 
@@ -452,12 +455,16 @@ function Store:GetRecordedAltWorlds()
                     realmPool = pool,
                     displayLabel = tostring(disp or wt or pool or "?"),
                     count = 0,
+                    totalCount = 0,
                     isCurrentWorld = (curWorld and wt == curWorld) or (not curWorld and pool == curPool),
                 }
                 byKey[sKey] = bucket
                 list[#list + 1] = bucket
             end
-            bucket.count = bucket.count + 1
+            bucket.totalCount = (bucket.totalCount or 0) + 1
+            if not info.deleted then
+                bucket.count = bucket.count + 1
+            end
             if key == curKey then
                 bucket.isCurrentWorld = true
             end
@@ -474,7 +481,7 @@ function Store:GetRecordedAltWorlds()
     return list
 end
 
-function Store:GetAltsList(scopeMode)
+function Store:GetAltsList(scopeMode, includeDeleted)
     local out = {}
     local alts = ns.db and ns.db.alts or {}
     local currentKey = self:GetCurrentAltKey()
@@ -486,8 +493,9 @@ function Store:GetAltsList(scopeMode)
         curWorld = Compat.DetectWorldType and Compat.DetectWorldType(Compat.Realm(), Safe and Safe.String and Safe.Call and Safe.String(Safe.Call(GetRealmName))) or nil
     end
     local wantScope = ResolveNormalizedWorldScope(scopeMode)
+    local allowDeleted = (includeDeleted == true)
     for key, info in pairs(alts) do
-        if type(info) == "table" and AltMatchesWorldScope(key, info, currentKey, curPool, curWorld, wantScope) then
+        if type(info) == "table" and (allowDeleted or not info.deleted) and AltMatchesWorldScope(key, info, currentKey, curPool, curWorld, wantScope) then
             info.key = key
             table.insert(out, info)
         end
@@ -497,6 +505,11 @@ function Store:GetAltsList(scopeMode)
         local bCur = (b.key == currentKey)
         if aCur ~= bCur then
             return aCur
+        end
+        local aDel = (a.deleted == true)
+        local bDel = (b.deleted == true)
+        if aDel ~= bDel then
+            return not aDel
         end
         if wantScope == "all" then
             local aSame = AltMatchesWorldScope(a.key, a, currentKey, curPool, curWorld, "pool")
@@ -513,7 +526,7 @@ function Store:GetAltsList(scopeMode)
     return out
 end
 
-function Store:GetAltsCount(scopeMode)
+function Store:GetAltsCount(scopeMode, includeDeleted)
     local alts = ns.db and ns.db.alts
     if not alts then return 0 end
     local count = 0
@@ -526,8 +539,9 @@ function Store:GetAltsCount(scopeMode)
         curWorld = Compat.DetectWorldType and Compat.DetectWorldType(Compat.Realm()) or nil
     end
     local wantScope = ResolveNormalizedWorldScope(scopeMode)
+    local allowDeleted = (includeDeleted == true)
     for key, info in pairs(alts) do
-        if type(info) == "table" and AltMatchesWorldScope(key, info, currentKey, curPool, curWorld, wantScope) then
+        if type(info) == "table" and (allowDeleted or not info.deleted) and AltMatchesWorldScope(key, info, currentKey, curPool, curWorld, wantScope) then
             count = count + 1
         end
     end
@@ -552,7 +566,7 @@ function Store:GetTotalAltsGold(poolOnlyOrScope, factionFilter)
         wantFaction = factionFilter
     end
     for key, info in pairs(ns.db and ns.db.alts or {}) do
-        if type(info) == "table" and tonumber(info.money) then
+        if type(info) == "table" and not info.deleted and tonumber(info.money) then
             local matchWorld = AltMatchesWorldScope(key, info, currentKey, curPool, curWorld, wantScope)
             local matchFaction = not wantFaction or (info.faction == wantFaction)
             if matchWorld and matchFaction then
@@ -581,7 +595,7 @@ function Store:GetTotalAltsGoldByFaction(poolOnlyOrScope)
         curWorld = Compat.DetectWorldType and Compat.DetectWorldType(Compat.Realm()) or nil
     end
     for key, info in pairs(ns.db and ns.db.alts or {}) do
-        if type(info) == "table" and tonumber(info.money) then
+        if type(info) == "table" and not info.deleted and tonumber(info.money) then
             local matchWorld = AltMatchesWorldScope(key, info, currentKey, curPool, curWorld, wantScope)
             if matchWorld then
                 local m = tonumber(info.money) or 0
@@ -813,6 +827,8 @@ end
 
 function Store:TrimRuntimeCaches()
     self:PruneLiveUnitObservations()
+    self._resolvedMetaCache = nil
+    self._resolvedMetaCacheCount = 0
     if self.GetFriendPresenceTable then
         self:GetFriendPresenceTable(false)
     end
@@ -1383,16 +1399,26 @@ end
 
 local function NormalizeMetaKey(rawNameOrKey)
     if type(rawNameOrKey) ~= "string" or rawNameOrKey == "" then return nil end
+    if Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(rawNameOrKey) then
+        return nil
+    end
     -- Rule #4 privacy gate: never persist BattleTags (#), BNet KStrings (|K), or emails (@) into SavedVariables.
     if rawNameOrKey:find("#", 1, true) or rawNameOrKey:find("|K", 1, true) or rawNameOrKey:find("|k", 1, true) or rawNameOrKey:find("@", 1, true) then
         return nil
     end
     local lookupKey = Compat.ParseCharacterFields and Compat.ParseCharacterFields(rawNameOrKey)
     if lookupKey and lookupKey ~= "" then
+        if Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(lookupKey) then
+            return nil
+        end
         return lookupKey
     end
     local parsed = Compat.ParseCharacterName(rawNameOrKey)
-    return (parsed and parsed.lookupKey) or rawNameOrKey:lower()
+    local out = (parsed and parsed.lookupKey) or rawNameOrKey:lower()
+    if Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(out) then
+        return nil
+    end
+    return out
 end
 
 function Store:GetSocialMeta(rawNameOrKey)
@@ -1402,7 +1428,10 @@ function Store:GetSocialMeta(rawNameOrKey)
 end
 
 function Store:GetResolvedSocialMeta(rawNameOrKey)
-    local direct = self:GetSocialMeta(rawNameOrKey)
+    local key = NormalizeMetaKey(rawNameOrKey)
+    if not key then return nil end
+    local tbl = self:GetSocialMetaTable()
+    local direct = tbl and tbl[key]
     if not direct then return nil end
     if not direct.mainName or direct.mainName == "" then
         return direct
@@ -1411,7 +1440,21 @@ function Store:GetResolvedSocialMeta(rawNameOrKey)
     if not mainMeta then
         return direct
     end
-    return {
+    local rev = self._socialMetaRev or 0
+    local cache = self._resolvedMetaCache
+    local cached = cache and cache[key]
+    if cached and cached._rev == rev and cached._tblRef == tbl and cached._directRef == direct and cached._mainRef == mainMeta then
+        return cached
+    end
+    if not cache then
+        cache = {}
+        self._resolvedMetaCache = cache
+        self._resolvedMetaCacheCount = 0
+    elseif (self._resolvedMetaCacheCount or 0) >= 200 then
+        wipe(cache)
+        self._resolvedMetaCacheCount = 0
+    end
+    local resolved = {
         folder = (direct.folder and direct.folder ~= "") and direct.folder or mainMeta.folder,
         mainName = direct.mainName,
         nickname = (direct.nickname and direct.nickname ~= "") and direct.nickname or mainMeta.nickname,
@@ -1421,7 +1464,32 @@ function Store:GetResolvedSocialMeta(rawNameOrKey)
         notifyMuted = direct.notifyMuted == true and true or nil,
         notifyGuild = direct.notifyGuild == true and true or nil,
         updatedAt = direct.updatedAt or mainMeta.updatedAt,
+        _rev = rev,
+        _tblRef = tbl,
+        _directRef = direct,
+        _mainRef = mainMeta,
     }
+    if not cached then
+        self._resolvedMetaCacheCount = (self._resolvedMetaCacheCount or 0) + 1
+    end
+    cache[key] = resolved
+    return resolved
+end
+
+function Store:GetSocialFlags(rawNameOrKey)
+    local key = NormalizeMetaKey(rawNameOrKey)
+    if not key then return nil, false end
+    local tbl = self:GetSocialMetaTable()
+    local direct = tbl and tbl[key]
+    if not direct then return nil, false end
+    if not direct.mainName or direct.mainName == "" then
+        return direct.flag, direct.favorite == true
+    end
+    local mainMeta = self:GetSocialMeta(direct.mainName)
+    if not mainMeta then
+        return direct.flag, direct.favorite == true
+    end
+    return direct.flag or mainMeta.flag, (direct.favorite == true) or (mainMeta.favorite == true)
 end
 
 function Store:SetSocialMeta(rawNameOrKey, patch)
@@ -1463,7 +1531,9 @@ function Store:SetSocialMeta(rawNameOrKey, patch)
     end
     if patch.displayName ~= nil then
         local cleanDisp = Compat.CleanInput(patch.displayName)
-        if cleanDisp and not cleanDisp:find("#", 1, true) and not cleanDisp:find("|K", 1, true) and not cleanDisp:find("@", 1, true) then
+        if cleanDisp and (not (Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(cleanDisp)))
+            and not cleanDisp:find("#", 1, true) and not cleanDisp:find("|K", 1, true) and not cleanDisp:find("@", 1, true)
+        then
             rec.displayName = cleanDisp
         end
     end
@@ -1487,6 +1557,9 @@ function Store:SetSocialMeta(rawNameOrKey, patch)
         tbl[key] = rec
     end
     self._socialFoldersCache = nil
+    self._socialMetaRev = (self._socialMetaRev or 0) + 1
+    self._resolvedMetaCache = nil
+    self._resolvedMetaCacheCount = 0
     self._linkedAltsDirty = true
     self._wlIndexDirty = true
     ns:Emit("SOCIAL_UPDATED")
@@ -1606,13 +1679,18 @@ end
 
 function Store:SetAccountIgnore(rawNameOrKey, opts)
     if type(rawNameOrKey) ~= "string" or rawNameOrKey == "" then return nil end
+    if Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(rawNameOrKey) then
+        return nil
+    end
     -- Strictly refuse BattleTags / Real ID KStrings to preserve privacy rules
     if rawNameOrKey:find("#", 1, true) or rawNameOrKey:find("|K", 1, true) then
         return nil
     end
     local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(rawNameOrKey)
     local key = (parsed and parsed.lookupKey) or NormalizeMetaKey(rawNameOrKey)
-    if not key or key == "" then return nil end
+    if not key or key == "" or (Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(key)) then
+        return nil
+    end
     if Compat.IsMe and Compat.IsMe((parsed and parsed.displayName) or rawNameOrKey) then
         return nil
     end
@@ -2430,6 +2508,7 @@ end
 
 function Store:RecordCompanion(info)
     if type(info) ~= "table" or not info.displayName or info.displayName == "" then return end
+    if Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(info.displayName) then return end
     if Compat.IsMe(info.displayName, info.guid) then return end
     local parsed = Compat.ParseCharacterName(info.displayName)
     if not parsed then return end
@@ -3224,6 +3303,73 @@ local function MergeMissingEntries(dst, src, fieldKind)
     end
 end
 
+local function IsPlaceholderSavedKey(val)
+    if type(val) ~= "string" or val == "" then return false end
+    if Compat and Compat.IsPlaceholderUnitName then
+        return Compat.IsPlaceholderUnitName(val)
+    end
+    local low = val:lower()
+    return low == "unknown" or low == "desconhecido" or low == "desconocido" or low == "unknownobject"
+end
+
+function Store:CleanupPlaceholderAvoidEntries()
+    if type(ns.db) ~= "table" then return end
+    local changed = false
+    local function CleanScopedBucketTable(root)
+        if type(root) ~= "table" then return end
+        for k, v in pairs(root) do
+            if type(k) == "string" then
+                if IsPlaceholderSavedKey(k) then
+                    root[k] = nil
+                    changed = true
+                elseif type(v) == "table" and k:find(":", 1, true) then
+                    for mk in pairs(v) do
+                        if type(mk) == "string" and IsPlaceholderSavedKey(mk) then
+                            v[mk] = nil
+                            changed = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    CleanScopedBucketTable(ns.db.socialMeta)
+    CleanScopedBucketTable(ns.db.recentCompanions)
+    CleanScopedBucketTable(ns.db.watchlist)
+
+    if type(ns.db.accountIgnores) == "table" then
+        for k in pairs(ns.db.accountIgnores) do
+            if type(k) == "string" and IsPlaceholderSavedKey(k) then
+                ns.db.accountIgnores[k] = nil
+                changed = true
+            end
+        end
+    end
+
+    if type(ns.db.dungeonHistory) == "table" then
+        for _, run in ipairs(ns.db.dungeonHistory) do
+            if type(run) == "table" and type(run.m) == "table" then
+                for _, mm in ipairs(run.m) do
+                    if type(mm) == "table" and IsPlaceholderSavedKey(mm.k or mm.n) and mm.lv then
+                        mm.lv = nil
+                        mm.lvBoss = nil
+                        mm.lvReq = nil
+                        changed = true
+                    end
+                end
+            end
+        end
+    end
+
+    if changed then
+        self._resolvedMetaCache = nil
+        self._resolvedMetaCacheCount = 0
+        self._socialMetaRev = (self._socialMetaRev or 0) + 1
+        self._wlIndexDirty = true
+    end
+end
+
 --- Consolidate split sub-realm/cluster shard keys (e.g. camwowus1realm6pvp / camwowus2realmpvp -> camwowrealmpvp),
 --- repair surname-corrupted Forever alt/scope buckets (e.g. "camarada:Horde" -> "camwowrealmpvp:Horde"),
 --- recover character scopes if Forever rotates/renames backend realms (matched via immutable player GUID),
@@ -3652,6 +3798,9 @@ function Store:NormalizeLegacyRealmScopes()
     end
 
     self:InvalidateScopeCaches()
+    if self.CleanupPlaceholderAvoidEntries then
+        self:CleanupPlaceholderAvoidEntries()
+    end
     if self.PruneExpiredAccountIgnores then
         self:PruneExpiredAccountIgnores(true)
     end

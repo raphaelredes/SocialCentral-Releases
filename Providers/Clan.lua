@@ -219,14 +219,20 @@ function Clan:ClearNotificationCount()
 end
 
 local function IsClanOrLFGVisible()
-    if _G.SocialCentralFrame and _G.SocialCentralFrame.IsShown and _G.SocialCentralFrame:IsShown() then
+    if ns.LFGFrameTab and ns.LFGFrameTab.subPanel and ns.LFGFrameTab.subPanel.IsShown and ns.LFGFrameTab.subPanel:IsShown() then
+        return true
+    end
+    if ns.SocialPanels and ns.SocialPanels._browseViewActive == true then
         return true
     end
     if _G.SocialCentralGuildEmbeddedFrame and _G.SocialCentralGuildEmbeddedFrame.IsShown and _G.SocialCentralGuildEmbeddedFrame:IsShown() then
         return true
     end
-    if ns.LFGFrameTab and ns.LFGFrameTab.subPanel and ns.LFGFrameTab.subPanel.IsShown and ns.LFGFrameTab.subPanel:IsShown() then
-        return true
+    if _G.SocialCentralFrame and _G.SocialCentralFrame.IsShown and _G.SocialCentralFrame:IsShown() then
+        local activeTab = ns.UI and ns.UI.activeTab
+        if (not activeTab) or activeTab == "clan" or activeTab == "group" then
+            return true
+        end
     end
     return false
 end
@@ -267,11 +273,12 @@ local function IsGlobalLfgListenerActive()
         return true
     end
     local lastSeen = Clan._lastLfgUiActiveAt or 0
-    return lastSeen > 0 and (((GetTime and GetTime()) or 0) - lastSeen) <= 90
+    return lastSeen > 0 and (((GetTime and GetTime()) or 0) - lastSeen) <= 20
 end
 
 local function QueueClanEmit(delay)
     Clan._trustedBdDirty = true
+    Clan._badgeLfgDirty = true
     Clan._lfgListRev = (Clan._lfgListRev or 0) + 1
     if Clan._clanEmitQueued then return end
     Clan._clanEmitQueued = true
@@ -289,7 +296,10 @@ end
 
 function Clan:InvalidateLfgListCache()
     self._trustedBdDirty = true
+    self._badgeLfgDirty = true
     self._lfgListRev = (self._lfgListRev or 0) + 1
+    self._lfgListCache = nil
+    self._lfgListCacheCount = 0
 end
 
 function Clan:SyncOfficialLfgEvents()
@@ -318,6 +328,7 @@ end
 
 local function PruneAndBoundByTimestamp(tbl, maxCount, ttlSeconds, nowTs)
     if type(tbl) ~= "table" then return end
+    local limit = maxCount or 40
     local count = 0
     local oldestKey, oldestTs
     for k, v in pairs(tbl) do
@@ -332,8 +343,22 @@ local function PruneAndBoundByTimestamp(tbl, maxCount, ttlSeconds, nowTs)
             end
         end
     end
-    if count > (maxCount or 40) and oldestKey then
+    if count > limit and oldestKey then
         tbl[oldestKey] = nil
+        count = count - 1
+        while count > limit do
+            local nextOldK, nextOldTs
+            for k, v in pairs(tbl) do
+                local ts = (type(v) == "table" and tonumber(v.updatedAt)) or 0
+                if not nextOldTs or ts < nextOldTs then
+                    nextOldTs = ts
+                    nextOldK = k
+                end
+            end
+            if not nextOldK then break end
+            tbl[nextOldK] = nil
+            count = count - 1
+        end
     end
 end
 
@@ -5770,7 +5795,7 @@ end
 function Clan:GetSavedLockouts(skipSort)
     local nowClock = GetTime and GetTime() or 0
     local cache = self._savedLockoutsCache
-    if cache and not self._savedLockoutsDirty and (nowClock - (cache.at or 0)) < 8.0 then
+    if cache and not self._savedLockoutsDirty and (nowClock - (cache.at or 0)) < 30.0 then
         return skipSort and cache.unsorted or cache.sorted
     end
 
@@ -5994,7 +6019,7 @@ end
 function Clan:GetActiveGroupQuests()
     local nowClock = GetTime and GetTime() or 0
     local cache = self._activeGroupQuestsCache
-    if cache and not self._activeGroupQuestsDirty and (nowClock - (cache.at or 0)) < 8.0 then
+    if cache and not self._activeGroupQuestsDirty and (nowClock - (cache.at or 0)) < 30.0 then
         return cache.list
     end
 
@@ -7208,20 +7233,29 @@ function Clan:GetOfficialActivitiesForKind(catKind)
     local nowClock = GetTime and GetTime() or 0
     local actCache = self._officialActivitiesCache
     local cached = actCache and actCache[kindKey]
-    if cached and #cached.list > 0 and (nowClock - (cached.at or 0)) < 180 then
+    if cached and ((cached.empty and (nowClock - (cached.at or 0)) < 45) or (#cached.list > 0 and (nowClock - (cached.at or 0)) < 180)) then
         return cached.list
     end
+    local emptyList = self._emptyOfficialActs
+    if not emptyList then
+        emptyList = {}
+        self._emptyOfficialActs = emptyList
+    end
     if not (C_LFGList and C_LFGList.GetAvailableCategories and C_LFGList.GetAvailableActivities and C_LFGList.GetActivityInfoTable) then
-        return {}
+        return emptyList
     end
     local catMap = self:GetOfficialCategoryMap()
     local catId = catMap and catMap[kindKey]
     if not catId then
-        return {}
+        self._officialActivitiesCache = self._officialActivitiesCache or {}
+        self._officialActivitiesCache[kindKey] = { at = nowClock, list = emptyList, empty = true }
+        return emptyList
     end
     local actIds = Safe.Call(C_LFGList.GetAvailableActivities, catId)
     if type(actIds) ~= "table" or #actIds == 0 then
-        return {}
+        self._officialActivitiesCache = self._officialActivitiesCache or {}
+        self._officialActivitiesCache[kindKey] = { at = nowClock, list = emptyList, empty = true }
+        return emptyList
     end
     local out = {}
     local seen = {}
@@ -7255,11 +7289,13 @@ function Clan:GetOfficialActivitiesForKind(catKind)
         end
         return (a.label or "") < (b.label or "")
     end)
+    self._officialActivitiesCache = self._officialActivitiesCache or {}
     if #out > 0 then
-        self._officialActivitiesCache = self._officialActivitiesCache or {}
         self._officialActivitiesCache[kindKey] = { at = nowClock, list = out }
+        return out
     end
-    return out
+    self._officialActivitiesCache[kindKey] = { at = nowClock, list = emptyList, empty = true }
+    return emptyList
 end
 
 function Clan:ResolveOfficialActivityIds(catKind, selectedItems)
@@ -7537,7 +7573,7 @@ function Clan:AdvanceOfficialAllSweep()
         self._allSweepQueue = nil
     end
     local now = GetTime()
-    local waitSec = math.max(0.12, 0.72 - (now - (self._lastOfficialSearchAt or 0)))
+    local waitSec = math.max(0.25, 1.05 - (now - (self._lastOfficialSearchAt or 0)))
     local expectedGen = q.gen
     if C_Timer and C_Timer.After then
         C_Timer.After(waitSec, function()
@@ -7631,8 +7667,8 @@ local function NoteCachedLfgPlayerInfo(self, dispName, lookupKey, level, classFi
     local existing = cache[lk]
     if type(existing) ~= "table" then
         self._lfgPlayerInfoCount = (self._lfgPlayerInfoCount or 0) + 1
-        if self._lfgPlayerInfoCount > 400 then
-            PruneAndBoundByTimestamp(cache, 300, 1800, ts)
+        if self._lfgPlayerInfoCount > 160 then
+            PruneAndBoundByTimestamp(cache, 120, 900, ts)
             local recount = 0
             for _ in pairs(cache) do recount = recount + 1 end
             self._lfgPlayerInfoCount = recount
@@ -7661,46 +7697,200 @@ local function NoteCachedLfgPlayerInfo(self, dispName, lookupKey, level, classFi
     end
 end
 
-local function InspectOfficialGroupMembers(self, resId, info, leaderLk, leaderDisp)
-    local out = {
-        leaderLvl = Safe.Number(info and info.leaderLevel) or 0,
-        leaderClass = nil,
-        areaName = nil,
-        soloRoles = nil,
-        memberClassSet = {},
-        memberClasses = {},
-        numGuildMates = Safe.Number(info and info.numGuildMates) or 0,
-        numBNetFriends = Safe.Number(info and info.numBNetFriends) or 0,
-        numCharFriends = Safe.Number(info and info.numCharFriends) or 0,
-        hasGuildMember = false,
-        hasAlliedMember = false,
-        hasFriendMember = false,
-        hasWatchlistMember = false,
-        hasGoodPartnerMember = false,
-        hasAvoidMember = false,
-        hasEnemyGuildMember = false,
-        hasAddonMember = false,
-        guildMemberNames = "",
-        alliedMemberNames = "",
-        friendMemberNames = "",
-        watchlistMemberNames = "",
-        goodPartnerNames = "",
-        avoidSignupNames = "",
-        enemyGuildNames = "",
-        members = {},
-        memberSearchText = "",
-    }
-    local gNames, aNames, fNames, wNames, gpNames, avNames, egNames
-    local gSeen, aSeen, fSeen, wSeen, gpSeen, avSeen, egSeen
+local function InspectRecordMember(self, st, mName, mLvl, mClass, mRole, mIsLeader, hasSolo, sT, sH, sD, slotIdx, mArea)
+    local out = st.out
+    local clsSet = st.clsSet
+    local clsList = st.clsList
+    local totalMembers = st.totalMembers
+    if mClass and mClass ~= "" then
+        clsSet[mClass] = true
+        if #clsList < 5 then
+            if mIsLeader then
+                table.insert(clsList, 1, mClass)
+                while #clsList > 5 do table.remove(clsList) end
+            else
+                clsList[#clsList + 1] = mClass
+            end
+        end
+    end
+    if (type(mName) ~= "string" or mName == "") and (mIsLeader or (totalMembers == 1 and slotIdx == 1)) then
+        if st.leaderDisp and st.leaderDisp ~= L["Official LFG"] then
+            mName = st.leaderDisp
+        end
+    end
+    if mIsLeader or slotIdx == 1 then
+        if (mLvl or 0) > 0 and out.leaderLvl == 0 then
+            out.leaderLvl = mLvl
+        end
+        if mClass and mClass ~= "" and not out.leaderClass then
+            out.leaderClass = mClass
+        end
+    end
+    if hasSolo and not out.soloRoles and totalMembers == 1 then
+        local sr = (type(st.targetRec) == "table" and type(st.targetRec.soloRoles) == "table") and st.targetRec.soloRoles or {}
+        sr.TANK = (sT == true)
+        sr.HEALER = (sH == true)
+        sr.DPS = (sD == true)
+        out.soloRoles = sr
+    end
+    if type(mName) == "string" and mName ~= "" then
+        local mLk, mDisp
+        if Compat.ParseCharacterFields then
+            mLk, _, mDisp = Compat.ParseCharacterFields(mName)
+        elseif Compat.ParseCharacterName then
+            local p = Compat.ParseCharacterName(mName)
+            mLk, mDisp = p and p.lookupKey, p and p.displayName
+        end
+        local uniq = mLk or mName
+        if st.mSeen[uniq] then return end
+        st.mSeen[uniq] = true
+        local disp = mDisp or mName
+        st.searchParts[#st.searchParts + 1] = disp:lower()
+        if mIsLeader and not out.promotedLeaderName and disp ~= "" and disp ~= L["Official LFG"] then
+            out.promotedLeaderName = disp
+        end
+        if mIsLeader or (st.leaderLk and mLk == st.leaderLk) or (st.leaderDisp and disp == st.leaderDisp) then
+            st.leaderAdded = true
+        end
+
+        local isMe = Compat.IsMe and Compat.IsMe(disp)
+        if mLk and not isMe then
+            local mClan, mAllied, mFriend, mWatch, mGuild = self:GetPlayerRelationshipFlags(mLk, disp)
+            local sFlag = Store and (Store.GetSocialFlags and Store:GetSocialFlags(mLk)
+                or ((Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(mLk) or Store:GetSocialMeta(mLk)) or {}).flag) or nil
+            local comp = Store and Store.GetRecentCompanion and Store:GetRecentCompanion(mLk)
+            local mGood = (sFlag == "GOOD") or (comp ~= nil)
+            local mAvoid = (not mGood) and (sFlag == "AVOID")
+            local mAddon = ((self.peerVersions and self.peerVersions[mLk] ~= nil)
+                or (ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(mLk))) == true
+            local mEnemy = (not mClan and not mAllied and mGuild and mGuild ~= "" and ns.Spotter and ns.Spotter.ClassifyGuild and ns.Spotter:ClassifyGuild(mGuild) == "ENEMY") == true
+
+            if mIsLeader or mClan or mAllied or mFriend or mWatch or mGood or mAvoid then
+                NoteCachedLfgPlayerInfo(self, disp, mLk, mLvl, mClass, mArea or out.areaName, mGuild, st.nowTs)
+            end
+
+            local pools = st.pools
+            if mClan then
+                out.hasGuildMember = true
+                PushUniqueText(pools.gNames, pools.gSeen, disp)
+            elseif mAllied then
+                out.hasAlliedMember = true
+                PushUniqueText(pools.aNames, pools.aSeen, (mGuild and mGuild ~= "") and (disp .. " <" .. mGuild .. ">") or disp)
+            elseif mEnemy then
+                out.hasEnemyGuildMember = true
+                PushUniqueText(pools.egNames, pools.egSeen, (mGuild and mGuild ~= "") and (disp .. " <" .. mGuild .. ">") or disp)
+            end
+            if mFriend then
+                out.hasFriendMember = true
+                PushUniqueText(pools.fNames, pools.fSeen, disp)
+            end
+            if mWatch then
+                out.hasWatchlistMember = true
+                PushUniqueText(pools.wNames, pools.wSeen, disp)
+            end
+            if mGood then
+                out.hasGoodPartnerMember = true
+                PushUniqueText(pools.gpNames, pools.gpSeen, disp)
+            end
+            if mAvoid then
+                out.hasAvoidMember = true
+                PushUniqueText(pools.avNames, pools.avSeen, disp)
+            end
+            if mAddon then
+                out.hasAddonMember = true
+            end
+        end
+    elseif (mClass and mClass ~= "") or (mLvl and mLvl > 0) then
+        if mIsLeader or (totalMembers == 1 and slotIdx == 1) then
+            st.leaderAdded = true
+        end
+    end
+end
+
+local function InspectOfficialGroupMembers(self, resId, info, leaderLk, leaderDisp, targetRec, preLeaderInfo, preSlots, preSlotCount)
+    local out = self._inspectOutScratch
+    if not out then
+        out = {}
+        self._inspectOutScratch = out
+    end
+    local clsSet = (type(targetRec) == "table" and type(targetRec.memberClassSet) == "table") and targetRec.memberClassSet or {}
+    local clsList = (type(targetRec) == "table" and type(targetRec.memberClasses) == "table") and targetRec.memberClasses or {}
+    wipe(clsSet)
+    wipe(clsList)
+    out.leaderLvl = Safe.Number(info and info.leaderLevel) or 0
+    out.leaderClass = nil
+    out.areaName = nil
+    out.soloRoles = nil
+    out.promotedLeaderName = nil
+    out.memberClassSet = clsSet
+    out.memberClasses = clsList
+    out.numGuildMates = Safe.Number(info and info.numGuildMates) or 0
+    out.numBNetFriends = Safe.Number(info and info.numBNetFriends) or 0
+    out.numCharFriends = Safe.Number(info and info.numCharFriends) or 0
+    out.hasGuildMember = false
+    out.hasAlliedMember = false
+    out.hasFriendMember = false
+    out.hasWatchlistMember = false
+    out.hasGoodPartnerMember = false
+    out.hasAvoidMember = false
+    out.hasEnemyGuildMember = false
+    out.hasAddonMember = false
+    out.guildMemberNames = ""
+    out.alliedMemberNames = ""
+    out.friendMemberNames = ""
+    out.watchlistMemberNames = ""
+    out.goodPartnerNames = ""
+    out.avoidSignupNames = ""
+    out.enemyGuildNames = ""
+    out.memberSearchText = ""
+
+    local pools = self._inspectTagPoolsScratch
+    if not pools then
+        pools = {
+            gNames = {}, gSeen = {},
+            aNames = {}, aSeen = {},
+            fNames = {}, fSeen = {},
+            wNames = {}, wSeen = {},
+            gpNames = {}, gpSeen = {},
+            avNames = {}, avSeen = {},
+            egNames = {}, egSeen = {},
+        }
+        self._inspectTagPoolsScratch = pools
+    else
+        wipe(pools.gNames); wipe(pools.gSeen)
+        wipe(pools.aNames); wipe(pools.aSeen)
+        wipe(pools.fNames); wipe(pools.fSeen)
+        wipe(pools.wNames); wipe(pools.wSeen)
+        wipe(pools.gpNames); wipe(pools.gpSeen)
+        wipe(pools.avNames); wipe(pools.avSeen)
+        wipe(pools.egNames); wipe(pools.egSeen)
+    end
     wipe(inspectMSeenScratch)
     wipe(inspectSearchPartsScratch)
-    local mSeen = inspectMSeenScratch
-    local searchParts = inspectSearchPartsScratch
     local totalMembers = math.min(math.max(1, Safe.Number(info and info.numMembers) or 1), 40)
-    local leaderAdded = false
     local nowTs = time()
+    local st = self._inspectStateScratch
+    if not st then
+        st = {}
+        self._inspectStateScratch = st
+    end
+    st.out = out
+    st.clsSet = clsSet
+    st.clsList = clsList
+    st.targetRec = targetRec
+    st.leaderLk = leaderLk
+    st.leaderDisp = leaderDisp
+    st.totalMembers = totalMembers
+    st.nowTs = nowTs
+    st.leaderAdded = false
+    st.mSeen = inspectMSeenScratch
+    st.searchParts = inspectSearchPartsScratch
+    st.pools = pools
 
-    local leaderInfo = (C_LFGList and C_LFGList.GetSearchResultLeaderInfo) and Safe.Call(C_LFGList.GetSearchResultLeaderInfo, resId) or nil
+    local leaderInfo = preLeaderInfo
+    if leaderInfo == nil and C_LFGList and C_LFGList.GetSearchResultLeaderInfo then
+        leaderInfo = Safe.Call(C_LFGList.GetSearchResultLeaderInfo, resId)
+    end
     if type(leaderInfo) == "table" then
         local lLvl = Safe.Number(leaderInfo.level) or 0
         if lLvl > 0 and out.leaderLvl == 0 then
@@ -7717,154 +7907,11 @@ local function InspectOfficialGroupMembers(self, resId, info, leaderLk, leaderDi
             end
         end
         if totalMembers == 1 and type(leaderInfo.lfgRoles) == "table" and not out.soloRoles then
-            out.soloRoles = {
-                TANK = (Safe.Value(leaderInfo.lfgRoles.tank) == true),
-                HEALER = (Safe.Value(leaderInfo.lfgRoles.healer) == true),
-                DPS = (Safe.Value(leaderInfo.lfgRoles.dps) == true),
-            }
-        end
-    end
-
-    local function RecordMember(mName, mLvl, mClass, mRole, mIsLeader, lfgRoles, slotIdx, mArea)
-        if mClass and mClass ~= "" then
-            out.memberClassSet[mClass] = true
-            if #out.memberClasses < 5 then
-                if mIsLeader then
-                    table.insert(out.memberClasses, 1, mClass)
-                    while #out.memberClasses > 5 do table.remove(out.memberClasses) end
-                else
-                    out.memberClasses[#out.memberClasses + 1] = mClass
-                end
-            end
-        end
-        if (type(mName) ~= "string" or mName == "") and (mIsLeader or (totalMembers == 1 and slotIdx == 1)) then
-            if leaderDisp and leaderDisp ~= L["Official LFG"] then
-                mName = leaderDisp
-            end
-        end
-        if mIsLeader or slotIdx == 1 then
-            if (mLvl or 0) > 0 and out.leaderLvl == 0 then
-                out.leaderLvl = mLvl
-            end
-            if mClass and mClass ~= "" and not out.leaderClass then
-                out.leaderClass = mClass
-            end
-        end
-        if type(lfgRoles) == "table" and not out.soloRoles and totalMembers == 1 then
-            out.soloRoles = {
-                TANK = (Safe.Value(lfgRoles.tank) == true),
-                HEALER = (Safe.Value(lfgRoles.healer) == true),
-                DPS = (Safe.Value(lfgRoles.dps) == true),
-            }
-        end
-        if type(mName) == "string" and mName ~= "" then
-            local mLk, mDisp
-            if Compat.ParseCharacterFields then
-                mLk, _, mDisp = Compat.ParseCharacterFields(mName)
-            elseif Compat.ParseCharacterName then
-                local p = Compat.ParseCharacterName(mName)
-                mLk, mDisp = p and p.lookupKey, p and p.displayName
-            end
-            local uniq = mLk or mName
-            if mSeen[uniq] then return end
-            mSeen[uniq] = true
-            local disp = mDisp or mName
-            searchParts[#searchParts + 1] = disp:lower()
-            if mIsLeader or (leaderLk and mLk == leaderLk) or (leaderDisp and disp == leaderDisp) then
-                leaderAdded = true
-            end
-
-            local isMe = Compat.IsMe and Compat.IsMe(disp)
-            local mClan, mAllied, mFriend, mWatch, mGuild = false, false, false, false, nil
-            local mGood, mAvoid, mEnemy, mAddon = false, false, false, false
-            if mLk and not isMe then
-                mClan, mAllied, mFriend, mWatch, mGuild = self:GetPlayerRelationshipFlags(mLk, disp)
-                NoteCachedLfgPlayerInfo(self, disp, mLk, mLvl, mClass, mArea or out.areaName, mGuild, nowTs)
-                local sMeta = Store and (Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(mLk) or (Store.GetSocialMeta and Store:GetSocialMeta(mLk)))
-                local comp = Store and Store.GetRecentCompanion and Store:GetRecentCompanion(mLk)
-                if (sMeta and sMeta.flag == "GOOD") or comp ~= nil then
-                    mGood = true
-                elseif sMeta and sMeta.flag == "AVOID" then
-                    mAvoid = true
-                end
-                mAddon = ((self.peerVersions and self.peerVersions[mLk] ~= nil)
-                    or (ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(mLk))) == true
-                mEnemy = (not mClan and not mAllied and mGuild and mGuild ~= "" and ns.Spotter and ns.Spotter.ClassifyGuild and ns.Spotter:ClassifyGuild(mGuild) == "ENEMY") == true
-
-                if mClan then
-                    out.hasGuildMember = true
-                    gNames = gNames or {}; gSeen = gSeen or {}
-                    PushUniqueText(gNames, gSeen, disp)
-                elseif mAllied then
-                    out.hasAlliedMember = true
-                    aNames = aNames or {}; aSeen = aSeen or {}
-                    PushUniqueText(aNames, aSeen, (mGuild and mGuild ~= "") and (disp .. " <" .. mGuild .. ">") or disp)
-                elseif mEnemy then
-                    out.hasEnemyGuildMember = true
-                    egNames = egNames or {}; egSeen = egSeen or {}
-                    PushUniqueText(egNames, egSeen, (mGuild and mGuild ~= "") and (disp .. " <" .. mGuild .. ">") or disp)
-                end
-                if mFriend then
-                    out.hasFriendMember = true
-                    fNames = fNames or {}; fSeen = fSeen or {}
-                    PushUniqueText(fNames, fSeen, disp)
-                end
-                if mWatch then
-                    out.hasWatchlistMember = true
-                    wNames = wNames or {}; wSeen = wSeen or {}
-                    PushUniqueText(wNames, wSeen, disp)
-                end
-                if mGood then
-                    out.hasGoodPartnerMember = true
-                    gpNames = gpNames or {}; gpSeen = gpSeen or {}
-                    PushUniqueText(gpNames, gpSeen, disp)
-                end
-                if mAvoid then
-                    out.hasAvoidMember = true
-                    avNames = avNames or {}; avSeen = avSeen or {}
-                    PushUniqueText(avNames, avSeen, disp)
-                end
-                if mAddon then
-                    out.hasAddonMember = true
-                end
-            end
-
-            if #out.members < 15 then
-                wipe(inspectTagsScratch)
-                local tags = inspectTagsScratch
-                if mClan then tags[#tags + 1] = L["Guild"] end
-                if mAllied then tags[#tags + 1] = L["ALLY"] end
-                if mFriend then tags[#tags + 1] = L["FRIEND"] end
-                if mWatch then tags[#tags + 1] = L["WATCHLIST"] end
-                if mGood then tags[#tags + 1] = "+" end
-                if mAvoid then tags[#tags + 1] = L["AVOID"] end
-                if mEnemy then tags[#tags + 1] = L["Enemy Guild"] end
-                if mAddon then tags[#tags + 1] = "SC" end
-                out.members[#out.members + 1] = {
-                    name = disp,
-                    classFile = mClass,
-                    level = (mLvl and mLvl > 0) and mLvl or nil,
-                    role = mRole,
-                    isLeader = mIsLeader == true,
-                    tag = (#tags > 0) and table.concat(tags, ", ") or nil,
-                }
-            end
-        elseif (mClass and mClass ~= "") or (mLvl and mLvl > 0) then
-            if mIsLeader or (totalMembers == 1 and slotIdx == 1) then
-                leaderAdded = true
-            end
-            if #out.members < 15 then
-                local fallbackCls = (mClass and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[mClass]) or mClass or L["Player"]
-                out.members[#out.members + 1] = {
-                    name = fallbackCls,
-                    classFile = mClass,
-                    level = (mLvl and mLvl > 0) and mLvl or nil,
-                    role = mRole,
-                    isLeader = mIsLeader == true,
-                    isFallbackClass = true,
-                    tag = nil,
-                }
-            end
+            local sr = (type(targetRec) == "table" and type(targetRec.soloRoles) == "table") and targetRec.soloRoles or {}
+            sr.TANK = (Safe.Value(leaderInfo.lfgRoles.tank) == true)
+            sr.HEALER = (Safe.Value(leaderInfo.lfgRoles.healer) == true)
+            sr.DPS = (Safe.Value(leaderInfo.lfgRoles.dps) == true)
+            out.soloRoles = sr
         end
     end
 
@@ -7875,65 +7922,250 @@ local function InspectOfficialGroupMembers(self, resId, info, leaderLk, leaderDi
         and (out.areaName ~= nil and out.areaName ~= "")
         and (out.soloRoles ~= nil)
         and (leaderDisp ~= nil and leaderDisp ~= L["Official LFG"])
-    local memberLoopLimit = ((out.numGuildMates + out.numBNetFriends + out.numCharFriends) > 0)
-        and totalMembers
-        or math.min(totalMembers, 20)
-    if (not skipSoloPlayerScan) and C_LFGList and C_LFGList.GetSearchResultPlayerInfo then
-        for mIdx = 1, memberLoopLimit do
-            local mi = Safe.Call(C_LFGList.GetSearchResultPlayerInfo, resId, mIdx)
-            if type(mi) == "table" then
-                if totalMembers == 1 and not out.areaName then
+    local wlTbl = (Store and Store.GetWatchlistTable) and Store:GetWatchlistTable() or nil
+    local hasActiveWatch = (type(wlTbl) == "table" and next(wlTbl) ~= nil)
+    local socialRelations = (out.numGuildMates + out.numBNetFriends + out.numCharFriends)
+    local sCfgInsp = ns.db and ns.db.settings
+    local showClassIconsCfg = (not sCfgInsp) or (sCfgInsp.lfgShowClassIconsOnRows ~= false)
+    local hasExcludedClassFilter = (ns.LFG and ns.LFG.GetFilterSnapshot and (ns.LFG:GetFilterSnapshot().exCnt or 0) > 0) == true
+    local memberLoopLimit
+    if socialRelations > 0 then
+        memberLoopLimit = math.min(totalMembers, 20)
+    elseif hasActiveWatch or hasExcludedClassFilter then
+        memberLoopLimit = math.min(totalMembers, 10)
+    elseif (not showClassIconsCfg) and (type(leaderInfo) == "table" or (leaderDisp ~= nil and leaderDisp ~= L["Official LFG"])) then
+        memberLoopLimit = 0
+    else
+        memberLoopLimit = math.min(totalMembers, 5)
+    end
+    if not skipSoloPlayerScan and memberLoopLimit > 0 then
+        local cachedLimit = (type(preSlots) == "table" and (preSlotCount or 0) > 0) and math.min(memberLoopLimit, preSlotCount) or 0
+        for mIdx = 1, cachedLimit do
+            local ps = preSlots[mIdx]
+            if ps then
+                if totalMembers == 1 and not out.areaName and ps.mArea and ps.mArea ~= "" then
+                    out.areaName = ps.mArea
+                end
+                InspectRecordMember(self, st, ps.mName, ps.mLvl, ps.mClass, ps.mRole, ps.mIsLeader, ps.hasSolo, ps.sT, ps.sH, ps.sD, mIdx, ps.mArea)
+            end
+        end
+        if (cachedLimit < memberLoopLimit) and C_LFGList and C_LFGList.GetSearchResultPlayerInfo then
+            for mIdx = cachedLimit + 1, memberLoopLimit do
+                local mi = Safe.Call(C_LFGList.GetSearchResultPlayerInfo, resId, mIdx)
+                if type(mi) == "table" then
                     local mArea = Safe.String(mi.areaName)
-                    if mArea and mArea ~= "" then
+                    if totalMembers == 1 and not out.areaName and mArea and mArea ~= "" then
                         out.areaName = mArea
                     end
+                    local mClean = PickOfficialNameFromTable(mi, nil)
+                    local lr = mi.lfgRoles
+                    local hasSolo = (type(lr) == "table")
+                    local sT = hasSolo and (Safe.Value(lr.tank) == true) or false
+                    local sH = hasSolo and (Safe.Value(lr.healer) == true) or false
+                    local sD = hasSolo and (Safe.Value(lr.dps) == true) or false
+                    InspectRecordMember(
+                        self,
+                        st,
+                        mClean or Safe.String(mi.name),
+                        Safe.Number(mi.level) or 0,
+                        Safe.String(mi.classFilename),
+                        Safe.String(mi.assignedRole),
+                        Safe.Value(mi.isLeader) == true,
+                        hasSolo, sT, sH, sD,
+                        mIdx,
+                        mArea
+                    )
                 end
-                local mClean = PickOfficialNameFromTable(mi, nil)
-                local mArea = Safe.String(mi.areaName)
-                RecordMember(
-                    mClean or Safe.String(mi.name),
-                    Safe.Number(mi.level) or 0,
-                    Safe.String(mi.classFilename),
-                    Safe.String(mi.assignedRole),
-                    Safe.Value(mi.isLeader) == true,
-                    mi.lfgRoles,
-                    mIdx,
-                    mArea
-                )
             end
         end
     end
-    if not leaderAdded and type(leaderInfo) == "table" then
+    if not st.leaderAdded and type(leaderInfo) == "table" then
         local liClean = PickOfficialNameFromTable(leaderInfo, nil)
         if not liClean and leaderDisp and leaderDisp ~= L["Official LFG"] then
             liClean = leaderDisp
         end
-        RecordMember(
+        local lr = leaderInfo.lfgRoles
+        local hasSolo = (type(lr) == "table")
+        local sT = hasSolo and (Safe.Value(lr.tank) == true) or false
+        local sH = hasSolo and (Safe.Value(lr.healer) == true) or false
+        local sD = hasSolo and (Safe.Value(lr.dps) == true) or false
+        InspectRecordMember(
+            self,
+            st,
             liClean,
             Safe.Number(leaderInfo.level) or 0,
             Safe.String(leaderInfo.classFilename),
             Safe.String(leaderInfo.assignedRole),
             true,
-            leaderInfo.lfgRoles,
+            hasSolo, sT, sH, sD,
             1,
             Safe.String(leaderInfo.areaName)
         )
     end
-    if not leaderAdded and leaderDisp and leaderDisp ~= L["Official LFG"] then
-        RecordMember(leaderDisp, out.leaderLvl, out.leaderClass, nil, true, nil, 1, out.areaName)
+    if not st.leaderAdded and leaderDisp and leaderDisp ~= L["Official LFG"] then
+        InspectRecordMember(self, st, leaderDisp, out.leaderLvl, out.leaderClass, nil, true, false, false, false, false, 1, out.areaName)
     end
 
     if out.numGuildMates > 0 then out.hasGuildMember = true end
     if (out.numBNetFriends + out.numCharFriends) > 0 then out.hasFriendMember = true end
-    out.guildMemberNames = (gNames and #gNames > 0) and table.concat(gNames, ", ") or ""
-    out.alliedMemberNames = (aNames and #aNames > 0) and table.concat(aNames, ", ") or ""
-    out.friendMemberNames = (fNames and #fNames > 0) and table.concat(fNames, ", ") or ""
-    out.watchlistMemberNames = (wNames and #wNames > 0) and table.concat(wNames, ", ") or ""
-    out.goodPartnerNames = (gpNames and #gpNames > 0) and table.concat(gpNames, ", ") or ""
-    out.avoidSignupNames = (avNames and #avNames > 0) and table.concat(avNames, ", ") or ""
-    out.enemyGuildNames = (egNames and #egNames > 0) and table.concat(egNames, ", ") or ""
-    out.memberSearchText = (#searchParts > 0) and table.concat(searchParts, " ") or ""
+    out.guildMemberNames = (#pools.gNames > 0) and table.concat(pools.gNames, ", ") or ""
+    out.alliedMemberNames = (#pools.aNames > 0) and table.concat(pools.aNames, ", ") or ""
+    out.friendMemberNames = (#pools.fNames > 0) and table.concat(pools.fNames, ", ") or ""
+    out.watchlistMemberNames = (#pools.wNames > 0) and table.concat(pools.wNames, ", ") or ""
+    out.goodPartnerNames = (#pools.gpNames > 0) and table.concat(pools.gpNames, ", ") or ""
+    out.avoidSignupNames = (#pools.avNames > 0) and table.concat(pools.avNames, ", ") or ""
+    out.enemyGuildNames = (#pools.egNames > 0) and table.concat(pools.egNames, ", ") or ""
+    out.memberSearchText = (#inspectSearchPartsScratch > 0) and table.concat(inspectSearchPartsScratch, " ") or ""
     return out
+end
+
+function Clan:GetOfficialGroupMembersForTooltip(item)
+    if type(item) ~= "table" then return nil end
+    if type(item.members) == "table" and #item.members > 0 then
+        return item.members
+    end
+    local resId = item._resId
+    if (not resId or resId == 0) and item.lookupKey and type(self.officialLfgCache) == "table" then
+        local cachedOff = self.officialLfgCache[item.lookupKey]
+        resId = cachedOff and cachedOff._resId or nil
+    end
+    if not resId or not (C_LFGList and C_LFGList.GetSearchResultInfo) then
+        return nil
+    end
+
+    local monoNow = (GetTime and GetTime()) or 0
+    local cache = self._tooltipMembersCache
+    if cache and cache.resId == resId and (monoNow - (cache.at or 0)) < 3.0 then
+        return cache.members
+    end
+    local info = Safe.Call(C_LFGList.GetSearchResultInfo, resId)
+    if type(info) ~= "table" or Safe.Value(info.isDelisted) == true then
+        return nil
+    end
+
+    if not cache then
+        cache = { resId = 0, at = 0, members = {}, rowPool = {} }
+        self._tooltipMembersCache = cache
+    end
+    cache.resId = resId
+    cache.at = monoNow
+    local list = cache.members
+    local pool = cache.rowPool
+    wipe(list)
+    wipe(inspectMSeenScratch)
+    local mSeen = inspectMSeenScratch
+
+    local totalMembers = math.min(math.max(1, Safe.Number(info.numMembers) or 1), 15)
+    local leaderAdded = false
+    local leaderDisp = item.displayName
+
+    local function PushTooltipMember(mName, mLvl, mClass, mRole, mIsLeader, slotIdx)
+        if #list >= 15 then return end
+        local disp = nil
+        local mLk = nil
+        local isFallback = false
+        if (type(mName) ~= "string" or mName == "") and (mIsLeader or (totalMembers == 1 and slotIdx == 1)) then
+            if type(leaderDisp) == "string" and leaderDisp ~= "" and leaderDisp ~= L["Official LFG"] then
+                mName = leaderDisp
+            end
+        end
+        if type(mName) == "string" and mName ~= "" then
+            if Compat.ParseCharacterFields then
+                mLk, _, disp = Compat.ParseCharacterFields(mName)
+            elseif Compat.ParseCharacterName then
+                local p = Compat.ParseCharacterName(mName)
+                mLk, disp = p and p.lookupKey, p and p.displayName
+            end
+            local uniq = mLk or mName
+            if mSeen[uniq] then return end
+            mSeen[uniq] = true
+            disp = disp or mName
+        elseif (mClass and mClass ~= "") or (mLvl and mLvl > 0) then
+            isFallback = true
+            disp = (mClass and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[mClass]) or mClass or L["Player"]
+        else
+            return
+        end
+        if mIsLeader or (item.lookupKey and mLk == item.lookupKey) or (leaderDisp and disp == leaderDisp) then
+            leaderAdded = true
+        end
+
+        local tagStr = nil
+        if (not isFallback) and mLk and not (Compat.IsMe and Compat.IsMe(disp)) then
+            local mClan, mAllied, mFriend, mWatch, mGuild = self:GetPlayerRelationshipFlags(mLk, disp)
+            local sMeta = Store and (Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(mLk) or (Store.GetSocialMeta and Store:GetSocialMeta(mLk)))
+            local comp = Store and Store.GetRecentCompanion and Store:GetRecentCompanion(mLk)
+            local mGood = (sMeta and sMeta.flag == "GOOD") or comp ~= nil
+            local mAvoid = (sMeta and sMeta.flag == "AVOID") == true
+            local mAddon = ((self.peerVersions and self.peerVersions[mLk] ~= nil)
+                or (ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(mLk))) == true
+            local mEnemy = (not mClan and not mAllied and mGuild and mGuild ~= "" and ns.Spotter and ns.Spotter.ClassifyGuild and ns.Spotter:ClassifyGuild(mGuild) == "ENEMY") == true
+            wipe(inspectTagsScratch)
+            local tags = inspectTagsScratch
+            if mClan then tags[#tags + 1] = L["Guild"] end
+            if mAllied then tags[#tags + 1] = L["ALLY"] end
+            if mFriend then tags[#tags + 1] = L["FRIEND"] end
+            if mWatch then tags[#tags + 1] = L["WATCHLIST"] end
+            if mGood then tags[#tags + 1] = "+" end
+            if mAvoid then tags[#tags + 1] = L["AVOID"] end
+            if mEnemy then tags[#tags + 1] = L["Enemy Guild"] end
+            if mAddon then tags[#tags + 1] = "SC" end
+            if #tags > 0 then
+                tagStr = table.concat(tags, ", ")
+            end
+        end
+
+        local idx = #list + 1
+        local row = pool[idx]
+        if not row then
+            row = {}
+            pool[idx] = row
+        end
+        row.name = disp
+        row.classFile = mClass
+        row.level = (mLvl and mLvl > 0) and mLvl or nil
+        row.role = mRole
+        row.isLeader = mIsLeader == true
+        row.isFallbackClass = isFallback
+        row.tag = tagStr
+        list[idx] = row
+    end
+
+    if C_LFGList.GetSearchResultPlayerInfo then
+        for mIdx = 1, totalMembers do
+            local mi = Safe.Call(C_LFGList.GetSearchResultPlayerInfo, resId, mIdx)
+            if type(mi) == "table" then
+                local mClean = PickOfficialNameFromTable(mi, nil)
+                PushTooltipMember(
+                    mClean or Safe.String(mi.name),
+                    Safe.Number(mi.level) or 0,
+                    Safe.String(mi.classFilename),
+                    Safe.String(mi.assignedRole),
+                    Safe.Value(mi.isLeader) == true,
+                    mIdx
+                )
+            end
+        end
+    end
+    local leaderInfo = C_LFGList.GetSearchResultLeaderInfo and Safe.Call(C_LFGList.GetSearchResultLeaderInfo, resId) or nil
+    if not leaderAdded and type(leaderInfo) == "table" then
+        local liClean = PickOfficialNameFromTable(leaderInfo, nil)
+        if not liClean and leaderDisp and leaderDisp ~= L["Official LFG"] then
+            liClean = leaderDisp
+        end
+        PushTooltipMember(
+            liClean,
+            Safe.Number(leaderInfo.level) or 0,
+            Safe.String(leaderInfo.classFilename),
+            Safe.String(leaderInfo.assignedRole),
+            true,
+            1
+        )
+    end
+    if not leaderAdded and leaderDisp and leaderDisp ~= L["Official LFG"] then
+        PushTooltipMember(leaderDisp, item.level or 0, item.classFile, nil, true, 1)
+    end
+    return list
 end
 
 local function RemoveOfficialCacheByResId(self, cache, resId)
@@ -7972,10 +8204,12 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
     end
 
     local leaderRaw, rawSecretLeader = CleanOfficialLeaderCandidate(info.leaderName)
+    local preLeaderInfo = nil
     if (not leaderRaw or leaderRaw == "") and C_LFGList.GetSearchResultLeaderInfo then
         local okLi, li = pcall(C_LFGList.GetSearchResultLeaderInfo, resId)
         if okLi and li ~= nil then
             if type(li) == "table" and (not Safe.IsSecret or not Safe.IsSecret(li)) then
+                preLeaderInfo = li
                 leaderRaw, rawSecretLeader = PickOfficialNameFromTable(li, rawSecretLeader)
             else
                 local liClean, liSec = CleanOfficialLeaderCandidate(li)
@@ -7999,7 +8233,7 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
         and type(byResRec) == "table"
         and byResRec._resId == resId
         and byResRec.isUnknownLeader ~= true
-        and (now - (byResRec.updatedAt or 0)) < 45
+        and (now - (byResRec.updatedAt or 0)) < 90
         and (byResRec.numMembers or 1) == (Safe.Number(info.numMembers) or 1)
         and byResRec._rawTitle == rawTitleStr
         and byResRec._rawComment == rawCommentStr
@@ -8009,17 +8243,42 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
         leaderRaw = byResRec.displayName
         rawSecretLeader = nil
     end
+    local preSlots, preSlotCount = nil, 0
     if (not leaderRaw or leaderRaw == "") and C_LFGList.GetSearchResultPlayerInfo then
+        preSlots = self._scanPreSlotsScratch
+        if not preSlots then
+            preSlots = {}
+            self._scanPreSlotsScratch = preSlots
+        end
         local fallbackCand = nil
         for slotIdx = 1, numRawMembers do
             local mi = Safe.Call(C_LFGList.GetSearchResultPlayerInfo, resId, slotIdx)
+            local ps = preSlots[slotIdx]
+            if not ps then
+                ps = {}
+                preSlots[slotIdx] = ps
+            end
             if type(mi) == "table" then
                 local slotClean, slotSec = PickOfficialNameFromTable(mi, rawSecretLeader)
                 if slotSec and not rawSecretLeader then
                     rawSecretLeader = slotSec
                 end
+                local mIsLdr = Safe.Value(mi.isLeader) == true
+                local lr = mi.lfgRoles
+                local hasSolo = (type(lr) == "table")
+                ps.mName = slotClean or Safe.String(mi.name)
+                ps.mLvl = Safe.Number(mi.level) or 0
+                ps.mClass = Safe.String(mi.classFilename)
+                ps.mRole = Safe.String(mi.assignedRole)
+                ps.mIsLeader = mIsLdr
+                ps.hasSolo = hasSolo
+                ps.sT = hasSolo and (Safe.Value(lr.tank) == true) or false
+                ps.sH = hasSolo and (Safe.Value(lr.healer) == true) or false
+                ps.sD = hasSolo and (Safe.Value(lr.dps) == true) or false
+                ps.mArea = Safe.String(mi.areaName)
+                preSlotCount = slotIdx
                 if slotClean then
-                    if Safe.Value(mi.isLeader) == true then
+                    if mIsLdr then
                         leaderRaw = slotClean
                         rawSecretLeader = nil
                         break
@@ -8027,6 +8286,15 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
                         fallbackCand = slotClean
                     end
                 end
+            else
+                ps.mName = nil
+                ps.mLvl = 0
+                ps.mClass = nil
+                ps.mRole = nil
+                ps.mIsLeader = false
+                ps.hasSolo = false
+                ps.mArea = nil
+                preSlotCount = slotIdx
             end
         end
         if (not leaderRaw or leaderRaw == "") and fallbackCand then
@@ -8061,8 +8329,20 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
         return false
     end
 
-    local actIdsList = {}
-    local seenActIds = {}
+    local actIdsList = self._scanActIdsScratch
+    if not actIdsList then
+        actIdsList = {}
+        self._scanActIdsScratch = actIdsList
+    else
+        wipe(actIdsList)
+    end
+    local seenActIds = self._scanActSeenScratch
+    if not seenActIds then
+        seenActIds = {}
+        self._scanActSeenScratch = seenActIds
+    else
+        wipe(seenActIds)
+    end
     local rawScalar = Safe.Number(info.activityID)
     if rawScalar and rawScalar > 0 then
         seenActIds[rawScalar] = true
@@ -8078,7 +8358,13 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
         end
     end
 
-    local actNames = {}
+    local actNames = self._scanActNamesScratch
+    if not actNames then
+        actNames = {}
+        self._scanActNamesScratch = actNames
+    else
+        wipe(actNames)
+    end
     local catKind = scannedKind or "DUNGEONS"
     local maxMembers = 5
     local minActLvl, maxActLvl = nil, nil
@@ -8165,8 +8451,11 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
     end
     local partyGuidStr = Safe.String(info.partyGUID)
     local ageSec = Safe.Number(info.age) or 0
+    local reqIlvl = Safe.Number(info.requiredItemLevel) or 0
+    local isNewPlayer = (Safe.Value(info.newPlayerFriendly) == true)
+    local voiceStr = Safe.String(info.voiceChat) or ""
 
-    local scanSig = ("%s|%s|%d|%d|%d|%d|%d|%d|%s|%s"):format(
+    local scanSig = ("%s|%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%s|%s|%s"):format(
         tostring(resId),
         leaderDisp,
         numMembers,
@@ -8175,20 +8464,38 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
         filledD,
         filledNoRole,
         generalPlaystyle or 0,
+        reqIlvl,
+        isNewPlayer and 1 or 0,
+        Safe.Number(info.numGuildMates) or 0,
+        Safe.Number(info.numBNetFriends) or 0,
+        Safe.Number(info.numCharFriends) or 0,
+        voiceStr,
         actDisplay,
         comment
     )
+    local fallbackKey = "official_" .. tostring(resId)
     local prevRec = self.officialLfgCache[leaderLk]
-    if (not forceInspect) and type(prevRec) == "table" and prevRec._scanSig == scanSig and (now - (prevRec.updatedAt or 0)) < 45
-        and prevRec.isUnknownLeader ~= true and prevRec.displayName ~= L["Official LFG"]
+    if not prevRec and type(byResRec) == "table" and (byResRec.lookupKey == leaderLk or byResRec.lookupKey == fallbackKey) then
+        prevRec = byResRec
+    end
+    local unknownRetrySec = (numRawMembers > 5) and 45 or 20
+    if (not forceInspect) and type(prevRec) == "table" and prevRec._scanSig == scanSig
+        and (
+            ((now - (prevRec.updatedAt or 0)) < 120 and prevRec.isUnknownLeader ~= true and prevRec.displayName ~= L["Official LFG"])
+            or ((now - (prevRec.updatedAt or 0)) < unknownRetrySec)
+        )
     then
         prevRec.updatedAt = now
+        prevRec.age = ageSec
+        if (not prevRec._hadServerAge) and ageSec > 0 then
+            prevRec.listedAt = now - ageSec
+            prevRec._hadServerAge = true
+        end
         if searchOrder then prevRec.searchOrder = searchOrder end
         if freshKeys then freshKeys[leaderLk] = true end
         return false
     end
 
-    local fallbackKey = "official_" .. tostring(resId)
     if leaderLk == fallbackKey then
         local existingRec = byResRec
         if (not existingRec) and not byResMap then
@@ -8199,27 +8506,28 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
                 end
             end
         end
-        if (not forceInspect) and type(existingRec) == "table" and existingRec._resId == resId and existingRec._scanSig == scanSig and (now - (existingRec.updatedAt or 0)) < 45
-            and existingRec.isUnknownLeader ~= true and existingRec.displayName ~= L["Official LFG"]
+        if (not forceInspect) and type(existingRec) == "table" and existingRec._resId == resId and existingRec._scanSig == scanSig
+            and (
+                ((now - (existingRec.updatedAt or 0)) < 120 and existingRec.isUnknownLeader ~= true and existingRec.displayName ~= L["Official LFG"])
+                or ((now - (existingRec.updatedAt or 0)) < unknownRetrySec)
+            )
         then
             existingRec.updatedAt = now
+            existingRec.age = ageSec
+            if (not existingRec._hadServerAge) and ageSec > 0 then
+                existingRec.listedAt = now - ageSec
+                existingRec._hadServerAge = true
+            end
             if searchOrder then existingRec.searchOrder = searchOrder end
             if freshKeys and existingRec.lookupKey then freshKeys[existingRec.lookupKey] = true end
             return false
         end
     end
-    local mbrMeta = InspectOfficialGroupMembers(self, resId, info, leaderLk, leaderDisp)
+    local mbrMeta = InspectOfficialGroupMembers(self, resId, info, leaderLk, leaderDisp, prevRec, preLeaderInfo, preSlots, preSlotCount)
     if (not leaderRaw or leaderRaw == "" or not leaderDisp or leaderDisp == "" or leaderDisp == L["Official LFG"] or leaderLk == fallbackKey)
-        and not isSelfLeader and type(mbrMeta.members) == "table"
+        and not isSelfLeader and type(mbrMeta.promotedLeaderName) == "string" and mbrMeta.promotedLeaderName ~= ""
     then
-        local promotedName = nil
-        for mi = 1, #mbrMeta.members do
-            local m = mbrMeta.members[mi]
-            if type(m) == "table" and not m.isFallbackClass and m.isLeader and type(m.name) == "string" and m.name ~= "" and m.name ~= L["Official LFG"] then
-                promotedName = m.name
-                break
-            end
-        end
+        local promotedName = mbrMeta.promotedLeaderName
         if promotedName and Compat.ParseCharacterFields then
             local pLk, _, pDisp = Compat.ParseCharacterFields(promotedName)
             if pLk and pDisp and pDisp ~= "" and pDisp ~= L["Official LFG"] then
@@ -8227,7 +8535,7 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
                 leaderLk = pLk
                 leaderDisp = pDisp
                 rawSecretLeader = nil
-                scanSig = ("%s|%s|%d|%d|%d|%d|%d|%d|%s|%s"):format(
+                scanSig = ("%s|%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%s|%s|%s"):format(
                     tostring(resId),
                     leaderDisp,
                     numMembers,
@@ -8236,6 +8544,12 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
                     filledD,
                     filledNoRole,
                     generalPlaystyle or 0,
+                    reqIlvl,
+                    isNewPlayer and 1 or 0,
+                    Safe.Number(info.numGuildMates) or 0,
+                    Safe.Number(info.numBNetFriends) or 0,
+                    Safe.Number(info.numCharFriends) or 0,
+                    voiceStr,
                     actDisplay,
                     comment
                 )
@@ -8260,7 +8574,9 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
             local lh = Safe.Value(mc.LEADER_ROLE_HEALER) == true
             local ld = Safe.Value(mc.LEADER_ROLE_DAMAGER) == true
             if lt or lh or ld then
-                mbrMeta.soloRoles = { TANK = lt, HEALER = lh, DPS = ld }
+                local sr = (type(prevRec) == "table" and type(prevRec.soloRoles) == "table") and prevRec.soloRoles or {}
+                sr.TANK, sr.HEALER, sr.DPS = lt, lh, ld
+                mbrMeta.soloRoles = sr
             end
         end
     end
@@ -8275,73 +8591,94 @@ local function ScanSingleOfficialSearchResult(self, resId, searchOrder, now, sca
         end
     end
 
-    local rec = {
-        _resId = resId,
-        _scanSig = scanSig,
-        _rawTitle = rawTitleStr,
-        _rawComment = rawCommentStr,
-        lookupKey = leaderLk,
-        displayName = leaderDisp,
-        secretLeaderName = rawSecretLeader,
-        isUnknownLeader = (not leaderRaw or leaderRaw == ""),
-        voiceChat = Safe.String(info.voiceChat),
-        guild = resolvedGuild,
-        classFile = mbrMeta.leaderClass,
-        level = leaderLvl > 0 and leaderLvl or nil,
-        area = mbrMeta.areaName or "",
-        partyGUID = partyGuidStr,
-        age = ageSec,
-        generalPlaystyle = generalPlaystyle,
-        playstyleKey = psKey,
-        playstyleLabel = psLabel,
-        memberClassSet = mbrMeta.memberClassSet,
-        memberClasses = mbrMeta.memberClasses,
-        mode = entryMode,
-        role = entryRole,
-        soloRoles = mbrMeta.soloRoles,
-        newPlayerFriendly = (Safe.Value(info.newPlayerFriendly) == true),
-        filledT = filledT,
-        filledH = filledH,
-        filledD = filledD,
-        filledNoRole = filledNoRole,
-        needT = needT,
-        needH = needH,
-        needD = needD,
-        numMembers = numMembers > 0 and numMembers or nil,
-        maxMembers = maxMembers,
-        activity = actDisplay ~= "" and actDisplay or L["Official LFG"],
-        activityAllNames = (#actNames > 0) and table.concat(actNames, ", ") or actDisplay,
-        activityIds = actIdsList,
-        categoryKind = catKind,
-        minActLvl = minActLvl,
-        maxActLvl = maxActLvl,
-        note = comment,
-        ilvl = Safe.Number(info.requiredItemLevel) or 0,
-        isDungeon = (catKind == "DUNGEONS"),
-        isOfficial = true,
-        searchOrder = searchOrder or (prevRec and prevRec.searchOrder) or nil,
-        numGuildMates = mbrMeta.numGuildMates,
-        numBNetFriends = mbrMeta.numBNetFriends,
-        numCharFriends = mbrMeta.numCharFriends,
-        hasGuildMember = isClan or mbrMeta.hasGuildMember,
-        hasAlliedMember = isAllied or mbrMeta.hasAlliedMember,
-        hasFriendMember = isFriend or mbrMeta.hasFriendMember,
-        hasWatchlistMember = isWatchlist or mbrMeta.hasWatchlistMember,
-        hasGoodPartnerMember = mbrMeta.hasGoodPartnerMember,
-        hasAvoidMember = mbrMeta.hasAvoidMember,
-        hasEnemyGuildMember = mbrMeta.hasEnemyGuildMember,
-        hasAddonMember = mbrMeta.hasAddonMember,
-        guildMemberNames = mbrMeta.guildMemberNames,
-        alliedMemberNames = mbrMeta.alliedMemberNames,
-        friendMemberNames = mbrMeta.friendMemberNames,
-        watchlistMemberNames = mbrMeta.watchlistMemberNames,
-        goodPartnerNames = mbrMeta.goodPartnerNames,
-        avoidSignupNames = mbrMeta.avoidSignupNames,
-        enemyGuildNames = mbrMeta.enemyGuildNames,
-        members = mbrMeta.members,
-        memberSearchText = mbrMeta.memberSearchText,
-        updatedAt = now,
-    }
+    local derivedListedAt = (ageSec > 0) and (now - ageSec) or now
+    local nextListedAt = derivedListedAt
+    if type(prevRec) == "table" and (prevRec.listedAt or 0) > 0 then
+        if (not prevRec._hadServerAge) and ageSec > 0 then
+            nextListedAt = derivedListedAt
+        elseif (prevRec._resId ~= resId or (prevRec.age or 0) > 45) and ageSec > 0 and ageSec < 15 then
+            nextListedAt = derivedListedAt
+        else
+            nextListedAt = prevRec.listedAt
+        end
+    end
+
+    local rec = (type(prevRec) == "table") and prevRec or {}
+    rec._resId = resId
+    rec._scanSig = scanSig
+    rec._rawTitle = rawTitleStr
+    rec._rawComment = rawCommentStr
+    rec.lookupKey = leaderLk
+    rec.displayName = leaderDisp
+    rec.secretLeaderName = rawSecretLeader
+    rec.isUnknownLeader = (not leaderRaw or leaderRaw == "")
+    rec.voiceChat = (voiceStr ~= "") and voiceStr or nil
+    rec.guild = resolvedGuild
+    rec.classFile = mbrMeta.leaderClass
+    rec.level = leaderLvl > 0 and leaderLvl or nil
+    rec.area = mbrMeta.areaName or ""
+    rec.partyGUID = partyGuidStr
+    rec.age = ageSec
+    rec.listedAt = nextListedAt
+    rec._hadServerAge = (ageSec > 0)
+    rec.generalPlaystyle = generalPlaystyle
+    rec.playstyleKey = psKey
+    rec.playstyleLabel = psLabel
+    rec.memberClassSet = mbrMeta.memberClassSet
+    rec.memberClasses = mbrMeta.memberClasses
+    rec.mode = entryMode
+    rec.role = entryRole
+    rec.soloRoles = mbrMeta.soloRoles
+    rec.newPlayerFriendly = isNewPlayer
+    rec.filledT = filledT
+    rec.filledH = filledH
+    rec.filledD = filledD
+    rec.filledNoRole = filledNoRole
+    rec.needT = needT
+    rec.needH = needH
+    rec.needD = needD
+    rec.numMembers = numMembers > 0 and numMembers or nil
+    rec.maxMembers = maxMembers
+    local recActIds = (type(rec.activityIds) == "table") and rec.activityIds or {}
+    wipe(recActIds)
+    for ai = 1, #actIdsList do
+        recActIds[ai] = actIdsList[ai]
+    end
+    rec.activity = actDisplay ~= "" and actDisplay or L["Official LFG"]
+    rec.activityAllNames = (#actNames > 0) and table.concat(actNames, ", ") or actDisplay
+    rec.activityIds = recActIds
+    rec.categoryKind = catKind
+    rec.minActLvl = minActLvl
+    rec.maxActLvl = maxActLvl
+    rec.note = comment
+    rec.ilvl = reqIlvl
+    rec.isDungeon = (catKind == "DUNGEONS")
+    rec.isOfficial = true
+    rec.searchOrder = searchOrder or rec.searchOrder or nil
+    rec.numGuildMates = mbrMeta.numGuildMates
+    rec.numBNetFriends = mbrMeta.numBNetFriends
+    rec.numCharFriends = mbrMeta.numCharFriends
+    rec.hasGuildMember = isClan or mbrMeta.hasGuildMember
+    rec.hasAlliedMember = isAllied or mbrMeta.hasAlliedMember
+    rec.hasFriendMember = isFriend or mbrMeta.hasFriendMember
+    rec.hasWatchlistMember = isWatchlist or mbrMeta.hasWatchlistMember
+    rec.hasGoodPartnerMember = mbrMeta.hasGoodPartnerMember
+    rec.hasAvoidMember = mbrMeta.hasAvoidMember
+    rec.hasEnemyGuildMember = mbrMeta.hasEnemyGuildMember
+    rec.hasAddonMember = mbrMeta.hasAddonMember
+    rec.guildMemberNames = mbrMeta.guildMemberNames
+    rec.alliedMemberNames = mbrMeta.alliedMemberNames
+    rec.friendMemberNames = mbrMeta.friendMemberNames
+    rec.watchlistMemberNames = mbrMeta.watchlistMemberNames
+    rec.goodPartnerNames = mbrMeta.goodPartnerNames
+    rec.avoidSignupNames = mbrMeta.avoidSignupNames
+    rec.enemyGuildNames = mbrMeta.enemyGuildNames
+    rec.members = nil
+    rec.memberSearchText = mbrMeta.memberSearchText
+    rec.updatedAt = now
+    if type(byResRec) == "table" and byResRec ~= rec and byResRec.lookupKey and self.officialLfgCache[byResRec.lookupKey] == byResRec then
+        self.officialLfgCache[byResRec.lookupKey] = nil
+    end
     if leaderLk ~= fallbackKey and self.officialLfgCache[fallbackKey] ~= nil then
         self.officialLfgCache[fallbackKey] = nil
     end
@@ -8381,19 +8718,6 @@ function Clan:GetCachedLfgPlayerInfo(lookupKey, displayName)
             NoteCachedLfgPlayerInfo(self, directRec.displayName or displayName, lk, directRec.level, directRec.classFile, directRec.area, directRec.guild, directRec.updatedAt or nowTs)
             return self.lfgPlayerInfoByLookup and self.lfgPlayerInfoByLookup[lk] or directRec
         end
-        for _, offRec in pairs(self.officialLfgCache) do
-            if type(offRec) == "table" and type(offRec.members) == "table" then
-                for _, mb in ipairs(offRec.members) do
-                    if type(mb) == "table" and mb.name and Compat.ParseCharacterFields then
-                        local mLk = Compat.ParseCharacterFields(mb.name)
-                        if mLk == lk then
-                            NoteCachedLfgPlayerInfo(self, mb.name, lk, mb.level, mb.classFile, offRec.area, nil, offRec.updatedAt or nowTs)
-                            return self.lfgPlayerInfoByLookup and self.lfgPlayerInfoByLookup[lk]
-                        end
-                    end
-                end
-            end
-        end
     end
 
     if type(self.externalLFG) == "table" and type(self.externalLFG[lk]) == "table" then
@@ -8404,10 +8728,10 @@ function Clan:GetCachedLfgPlayerInfo(lookupKey, displayName)
         end
     end
 
-    -- Read-only passive peek into already-fetched C_LFGList results in client memory (never invokes Search()).
+    -- Read-only passive leader peek into already-fetched C_LFGList results in client memory (never invokes Search()).
     local monoNow = GetTime and GetTime() or 0
     if C_LFGList and (C_LFGList.GetSearchResults or C_LFGList.GetFilteredSearchResults) and C_LFGList.GetSearchResultInfo
-        and (monoNow - (self._lastPassiveLfgPeekAt or 0)) >= 8.0
+        and (monoNow - (self._lastPassiveLfgPeekAt or 0)) >= 15.0
     then
         self._lastPassiveLfgPeekAt = monoNow
         local r1, r2
@@ -8420,7 +8744,7 @@ function Clan:GetCachedLfgPlayerInfo(lookupKey, displayName)
             results = (type(r2) == "table" and r2) or (type(r1) == "table" and r1)
         end
         if type(results) == "table" and #results > 0 then
-            for i = 1, math.min(#results, 80) do
+            for i = 1, math.min(#results, 40) do
                 local resId = results[i]
                 local info = resId and Safe.Call(C_LFGList.GetSearchResultInfo, resId)
                 if type(info) == "table" and Safe.Value(info.isDelisted) ~= true then
@@ -8445,22 +8769,6 @@ function Clan:GetCachedLfgPlayerInfo(lookupKey, displayName)
                         local lCls = type(lInfo) == "table" and Safe.String(lInfo.classFilename) or nil
                         local lArea = type(lInfo) == "table" and Safe.String(lInfo.areaName) or nil
                         NoteCachedLfgPlayerInfo(self, lName, lLk, lLvl, lCls, lArea, nil, nowTs)
-                    end
-                    if C_LFGList.GetSearchResultPlayerInfo then
-                        local numM = math.min(math.max(1, Safe.Number(info.numMembers) or 1), 15)
-                        for mIdx = 1, numM do
-                            local mi = Safe.Call(C_LFGList.GetSearchResultPlayerInfo, resId, mIdx)
-                            if type(mi) == "table" then
-                                local mName = PickOfficialNameFromTable(mi, nil) or Safe.String(mi.name)
-                                local mLk = nil
-                                if mName and Compat.ParseCharacterFields then
-                                    mLk = Compat.ParseCharacterFields(mName)
-                                end
-                                if mName and mLk then
-                                    NoteCachedLfgPlayerInfo(self, mName, mLk, Safe.Number(mi.level) or 0, Safe.String(mi.classFilename), Safe.String(mi.areaName), nil, nowTs)
-                                end
-                            end
-                        end
                     end
                 end
             end
@@ -8524,9 +8832,6 @@ local function FinalizeOfficialScanResults(self, skipPruningEmpty, resultCount, 
     if didChange or not skipPruningEmpty then
         QueueClanEmit(self._allSweepQueue and 0.32 or 0.2)
     end
-    if didChange and ns.RequestIdleGcStep then
-        ns:RequestIdleGcStep(250, 1.5)
-    end
     if self._pendingSweepAfterScan and not self._officialChunkScanActive then
         self._pendingSweepAfterScan = false
         if self.AdvanceOfficialAllSweep then
@@ -8552,15 +8857,28 @@ function Clan:ScanOfficialLfgResults(skipPruningEmpty, specificResIds)
     local didChange = false
 
     if type(specificResIds) == "table" and next(specificResIds) ~= nil then
+        local byRes = self._officialByResId
         for resId in pairs(specificResIds) do
-            if ScanSingleOfficialSearchResult(self, resId, nil, now, scannedKind, hasActiveSelf, nil, true) then
+            local prev = byRes and byRes[resId]
+            local needForce = (type(prev) == "table" and (prev.isUnknownLeader == true or prev.displayName == L["Official LFG"]) and (now - (prev.updatedAt or 0)) >= 20) == true
+            if ScanSingleOfficialSearchResult(self, resId, nil, now, scannedKind, hasActiveSelf, nil, needForce) then
                 didChange = true
             end
         end
-        PruneAndBoundByTimestamp(self.officialLfgCache, 120, 240, now)
+        if didChange or (monoNow - (self._lastOfficialPruneAt or 0)) >= 15.0 then
+            self._lastOfficialPruneAt = monoNow
+            PruneAndBoundByTimestamp(self.officialLfgCache, 120, 240, now)
+            if type(byRes) == "table" then
+                for rid, cached in pairs(byRes) do
+                    if type(cached) ~= "table" or self.officialLfgCache[cached.lookupKey] ~= cached then
+                        byRes[rid] = nil
+                    end
+                end
+            end
+        end
         if didChange then
             self:InvalidateLfgListCache()
-            QueueClanEmit(0.25)
+            QueueClanEmit(0.45)
         end
         return
     end
@@ -8568,7 +8886,7 @@ function Clan:ScanOfficialLfgResults(skipPruningEmpty, specificResIds)
     if skipPruningEmpty and self._officialChunkScanActive then
         return
     end
-    if skipPruningEmpty and not uiVisible and (monoNow - (self._lastOfficialFullScanAt or 0)) < 2.0 then
+    if skipPruningEmpty and (monoNow - (self._lastOfficialFullScanAt or 0)) < (uiVisible and 3.0 or 5.0) then
         return
     end
     self._lastOfficialFullScanAt = monoNow
@@ -8603,6 +8921,7 @@ function Clan:ScanOfficialLfgResults(skipPruningEmpty, specificResIds)
     self._officialChunkScanActive = false
 
     local limit = math.min(#results, 120)
+    self._lastOfficialScanCount = limit
     local firstChunkEnd = (C_Timer and C_Timer.After and limit > 24) and 24 or limit
     for i = 1, firstChunkEnd do
         local resId = results[i]
@@ -8627,29 +8946,23 @@ function Clan:ScanOfficialLfgResults(skipPruningEmpty, specificResIds)
         queueIds[i] = results[i]
     end
     self._officialChunkScanActive = true
-    if didChange then
-        self:InvalidateLfgListCache()
-        QueueClanEmit(0.32)
-    end
     local nextIdx = firstChunkEnd + 1
     local function StepChunk()
         if Clan._officialScanToken ~= myToken or not IsGlobalLfgListenerActive() then
             if Clan._officialScanToken == myToken then
                 Clan._officialChunkScanActive = false
+                if didChange then
+                    Clan:InvalidateLfgListCache()
+                end
             end
             return
         end
         local batchEnd = math.min(limit, nextIdx + 19)
-        local batchChanged = false
         for i = nextIdx, batchEnd do
             local resId = queueIds[i]
             if resId and ScanSingleOfficialSearchResult(Clan, resId, i, now, scannedKind, hasActiveSelf, freshKeys) then
                 didChange = true
-                batchChanged = true
             end
-        end
-        if batchChanged then
-            Clan:InvalidateLfgListCache()
         end
         nextIdx = batchEnd + 1
         if nextIdx <= limit then
@@ -8854,6 +9167,23 @@ function Clan:ShareQueueOrEventToClanLFG()
     return self:PostLFG("LFG", role, L["Random Heroic Dungeon"], 0, "")
 end
 
+local function ApplyMatchedSocialRowFlags(row, cleanGuid, key, isClan, isFriend, resolvedGuild)
+    if type(row) ~= "table" then return isClan, isFriend, resolvedGuild, false end
+    local matched = (cleanGuid and row.guid and row.guid == cleanGuid)
+        or (not (cleanGuid and row.guid and row.guid ~= cleanGuid) and key and row.lookupKey and row.lookupKey == key)
+    if not matched then return isClan, isFriend, resolvedGuild, false end
+    if row.sources and row.sources.guild == true then
+        isClan = true
+    end
+    if row.sources and (row.sources.friend == true or row.sources.bnet == true) then
+        isFriend = true
+    end
+    if (not resolvedGuild or resolvedGuild == "") and row.guild and row.guild ~= "" then
+        resolvedGuild = row.guild
+    end
+    return isClan, isFriend, resolvedGuild, true
+end
+
 function Clan:GetPlayerRelationshipFlags(lookupKey, rawName, guid, rawGuild)
     local key = lookupKey
     local firstName = rawName
@@ -8889,37 +9219,31 @@ function Clan:GetPlayerRelationshipFlags(lookupKey, rawName, guid, rawGuild)
     if myGuildName == "" and IsInGuild and IsInGuild() then
         myGuildName = Safe.String(Safe.Call(GetGuildInfo, "player")) or ""
     end
-    local myNormGuild = NormalizeGuildKey(myGuildName)
+    local myNormGuild = ""
+    if myGuildName ~= "" then
+        if self._cachedMyGuildRaw ~= myGuildName then
+            self._cachedMyGuildRaw = myGuildName
+            self._cachedMyNormGuild = NormalizeGuildKey(myGuildName)
+        end
+        myNormGuild = self._cachedMyNormGuild or ""
+    end
 
     if Compat.IsGuildMember and Compat.IsGuildMember(firstName, cleanGuid, rawName) then
         isClan = true
     end
 
-    local function ApplyMatchedSocialRow(row)
-        if type(row) ~= "table" then return false end
-        local matched = (cleanGuid and row.guid and row.guid == cleanGuid)
-            or (not (cleanGuid and row.guid and row.guid ~= cleanGuid) and key and row.lookupKey and row.lookupKey == key)
-        if not matched then return false end
-        if row.sources and row.sources.guild == true then
-            isClan = true
-        end
-        if row.sources and (row.sources.friend == true or row.sources.bnet == true) then
-            isFriend = true
-        end
-        if (not resolvedGuild or resolvedGuild == "") and row.guild and row.guild ~= "" then
-            resolvedGuild = row.guild
-        end
-        return true
-    end
-
     if Store.socialByGuid or Store.socialByLookup then
         local gRow = cleanGuid and Store.socialByGuid and Store.socialByGuid[cleanGuid]
-        if not ApplyMatchedSocialRow(gRow) and key and Store.socialByLookup then
-            ApplyMatchedSocialRow(Store.socialByLookup[key])
+        local matched
+        isClan, isFriend, resolvedGuild, matched = ApplyMatchedSocialRowFlags(gRow, cleanGuid, key, isClan, isFriend, resolvedGuild)
+        if not matched and key and Store.socialByLookup then
+            isClan, isFriend, resolvedGuild = ApplyMatchedSocialRowFlags(Store.socialByLookup[key], cleanGuid, key, isClan, isFriend, resolvedGuild)
         end
     elseif type(Store.social) == "table" then
         for _, row in pairs(Store.social) do
-            if ApplyMatchedSocialRow(row) then
+            local matched
+            isClan, isFriend, resolvedGuild, matched = ApplyMatchedSocialRowFlags(row, cleanGuid, key, isClan, isFriend, resolvedGuild)
+            if matched then
                 break
             end
         end
@@ -8966,6 +9290,8 @@ end
 local function MergeOfficialCacheFields(item, off)
     if type(item) ~= "table" or type(off) ~= "table" then return end
     item.isOfficial = true
+    item._resId = item._resId or off._resId
+    item.listedAt = item.listedAt or off.listedAt
     item.filledT = item.filledT or off.filledT
     item.filledH = item.filledH or off.filledH
     item.filledD = item.filledD or off.filledD
@@ -9047,19 +9373,202 @@ local function SortClanLfgComparator(a, b)
         end
     end
     if not aSolo then
-        local aM = a.numMembers or 0
-        local bM = b.numMembers or 0
-        if aM ~= bM then return aM > bM end
+        local aL, bL = a.listedAt or a.updatedAt or 0, b.listedAt or b.updatedAt or 0
+        if aL ~= bL then return aL > bL end
+    else
+        local aL, bL = a.listedAt or a.updatedAt or 0, b.listedAt or b.updatedAt or 0
+        if aL ~= bL then return aL > bL end
     end
-    local aHasOrder = (a.searchOrder ~= nil)
-    local bHasOrder = (b.searchOrder ~= nil)
-    if aHasOrder ~= bHasOrder then
-        return aHasOrder
+    local aName = type(a.displayName) == "string" and a.displayName or tostring(a.displayName or "")
+    local bName = type(b.displayName) == "string" and b.displayName or tostring(b.displayName or "")
+    if aName ~= bName then return aName < bName end
+    return tostring(a.lookupKey or "") < tostring(b.lookupKey or "")
+end
+
+function Clan:_AcquireBrowseWrapper(wrapKey)
+    local pool = self._lfgWrapperPool
+    if not pool then
+        pool = {}
+        self._lfgWrapperPool = pool
+        self._lfgWrapperPoolCount = 0
     end
-    if aHasOrder and a.searchOrder ~= b.searchOrder then
-        return a.searchOrder < b.searchOrder
+    local slot = pool[wrapKey]
+    if slot then
+        wipe(slot)
+    else
+        slot = {}
+        pool[wrapKey] = slot
+        self._lfgWrapperPoolCount = (self._lfgWrapperPoolCount or 0) + 1
     end
-    return (a.updatedAt or 0) > (b.updatedAt or 0)
+    return slot
+end
+
+local function ItemMatchesSingleRole(item, targetRole)
+    if item.sourceType == "EVENT" then
+        if targetRole == "TANK" then return (item.needT or 0) > 0 end
+        if targetRole == "HEALER" then return (item.needH or 0) > 0 end
+        if targetRole == "DPS" then return (item.needD or 0) > 0 end
+        return false
+    end
+    local lowNote = type(item.note) == "string" and item.note:lower() or ""
+    local hasTankNote = lowNote:find("tank", 1, true) or lowNote:find("tanque", 1, true) or lowNote:find("1t", 1, true)
+    local hasHealNote = lowNote:find("heal", 1, true) or ((" " .. lowNote .. " "):find("[^%a]cura[^%a]") ~= nil) or lowNote:find("1h", 1, true)
+    local hasDpsNote = lowNote:find("dps", 1, true) or lowNote:find("dano", 1, true) or lowNote:find("1d", 1, true) or lowNote:find("2d", 1, true) or lowNote:find("3d", 1, true)
+    local hasExplicitRoleNote = hasTankNote or hasHealNote or hasDpsNote
+    if item.mode == "LFM" then
+        if hasExplicitRoleNote then
+            if targetRole == "TANK" then return hasTankNote ~= nil end
+            if targetRole == "HEALER" then return hasHealNote ~= nil end
+            if targetRole == "DPS" then return hasDpsNote ~= nil end
+        elseif item.needT ~= nil or item.needH ~= nil or item.needD ~= nil then
+            if targetRole == "TANK" then return (item.needT or 0) > 0 end
+            if targetRole == "HEALER" then return (item.needH or 0) > 0 end
+            if targetRole == "DPS" then return (item.needD or 0) > 0 end
+        end
+        return true
+    end
+    if item.mode == "LFG" and type(item.soloRoles) == "table" and (item.soloRoles.TANK or item.soloRoles.HEALER or item.soloRoles.DPS) then
+        return item.soloRoles[targetRole] == true
+    end
+    if item.role == targetRole or item.role == "ANY" or not item.role or item.role == "" then
+        return true
+    end
+    if hasExplicitRoleNote then
+        if targetRole == "TANK" and hasTankNote then return true end
+        if targetRole == "HEALER" and hasHealNote then return true end
+        if targetRole == "DPS" and hasDpsNote then return true end
+    end
+    return false
+end
+
+local function PushClanLfgItem(self, ctx, item)
+    local now = ctx.now
+    if item.sourceType ~= "OFFICIAL_LFG" and item.lookupKey and self.officialLfgCache then
+        local offMatch = self.officialLfgCache[item.lookupKey]
+        if type(offMatch) == "table" and (now - (offMatch.updatedAt or 0)) <= 240 then
+            MergeOfficialCacheFields(item, offMatch)
+        end
+    end
+    if item.isSelf == nil and Compat.IsMe then
+        item.isSelf = Compat.IsMe(item.displayName or item.lookupKey, item.guid) == true
+    else
+        item.isSelf = item.isSelf == true
+    end
+    local isClan, isAllied, isFriend, isWatchlist, resolvedGuild = self:GetPlayerRelationshipFlags(
+        item.lookupKey,
+        item.displayName,
+        item.guid,
+        item.guild
+    )
+    if item._forceClan then isClan = true end
+    if item._forceAllied then isAllied = true end
+    isClan = isClan or (item.hasGuildMember == true) or ((item.numGuildMates or 0) > 0)
+    isAllied = isAllied or (item.hasAlliedMember == true)
+    isFriend = isFriend or (item.hasFriendMember == true) or ((item.numBNetFriends or 0) > 0) or ((item.numCharFriends or 0) > 0)
+    isWatchlist = isWatchlist or (item.hasWatchlistMember == true)
+    item.isClan = isClan
+    item.isAllied = isAllied
+    item.isFriend = isFriend or item.isFriend == true
+    item.isWatchlist = isWatchlist or item.isWatchlist == true
+    if item.hasWatchlistMember then item.hasFriendOrWatchlistSignup = true end
+    if item.hasGoodPartnerMember then item.hasGoodPartnerSignup = true end
+    if item.hasAvoidMember then item.hasAvoidSignup = true end
+    if resolvedGuild and resolvedGuild ~= "" then
+        item.guild = resolvedGuild
+    end
+
+    local bucket = ctx.bucket
+    local hasAddon = (item.isSelf == true)
+        or (item.hasAddonMember == true)
+        or (item.sourceType == "LFG" or item.sourceType == "EVENT" or item.sourceType == "TAG" or item.sourceType == "ALLY_LFG")
+        or (item.lookupKey and self.peerVersions and self.peerVersions[item.lookupKey] ~= nil)
+        or (item.lookupKey and bucket.peers and bucket.peers[item.lookupKey] ~= nil)
+        or (ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(item.lookupKey or item.displayName, item.bnetAccountID))
+    item.hasAddon = hasAddon == true
+
+    local leaderFlag = Store and (Store.GetSocialFlags and Store:GetSocialFlags(item.lookupKey or item.displayName)
+        or ((Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(item.lookupKey or item.displayName)
+            or (Store.GetSocialMeta and Store:GetSocialMeta(item.lookupKey or item.displayName))) or {}).flag) or nil
+    if leaderFlag == "AVOID" then
+        item._isAvoidFlag = true
+    elseif leaderFlag == "GOOD" then
+        item._isGoodFlag = true
+    end
+
+    local compRec = (item.lookupKey and Store and Store.GetRecentCompanion) and Store:GetRecentCompanion(item.lookupKey) or nil
+    if compRec then
+        item.isCompanion = true
+        item.companionRuns = tonumber(compRec.runs) or 1
+    end
+
+    local isTrusted = (item.isClan or item.isAllied or item.isFriend or item.isWatchlist or item.hasFriendOrWatchlistSignup or item.hasGoodPartnerSignup or item.isCompanion or item._isGoodFlag) == true
+    item.isTrusted = isTrusted
+    local gStr = item.guild or resolvedGuild
+    local isEnemyGuild = (not isClan and not isAllied and gStr and gStr ~= "" and ns.Spotter and ns.Spotter.ClassifyGuild and ns.Spotter:ClassifyGuild(gStr) == "ENEMY") == true
+    item.isEnemyGuild = isEnemyGuild or (item.hasEnemyGuildMember == true)
+    local filterMode = ctx.filterMode
+    if not item.isSelf then
+        if filterMode == "CLAN" and not item.isClan then
+            return
+        elseif filterMode == "ALLY" and not item.isAllied then
+            return
+        elseif filterMode == "FRIENDS" and not (item.isFriend or item.isWatchlist or item.hasFriendOrWatchlistSignup) then
+            return
+        elseif filterMode == "PUBLIC_CHAT" and item.sourceType ~= "PUBLIC_CHAT" then
+            return
+        elseif filterMode == "TRUSTED" and not isTrusted then
+            return
+        elseif filterMode == "SC_USERS" and not item.hasAddon then
+            return
+        elseif filterMode == "OFFICIAL" and item.sourceType ~= "OFFICIAL_LFG" then
+            return
+        end
+    end
+
+    local cleanRoleFilter = ctx.cleanRoleFilter
+    if cleanRoleFilter ~= "ALL" and not item.isSelf then
+        local myRecRoles = ctx.myRecRoles
+        local roleMatches = false
+        if cleanRoleFilter == "MINE" and myRecRoles then
+            for rKey, isRec in pairs(myRecRoles) do
+                if isRec and ItemMatchesSingleRole(item, rKey) then
+                    roleMatches = true
+                    break
+                end
+            end
+        else
+            roleMatches = ItemMatchesSingleRole(item, cleanRoleFilter)
+        end
+        if not roleMatches then
+            return
+        end
+    end
+
+    if ctx.dungeonsOnly and not item.isDungeon then
+        return
+    end
+    local q = ctx.q
+    if q then
+        local hay = (
+            (item.displayName or "") .. " " ..
+            (item.guild or "") .. " " ..
+            (item.activity or "") .. " " ..
+            (item.activityAllNames or "") .. " " ..
+            (item.note or "") .. " " ..
+            (item.role or "") .. " " ..
+            (item.mode or "") .. " " ..
+            (item.friendOrWatchlistNames or "") .. " " ..
+            (item.memberSearchText or "")
+        ):lower()
+        if not hay:find(q, 1, true) then
+            return
+        end
+    end
+    if item.sourceType ~= "EVENT" and item.lookupKey then
+        ctx.seen[item.lookupKey] = true
+    end
+    local out = ctx.out
+    out[#out + 1] = item
 end
 
 function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
@@ -9079,7 +9588,7 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
     local lfgCache = self._lfgListCache
     if lfgCache then
         local hit = lfgCache[cacheKey]
-        if hit and hit.rev == curRev and (nowClock - (hit.at or 0)) < 2.0 then
+        if hit and hit.rev == curRev and (nowClock - (hit.at or 0)) < 4.0 then
             return hit.rows
         end
     end
@@ -9102,168 +9611,32 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
         or nil
 
     local out = {}
-    local seen = {}
-    local now = time()
-
-    local function PushItem(item)
-        if item.sourceType ~= "OFFICIAL_LFG" and item.lookupKey and self.officialLfgCache then
-            local offMatch = self.officialLfgCache[item.lookupKey]
-            if type(offMatch) == "table" and (now - (offMatch.updatedAt or 0)) <= 240 then
-                MergeOfficialCacheFields(item, offMatch)
-            end
-        end
-        if item.isSelf == nil and Compat.IsMe then
-            item.isSelf = Compat.IsMe(item.displayName or item.lookupKey, item.guid) == true
-        else
-            item.isSelf = item.isSelf == true
-        end
-        local isClan, isAllied, isFriend, isWatchlist, resolvedGuild = self:GetPlayerRelationshipFlags(
-            item.lookupKey,
-            item.displayName,
-            item.guid,
-            item.guild
-        )
-        if item._forceClan then isClan = true end
-        if item._forceAllied then isAllied = true end
-        isClan = isClan or (item.hasGuildMember == true) or ((item.numGuildMates or 0) > 0)
-        isAllied = isAllied or (item.hasAlliedMember == true)
-        isFriend = isFriend or (item.hasFriendMember == true) or ((item.numBNetFriends or 0) > 0) or ((item.numCharFriends or 0) > 0)
-        isWatchlist = isWatchlist or (item.hasWatchlistMember == true)
-        item.isClan = isClan
-        item.isAllied = isAllied
-        item.isFriend = isFriend or item.isFriend == true
-        item.isWatchlist = isWatchlist or item.isWatchlist == true
-        if item.hasWatchlistMember then item.hasFriendOrWatchlistSignup = true end
-        if item.hasGoodPartnerMember then item.hasGoodPartnerSignup = true end
-        if item.hasAvoidMember then item.hasAvoidSignup = true end
-        if resolvedGuild and resolvedGuild ~= "" then
-            item.guild = resolvedGuild
-        end
-
-        local hasAddon = (item.isSelf == true)
-            or (item.hasAddonMember == true)
-            or (item.sourceType == "LFG" or item.sourceType == "EVENT" or item.sourceType == "TAG" or item.sourceType == "ALLY_LFG")
-            or (item.lookupKey and self.peerVersions and self.peerVersions[item.lookupKey] ~= nil)
-            or (item.lookupKey and bucket.peers and bucket.peers[item.lookupKey] ~= nil)
-            or (ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(item.lookupKey or item.displayName, item.bnetAccountID))
-        item.hasAddon = hasAddon == true
-
-        local leaderSMeta = Store and ((Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(item.lookupKey or item.displayName))
-            or (Store.GetSocialMeta and Store:GetSocialMeta(item.lookupKey or item.displayName))) or nil
-        if leaderSMeta and leaderSMeta.flag == "AVOID" then
-            item._isAvoidFlag = true
-        elseif leaderSMeta and leaderSMeta.flag == "GOOD" then
-            item._isGoodFlag = true
-        end
-
-        local compRec = (item.lookupKey and Store and Store.GetRecentCompanion) and Store:GetRecentCompanion(item.lookupKey) or nil
-        if compRec then
-            item.isCompanion = true
-            item.companionRuns = tonumber(compRec.runs) or 1
-        end
-
-        local isTrusted = (item.isClan or item.isAllied or item.isFriend or item.isWatchlist or item.hasFriendOrWatchlistSignup or item.hasGoodPartnerSignup or item.isCompanion or item._isGoodFlag) == true
-        item.isTrusted = isTrusted
-        local gStr = item.guild or resolvedGuild
-        local isEnemyGuild = (not isClan and not isAllied and gStr and gStr ~= "" and ns.Spotter and ns.Spotter.ClassifyGuild and ns.Spotter:ClassifyGuild(gStr) == "ENEMY") == true
-        item.isEnemyGuild = isEnemyGuild or (item.hasEnemyGuildMember == true)
-        if not item.isSelf then
-            if filterMode == "CLAN" and not item.isClan then
-                return
-            elseif filterMode == "ALLY" and not item.isAllied then
-                return
-            elseif filterMode == "FRIENDS" and not (item.isFriend or item.isWatchlist or item.hasFriendOrWatchlistSignup) then
-                return
-            elseif filterMode == "PUBLIC_CHAT" and item.sourceType ~= "PUBLIC_CHAT" then
-                return
-            elseif filterMode == "TRUSTED" and not isTrusted then
-                return
-            elseif filterMode == "SC_USERS" and not item.hasAddon then
-                return
-            elseif filterMode == "OFFICIAL" and item.sourceType ~= "OFFICIAL_LFG" then
-                return
-            end
-        end
-
-        if cleanRoleFilter ~= "ALL" and not item.isSelf then
-            local function MatchesSingleRole(targetRole)
-                if item.sourceType == "EVENT" then
-                    if targetRole == "TANK" then return (item.needT or 0) > 0 end
-                    if targetRole == "HEALER" then return (item.needH or 0) > 0 end
-                    if targetRole == "DPS" then return (item.needD or 0) > 0 end
-                    return false
-                end
-                local lowNote = type(item.note) == "string" and item.note:lower() or ""
-                local hasTankNote = lowNote:find("tank", 1, true) or lowNote:find("tanque", 1, true) or lowNote:find("1t", 1, true)
-                local hasHealNote = lowNote:find("heal", 1, true) or ((" " .. lowNote .. " "):find("[^%a]cura[^%a]") ~= nil) or lowNote:find("1h", 1, true)
-                local hasDpsNote = lowNote:find("dps", 1, true) or lowNote:find("dano", 1, true) or lowNote:find("1d", 1, true) or lowNote:find("2d", 1, true) or lowNote:find("3d", 1, true)
-                local hasExplicitRoleNote = hasTankNote or hasHealNote or hasDpsNote
-                if item.mode == "LFM" then
-                    if hasExplicitRoleNote then
-                        if targetRole == "TANK" then return hasTankNote ~= nil end
-                        if targetRole == "HEALER" then return hasHealNote ~= nil end
-                        if targetRole == "DPS" then return hasDpsNote ~= nil end
-                    elseif item.needT ~= nil or item.needH ~= nil or item.needD ~= nil then
-                        if targetRole == "TANK" then return (item.needT or 0) > 0 end
-                        if targetRole == "HEALER" then return (item.needH or 0) > 0 end
-                        if targetRole == "DPS" then return (item.needD or 0) > 0 end
-                    end
-                    return true
-                end
-                if item.mode == "LFG" and type(item.soloRoles) == "table" and (item.soloRoles.TANK or item.soloRoles.HEALER or item.soloRoles.DPS) then
-                    return item.soloRoles[targetRole] == true
-                end
-                if item.role == targetRole or item.role == "ANY" or not item.role or item.role == "" then
-                    return true
-                end
-                if hasExplicitRoleNote then
-                    if targetRole == "TANK" and hasTankNote then return true end
-                    if targetRole == "HEALER" and hasHealNote then return true end
-                    if targetRole == "DPS" and hasDpsNote then return true end
-                end
-                return false
-            end
-
-            local roleMatches = false
-            if cleanRoleFilter == "MINE" and myRecRoles then
-                for rKey, isRec in pairs(myRecRoles) do
-                    if isRec and MatchesSingleRole(rKey) then
-                        roleMatches = true
-                        break
-                    end
-                end
-            else
-                roleMatches = MatchesSingleRole(cleanRoleFilter)
-            end
-            if not roleMatches then
-                return
-            end
-        end
-
-        if dungeonsOnly and not item.isDungeon then
-            return
-        end
-        if q then
-            local hay = (
-                (item.displayName or "") .. " " ..
-                (item.guild or "") .. " " ..
-                (item.activity or "") .. " " ..
-                (item.activityAllNames or "") .. " " ..
-                (item.note or "") .. " " ..
-                (item.role or "") .. " " ..
-                (item.mode or "") .. " " ..
-                (item.friendOrWatchlistNames or "") .. " " ..
-                (item.memberSearchText or "")
-            ):lower()
-            if not hay:find(q, 1, true) then
-                return
-            end
-        end
-        if item.sourceType ~= "EVENT" and item.lookupKey then
-            seen[item.lookupKey] = true
-        end
-        table.insert(out, item)
+    if (self._lfgWrapperPoolCount or 0) >= 220 then
+        self._lfgWrapperPool = {}
+        self._lfgWrapperPoolCount = 0
     end
+    local seen = self._lfgListSeenScratch
+    if not seen then
+        seen = {}
+        self._lfgListSeenScratch = seen
+    else
+        wipe(seen)
+    end
+    local now = time()
+    local pushCtx = self._lfgPushCtxScratch
+    if not pushCtx then
+        pushCtx = {}
+        self._lfgPushCtxScratch = pushCtx
+    end
+    pushCtx.filterMode = filterMode
+    pushCtx.cleanRoleFilter = cleanRoleFilter
+    pushCtx.dungeonsOnly = dungeonsOnly == true
+    pushCtx.q = q
+    pushCtx.out = out
+    pushCtx.seen = seen
+    pushCtx.bucket = bucket
+    pushCtx.myRecRoles = myRecRoles
+    pushCtx.now = now
 
     local hasOfficialSelf = (C_LFGList and C_LFGList.HasActiveEntryInfo and Safe.Value(Safe.Call(C_LFGList.HasActiveEntryInfo)) == true) == true
     for key, rec in pairs(bucket.lfg or {}) do
@@ -9272,34 +9645,34 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
             bucket.lfg[key] = nil
         else
             local live = liveByLookup[key]
-            local item = {
-                sourceType = "LFG",
-                lookupKey = key,
-                guid = live and live.guid,
-                displayName = (live and live.displayName) or rec.displayName or key,
-                classFile = (live and live.classFile) or rec.classFile,
-                level = live and live.level,
-                area = live and live.area or "",
-                guild = live and live.guild,
-                online = (live ~= nil) or Compat.IsMe(rec.displayName or key),
-                mode = rec.mode or "LFG",
-                role = rec.role or "ANY",
-                soloRoles = rec.soloRoles,
-                activity = rec.activity or L["Dungeon"],
-                keyLvl = tonumber(rec.keyLvl) or 0,
-                ilvl = tonumber(rec.ilvl) or 0,
-                note = rec.note or "",
-                isDungeon = rec.isDungeon ~= false or IsDungeonLFGText(rec.activity or "", nil),
-                isOfficial = rec.isOfficial == true,
-                activityIds = rec.activityIds,
-                activityAllNames = rec.activityAllNames,
-                categoryKind = rec.categoryKind,
-                newPlayerFriendly = rec.newPlayerFriendly == true,
-                updatedAt = rec.updatedAt or 0,
-                isSelf = Compat.IsMe(rec.displayName or key),
-                _forceClan = true,
-            }
-            PushItem(item)
+            local item = self:_AcquireBrowseWrapper("LFG:" .. tostring(key))
+            item.sourceType = "LFG"
+            item.lookupKey = key
+            item.guid = live and live.guid
+            item.displayName = (live and live.displayName) or rec.displayName or key
+            item.classFile = (live and live.classFile) or rec.classFile
+            item.level = live and live.level
+            item.area = live and live.area or ""
+            item.guild = live and live.guild
+            item.online = (live ~= nil) or Compat.IsMe(rec.displayName or key)
+            item.mode = rec.mode or "LFG"
+            item.role = rec.role or "ANY"
+            item.soloRoles = rec.soloRoles
+            item.activity = rec.activity or L["Dungeon"]
+            item.keyLvl = tonumber(rec.keyLvl) or 0
+            item.ilvl = tonumber(rec.ilvl) or 0
+            item.note = rec.note or ""
+            item.isDungeon = rec.isDungeon ~= false or IsDungeonLFGText(rec.activity or "", nil)
+            item.isOfficial = rec.isOfficial == true
+            item.activityIds = rec.activityIds
+            item.activityAllNames = rec.activityAllNames
+            item.categoryKind = rec.categoryKind
+            item.newPlayerFriendly = rec.newPlayerFriendly == true
+            item.listedAt = rec.listedAt or rec.updatedAt or 0
+            item.updatedAt = rec.updatedAt or 0
+            item.isSelf = Compat.IsMe(rec.displayName or key)
+            item._forceClan = true
+            PushClanLfgItem(self, pushCtx, item)
         end
     end
 
@@ -9334,37 +9707,38 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
                 end
             end
 
-            PushItem({
-                sourceType = "EVENT",
-                eventId = evt.id,
-                lookupKey = evt.creatorKey,
-                guid = live and live.guid,
-                displayName = evt.creator or "?",
-                classFile = live and live.classFile,
-                level = live and live.level,
-                area = live and live.area or "",
-                guild = live and live.guild,
-                online = live ~= nil or Compat.IsMe(evt.creator or ""),
-                mode = "LFM",
-                role = "ANY",
-                needT = remT,
-                needH = remH,
-                needD = remD,
-                activity = evt.title or "?",
-                keyLvl = 0,
-                ilvl = 0,
-                note = needText .. " | " .. (evt.whenText or L["Now"]),
-                isDungeon = IsDungeonLFGText(evt.title or "", evt.category),
-                hasFriendOrWatchlistSignup = hasFW,
-                friendOrWatchlistNames = (#fwNames > 0) and table.concat(fwNames, ", ") or "",
-                hasGoodPartnerSignup = hasGoodP,
-                goodPartnerNames = (#goodNames > 0) and table.concat(goodNames, ", ") or "",
-                hasAvoidSignup = hasAvoidP,
-                avoidSignupNames = (#avoidNames > 0) and table.concat(avoidNames, ", ") or "",
-                updatedAt = evt.updatedAt or evt.createdAt or 0,
-                _forceClan = (evt.isAlliedEvent ~= true),
-                _forceAllied = (evt.isAlliedEvent == true),
-            })
+            local evItem = self:_AcquireBrowseWrapper("EVENT:" .. tostring(evt.id or evt.creatorKey or "?"))
+            evItem.sourceType = "EVENT"
+            evItem.eventId = evt.id
+            evItem.lookupKey = evt.creatorKey
+            evItem.guid = live and live.guid
+            evItem.displayName = evt.creator or "?"
+            evItem.classFile = live and live.classFile
+            evItem.level = live and live.level
+            evItem.area = live and live.area or ""
+            evItem.guild = live and live.guild
+            evItem.online = live ~= nil or Compat.IsMe(evt.creator or "")
+            evItem.mode = "LFM"
+            evItem.role = "ANY"
+            evItem.needT = remT
+            evItem.needH = remH
+            evItem.needD = remD
+            evItem.activity = evt.title or "?"
+            evItem.keyLvl = 0
+            evItem.ilvl = 0
+            evItem.note = needText .. " | " .. (evt.whenText or L["Now"])
+            evItem.isDungeon = IsDungeonLFGText(evt.title or "", evt.category)
+            evItem.hasFriendOrWatchlistSignup = hasFW
+            evItem.friendOrWatchlistNames = (#fwNames > 0) and table.concat(fwNames, ", ") or ""
+            evItem.hasGoodPartnerSignup = hasGoodP
+            evItem.goodPartnerNames = (#goodNames > 0) and table.concat(goodNames, ", ") or ""
+            evItem.hasAvoidSignup = hasAvoidP
+            evItem.avoidSignupNames = (#avoidNames > 0) and table.concat(avoidNames, ", ") or ""
+            evItem.listedAt = evt.createdAt or evt.updatedAt or 0
+            evItem.updatedAt = evt.updatedAt or evt.createdAt or 0
+            evItem._forceClan = (evt.isAlliedEvent ~= true)
+            evItem._forceAllied = (evt.isAlliedEvent == true)
+            PushClanLfgItem(self, pushCtx, evItem)
         end
     end
 
@@ -9372,95 +9746,105 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
         if not seen[key] and (peer.tag == "LFG" or peer.tag == "MPLUS") then
             local live = liveByLookup[key]
             local isDng = (peer.tag == "MPLUS") or IsDungeonLFGText(peer.note or "", nil)
-            PushItem({
-                sourceType = "TAG",
-                lookupKey = key,
-                guid = live and live.guid,
-                displayName = (live and live.displayName) or peer.displayName or key,
-                classFile = (live and live.classFile) or peer.classFile,
-                level = live and live.level,
-                area = live and live.area or "",
-                guild = live and live.guild,
-                online = live ~= nil,
-                mode = "LFG",
-                role = "ANY",
-                activity = peer.tag == "MPLUS" and L["Dungeons"] or L["LFG (Looking for Group)"],
-                keyLvl = 0,
-                ilvl = 0,
-                note = peer.note or "",
-                isDungeon = isDng or (peer.tag == "LFG"),
-                updatedAt = peer.updatedAt or 0,
-                _forceClan = true,
-            })
+            local tagItem = self:_AcquireBrowseWrapper("TAG:" .. tostring(key))
+            tagItem.sourceType = "TAG"
+            tagItem.lookupKey = key
+            tagItem.guid = live and live.guid
+            tagItem.displayName = (live and live.displayName) or peer.displayName or key
+            tagItem.classFile = (live and live.classFile) or peer.classFile
+            tagItem.level = live and live.level
+            tagItem.area = live and live.area or ""
+            tagItem.guild = live and live.guild
+            tagItem.online = live ~= nil
+            tagItem.mode = "LFG"
+            tagItem.role = "ANY"
+            tagItem.activity = peer.tag == "MPLUS" and L["Dungeons"] or L["LFG (Looking for Group)"]
+            tagItem.keyLvl = 0
+            tagItem.ilvl = 0
+            tagItem.note = peer.note or ""
+            tagItem.isDungeon = isDng or (peer.tag == "LFG")
+            tagItem.listedAt = peer.updatedAt or 0
+            tagItem.updatedAt = peer.updatedAt or 0
+            tagItem._forceClan = true
+            PushClanLfgItem(self, pushCtx, tagItem)
         end
     end
 
-    for _, row in ipairs(self:GetGuildChatLFGList()) do
-        if not seen[row.lookupKey] then
-            local live = liveByLookup[row.lookupKey]
-            local gMode = row.mode or ((row.text and row.text:lower():find("lfg", 1, true)) and "LFG" or "LFM")
-            PushItem({
-                sourceType = "GCHAT",
-                lookupKey = row.lookupKey,
-                guid = live and live.guid,
-                displayName = row.displayName,
-                classFile = live and live.classFile,
-                level = live and live.level,
-                area = live and live.area or "",
-                guild = live and live.guild,
-                online = true,
-                mode = gMode,
-                role = row.role or "ANY",
-                soloRoles = row.soloRoles,
-                activity = row.activity or L["Guild Chat"],
-                categoryKind = row.categoryKind,
-                numMembers = row.numMembers,
-                maxMembers = row.maxMembers,
-                needT = row.needT,
-                needH = row.needH,
-                needD = row.needD,
-                keyLvl = 0,
-                ilvl = 0,
-                note = row.text or "",
-                isDungeon = row.isDungeon == true or IsDungeonLFGText(row.text or "", nil),
-                updatedAt = row.timestamp or 0,
-                _forceClan = true,
-            })
+    local gList = self.guildChatLFG
+    if type(gList) == "table" then
+        for gi = #gList, 1, -1 do
+            local row = gList[gi]
+            if type(row) ~= "table" or (now - (row.timestamp or 0)) > 900 then
+                table.remove(gList, gi)
+            elseif row.lookupKey and not seen[row.lookupKey] then
+                local live = liveByLookup[row.lookupKey]
+                local gMode = row.mode or ((row.text and row.text:lower():find("lfg", 1, true)) and "LFG" or "LFM")
+                local gItem = self:_AcquireBrowseWrapper("GCHAT:" .. tostring(row.lookupKey))
+                gItem.sourceType = "GCHAT"
+                gItem.lookupKey = row.lookupKey
+                gItem.guid = live and live.guid
+                gItem.displayName = row.displayName
+                gItem.classFile = live and live.classFile
+                gItem.level = live and live.level
+                gItem.area = live and live.area or ""
+                gItem.guild = live and live.guild
+                gItem.online = true
+                gItem.mode = gMode
+                gItem.role = row.role or "ANY"
+                gItem.soloRoles = row.soloRoles
+                gItem.activity = row.activity or L["Guild Chat"]
+                gItem.categoryKind = row.categoryKind
+                gItem.numMembers = row.numMembers
+                gItem.maxMembers = row.maxMembers
+                gItem.needT = row.needT
+                gItem.needH = row.needH
+                gItem.needD = row.needD
+                gItem.keyLvl = 0
+                gItem.ilvl = 0
+                gItem.note = row.text or ""
+                gItem.isDungeon = row.isDungeon == true or IsDungeonLFGText(row.text or "", nil)
+                gItem.listedAt = row.listedAt or row.timestamp or 0
+                gItem.updatedAt = row.timestamp or 0
+                gItem._forceClan = true
+                PushClanLfgItem(self, pushCtx, gItem)
+            end
         end
     end
 
     for key, ext in pairs(self.externalLFG or {}) do
         if type(ext) == "table" and (now - (ext.updatedAt or 0)) <= 1800 and not seen[key] then
             local live = liveByLookup[key]
-            PushItem({
-                sourceType = ext.sourceType or "ALLY_LFG",
-                lookupKey = key,
-                guid = (live and live.guid) or ext.guid,
-                displayName = (live and live.displayName) or ext.displayName or key,
-                classFile = (live and live.classFile) or ext.classFile,
-                level = live and live.level,
-                area = live and live.area or "",
-                guild = (ext.guild and ext.guild ~= "" and ext.guild) or (live and live.guild),
-                online = (live ~= nil) or ((now - (ext.updatedAt or 0)) <= 900),
-                mode = ext.mode or "LFG",
-                role = ext.role or "ANY",
-                soloRoles = ext.soloRoles,
-                activity = ext.activity or L["Dungeon"],
-                categoryKind = ext.categoryKind,
-                minActLvl = ext.minActLvl,
-                maxActLvl = ext.maxActLvl,
-                numMembers = ext.numMembers,
-                maxMembers = ext.maxMembers,
-                needT = ext.needT,
-                needH = ext.needH,
-                needD = ext.needD,
-                keyLvl = tonumber(ext.keyLvl) or 0,
-                ilvl = tonumber(ext.ilvl) or 0,
-                note = ext.note or "",
-                isDungeon = ext.isDungeon == true or IsDungeonLFGText((ext.activity or "") .. " " .. (ext.note or ""), nil),
-                updatedAt = ext.updatedAt or 0,
-                isSelf = Compat.IsMe(ext.displayName or key),
-            })
+            local srcTyp = ext.sourceType or "ALLY_LFG"
+            local eItem = self:_AcquireBrowseWrapper(tostring(srcTyp) .. ":" .. tostring(key))
+            eItem.sourceType = srcTyp
+            eItem.lookupKey = key
+            eItem.guid = (live and live.guid) or ext.guid
+            eItem.displayName = (live and live.displayName) or ext.displayName or key
+            eItem.classFile = (live and live.classFile) or ext.classFile
+            eItem.level = live and live.level
+            eItem.area = live and live.area or ""
+            eItem.guild = (ext.guild and ext.guild ~= "" and ext.guild) or (live and live.guild)
+            eItem.online = (live ~= nil) or ((now - (ext.updatedAt or 0)) <= 900)
+            eItem.mode = ext.mode or "LFG"
+            eItem.role = ext.role or "ANY"
+            eItem.soloRoles = ext.soloRoles
+            eItem.activity = ext.activity or L["Dungeon"]
+            eItem.categoryKind = ext.categoryKind
+            eItem.minActLvl = ext.minActLvl
+            eItem.maxActLvl = ext.maxActLvl
+            eItem.numMembers = ext.numMembers
+            eItem.maxMembers = ext.maxMembers
+            eItem.needT = ext.needT
+            eItem.needH = ext.needH
+            eItem.needD = ext.needD
+            eItem.keyLvl = tonumber(ext.keyLvl) or 0
+            eItem.ilvl = tonumber(ext.ilvl) or 0
+            eItem.note = ext.note or ""
+            eItem.isDungeon = ext.isDungeon == true or IsDungeonLFGText((ext.activity or "") .. " " .. (ext.note or ""), nil)
+            eItem.listedAt = ext.listedAt or ext.updatedAt or 0
+            eItem.updatedAt = ext.updatedAt or 0
+            eItem.isSelf = Compat.IsMe(ext.displayName or key)
+            PushClanLfgItem(self, pushCtx, eItem)
         elseif type(ext) == "table" and (now - (ext.updatedAt or 0)) > 1800 then
             self.externalLFG[key] = nil
         end
@@ -9485,77 +9869,82 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
                 end
             else
                 local live = liveByLookup[key]
-                PushItem({
-                    sourceType = "OFFICIAL_LFG",
-                    lookupKey = key,
-                    guid = (live and live.guid) or off.guid,
-                    displayName = (live and live.displayName) or off.displayName or key,
-                    secretLeaderName = off.secretLeaderName,
-                    isUnknownLeader = off.isUnknownLeader == true,
-                    voiceChat = off.voiceChat,
-                    classFile = (live and live.classFile) or off.classFile,
-                    level = (live and live.level) or off.level,
-                    area = (off.area and off.area ~= "" and off.area) or (live and live.area) or "",
-                    guild = (off.guild and off.guild ~= "" and off.guild) or (live and live.guild),
-                    partyGUID = off.partyGUID,
-                    age = off.age,
-                    generalPlaystyle = off.generalPlaystyle,
-                    playstyleKey = off.playstyleKey,
-                    playstyleLabel = off.playstyleLabel,
-                    memberClassSet = off.memberClassSet,
-                    memberClasses = off.memberClasses,
-                    online = true,
-                    mode = off.mode or "LFM",
-                    role = off.role or "ANY",
-                    soloRoles = off.soloRoles,
-                    newPlayerFriendly = off.newPlayerFriendly == true,
-                    filledT = off.filledT,
-                    filledH = off.filledH,
-                    filledD = off.filledD,
-                    filledNoRole = off.filledNoRole,
-                    needT = off.needT,
-                    needH = off.needH,
-                    needD = off.needD,
-                    numMembers = off.numMembers,
-                    maxMembers = off.maxMembers,
-                    activity = off.activity or L["Dungeon"],
-                    activityAllNames = off.activityAllNames,
-                    activityIds = off.activityIds,
-                    categoryKind = off.categoryKind or "DUNGEONS",
-                    minActLvl = off.minActLvl,
-                    maxActLvl = off.maxActLvl,
-                    keyLvl = tonumber(off.keyLvl) or 0,
-                    ilvl = tonumber(off.ilvl) or 0,
-                    note = off.note or "",
-                    isDungeon = off.isDungeon ~= false,
-                    isOfficial = true,
-                    searchOrder = off.searchOrder,
-                    numGuildMates = off.numGuildMates,
-                    numBNetFriends = off.numBNetFriends,
-                    numCharFriends = off.numCharFriends,
-                    hasGuildMember = off.hasGuildMember,
-                    hasAlliedMember = off.hasAlliedMember,
-                    hasFriendMember = off.hasFriendMember,
-                    hasWatchlistMember = off.hasWatchlistMember,
-                    hasGoodPartnerMember = off.hasGoodPartnerMember,
-                    hasAvoidMember = off.hasAvoidMember,
-                    hasEnemyGuildMember = off.hasEnemyGuildMember,
-                    hasAddonMember = off.hasAddonMember,
-                    guildMemberNames = off.guildMemberNames,
-                    alliedMemberNames = off.alliedMemberNames,
-                    friendMemberNames = off.friendMemberNames,
-                    watchlistMemberNames = off.watchlistMemberNames,
-                    goodPartnerNames = off.goodPartnerNames,
-                    avoidSignupNames = off.avoidSignupNames,
-                    enemyGuildNames = off.enemyGuildNames,
-                    members = off.members,
-                    memberSearchText = off.memberSearchText,
-                    updatedAt = off.updatedAt or 0,
-                    isSelf = Compat.IsMe(off.displayName or key),
-                })
+                local oItem = self:_AcquireBrowseWrapper("OFF:" .. tostring(key))
+                oItem.sourceType = "OFFICIAL_LFG"
+                oItem._resId = off._resId
+                oItem.lookupKey = key
+                oItem.guid = (live and live.guid) or off.guid
+                oItem.displayName = (live and live.displayName) or off.displayName or key
+                oItem.secretLeaderName = off.secretLeaderName
+                oItem.isUnknownLeader = off.isUnknownLeader == true
+                oItem.voiceChat = off.voiceChat
+                oItem.classFile = (live and live.classFile) or off.classFile
+                oItem.level = (live and live.level) or off.level
+                oItem.area = (off.area and off.area ~= "" and off.area) or (live and live.area) or ""
+                oItem.guild = (off.guild and off.guild ~= "" and off.guild) or (live and live.guild)
+                oItem.partyGUID = off.partyGUID
+                oItem.age = off.age
+                oItem.generalPlaystyle = off.generalPlaystyle
+                oItem.playstyleKey = off.playstyleKey
+                oItem.playstyleLabel = off.playstyleLabel
+                oItem.memberClassSet = off.memberClassSet
+                oItem.memberClasses = off.memberClasses
+                oItem.online = true
+                oItem.mode = off.mode or "LFM"
+                oItem.role = off.role or "ANY"
+                oItem.soloRoles = off.soloRoles
+                oItem.newPlayerFriendly = off.newPlayerFriendly == true
+                oItem.filledT = off.filledT
+                oItem.filledH = off.filledH
+                oItem.filledD = off.filledD
+                oItem.filledNoRole = off.filledNoRole
+                oItem.needT = off.needT
+                oItem.needH = off.needH
+                oItem.needD = off.needD
+                oItem.numMembers = off.numMembers
+                oItem.maxMembers = off.maxMembers
+                oItem.activity = off.activity or L["Dungeon"]
+                oItem.activityAllNames = off.activityAllNames
+                oItem.activityIds = off.activityIds
+                oItem.categoryKind = off.categoryKind or "DUNGEONS"
+                oItem.minActLvl = off.minActLvl
+                oItem.maxActLvl = off.maxActLvl
+                oItem.keyLvl = tonumber(off.keyLvl) or 0
+                oItem.ilvl = tonumber(off.ilvl) or 0
+                oItem.note = off.note or ""
+                oItem.isDungeon = off.isDungeon ~= false
+                oItem.isOfficial = true
+                oItem.searchOrder = off.searchOrder
+                oItem.numGuildMates = off.numGuildMates
+                oItem.numBNetFriends = off.numBNetFriends
+                oItem.numCharFriends = off.numCharFriends
+                oItem.hasGuildMember = off.hasGuildMember
+                oItem.hasAlliedMember = off.hasAlliedMember
+                oItem.hasFriendMember = off.hasFriendMember
+                oItem.hasWatchlistMember = off.hasWatchlistMember
+                oItem.hasGoodPartnerMember = off.hasGoodPartnerMember
+                oItem.hasAvoidMember = off.hasAvoidMember
+                oItem.hasEnemyGuildMember = off.hasEnemyGuildMember
+                oItem.hasAddonMember = off.hasAddonMember
+                oItem.guildMemberNames = off.guildMemberNames
+                oItem.alliedMemberNames = off.alliedMemberNames
+                oItem.friendMemberNames = off.friendMemberNames
+                oItem.watchlistMemberNames = off.watchlistMemberNames
+                oItem.goodPartnerNames = off.goodPartnerNames
+                oItem.avoidSignupNames = off.avoidSignupNames
+                oItem.enemyGuildNames = off.enemyGuildNames
+                oItem.members = nil
+                oItem.memberSearchText = off.memberSearchText
+                oItem.listedAt = off.listedAt or off.updatedAt or 0
+                oItem.updatedAt = off.updatedAt or 0
+                oItem.isSelf = Compat.IsMe(off.displayName or key)
+                PushClanLfgItem(self, pushCtx, oItem)
             end
         elseif type(off) == "table" and (now - (off.updatedAt or 0)) > 240 then
             self.officialLfgCache[key] = nil
+            if off._resId and self._officialByResId and self._officialByResId[off._resId] == off then
+                self._officialByResId[off._resId] = nil
+            end
         end
     end
 
@@ -9567,33 +9956,34 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
             if type(pub) == "table" and (now - (pub.updatedAt or 0)) <= 600 then
                 if not seen[key] then
                     local live = liveByLookup[key]
-                    PushItem({
-                        sourceType = "PUBLIC_CHAT",
-                        lookupKey = key,
-                        guid = (live and live.guid) or pub.guid,
-                        displayName = (live and live.displayName) or pub.displayName or key,
-                        classFile = (live and live.classFile) or pub.classFile,
-                        level = live and live.level,
-                        area = live and live.area or pub.channel or "",
-                        guild = (live and live.guild) or pub.guild,
-                        online = true,
-                        mode = pub.mode or "LFM",
-                        role = pub.role or "ANY",
-                        soloRoles = pub.soloRoles,
-                        activity = pub.activity or L["Global Chat LFG"],
-                        categoryKind = pub.categoryKind,
-                        numMembers = pub.numMembers,
-                        maxMembers = pub.maxMembers,
-                        needT = pub.needT,
-                        needH = pub.needH,
-                        needD = pub.needD,
-                        keyLvl = 0,
-                        ilvl = 0,
-                        note = pub.note or "",
-                        isDungeon = pub.isDungeon == true or IsDungeonLFGText(pub.note or "", nil),
-                        updatedAt = pub.updatedAt or 0,
-                        isSelf = Compat.IsMe(pub.displayName or key, pub.guid),
-                    })
+                    local pItem = self:_AcquireBrowseWrapper("PUB:" .. tostring(key))
+                    pItem.sourceType = "PUBLIC_CHAT"
+                    pItem.lookupKey = key
+                    pItem.guid = (live and live.guid) or pub.guid
+                    pItem.displayName = (live and live.displayName) or pub.displayName or key
+                    pItem.classFile = (live and live.classFile) or pub.classFile
+                    pItem.level = live and live.level
+                    pItem.area = live and live.area or pub.channel or ""
+                    pItem.guild = (live and live.guild) or pub.guild
+                    pItem.online = true
+                    pItem.mode = pub.mode or "LFM"
+                    pItem.role = pub.role or "ANY"
+                    pItem.soloRoles = pub.soloRoles
+                    pItem.activity = pub.activity or L["Global Chat LFG"]
+                    pItem.categoryKind = pub.categoryKind
+                    pItem.numMembers = pub.numMembers
+                    pItem.maxMembers = pub.maxMembers
+                    pItem.needT = pub.needT
+                    pItem.needH = pub.needH
+                    pItem.needD = pub.needD
+                    pItem.keyLvl = 0
+                    pItem.ilvl = 0
+                    pItem.note = pub.note or ""
+                    pItem.isDungeon = pub.isDungeon == true or IsDungeonLFGText(pub.note or "", nil)
+                    pItem.listedAt = pub.listedAt or pub.updatedAt or 0
+                    pItem.updatedAt = pub.updatedAt or 0
+                    pItem.isSelf = Compat.IsMe(pub.displayName or key, pub.guid)
+                    PushClanLfgItem(self, pushCtx, pItem)
                 end
             elseif type(pub) == "table" and (now - (pub.updatedAt or 0)) > 600 then
                 self.globalChatLFG[key] = nil
@@ -9608,8 +9998,9 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
         lfgCache = {}
         self._lfgListCache = lfgCache
         self._lfgListCacheCount = 0
-    elseif (self._lfgListCacheCount or 0) >= 8 then
-        wipe(lfgCache)
+    elseif (self._lfgListCacheCount or 0) >= 6 then
+        lfgCache = {}
+        self._lfgListCache = lfgCache
         self._lfgListCacheCount = 0
     end
     if not lfgCache[cacheKey] then
@@ -9638,6 +10029,22 @@ local trustedBdSeen = {}
 local trustedBdResult = { total = 0, clan = 0, ally = 0, friends = 0, sc = 0 }
 local trustedBdAt = 0
 
+local function CountTrustedLfgEntry(res, uid, isSelf, isClan, isAllied, isFriend, isWatchlist, hasAddon, lk, isCompanion)
+    if not uid or isSelf or trustedBdSeen[uid] then return end
+    local isTrusted = isClan or isAllied or isFriend or isWatchlist or isCompanion
+    if not (isTrusted or hasAddon) then return end
+    trustedBdSeen[uid] = true
+    res.total = res.total + 1
+    if isClan then res.clan = res.clan + 1 end
+    if isAllied then res.ally = res.ally + 1 end
+    if isFriend or isWatchlist then res.friends = res.friends + 1 end
+    if isCompanion and not isClan and not isAllied and not isFriend and not isWatchlist then
+        res.companions = res.companions + 1
+    end
+    if hasAddon then res.sc = res.sc + 1 end
+    if lk then trustedBdSeen["lk:" .. tostring(lk)] = true end
+end
+
 function Clan:GetTrustedLFGBreakdown()
     local nowClock = GetTime and GetTime() or 0
     if (not self._trustedBdDirty) and (nowClock - trustedBdAt) < 2.0 then
@@ -9646,25 +10053,15 @@ function Clan:GetTrustedLFGBreakdown()
     trustedBdAt = nowClock
     self._trustedBdDirty = false
     wipe(trustedBdSeen)
-    local total, clanCnt, allyCnt, friendsCnt, compCnt, scCnt = 0, 0, 0, 0, 0, 0
+    local res = trustedBdResult
+    res.total = 0
+    res.clan = 0
+    res.ally = 0
+    res.friends = 0
+    res.companions = 0
+    res.sc = 0
     local bucket = Store and Store.GetClanScopeData and Store:GetClanScopeData() or nil
     local now = time()
-
-    local function CountOne(uid, isSelf, isClan, isAllied, isFriend, isWatchlist, hasAddon, lk, isCompanion)
-        if not uid or isSelf or trustedBdSeen[uid] then return end
-        local isTrusted = isClan or isAllied or isFriend or isWatchlist or isCompanion
-        if not (isTrusted or hasAddon) then return end
-        trustedBdSeen[uid] = true
-        total = total + 1
-        if isClan then clanCnt = clanCnt + 1 end
-        if isAllied then allyCnt = allyCnt + 1 end
-        if isFriend or isWatchlist then friendsCnt = friendsCnt + 1 end
-        if isCompanion and not isClan and not isAllied and not isFriend and not isWatchlist then
-            compCnt = compCnt + 1
-        end
-        if hasAddon then scCnt = scCnt + 1 end
-        if lk then trustedBdSeen["lk:" .. tostring(lk)] = true end
-    end
 
     for key, rec in pairs((bucket and bucket.lfg) or {}) do
         if type(rec) == "table" and (now - (rec.updatedAt or 0)) <= 1800 then
@@ -9672,7 +10069,7 @@ function Clan:GetTrustedLFGBreakdown()
             local hasFriend = (off and (off.hasFriendMember or (off.numBNetFriends or 0) > 0 or (off.numCharFriends or 0) > 0)) == true
             local hasWatch = (off and off.hasWatchlistMember) == true
             local hasAlly = (off and off.hasAlliedMember) == true
-            CountOne(key, Compat.IsMe(rec.displayName or key), true, hasAlly, hasFriend, hasWatch, true, key, false)
+            CountTrustedLfgEntry(res, key, Compat.IsMe(rec.displayName or key), true, hasAlly, hasFriend, hasWatch, true, key, false)
         end
     end
 
@@ -9688,22 +10085,28 @@ function Clan:GetTrustedLFGBreakdown()
                     end
                 end
             end
-            CountOne(evt.id or evt.creatorKey, Compat.IsMe(evt.creator or ""), evt.isAlliedEvent ~= true, evt.isAlliedEvent == true, hasFW, hasFW, true, evt.creatorKey, false)
+            CountTrustedLfgEntry(res, evt.id or evt.creatorKey, Compat.IsMe(evt.creator or ""), evt.isAlliedEvent ~= true, evt.isAlliedEvent == true, hasFW, hasFW, true, evt.creatorKey, false)
         end
     end
 
     for key, peer in pairs((bucket and bucket.peers) or {}) do
         if type(peer) == "table" and (peer.tag == "LFG" or peer.tag == "MPLUS") then
-            CountOne(key, Compat.IsMe(peer.displayName or key), true, false, false, false, true, key, false)
+            CountTrustedLfgEntry(res, key, Compat.IsMe(peer.displayName or key), true, false, false, false, true, key, false)
         end
     end
 
-    for _, row in ipairs(self:GetGuildChatLFGList()) do
-        if row and row.lookupKey then
-            local isAddon = ((self.peerVersions and self.peerVersions[row.lookupKey] ~= nil)
-                or (bucket and bucket.peers and bucket.peers[row.lookupKey] ~= nil)
-                or (ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(row.lookupKey))) == true
-            CountOne(row.lookupKey, Compat.IsMe(row.displayName or row.lookupKey), true, false, false, false, isAddon, row.lookupKey, false)
+    local gList = self.guildChatLFG
+    if type(gList) == "table" then
+        for gi = #gList, 1, -1 do
+            local row = gList[gi]
+            if type(row) ~= "table" or (now - (row.timestamp or 0)) > 900 then
+                table.remove(gList, gi)
+            elseif row.lookupKey then
+                local isAddon = ((self.peerVersions and self.peerVersions[row.lookupKey] ~= nil)
+                    or (bucket and bucket.peers and bucket.peers[row.lookupKey] ~= nil)
+                    or (ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(row.lookupKey))) == true
+                CountTrustedLfgEntry(res, row.lookupKey, Compat.IsMe(row.displayName or row.lookupKey), true, false, false, false, isAddon, row.lookupKey, false)
+            end
         end
     end
 
@@ -9714,7 +10117,7 @@ function Clan:GetTrustedLFGBreakdown()
                 or (self.peerVersions and self.peerVersions[key] ~= nil)
                 or (ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(key))
             local isComp = (Store and Store.GetRecentCompanion and Store:GetRecentCompanion(key) ~= nil) == true
-            CountOne(key, Compat.IsMe(ext.displayName or key), isClan, isAllied, isFriend or ext.isFriend == true, isWatch or ext.isWatchlist == true, hasAddon == true, key, isComp)
+            CountTrustedLfgEntry(res, key, Compat.IsMe(ext.displayName or key), isClan, isAllied, isFriend or ext.isFriend == true, isWatch or ext.isWatchlist == true, hasAddon == true, key, isComp)
         end
     end
 
@@ -9729,17 +10132,11 @@ function Clan:GetTrustedLFGBreakdown()
             local hasAddon = (off.hasAddonMember == true)
                 or (self.peerVersions and self.peerVersions[key] ~= nil)
                 or (ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(key))
-            CountOne(key, Compat.IsMe(off.displayName or key), isClan, isAllied, isFriend, isWatch, hasAddon == true, key, isComp)
+            CountTrustedLfgEntry(res, key, Compat.IsMe(off.displayName or key), isClan, isAllied, isFriend, isWatch, hasAddon == true, key, isComp)
         end
     end
 
-    trustedBdResult.total = total
-    trustedBdResult.clan = clanCnt
-    trustedBdResult.ally = allyCnt
-    trustedBdResult.friends = friendsCnt
-    trustedBdResult.companions = compCnt
-    trustedBdResult.sc = scCnt
-    return trustedBdResult
+    return res
 end
 
 function Clan:GetGuildPresentClasses()
@@ -10041,10 +10438,22 @@ function Clan:HasGuildChatLFG(lookupKey)
 end
 
 function Clan:GetClanBadgeLFGCount()
+    local nowClock = (GetTime and GetTime()) or 0
+    if (not self._badgeLfgDirty) and self._badgeLfgAt and (nowClock - self._badgeLfgAt) < 2.0 and self._badgeLfgCount ~= nil then
+        return self._badgeLfgCount
+    end
+    self._badgeLfgAt = nowClock
+    self._badgeLfgDirty = false
     local bucket = Store:GetClanScopeData()
     local now = time()
     local count = 0
-    local seen = {}
+    local seen = self._badgeLfgSeen
+    if not seen then
+        seen = {}
+        self._badgeLfgSeen = seen
+    else
+        wipe(seen)
+    end
     for key, rec in pairs(bucket.lfg or {}) do
         if type(rec) == "table" and (now - (rec.updatedAt or 0)) <= 1800 then
             seen[key] = true
@@ -10080,6 +10489,7 @@ function Clan:GetClanBadgeLFGCount()
             end
         end
     end
+    self._badgeLfgCount = count
     return count
 end
 
@@ -11838,8 +12248,14 @@ local function OnGuildChatPassive(_, _, text, sender)
     if chatMeta and chatMeta.categoryKind == "DUNGEONS" then
         isDng = true
     end
+    local gNowTs = time()
+    local prevGuildListedAt = nil
     for i = #Clan.guildChatLFG, 1, -1 do
-        if Clan.guildChatLFG[i].lookupKey == parsed.lookupKey then
+        local oldG = Clan.guildChatLFG[i]
+        if oldG.lookupKey == parsed.lookupKey then
+            if oldG.text == cleanMsg:sub(1, 120) and (gNowTs - (oldG.listedAt or oldG.timestamp or 0)) < 180 then
+                prevGuildListedAt = oldG.listedAt or oldG.timestamp
+            end
             table.remove(Clan.guildChatLFG, i)
         end
     end
@@ -11861,8 +12277,9 @@ local function OnGuildChatPassive(_, _, text, sender)
         needD = chatMeta and chatMeta.needD or nil,
         text = cleanMsg:sub(1, 120),
         isDungeon = isDng,
-        timestamp = time(),
-        ts = time(),
+        listedAt = prevGuildListedAt or gNowTs,
+        timestamp = gNowTs,
+        ts = gNowTs,
     }
     table.insert(Clan.guildChatLFG, 1, gRow)
     while #Clan.guildChatLFG > 16 do
@@ -11945,7 +12362,13 @@ end
 function Clan:ClassifyChatLfgMessage(low)
     if type(low) ~= "string" or low == "" then return "LFM", "ANY", nil end
     local folded = FoldChatAscii(low)
-    local wordsSet = {}
+    local wordsSet = self._chatWordsScratch
+    if not wordsSet then
+        wordsSet = {}
+        self._chatWordsScratch = wordsSet
+    else
+        wipe(wordsSet)
+    end
     local hasLfg, hasRecruit = false, false
     local hasTank, hasHeal, hasDps = false, false, false
     local needT, needH, needD = 0, 0, 0
@@ -12055,11 +12478,24 @@ function Clan:ClassifyChatLfgMessage(low)
         end
     end
 
-    local meta = {
-        hasTank = hasTank,
-        hasHeal = hasHeal,
-        hasDps = hasDps,
-    }
+    local meta = self._chatMetaScratch
+    if not meta then
+        meta = {}
+        self._chatMetaScratch = meta
+    end
+    meta.hasTank = hasTank
+    meta.hasHeal = hasHeal
+    meta.hasDps = hasDps
+    meta.activityName = nil
+    meta.categoryKind = nil
+    meta.maxMembers = nil
+    meta.minActLvl = nil
+    meta.maxActLvl = nil
+    meta.numMembers = nil
+    meta.needT = nil
+    meta.needH = nil
+    meta.needD = nil
+    meta.soloRoles = nil
     for i = 1, #CHAT_ACTIVITY_MATCHERS do
         local entry = CHAT_ACTIVITY_MATCHERS[i]
         for ti = 1, #entry.tokens do
@@ -12660,7 +13096,10 @@ local function OnExternalChatPassive(_, eventName, text, sender, ...)
 
     cleanMsg = cleanMsg or Compat.CleanInput(rawMsg)
     local cleanGuid = Safe.String(select(10, ...))
-    local senderLk, _, senderDisp = Compat.ParseCharacterFields(cleanSender)
+    local senderLk, senderDisp = senderLkPre, senderDispPre
+    if not senderLk or not senderDisp then
+        senderLk, _, senderDisp = Compat.ParseCharacterFields(cleanSender)
+    end
     if not cleanMsg or not senderLk or Compat.IsMe(senderDisp, cleanGuid) then return end
 
     local isClan, isAllied, isFriend, isWatchlist, resolvedGuild = Clan:GetPlayerRelationshipFlags(
@@ -12674,7 +13113,7 @@ local function OnExternalChatPassive(_, eventName, text, sender, ...)
         return
     end
 
-    local low = FoldChatAscii(cleanMsg)
+    local low = (cleanMsg == rawMsg) and scanLow or FoldChatAscii(cleanMsg)
     local isDng = IsDungeonLFGText(cleanMsg, nil)
     local msgMode, roleHint, chatMeta = Clan:ClassifyChatLfgMessage(low)
     if (not isDedicatedLfgChan) and (not (isAllied or isFriend or isWatchlist or isClan)) and (not (chatMeta and chatMeta.activityName)) and (not isDng) then
@@ -12694,6 +13133,15 @@ local function OnExternalChatPassive(_, eventName, text, sender, ...)
             chShort = L["Yell"]
         end
         local row = AcquireGlobalChatSlot(Clan.globalChatLFG, senderLk)
+        local newNote = (Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 130)) or cleanMsg:sub(1, 130)
+        local newAct = (chatMeta and chatMeta.activityName)
+            or ((chShort ~= "" and ("[" .. chShort .. "] ") or "") .. ((Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 36)) or cleanMsg:sub(1, 36)))
+        local sameRecentMacro = (row.lookupKey == senderLk)
+            and (row.note == newNote)
+            and (row.activity == newAct)
+            and (row.mode == msgMode)
+            and (row.role == roleHint)
+            and (nowTs - (row.listedAt or row.updatedAt or 0)) < 180
         row.sourceType = "PUBLIC_CHAT"
         row.lookupKey = senderLk
         row.guid = cleanGuid
@@ -12702,9 +13150,8 @@ local function OnExternalChatPassive(_, eventName, text, sender, ...)
         row.channel = Compat.CleanPayloadField and Compat.CleanPayloadField(chShort, 28) or ""
         row.mode = msgMode
         row.role = roleHint
-        row.activity = (chatMeta and chatMeta.activityName)
-            or ((chShort ~= "" and ("[" .. chShort .. "] ") or "") .. ((Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 36)) or cleanMsg:sub(1, 36)))
-        row.note = (Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 130)) or cleanMsg:sub(1, 130)
+        row.activity = newAct
+        row.note = newNote
         row.isDungeon = isDng
         row.categoryKind = (chatMeta and chatMeta.categoryKind) or (isDng and "DUNGEONS" or nil)
         row.minActLvl = chatMeta and chatMeta.minActLvl or nil
@@ -12715,13 +13162,28 @@ local function OnExternalChatPassive(_, eventName, text, sender, ...)
         row.needH = chatMeta and chatMeta.needH or nil
         row.needD = chatMeta and chatMeta.needD or nil
         row.soloRoles = chatMeta and chatMeta.soloRoles or nil
+        if not sameRecentMacro then
+            row.listedAt = nowTs
+        else
+            row.listedAt = row.listedAt or row.updatedAt or nowTs
+        end
         row.updatedAt = nowTs
         Clan.globalChatLFG[senderLk] = row
         PruneAndBoundByTimestamp(Clan.globalChatLFG, Clan.MAX_GLOBAL_CHAT_LFG or 35, 600, nowTs)
-        Clan:InvalidateLfgListCache()
-        Clan:MaybeTriggerLfgWatcher(row, "PUBLIC_CHAT")
-        if IsClanOrLFGVisible() then
-            QueueClanEmit(1.2)
+        if not sameRecentMacro then
+            Clan:InvalidateLfgListCache()
+            Clan:MaybeTriggerLfgWatcher(row, "PUBLIC_CHAT")
+            if IsClanOrLFGVisible() then
+                local nowMonoEmit = (GetTime and GetTime()) or 0
+                local lastPubAt = Clan._lastPublicLfgEmitAt or 0
+                if (nowMonoEmit - lastPubAt) >= 3.5 then
+                    Clan._lastPublicLfgEmitAt = nowMonoEmit
+                    QueueClanEmit(2.2)
+                elseif not Clan._clanEmitQueued then
+                    Clan._lastPublicLfgEmitAt = nowMonoEmit
+                    QueueClanEmit(3.5 - (nowMonoEmit - lastPubAt))
+                end
+            end
         end
     end
 
@@ -12730,32 +13192,47 @@ local function OnExternalChatPassive(_, eventName, text, sender, ...)
     end
 
     Clan.externalLFG = Clan.externalLFG or {}
-    Clan.externalLFG[senderLk] = {
-        sourceType = "CHAT",
-        lookupKey = senderLk,
-        guid = cleanGuid,
-        displayName = senderDisp,
-        guild = resolvedGuild,
-        mode = msgMode,
-        role = roleHint,
-        soloRoles = chatMeta and chatMeta.soloRoles or nil,
-        activity = (chatMeta and chatMeta.activityName) or (Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 44) or cleanMsg:sub(1, 44)),
-        categoryKind = (chatMeta and chatMeta.categoryKind) or (isDng and "DUNGEONS" or nil),
-        minActLvl = chatMeta and chatMeta.minActLvl or nil,
-        maxActLvl = chatMeta and chatMeta.maxActLvl or nil,
-        numMembers = chatMeta and chatMeta.numMembers or nil,
-        maxMembers = chatMeta and chatMeta.maxMembers or nil,
-        needT = chatMeta and chatMeta.needT or nil,
-        needH = chatMeta and chatMeta.needH or nil,
-        needD = chatMeta and chatMeta.needD or nil,
-        keyLvl = 0,
-        ilvl = 0,
-        note = Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 120) or cleanMsg:sub(1, 120),
-        isDungeon = isDng,
-        isFriend = isFriend,
-        isWatchlist = isWatchlist,
-        updatedAt = nowTs,
-    }
+    local extNote = Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 120) or cleanMsg:sub(1, 120)
+    local extAct = (chatMeta and chatMeta.activityName) or (Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 44) or cleanMsg:sub(1, 44))
+    local extSlot = Clan.externalLFG[senderLk]
+    local extSameRecent = type(extSlot) == "table"
+        and extSlot.note == extNote
+        and extSlot.activity == extAct
+        and extSlot.mode == msgMode
+        and (nowTs - (extSlot.listedAt or extSlot.updatedAt or 0)) < 180
+    if type(extSlot) ~= "table" then
+        extSlot = {}
+        Clan.externalLFG[senderLk] = extSlot
+    end
+    extSlot.sourceType = "CHAT"
+    extSlot.lookupKey = senderLk
+    extSlot.guid = cleanGuid
+    extSlot.displayName = senderDisp
+    extSlot.guild = resolvedGuild
+    extSlot.mode = msgMode
+    extSlot.role = roleHint
+    extSlot.soloRoles = chatMeta and chatMeta.soloRoles or nil
+    extSlot.activity = extAct
+    extSlot.categoryKind = (chatMeta and chatMeta.categoryKind) or (isDng and "DUNGEONS" or nil)
+    extSlot.minActLvl = chatMeta and chatMeta.minActLvl or nil
+    extSlot.maxActLvl = chatMeta and chatMeta.maxActLvl or nil
+    extSlot.numMembers = chatMeta and chatMeta.numMembers or nil
+    extSlot.maxMembers = chatMeta and chatMeta.maxMembers or nil
+    extSlot.needT = chatMeta and chatMeta.needT or nil
+    extSlot.needH = chatMeta and chatMeta.needH or nil
+    extSlot.needD = chatMeta and chatMeta.needD or nil
+    extSlot.keyLvl = 0
+    extSlot.ilvl = 0
+    extSlot.note = extNote
+    extSlot.isDungeon = isDng
+    extSlot.isFriend = isFriend
+    extSlot.isWatchlist = isWatchlist
+    if not extSameRecent then
+        extSlot.listedAt = nowTs
+    else
+        extSlot.listedAt = extSlot.listedAt or extSlot.updatedAt or nowTs
+    end
+    extSlot.updatedAt = nowTs
 
     PruneAndBoundByTimestamp(Clan.externalLFG, Clan.MAX_EXTERNAL_LFG or 40, 1800, nowTs)
 
@@ -13285,8 +13762,69 @@ function Clan:SyncExternalChatEvents()
     end
 end
 
+function Clan:TrimBrowseUiMemory()
+    self._allSweepGen = (self._allSweepGen or 0) + 1
+    self._allSweepQueue = nil
+    self._lfgListCache = nil
+    self._lfgListCacheCount = 0
+    self._lfgWrapperPool = nil
+    self._lfgWrapperPoolCount = 0
+    self._badgeLfgDirty = true
+    self._tooltipMembersCache = nil
+    self._inspectOutScratch = nil
+    self._inspectStateScratch = nil
+    self._inspectTagPoolsScratch = nil
+    self._scanPreSlotsScratch = nil
+    self._lfgListSeenScratch = nil
+    self._lfgPushCtxScratch = nil
+    self._chatWordsScratch = nil
+    self._chatMetaScratch = nil
+    self._dirtySearchIds = nil
+    self._dirtySearchIdCount = 0
+    self._dirtySearchBatchBuf = nil
+    self._dirtySearchTooMany = false
+    self._officialFreshKeysScratch = nil
+    self._officialScanQueueResults = nil
+    self._scanActIdsScratch = nil
+    self._scanActSeenScratch = nil
+    self._scanActNamesScratch = nil
+    self._trustedBdDirty = true
+    local nowEpoch = time()
+    local watchActive = self:HasActiveLfgWatchers()
+    if type(self.officialLfgCache) == "table" then
+        if next(self.officialLfgCache) == nil then
+            self.officialLfgCache = {}
+            self._officialByResId = {}
+        else
+            PruneAndBoundByTimestamp(self.officialLfgCache, 80, watchActive and 240 or 150, nowEpoch)
+            if type(self._officialByResId) == "table" then
+                for rid, cached in pairs(self._officialByResId) do
+                    if type(cached) ~= "table" or self.officialLfgCache[cached.lookupKey] ~= cached then
+                        self._officialByResId[rid] = nil
+                    end
+                end
+            end
+        end
+    end
+    if type(self.lfgPlayerInfoByLookup) == "table" then
+        if next(self.lfgPlayerInfoByLookup) == nil then
+            self.lfgPlayerInfoByLookup = {}
+            self._lfgPlayerInfoCount = 0
+        else
+            PruneAndBoundByTimestamp(self.lfgPlayerInfoByLookup, 60, 600, nowEpoch)
+            local recount = 0
+            for _ in pairs(self.lfgPlayerInfoByLookup) do recount = recount + 1 end
+            self._lfgPlayerInfoCount = recount
+        end
+    end
+    if ns.RequestIdleGcStep then
+        ns:RequestIdleGcStep(260, 0.8)
+    end
+end
+
 function Clan:TrimRuntimeCaches()
     local nowEpoch = time()
+    local uiVisible = IsClanOrLFGVisible()
     if type(self.lfgAlertCooldowns) == "table" then
         for k, ts in pairs(self.lfgAlertCooldowns) do
             if (nowEpoch - (tonumber(ts) or 0)) >= 240 then
@@ -13303,9 +13841,35 @@ function Clan:TrimRuntimeCaches()
     end
     if type(self.globalChatLFG) == "table" and next(self.globalChatLFG) ~= nil then
         PruneAndBoundByTimestamp(self.globalChatLFG, self.MAX_GLOBAL_CHAT_LFG or 35, 600, nowEpoch)
+    elseif type(self.globalChatLFG) == "table" then
+        self.globalChatLFG = {}
+    end
+    if type(self.externalLFG) == "table" and next(self.externalLFG) ~= nil then
+        PruneAndBoundByTimestamp(self.externalLFG, self.MAX_EXTERNAL_LFG or 40, 1800, nowEpoch)
     end
     if type(self.officialLfgCache) == "table" and next(self.officialLfgCache) ~= nil then
-        PruneAndBoundByTimestamp(self.officialLfgCache, 120, 240, nowEpoch)
+        PruneAndBoundByTimestamp(self.officialLfgCache, uiVisible and 120 or 80, uiVisible and 240 or 180, nowEpoch)
+        if type(self._officialByResId) == "table" then
+            for rid, cached in pairs(self._officialByResId) do
+                if type(cached) ~= "table" or self.officialLfgCache[cached.lookupKey] ~= cached then
+                    self._officialByResId[rid] = nil
+                end
+            end
+        end
+    end
+    if type(self.lfgPlayerInfoByLookup) == "table" and next(self.lfgPlayerInfoByLookup) ~= nil then
+        PruneAndBoundByTimestamp(self.lfgPlayerInfoByLookup, uiVisible and 120 or 60, 900, nowEpoch)
+        local recount = 0
+        for _ in pairs(self.lfgPlayerInfoByLookup) do recount = recount + 1 end
+        self._lfgPlayerInfoCount = recount
+    end
+    if not uiVisible then
+        self._lfgListCache = nil
+        self._lfgListCacheCount = 0
+        self._lfgWrapperPool = nil
+        self._lfgWrapperPoolCount = 0
+        self._badgeLfgSeen = nil
+        self._tooltipMembersCache = nil
     end
 end
 
@@ -13635,7 +14199,7 @@ function Clan:Init()
             Clan._dirtySearchIds = Clan._dirtySearchIds or {}
             if not Clan._dirtySearchIds[rid] then
                 Clan._dirtySearchIdCount = (Clan._dirtySearchIdCount or 0) + 1
-                if Clan._dirtySearchIdCount > 20 then
+                if Clan._dirtySearchIdCount > 120 then
                     Clan._dirtySearchTooMany = true
                 else
                     Clan._dirtySearchIds[rid] = true
@@ -13652,6 +14216,10 @@ function Clan:Init()
                 Clan._searchResultUpdatePending = false
                 local batch = nil
                 local batchBuf = Clan._dirtySearchBatchBuf
+                if not batchBuf then
+                    batchBuf = {}
+                    Clan._dirtySearchBatchBuf = batchBuf
+                end
                 wipe(batchBuf)
                 if (not Clan._dirtySearchTooMany) and Clan._dirtySearchIds and (Clan._dirtySearchIdCount or 0) > 0 then
                     for rKey in pairs(Clan._dirtySearchIds) do
@@ -13664,13 +14232,24 @@ function Clan:Init()
                 end
                 Clan._dirtySearchIdCount = 0
                 Clan._dirtySearchTooMany = false
+                local nowMonoScan = (GetTime and GetTime()) or 0
+                if batch == nil then
+                    local uiNowOpen = IsClanOrLFGVisible() or (_G.LFGParentFrame and _G.LFGParentFrame.IsShown and _G.LFGParentFrame:IsShown())
+                    local minFullGap = uiNowOpen and 6.0 or 12.0
+                    if (nowMonoScan - (Clan._lastUnscopedUpdateScanAt or 0)) < minFullGap then
+                        return
+                    end
+                    Clan._lastUnscopedUpdateScanAt = nowMonoScan
+                end
                 if Clan.ScanOfficialLfgResults then
                     Clan:ScanOfficialLfgResults(true, batch)
                 end
             end
         end
         if C_Timer and C_Timer.After then
-            C_Timer.After(0.75, Clan._flushDirtySearchResultsFn)
+            local uiOpen = IsClanOrLFGVisible() or (_G.LFGParentFrame and _G.LFGParentFrame.IsShown and _G.LFGParentFrame:IsShown())
+            local flushDelay = (not uiOpen) and 4.5 or (((Clan._lastOfficialScanCount or 0) > 25) and 3.0 or 2.0)
+            C_Timer.After(flushDelay, Clan._flushDirtySearchResultsFn)
         else
             Clan._flushDirtySearchResultsFn()
         end

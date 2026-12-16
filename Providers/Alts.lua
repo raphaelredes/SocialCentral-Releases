@@ -1208,6 +1208,12 @@ function Alts:UpdateScalars()
         self:QueueSnapshot(false, 0.5)
         return
     end
+    if rec.deleted then
+        rec.deleted = nil
+        rec.deletedAt = nil
+        rec.deletedSource = nil
+        self._deletedAutoRecovered = true
+    end
 
     local level = Safe.Number(Safe.Call(UnitLevel, "player"))
     if level and level > 0 then rec.level = level end
@@ -1955,7 +1961,7 @@ end
 
 function Alts:SearchAllRecipes(queryText, onlyAltKey, factionFilter, worldScope)
     local qFold = FoldRecipeText(queryText or "")
-    local alts = (ns.Store and ns.Store.GetAltsList) and ns.Store:GetAltsList(worldScope) or {}
+    local alts = (ns.Store and ns.Store.GetAltsList) and ns.Store:GetAltsList(worldScope, onlyAltKey ~= nil) or {}
     local curKey = CurrentAltKey()
     local wantFac = factionFilter
     if wantFac == nil then
@@ -2793,7 +2799,7 @@ function Alts:GetLockouts(altData)
 end
 
 function Alts:GetMailStatus(altData)
-    if type(altData) ~= "table" or not altData.hasMail then
+    if type(altData) ~= "table" or altData.deleted == true or not altData.hasMail then
         return false, 0, 30, nil
     end
     local ageDays = 0
@@ -3771,6 +3777,461 @@ function Alts:RemoveAlt(altKey)
     return false
 end
 
+function Alts:SetAltDeleted(altKey, isDeleted, source)
+    if not (ns.db and ns.db.alts and altKey) then return false end
+    local wantDeleted = (isDeleted == true)
+    if wantDeleted and altKey == CurrentAltKey() then
+        return false
+    end
+    local rec = ns.db.alts[altKey]
+    if type(rec) ~= "table" then return false end
+
+    if wantDeleted then
+        local srcTag = source or "manual"
+        if rec.deleted == true and rec.deletedSource == srcTag then
+            return false
+        end
+        rec.deleted = true
+        rec.deletedAt = rec.deletedAt or time()
+        rec.deletedSource = srcTag
+    else
+        if not rec.deleted then
+            return false
+        end
+        rec.deleted = nil
+        rec.deletedAt = nil
+        rec.deletedSource = nil
+    end
+
+    self.itemIndex = nil
+    self._itemIndexBuilt = false
+    self._recipeSeq = (self._recipeSeq or 0) + 1
+    self._recipeIndexCache = nil
+    ns:Emit("ALTS_UPDATED")
+    return true
+end
+
+local function NormalizeAutoCompleteEntryName(rawName)
+    local clean = Safe.String(rawName)
+    if not clean or clean == "" then return nil end
+    clean = clean:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    clean = clean:gsub("^%s+", ""):gsub("%s+$", "")
+    if clean == "" then return nil end
+    if Compat and Compat.ParseCharacterFields then
+        local lKey, _, _, sName = Compat.ParseCharacterFields(clean)
+        if lKey and sName and sName ~= "" then
+            return lKey
+        end
+        if lKey then
+            return lKey
+        end
+    end
+    local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
+    return lowerFn(clean:gsub("%s+", "-"))
+end
+
+local function ExtractAltProbeInfo(alt)
+    if type(alt) ~= "table" then return nil end
+    local rawFull = (type(alt.fullName) == "string" and alt.fullName ~= "") and alt.fullName or alt.name
+    if type(rawFull) ~= "string" or rawFull == "" then return nil end
+    local lKey, fName, _, sName = nil, nil, nil, nil
+    if Compat and Compat.ParseCharacterFields then
+        lKey, fName, _, sName = Compat.ParseCharacterFields(rawFull)
+        if (not sName or sName == "") and type(alt.surname) == "string" and alt.surname ~= "" then
+            local fFallback = (type(alt.firstName) == "string" and alt.firstName ~= "") and alt.firstName or alt.name
+            if type(fFallback) == "string" and fFallback ~= "" then
+                lKey, fName, _, sName = Compat.ParseCharacterFields(fFallback .. " " .. alt.surname)
+                rawFull = fFallback .. " " .. alt.surname
+            end
+        end
+    end
+    -- Guard: only auto-verify characters whose complete "FirstName Surname" identity is known.
+    if not (lKey and fName and fName ~= "" and sName and sName ~= "") then
+        return nil
+    end
+    return {
+        lookupKey = lKey,
+        firstName = fName,
+        fullName = fName .. " " .. sName,
+    }
+end
+
+local function ExtractAutoCompleteHits(entries, allowedPriorities, hits)
+    if type(entries) ~= "table" then return 0 end
+    local rawCount = #entries
+    for i = 1, rawCount do
+        local item = entries[i]
+        local itemType = type(item)
+        if itemType == "table" then
+            local priOk = true
+            if allowedPriorities then
+                local pri = Safe.Number(item.priority)
+                priOk = (pri ~= nil and allowedPriorities[pri] == true)
+            end
+            if priOk then
+                local norm = NormalizeAutoCompleteEntryName(item.name or item.characterName)
+                if norm then
+                    hits[norm] = true
+                end
+            end
+        elseif itemType == "string" and not allowedPriorities then
+            local norm = NormalizeAutoCompleteEntryName(item)
+            if norm then
+                hits[norm] = true
+            end
+        end
+    end
+    return rawCount
+end
+
+local function QueryNativeAutoComplete(queryText, includeFlags, excludeFlags, maxResults, allowedPriorities)
+    local q = Safe.String(queryText)
+    if not q or #q < 2 then return nil, false end
+
+    local cap = maxResults or 50
+    local hits = {}
+    local anySuccess = false
+    local anyTrunc = false
+
+    local cursors = { #q }
+    local uLenFn = _G and _G.strlenutf8
+    if type(uLenFn) == "function" then
+        local uLen = Safe.Number(Safe.Call(uLenFn, q))
+        if uLen and uLen > 0 and uLen ~= #q then
+            cursors[#cursors + 1] = uLen
+        end
+    end
+
+    -- 1. Forever 16001 native C_AutoComplete API:
+    --    C_AutoComplete.GetAutoCompleteResults(name, numResults, cursorPosition, allowFullMatch, includeFlags, excludeFlags)
+    local cAuto = _G and _G.C_AutoComplete
+    local cFn = cAuto and cAuto.GetAutoCompleteResults
+    if type(cFn) == "function" then
+        for _, curPos in ipairs(cursors) do
+            local okC, resC = pcall(cFn, q, cap, curPos, true, includeFlags, excludeFlags)
+            if okC and type(resC) == "table" then
+                anySuccess = true
+                local cnt = ExtractAutoCompleteHits(resC, allowedPriorities, hits)
+                if cnt >= cap then
+                    anyTrunc = true
+                end
+                if cnt > 0 then
+                    return hits, anyTrunc
+                end
+            end
+        end
+    end
+
+    -- 2. Legacy/wrapper global GetAutoCompleteResults fallbacks (Modern 5-arg wrapper order first, then Classic order, including vararg string returns).
+    local gFn = _G and _G.GetAutoCompleteResults
+    if type(gFn) == "function" then
+        local function CollectPackedAutoComplete(packed)
+            if not (type(packed) == "table" and packed[1] == true and #packed >= 2) then
+                return false, false
+            end
+            if type(packed[2]) == "table" then
+                local cnt = ExtractAutoCompleteHits(packed[2], allowedPriorities, hits)
+                return true, (cnt > 0), (cnt >= cap)
+            end
+            if not allowedPriorities then
+                local added = false
+                for i = 2, #packed do
+                    local norm = NormalizeAutoCompleteEntryName(packed[i])
+                    if norm then
+                        hits[norm] = true
+                        added = true
+                    end
+                end
+                return true, added, ((#packed - 1) >= cap)
+            end
+            return true, false, false
+        end
+
+        for _, curPos in ipairs(cursors) do
+            local okPack, hadHit, hitTrunc = CollectPackedAutoComplete({ pcall(gFn, q, includeFlags, excludeFlags, cap, curPos) })
+            if okPack then
+                anySuccess = true
+                if hitTrunc then anyTrunc = true end
+                if hadHit then return hits, anyTrunc end
+            end
+            local okLegacy, hadLegacyHit, legacyTrunc = CollectPackedAutoComplete({ pcall(gFn, q, curPos, includeFlags, excludeFlags, cap) })
+            if okLegacy then
+                anySuccess = true
+                if legacyTrunc then anyTrunc = true end
+                if hadLegacyHit then return hits, anyTrunc end
+            end
+        end
+    end
+
+    if anySuccess then
+        return hits, anyTrunc
+    end
+    return nil, false
+end
+
+--- Verify same-faction saved alts against native Blizzard AccountCharacter autocomplete (Forever 16001).
+--- Fails closed unless at least one canary account character match confirms the API cache is populated.
+function Alts:VerifyAccountAltsExistence(opts)
+    if ns.DemoShowcase and ns.DemoShowcase.IsActive and ns.DemoShowcase:IsActive() then return false, "demo" end
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return false, "disabled" end
+    if not (ns.db and ns.db.alts) then return false, "no_db" end
+
+    local cAuto = _G and _G.C_AutoComplete
+    local hasApi = (type(cAuto and cAuto.GetAutoCompleteResults) == "function")
+        or (type(_G and _G.GetAutoCompleteResults) == "function")
+    if not hasApi then
+        return false, "no_api"
+    end
+
+    local force = type(opts) == "table" and opts.force == true
+    local verbose = type(opts) == "table" and opts.verbose == true
+    local nowMono = (GetTime and GetTime()) or 0
+    local minGap = force and 0 or 30
+    if self._lastAccountVerifyAt and (nowMono - self._lastAccountVerifyAt) < minGap then
+        return false, "throttled"
+    end
+
+    -- Confirmed Forever 16001 rule: restrict automatic detection strictly to same-faction alts.
+    local myFac = Compat.PlayerFaction and Compat.PlayerFaction() or nil
+    if myFac ~= "Alliance" and myFac ~= "Horde" then
+        if verbose then
+            ns:Print("%s", L["Alts: Unable to determine your current faction."])
+        end
+        return false, "unknown_faction"
+    end
+
+    local acctFlag = Enum and Enum.AutoCompleteEntryFlag and Safe.Number(Enum.AutoCompleteEntryFlag.AccountCharacter)
+    if not (acctFlag and acctFlag > 0) then
+        acctFlag = Safe.Number(_G.AUTO_COMPLETE_ACCOUNT_CHARACTER)
+    end
+    local noneFlag = (Enum and Enum.AutoCompleteEntryFlag and Safe.Number(Enum.AutoCompleteEntryFlag.None)) or 0
+    local acctPriSet = nil
+    if Enum and Enum.AutoCompletePriority then
+        local p1 = Safe.Number(Enum.AutoCompletePriority.AccountCharacter)
+        local p2 = Safe.Number(Enum.AutoCompletePriority.AccountCharacterSameRealm)
+        if p1 or p2 then
+            acctPriSet = {}
+            if p1 then acctPriSet[p1] = true end
+            if p2 then acctPriSet[p2] = true end
+        end
+    end
+    local mailParams = (_G.AUTOCOMPLETE_LIST and _G.AUTOCOMPLETE_LIST.MAIL)
+        or (_G.SendMailNameEditBox and _G.SendMailNameEditBox.autoCompleteParams)
+    local mailInclude = mailParams and Safe.Number(mailParams.include) or nil
+
+    local modes = {}
+    if acctFlag and acctFlag > 0 then
+        modes[#modes + 1] = {
+            include = acctFlag,
+            exclude = noneFlag,
+            allowSelfCanary = true,
+            allowIsRecognized = true,
+            requireNonGuildHit = false,
+            priorities = nil,
+        }
+        if acctFlag < 16 and _G.bit and _G.bit.lshift then
+            local shifted = Safe.Number(Safe.Call(_G.bit.lshift, 1, acctFlag))
+            if shifted and shifted > 0 and shifted ~= acctFlag then
+                modes[#modes + 1] = {
+                    include = shifted,
+                    exclude = noneFlag,
+                    allowSelfCanary = true,
+                    allowIsRecognized = true,
+                    requireNonGuildHit = false,
+                    priorities = nil,
+                }
+            end
+        end
+    end
+    if mailInclude and mailInclude > 0 and acctPriSet then
+        modes[#modes + 1] = {
+            include = mailInclude,
+            exclude = noneFlag,
+            allowSelfCanary = true,
+            allowIsRecognized = false,
+            requireNonGuildHit = false,
+            priorities = acctPriSet,
+        }
+    end
+    if mailInclude and mailInclude > 0 then
+        modes[#modes + 1] = {
+            include = mailInclude,
+            exclude = noneFlag,
+            allowSelfCanary = false,
+            allowIsRecognized = false,
+            requireNonGuildHit = true,
+            priorities = nil,
+        }
+    end
+    if #modes == 0 then
+        if verbose then
+            ns:Print("%s", L["Alts: Could not verify account characters right now. Try again after opening Mail."])
+        end
+        return false, "unsupported_flags"
+    end
+
+    local curKey = CurrentAltKey()
+    local curGuild = Safe.String(Safe.Call(GetGuildInfo, "player"))
+    local curRec = curKey and ns.db.alts[curKey] or nil
+    local curProbe = ExtractAltProbeInfo(curRec)
+    if not curProbe then
+        local resolvedSelf = Compat.ResolvePlayerFullName and Compat.ResolvePlayerFullName(curRec and curRec.fullName or nil) or nil
+        local myFull = (resolvedSelf and resolvedSelf.fullName)
+            or Safe.String(Safe.Call(UnitName, "player"))
+        curProbe = ExtractAltProbeInfo({ fullName = myFull, name = myFull })
+    end
+
+    local candidates = {}
+    for key, rec in pairs(ns.db.alts) do
+        if type(rec) == "table" and key ~= curKey and rec.faction == myFac then
+            local probe = ExtractAltProbeInfo(rec)
+            if probe then
+                candidates[#candidates + 1] = {
+                    key = key,
+                    rec = rec,
+                    probe = probe,
+                    isNonGuild = (not curGuild or curGuild == "" or not rec.guild or rec.guild ~= curGuild),
+                }
+            end
+        end
+    end
+    if #candidates == 0 then
+        self._lastAccountVerifyAt = nowMono
+        if verbose then
+            ns:Print(L["Alts: All %d same-faction characters verified active on this account."], 0)
+        end
+        return false, "no_candidates"
+    end
+
+    local recFn = cAuto and cAuto.IsRecognizedName
+    local function ProbeInMode(probe, mode, firstQueryCache, fullQueryCache)
+        local fLow = (Compat.LowerUtf8 and Compat.LowerUtf8(probe.firstName)) or probe.firstName:lower()
+        local cachedFirst = firstQueryCache[fLow]
+        local hits, trunc = nil, false
+        if cachedFirst == nil then
+            hits, trunc = QueryNativeAutoComplete(probe.firstName, mode.include, mode.exclude, 50, mode.priorities)
+            firstQueryCache[fLow] = { hits = hits or false, trunc = trunc == true }
+        else
+            trunc = cachedFirst.trunc == true
+            hits = cachedFirst.hits or nil
+        end
+        if hits and hits[probe.lookupKey] then
+            return true
+        end
+        if probe.fullName ~= probe.firstName and (trunc or (hits and not hits[probe.lookupKey]) or not hits) then
+            local fullLow = (Compat.LowerUtf8 and Compat.LowerUtf8(probe.fullName)) or probe.fullName:lower()
+            local fHits = fullQueryCache[fullLow]
+            if fHits == nil then
+                local qRes = QueryNativeAutoComplete(probe.fullName, mode.include, mode.exclude, 50, mode.priorities)
+                fHits = qRes or false
+                fullQueryCache[fullLow] = fHits
+            end
+            if fHits and fHits[probe.lookupKey] then
+                return true
+            end
+        end
+        if mode.allowIsRecognized and type(recFn) == "function" then
+            local okR, isRec = pcall(recFn, probe.fullName, mode.include, mode.exclude)
+            if okR and Safe.Value(isRec) == true then
+                return true
+            end
+        end
+        return false
+    end
+
+    local chosenMatched, chosenMissing
+    for _, mode in ipairs(modes) do
+        local firstCache, fullCache = {}, {}
+        local selfConfirmed = (mode.allowSelfCanary and curProbe ~= nil and ProbeInMode(curProbe, mode, firstCache, fullCache)) or false
+        local livingHits = 0
+        local nonGuildHits = 0
+        local matchedMap = {}
+        local missingList = {}
+
+        for _, cand in ipairs(candidates) do
+            if ProbeInMode(cand.probe, mode, firstCache, fullCache) then
+                livingHits = livingHits + 1
+                if cand.isNonGuild then
+                    nonGuildHits = nonGuildHits + 1
+                end
+                matchedMap[cand.key] = true
+            else
+                missingList[#missingList + 1] = cand
+            end
+        end
+
+        local canaryOk = false
+        if mode.requireNonGuildHit then
+            canaryOk = (nonGuildHits >= 1)
+        else
+            canaryOk = (selfConfirmed or livingHits >= 1)
+        end
+        if canaryOk then
+            chosenMatched = matchedMap
+            chosenMissing = missingList
+            break
+        end
+    end
+
+    self._lastAccountVerifyAt = nowMono
+    if not chosenMatched then
+        if type(opts) == "table" and opts.retryIfEmpty and not self._verifyRetryScheduled and C_Timer and C_Timer.After then
+            self._verifyRetryScheduled = true
+            C_Timer.After(5.0, function()
+                Alts:VerifyAccountAltsExistence({ force = true })
+            end)
+        end
+        if verbose then
+            ns:Print("%s", L["Alts: Could not verify account characters right now. Try again after opening Mail."])
+        end
+        return false, "no_canary_hits"
+    end
+
+    local nowTs = time()
+    local changed = false
+    local newlyDeleted = {}
+    local newlyRestored = {}
+    for _, cand in ipairs(candidates) do
+        local rec = cand.rec
+        if chosenMatched[cand.key] and rec.deleted == true and rec.deletedSource == "autocomplete" then
+            rec.deleted = nil
+            rec.deletedAt = nil
+            rec.deletedSource = nil
+            changed = true
+            newlyRestored[#newlyRestored + 1] = (rec.fullName or rec.name or cand.key)
+        end
+    end
+    for _, cand in ipairs(chosenMissing) do
+        local rec = cand.rec
+        if not rec.deleted then
+            rec.deleted = true
+            rec.deletedAt = nowTs
+            rec.deletedSource = "autocomplete"
+            changed = true
+            newlyDeleted[#newlyDeleted + 1] = (rec.fullName or rec.name or cand.key)
+        end
+    end
+
+    if changed then
+        self.itemIndex = nil
+        self._itemIndexBuilt = false
+        self._recipeSeq = (self._recipeSeq or 0) + 1
+        self._recipeIndexCache = nil
+        ns:Emit("ALTS_UPDATED")
+        if #newlyDeleted > 0 then
+            table.sort(newlyDeleted)
+            ns:Print(string.format(L["Alts: Character(s) marked as deleted (no longer found on this account): %s."], table.concat(newlyDeleted, ", ")))
+        end
+        if #newlyRestored > 0 and verbose then
+            table.sort(newlyRestored)
+            ns:Print(string.format(L["Alts: Character(s) confirmed active and restored: %s."], table.concat(newlyRestored, ", ")))
+        end
+    elseif verbose then
+        ns:Print(L["Alts: All %d same-faction characters verified active on this account."], #candidates)
+    end
+    return true, #newlyDeleted
+end
+
 function Alts:Init()
     local altsModOn = (not Compat or not Compat.IsAddonModuleLoaded) or Compat.IsAddonModuleLoaded("alts")
     local mainWinOn = (Compat and Compat.IsMainWindowEnabled) and Compat.IsMainWindowEnabled() or false
@@ -3805,6 +4266,13 @@ function Alts:Init()
             C_Timer.After(3.0, function()
                 if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
                 pcall(RequestRaidInfo)
+            end)
+        end
+        if not self._accountVerifyScheduled and C_Timer and C_Timer.After then
+            self._accountVerifyScheduled = true
+            C_Timer.After(5.0, function()
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+                Alts:VerifyAccountAltsExistence({ retryIfEmpty = true })
             end)
         end
         if not self._mailExpiryWarned and C_Timer and C_Timer.After then
@@ -3845,6 +4313,7 @@ function Alts:Init()
         end
         EnsureMailRecipientPicker()
         self:QueueSnapshot(false, 0.6)
+        self:VerifyAccountAltsExistence()
     end)
 
     for _, mailEvent in ipairs({

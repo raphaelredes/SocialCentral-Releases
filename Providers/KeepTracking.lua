@@ -610,6 +610,18 @@ local function ApplyPickerThemeAndScale(win)
             Theme:AutoFitButton(win._textSizeBtn, 26, 8, 42)
         end
     end
+    if Theme and Theme.StyleCheckbox then
+        if win._autoCb then Theme:StyleCheckbox(win._autoCb, win._autoCb._lbl) end
+        if win._announceCb then Theme:StyleCheckbox(win._announceCb, win._announceCb._lbl) end
+        for _, row in ipairs(KeepTracking.pickerRows or {}) do
+            if row and row.label then
+                Theme:StyleCheckbox(row, row.label)
+            end
+        end
+    end
+    if win._emptyText and p and p.textMuted then
+        win._emptyText:SetTextColor(p.textMuted[1], p.textMuted[2], p.textMuted[3])
+    end
 end
 
 local function EnsurePickerRow(win, idx)
@@ -932,6 +944,14 @@ local function EnsurePickerWindow()
     end)
 
     KeepTracking.picker = win
+    if (not KeepTracking._scThemeReg) and ns.Theme and ns.Theme.RegisterListener then
+        KeepTracking._scThemeReg = true
+        ns.Theme:RegisterListener(function()
+            if KeepTracking.picker and KeepTracking.picker:IsShown() then
+                KeepTracking:RefreshPicker()
+            end
+        end)
+    end
     return win
 end
 

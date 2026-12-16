@@ -1777,6 +1777,26 @@ function GatherUI:Init()
     if ns.Theme and ns.Theme.RegisterListener then
         ns.Theme:RegisterListener(function()
             GatherUI:SyncToggleButton()
+            local pm = GatherUI.promptFrame
+            if pm and pm:IsShown() and Theme then
+                local p = Theme:GetPalette()
+                Theme:ApplyBackdrop(pm, "window", p)
+                if pm._solidOpaqueBg and p then
+                    local bg = p.windowBg or { 0.08, 0.08, 0.09 }
+                    pm._solidOpaqueBg:SetVertexColor(bg[1], bg[2], bg[3], 1.0)
+                end
+                if pm.closeBtn then Theme:StyleButton(pm.closeBtn, "default") end
+                if pm.enableBtn then Theme:StyleButton(pm.enableBtn, "primary") end
+                if pm.laterBtn then Theme:StyleButton(pm.laterBtn, "default") end
+                if pm.neverBtn then Theme:StyleButton(pm.neverBtn, "default") end
+                if pm.configBtn then Theme:StyleButton(pm.configBtn, "default") end
+                if pm.helpBtn and pm.helpBtn.RefreshTheme then pm.helpBtn:RefreshTheme() end
+            end
+            local bf = GatherUI.beaconFrame
+            if bf and bf:IsShown() and Theme then
+                Theme:ApplyBackdrop(bf, "window", Theme:GetPalette())
+                if bf.closeBtn then Theme:StyleButton(bf.closeBtn, "default") end
+            end
         end)
     end
 

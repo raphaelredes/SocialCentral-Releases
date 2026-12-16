@@ -1192,7 +1192,7 @@ function LFG:GetAllBrowseFilterChips()
             onClear = function()
                 tab.sourceFilter = "ALL"
                 if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
-                if tab.RefreshData then tab:RefreshData() end
+                if tab.RefreshData then tab:RefreshData(false, true) end
                 EmitBrowseChanged()
             end,
         }
@@ -1206,7 +1206,7 @@ function LFG:GetAllBrowseFilterChips()
                 if type(tab.browseActivityFilter) == "table" then wipe(tab.browseActivityFilter) end
                 if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
                 if tab.TriggerOfficialBrowseSearch then tab:TriggerOfficialBrowseSearch(true) end
-                if tab.RefreshData then tab:RefreshData() end
+                if tab.RefreshData then tab:RefreshData(false, true) end
                 EmitBrowseChanged()
             end,
         }
@@ -1228,7 +1228,7 @@ function LFG:GetAllBrowseFilterChips()
                     wipe(tab.browseActivityFilter)
                     if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
                     if tab.TriggerOfficialBrowseSearch then tab:TriggerOfficialBrowseSearch(true) end
-                    if tab.RefreshData then tab:RefreshData() end
+                    if tab.RefreshData then tab:RefreshData(false, true) end
                     EmitBrowseChanged()
                 end,
             }
@@ -1244,7 +1244,7 @@ function LFG:GetAllBrowseFilterChips()
                     tab.controls.searchBox:SetText("")
                 end
                 if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
-                if tab.RefreshData then tab:RefreshData() end
+                if tab.RefreshData then tab:RefreshData(false, true) end
                 EmitBrowseChanged()
             end,
         }
@@ -1263,6 +1263,8 @@ local function ItemRelationWeight(item)
 end
 
 local activeSoloSortOrder = "newest"
+local activeStablePinnedMap = nil
+local activeStableKeyFn = nil
 
 local function SortBrowseRowsComparator(a, b)
     local wa, wb = ItemRelationWeight(a), ItemRelationWeight(b)
@@ -1276,39 +1278,55 @@ local function SortBrowseRowsComparator(a, b)
     if sa ~= sb then
         return sa > sb
     end
+    local ta, tb = a.listedAt or a.updatedAt or 0, b.listedAt or b.updatedAt or 0
     if aSolo and bSolo then
         if activeSoloSortOrder == "oldest" then
+            if ta ~= tb then return ta < tb end
             local oa, ob = a.searchOrder or 0, b.searchOrder or 0
             if oa ~= ob then return oa > ob end
-            local ua, ub = a.updatedAt or 0, b.updatedAt or 0
-            if ua ~= ub then return ua < ub end
         elseif activeSoloSortOrder == "level_desc" then
             local la, lb = a.level or 0, b.level or 0
             if la ~= lb then return la > lb end
-            local ua, ub = a.updatedAt or 0, b.updatedAt or 0
-            if ua ~= ub then return ua > ub end
+            if ta ~= tb then return ta > tb end
         elseif activeSoloSortOrder == "level_asc" then
             local la, lb = a.level or 999, b.level or 999
             if la ~= lb then return la < lb end
-            local ua, ub = a.updatedAt or 0, b.updatedAt or 0
-            if ua ~= ub then return ua > ub end
+            if ta ~= tb then return ta > tb end
         elseif activeSoloSortOrder == "class" then
             local ca, cb = a.classFile or "ZZZ", b.classFile or "ZZZ"
             if ca ~= cb then return ca < cb end
             local la, lb = a.level or 0, b.level or 0
             if la ~= lb then return la > lb end
         else
+            if ta ~= tb then return ta > tb end
             local oa, ob = a.searchOrder or 999999, b.searchOrder or 999999
             if oa ~= ob then return oa < ob end
-            local ua, ub = a.updatedAt or 0, b.updatedAt or 0
-            if ua ~= ub then return ua > ub end
         end
     else
-        local ua, ub = a.updatedAt or 0, b.updatedAt or 0
-        if ua ~= ub then return ua > ub end
+        if ta ~= tb then return ta > tb end
     end
-    return (type(a.displayName) == "string" and a.displayName or tostring(a.displayName or ""))
-        < (type(b.displayName) == "string" and b.displayName or tostring(b.displayName or ""))
+    local da = type(a.displayName) == "string" and a.displayName or tostring(a.displayName or "")
+    local db = type(b.displayName) == "string" and b.displayName or tostring(b.displayName or "")
+    if da ~= db then return da < db end
+    return tostring(a.lookupKey or "") < tostring(b.lookupKey or "")
+end
+
+local function SortBrowseRowsStableComparator(a, b)
+    local aSelf, bSelf = (a.isSelf == true), (b.isSelf == true)
+    if aSelf ~= bSelf then return aSelf end
+    if activeStablePinnedMap and activeStableKeyFn then
+        local ka = activeStableKeyFn(a)
+        local kb = activeStableKeyFn(b)
+        local pa = ka and activeStablePinnedMap[ka] or nil
+        local pb = kb and activeStablePinnedMap[kb] or nil
+        if (pa ~= nil) ~= (pb ~= nil) then
+            return pa ~= nil
+        end
+        if pa ~= nil and pb ~= nil and pa ~= pb then
+            return pa < pb
+        end
+    end
+    return SortBrowseRowsComparator(a, b)
 end
 
 function LFG:SortRows(rows)
@@ -1318,16 +1336,45 @@ function LFG:SortRows(rows)
     return rows
 end
 
+function LFG:SortRowsStable(rows, pinnedMap, keyFn)
+    if type(rows) ~= "table" or #rows <= 1 then return rows end
+    if type(pinnedMap) ~= "table" or next(pinnedMap) == nil or type(keyFn) ~= "function" then
+        return self:SortRows(rows)
+    end
+    activeSoloSortOrder = self:GetSoloSortOrder()
+    activeStablePinnedMap = pinnedMap
+    activeStableKeyFn = keyFn
+    table.sort(rows, SortBrowseRowsStableComparator)
+    activeStablePinnedMap = nil
+    activeStableKeyFn = nil
+    return rows
+end
+
+local NOT_IN_PARTY_MISSING = { inParty = false }
+
 function LFG:GetPartyMissingRolesSummary()
     local inGroup = Compat and Compat.IsInGroup and Compat.IsInGroup()
     local inRaid = Compat and Compat.IsInRaid and Compat.IsInRaid()
     if (not inGroup) or inRaid then
-        return { inParty = false }
+        return NOT_IN_PARTY_MISSING
     end
     local counts = (ns.Group and ns.Group.GetSummaryCounts and ns.Group:GetSummaryCounts()) or { total = 0, TANK = 0, HEALER = 0, DAMAGER = 0 }
     local total = tonumber(counts.total) or 0
+    local out = self._partyMissingScratch
+    if not out then
+        out = {}
+        self._partyMissingScratch = out
+    end
     if total < 1 or total >= 5 then
-        return { inParty = false, total = total }
+        out.inParty = false
+        out.total = total
+        out.open = 0
+        out.needT = 0
+        out.needH = 0
+        out.needD = 0
+        out.shortLabel = nil
+        out.noteText = nil
+        return out
     end
     local openSlots = math.max(0, 5 - total)
     local needT = math.min(openSlots, math.max(0, 1 - (tonumber(counts.TANK) or 0)))
@@ -1335,26 +1382,40 @@ function LFG:GetPartyMissingRolesSummary()
     local needH = math.min(openSlots, math.max(0, 1 - (tonumber(counts.HEALER) or 0)))
     openSlots = openSlots - needH
     local needD = math.min(openSlots, math.max(0, 3 - (tonumber(counts.DAMAGER) or 0)))
-    local parts = {}
+    local parts = self._partyMissingPartsScratch
+    if not parts then
+        parts = {}
+        self._partyMissingPartsScratch = parts
+    else
+        wipe(parts)
+    end
     if needT > 0 then parts[#parts + 1] = tostring(needT) .. "T" end
     if needH > 0 then parts[#parts + 1] = tostring(needH) .. "H" end
     if needD > 0 then parts[#parts + 1] = tostring(needD) .. "D" end
     local shortLbl = (#parts > 0) and table.concat(parts, " ") or L["Any"]
-    return {
-        inParty = true,
-        total = total,
-        open = 5 - total,
-        needT = needT,
-        needH = needH,
-        needD = needD,
-        shortLabel = shortLbl,
-        noteText = L["[%d/5 · Need: %s]"]:format(total, shortLbl),
-    }
+    out.inParty = true
+    out.total = total
+    out.open = 5 - total
+    out.needT = needT
+    out.needH = needH
+    out.needD = needD
+    out.shortLabel = shortLbl
+    out.noteText = L["[%d/5 · Need: %s]"]:format(total, shortLbl)
+    return out
 end
 
 function LFG:GetMyDesiredRoles()
     local tab = ns.LFGFrameTab
-    local out = { TANK = false, HEALER = false, DPS = false, primary = "DPS" }
+    local out = self._myDesiredRolesScratch
+    if not out then
+        out = { TANK = false, HEALER = false, DPS = false, primary = "DPS" }
+        self._myDesiredRolesScratch = out
+    else
+        out.TANK = false
+        out.HEALER = false
+        out.DPS = false
+        out.primary = "DPS"
+    end
     local anyExplicit = false
     if tab and type(tab.roles) == "table" then
         if tab.roles.TANK then out.TANK = true; anyExplicit = true end
@@ -1422,7 +1483,7 @@ function LFG:ApplySmartOneClickPreset(mode)
             tab.sourceFilter = (tab.sourceFilter == "TRUSTED") and "ALL" or "TRUSTED"
             if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
             tab._hasSearchedThisSession = true
-            if tab.RefreshData then tab:RefreshData() end
+            if tab.RefreshData then tab:RefreshData(false, true) end
         end
         EmitBrowseChanged()
         return
@@ -1434,7 +1495,7 @@ function LFG:ApplySmartOneClickPreset(mode)
         st.roleStates = { TANK = 0, HEALER = 0, DPS = 0 }
         st.soloRoles = { TANK = true, HEALER = true, DPS = true }
         if tab and tab.RefreshData then
-            tab:RefreshData()
+            tab:RefreshData(false, true)
         end
         EmitBrowseChanged()
         return
@@ -1473,7 +1534,7 @@ function LFG:ApplySmartOneClickPreset(mode)
         if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
         tab._hasSearchedThisSession = true
         if tab.TriggerOfficialBrowseSearch then tab:TriggerOfficialBrowseSearch(true) end
-        if tab.RefreshData then tab:RefreshData() end
+        if tab.RefreshData then tab:RefreshData(false, true) end
     end
     EmitBrowseChanged()
 end
@@ -2188,6 +2249,7 @@ local function PrepareModalShell(name, w, h, posKey)
     bg:SetTexture(WHITE8X8)
     bg:SetVertexColor(0.08, 0.08, 0.09, 1.0)
     m._solidOpaqueBg = bg
+    m._scBlizzHeaderH = 34
     return m
 end
 
@@ -2209,6 +2271,10 @@ local function RefreshModalChrome(m)
     end
     if Theme and Theme.ApplyBackdrop then
         Theme:ApplyBackdrop(m, "window", p)
+    end
+    if m.titleFs and m.titleFs.SetTextColor then
+        local gc = (p and (p.textGold or p.accent)) or { 1.0, 0.85, 0.30 }
+        m.titleFs:SetTextColor(gc[1], gc[2], gc[3])
     end
     if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
 end
@@ -2654,7 +2720,7 @@ function LFG:NotifySideDrawerChange(triggerOfficial)
         if triggerOfficial and tab.TriggerOfficialBrowseSearch then
             tab:TriggerOfficialBrowseSearch(true)
         end
-        if tab.RefreshData then tab:RefreshData() end
+        if tab.RefreshData then tab:RefreshData(false, true) end
     end
     self:RefreshSideDrawer(tab)
     ns:Emit("LFG_BROWSE_STATE_CHANGED")
@@ -2878,8 +2944,11 @@ local function SelectDrawerMode(drawer, modeKey)
     if drawer.socialTab then drawer.socialTab:SetShown(drawer._activeTab == "social") end
     if drawer.navTabBtns then
         for key, btn in pairs(drawer.navTabBtns) do
+            if Theme and Theme.StyleButton then
+                Theme:StyleButton(btn, "tab")
+            end
             if Theme and Theme.SetButtonActive then
-                Theme:SetButtonActive(btn, key == drawer._activeTab, "default")
+                Theme:SetButtonActive(btn, key == drawer._activeTab, "tab")
             elseif Theme and Theme.StyleButton then
                 Theme:StyleButton(btn, (key == drawer._activeTab) and "primary" or "default")
             end
@@ -2976,7 +3045,7 @@ local function BuildDrawerHeader(drawer)
         { key = "social",   label = L["Guild & Addon"] .. " |cff3fb950[" .. L["Exclusive"] .. "]|r",  w = 271, x = 277 },
     }
     for _, md in ipairs(modeDefs) do
-        local tb = Theme:CreateButton(tabBar, md.w, 28, md.label, "default")
+        local tb = Theme:CreateButton(tabBar, md.w, 28, md.label, "tab")
         SetDrawerBtnFont(tb, _G.GameFontNormal)
         tb:SetPoint("TOPLEFT", tabBar, "TOPLEFT", md.x, -2)
         tb:SetScript("OnClick", function()
@@ -3437,7 +3506,7 @@ local function BuildDrawerSocialMode(drawer, parent)
             tab._hasSearchedThisSession = true
             tab.sourceFilter = sd.id
             if tab.SaveBrowseFilters then tab:SaveBrowseFilters() end
-            if tab.RefreshData then tab:RefreshData() end
+            if tab.RefreshData then tab:RefreshData(false, true) end
             LFG:RefreshSideDrawer(tab)
             ns:Emit("LFG_BROWSE_STATE_CHANGED")
         end)
@@ -3628,6 +3697,22 @@ local function RefreshDrawerOfficialMode(d, tab)
             Theme:StyleButton(d.searchBtn, "primary")
             Theme:StyleButton(d.resetBtn, "danger")
             Theme:StyleButton(d.roleCheckBtn, "default")
+            Theme:StyleButton(d.langBtn, "default")
+            Theme:StyleButton(d.hideFullBtn, "default")
+            Theme:StyleButton(d.suitLevelBtn, "default")
+            Theme:StyleButton(d.preBtn, "default")
+            if d.questBtn then Theme:StyleButton(d.questBtn, "default") end
+            if d.avoidMyClsBtn then Theme:StyleButton(d.avoidMyClsBtn, "default") end
+            if d.exclDropBtn then Theme:StyleButton(d.exclDropBtn, "default") end
+            if d.soloSortBtn then Theme:StyleButton(d.soloSortBtn, "default") end
+            for _, ib in ipairs(d.intentBtns or {}) do Theme:StyleButton(ib, "default") end
+            for _, rc in ipairs(d.roleMatrixCards or {}) do
+                for _, sb in ipairs(rc.segBtns or {}) do Theme:StyleButton(sb, "default") end
+            end
+            for _, rb in ipairs(d.soloRoleBtns or {}) do Theme:StyleButton(rb, "default") end
+            for _, lb in ipairs(d.lvlChipBtns or {}) do Theme:StyleButton(lb, "default") end
+            for _, ab in ipairs(d.archBtns or {}) do Theme:StyleButton(ab, "default") end
+            for _, pb in ipairs(d.playBtns or {}) do Theme:StyleButton(pb, "default") end
         end
         if Theme and Theme.StyleEditBox then
             Theme:StyleEditBox(d.soloMinBox)
@@ -3860,6 +3945,9 @@ local function RefreshDrawerSocialMode(d, tab)
             Theme:StyleButton(d.favManageBtn, "default")
             Theme:StyleButton(d.tplModalBtn, "default")
             Theme:StyleButton(d.openRatingsBtn, "default")
+            for _, sb in ipairs(d.srcBtns or {}) do Theme:StyleButton(sb, "default") end
+            for _, ob in ipairs(d.orgBtns or {}) do Theme:StyleButton(ob, "default") end
+            for _, fb in ipairs(d.favPills or {}) do Theme:StyleButton(fb, "default") end
         end
     end
     local curSrc = (tab and tab.sourceFilter) or "ALL"
@@ -3984,6 +4072,7 @@ function LFG:GetSideDrawer()
     d = CreateFrame("Frame", "SocialCentralLFGSideDrawer", UIParent, "BackdropTemplate")
     d:Hide()
     d:SetSize(DRAWER_W, DRAWER_H)
+    d._scBlizzHeaderH = 35
     d:SetClampedToScreen(true)
     d:EnableMouse(true)
     table.insert(UISpecialFrames, "SocialCentralLFGSideDrawer")
@@ -4170,6 +4259,14 @@ function LFG:RefreshSideDrawer(hostTab)
         end
         if Theme and Theme.StyleButton then
             Theme:StyleButton(d.closeBtn, "default")
+            if d.navTabBtns then
+                for key, btn in pairs(d.navTabBtns) do
+                    Theme:StyleButton(btn, "tab")
+                    if Theme.SetButtonActive then
+                        Theme:SetButtonActive(btn, key == activeTabMode, "tab")
+                    end
+                end
+            end
         end
         if d.helpBtn and d.helpBtn.RefreshTheme then d.helpBtn:RefreshTheme() end
     end
@@ -4264,6 +4361,23 @@ function LFG:Init()
         Theme:RegisterListener(function()
             if LFG:IsSideDrawerShown() then
                 LFG:RefreshSideDrawer()
+            end
+            local sm = LFG._savePresetModal
+            if sm and sm.IsShown and sm:IsShown() then
+                RefreshModalChrome(sm)
+                Theme:StyleButton(sm.closeBtn, "default")
+                Theme:StyleButton(sm.saveBtn, "primary")
+                Theme:StyleButton(sm.cancelBtn, "default")
+                if sm.input and Theme.StyleEditBox then Theme:StyleEditBox(sm.input) end
+            end
+            local lm = LFG._soloLevelModal
+            if lm and lm.IsShown and lm:IsShown() then
+                RefreshModalChrome(lm)
+                Theme:StyleButton(lm.closeBtn, "default")
+                Theme:StyleButton(lm.clearBtn, "default")
+                Theme:StyleButton(lm.applyBtn, "primary")
+                if lm.minBox and Theme.StyleEditBox then Theme:StyleEditBox(lm.minBox) end
+                if lm.maxBox and Theme.StyleEditBox then Theme:StyleEditBox(lm.maxBox) end
             end
         end)
     end

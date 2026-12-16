@@ -1500,12 +1500,19 @@ local function CreateCheckbox(parent, labelText, anchorTo, yOffset, getter, sett
     local rowHighlight = cb:CreateTexture(nil, "HIGHLIGHT")
     rowHighlight:SetPoint("TOPLEFT", cb, "TOPLEFT", -2, 2)
     rowHighlight:SetPoint("BOTTOMRIGHT", label, "BOTTOMRIGHT", 8, -2)
-    if ns.Theme and ns.Theme.IsBlizzard and ns.Theme:IsBlizzard() and ns.Theme.HasAtlas and ns.Theme:HasAtlas("groupfinder-highlightbar") then
-        rowHighlight:SetAtlas("groupfinder-highlightbar", false)
-        rowHighlight:SetVertexColor(0.95, 0.86, 0.58, 0.24)
-    else
-        rowHighlight:SetColorTexture(1, 0.94, 0.78, 0.06)
+    local function SyncRowHighlightVisual()
+        if ns.Theme and ns.Theme.IsBlizzard and ns.Theme:IsBlizzard() and ns.Theme.HasAtlas and ns.Theme:HasAtlas("groupfinder-highlightbar") then
+            rowHighlight:SetAtlas("groupfinder-highlightbar", false)
+            rowHighlight:SetVertexColor(0.95, 0.86, 0.58, 0.24)
+        else
+            rowHighlight:SetColorTexture(1, 0.94, 0.78, 0.06)
+        end
+        if ns.Theme and ns.Theme.StyleCheckbox then
+            ns.Theme:StyleCheckbox(cb, label)
+        end
     end
+    SyncRowHighlightVisual()
+    syncFns[#syncFns + 1] = SyncRowHighlightVisual
 
     cb._scLabel = label
     label._scGuideGroup = { cb, label }
@@ -3064,6 +3071,13 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
     }
 end
 
+local function IsOfficialChatStyleActive()
+    local raw = (ns.Theme and ns.Theme.GetChatVisualStyle and ns.Theme:GetChatVisualStyle())
+        or (ns.db and ns.db.settings and ns.db.settings.chatVisualStyle)
+        or "official"
+    return raw ~= "compact" and raw ~= "bubbles"
+end
+
 local function BuildQuickReplyOpacityControls(nf, anchorTo, deps, NotifySettingChanged)
     local function GetOfficialPctNow()
         if ns.QuickReply and ns.QuickReply.GetBlizzardOfficialChatAlpha then
@@ -3076,6 +3090,7 @@ local function BuildQuickReplyOpacityControls(nf, anchorTo, deps, NotifySettingC
             ns.Theme:MarkPromptAnswered("quickReplyFadePromptAnswered", "quick_reply_fade_prompt")
         end
         if ns.QuickReply then
+            if ns.QuickReply.ResetIdleWakeTimer then ns.QuickReply:ResetIdleWakeTimer() end
             if ns.QuickReply.UpdateAutoCloseButton then ns.QuickReply:UpdateAutoCloseButton() end
             if ns.QuickReply.ApplyCombatFadeStep then ns.QuickReply:ApplyCombatFadeStep(0, true) end
         end
@@ -3083,29 +3098,38 @@ local function BuildQuickReplyOpacityControls(nf, anchorTo, deps, NotifySettingC
     end
 
     local actLbl = CreateFieldLabel(
-        nf, L["SC Chat active background opacity (hovered / typing):"], anchorTo, -10,
+        nf, L["SC Chat active opacity (hovered / typing):"], anchorTo, -10,
         L["Help: SC Chat Active Opacity"],
-        L["Controls how opaque SC Chat's background and frame chrome stay while you are hovering, clicking, or typing (35% translucent Official WoW scrim by default, keeping all messages crystal clear)."],
-        L["Adjust opacity in 5-percent steps (0% = clear background, 100% = opaque), or pick presets anytime from SC Chat's top '...' -> Visibility & Transparency menu."]
+        L["Controls how visible your active Chat Design stays while hovering, clicking, scrolling, or typing (35% translucent scrim in Official WoW Minimalist by default; 100% crisp visibility in Inline Modern and Speech Bubbles)."],
+        L["Adjust opacity in 5-percent steps (0% to 100%), or pick presets anytime from SC Chat's top '...' -> Visibility & Transparency menu."]
     )
     actLbl:ClearAllPoints()
     actLbl:SetPoint("TOPLEFT", anchorTo, "BOTTOMLEFT", -24, -10)
     Search.SetPendingMeta(
-        L["SC Chat active background opacity (hovered / typing):"],
+        L["SC Chat active opacity (hovered / typing):"],
         L["Help: SC Chat Active Opacity"],
-        L["Controls how opaque SC Chat's background and frame chrome stay while you are hovering, clicking, or typing (35% translucent Official WoW scrim by default, keeping all messages crystal clear)."],
-        L["Adjust opacity in 5-percent steps (0% = clear background, 100% = opaque), or pick presets anytime from SC Chat's top '...' -> Visibility & Transparency menu."],
+        L["Controls how visible your active Chat Design stays while hovering, clicking, scrolling, or typing (35% translucent scrim in Official WoW Minimalist by default; 100% crisp visibility in Inline Modern and Speech Bubbles)."],
+        L["Adjust opacity in 5-percent steps (0% to 100%), or pick presets anytime from SC Chat's top '...' -> Visibility & Transparency menu."],
         "quick reply sc chat active transparency opacity active hover"
     )
     local actStep = CreateStepperRow(
         nf, actLbl, -4, 0, 100, "%",
         function()
-            local v = ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyActiveAlpha)
-            return (v ~= nil) and math.max(0, math.min(100, math.floor(v + 0.5))) or 35
+            local isOff = IsOfficialChatStyleActive()
+            local raw = ns.db and ns.db.settings and tonumber(isOff and ns.db.settings.quickReplyActiveAlpha or ns.db.settings.quickReplyModernActiveAlpha)
+            local defVal = isOff and 35 or 100
+            return (raw ~= nil) and math.max(0, math.min(100, math.floor(raw + 0.5))) or defVal
         end,
         function(val)
             if ns.db and ns.db.settings then
-                ns.db.settings.quickReplyActiveAlpha = math.max(0, math.min(100, math.floor((tonumber(val) or 35) + 0.5)))
+                local isOff = IsOfficialChatStyleActive()
+                local defVal = isOff and 35 or 100
+                local clamped = math.max(0, math.min(100, math.floor((tonumber(val) or defVal) + 0.5)))
+                if isOff then
+                    ns.db.settings.quickReplyActiveAlpha = clamped
+                else
+                    ns.db.settings.quickReplyModernActiveAlpha = clamped
+                end
                 ApplyLiveOpacity()
             end
         end,
@@ -3113,66 +3137,92 @@ local function BuildQuickReplyOpacityControls(nf, anchorTo, deps, NotifySettingC
     )
 
     local inactModeLbl = CreateFieldLabel(
-        nf, L["SC Chat inactive (idle) background transparency:"], actStep, -8,
+        nf, L["SC Chat inactive (idle) transparency:"], actStep, -8,
         L["Help: SC Chat Inactive Opacity"],
-        L["By default, SC Chat automatically matches Blizzard Official Chat's background opacity while keeping chat messages readable and without altering Official Chat itself."],
-        L["Leave 'Match Blizzard Official Chat (Default)' selected or pick 'Custom (%)' to tune your exact inactive background opacity below."]
+        L["Sets how transparent your active Chat Design becomes after the idle timer elapses (Official WoW matches Blizzard Official Chat background while keeping messages crisp; Inline Modern and Speech Bubbles fade uniformly to 50% by default)."],
+        L["Pick 'Match Blizzard Official Chat' to mirror Blizzard's native chat opacity, or 'Custom (%)' to configure your preferred idle percentage below."]
     )
     Search.SetPendingMeta(
-        L["SC Chat inactive (idle) background transparency:"],
+        L["SC Chat inactive (idle) transparency:"],
         L["Help: SC Chat Inactive Opacity"],
-        L["By default, SC Chat automatically matches Blizzard Official Chat's background opacity while keeping chat messages readable and without altering Official Chat itself."],
-        L["Leave 'Match Blizzard Official Chat (Default)' selected or pick 'Custom (%)' to tune your exact inactive background opacity below."],
+        L["Sets how transparent your active Chat Design becomes after the idle timer elapses (Official WoW matches Blizzard Official Chat background while keeping messages crisp; Inline Modern and Speech Bubbles fade uniformly to 50% by default)."],
+        L["Pick 'Match Blizzard Official Chat' to mirror Blizzard's native chat opacity, or 'Custom (%)' to configure your preferred idle percentage below."],
         "quick reply sc chat inactive idle transparency opacity blizzard official"
     )
     local inactModeRow = CreateChoiceRow(
         nf, inactModeLbl, -4,
         {
-            { value = "official", label = L["Match Blizzard Official Chat (Default)"], width = 260 },
+            { value = "official", label = L["Match Blizzard Official Chat"], width = 230 },
             { value = "custom", label = L["Custom (%)"], width = 150 },
         },
         function()
-            local v = ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyInactiveAlpha)
-            return (v ~= nil and v >= 0) and "custom" or "official"
+            local isOff = IsOfficialChatStyleActive()
+            local v = ns.db and ns.db.settings and tonumber(isOff and ns.db.settings.quickReplyInactiveAlpha or ns.db.settings.quickReplyModernInactiveAlpha)
+            if isOff then
+                return (v == nil or v < 0) and "official" or "custom"
+            end
+            return (v ~= nil and v < 0) and "official" or "custom"
         end,
         function(mode)
             if not (ns.db and ns.db.settings) then return end
+            local isOff = IsOfficialChatStyleActive()
             if mode == "official" then
-                ns.db.settings.quickReplyInactiveAlpha = -1
-            elseif tonumber(ns.db.settings.quickReplyInactiveAlpha or -1) < 0 then
-                ns.db.settings.quickReplyInactiveAlpha = GetOfficialPctNow()
+                if isOff then
+                    ns.db.settings.quickReplyInactiveAlpha = -1
+                else
+                    ns.db.settings.quickReplyModernInactiveAlpha = -1
+                end
+            else
+                if isOff then
+                    if tonumber(ns.db.settings.quickReplyInactiveAlpha or -1) < 0 then
+                        ns.db.settings.quickReplyInactiveAlpha = GetOfficialPctNow()
+                    end
+                elseif tonumber(ns.db.settings.quickReplyModernInactiveAlpha or -1) < 0 then
+                    ns.db.settings.quickReplyModernInactiveAlpha = 50
+                end
             end
             ApplyLiveOpacity()
         end
     )
 
     local inactStepLbl = CreateFieldLabel(
-        nf, L["Custom inactive background opacity (%):"], inactModeRow, -6,
+        nf, L["Custom inactive opacity (%):"], inactModeRow, -6,
         L["Help: SC Chat Custom Inactive Opacity"],
-        L["Sets your custom background & chrome opacity percentage whenever SC Chat is inactive (or always when idle timer is set to Always Transparent 0s)."],
-        L["Step from 0% (completely clear background with crisp text) to 100% (opaque), or pick presets from SC Chat's top '...' -> Visibility & Transparency menu."]
+        L["Sets your custom SC Chat opacity percentage whenever inactive for your active Chat Design (50% by default in Inline Modern & Speech Bubbles), or immediately when the timer is set to Always Transparent (0s)."],
+        L["Step from 0% (clear/hidden until hovered) to 100% (opaque), or pick presets from SC Chat's top '...' -> Visibility & Transparency menu."]
     )
     inactStepLbl:ClearAllPoints()
     inactStepLbl:SetPoint("TOPLEFT", inactModeRow, "BOTTOMLEFT", 24, -6)
     Search.SetPendingMeta(
-        L["Custom inactive background opacity (%):"],
+        L["Custom inactive opacity (%):"],
         L["Help: SC Chat Custom Inactive Opacity"],
-        L["Sets your custom background & chrome opacity percentage whenever SC Chat is inactive (or always when idle timer is set to Always Transparent 0s)."],
-        L["Step from 0% (completely clear background with crisp text) to 100% (opaque), or pick presets from SC Chat's top '...' -> Visibility & Transparency menu."],
+        L["Sets your custom SC Chat opacity percentage whenever inactive for your active Chat Design (50% by default in Inline Modern & Speech Bubbles), or immediately when the timer is set to Always Transparent (0s)."],
+        L["Step from 0% (clear/hidden until hovered) to 100% (opaque), or pick presets from SC Chat's top '...' -> Visibility & Transparency menu."],
         "quick reply sc chat custom inactive opacity transparency %"
     )
     local inactStep = CreateStepperRow(
         nf, inactStepLbl, -4, 0, 100, "%",
         function()
-            local v = ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyInactiveAlpha)
+            local isOff = IsOfficialChatStyleActive()
+            local v = ns.db and ns.db.settings and tonumber(isOff and ns.db.settings.quickReplyInactiveAlpha or ns.db.settings.quickReplyModernInactiveAlpha)
             if v ~= nil and v >= 0 then
                 return math.max(0, math.min(100, math.floor(v + 0.5)))
             end
-            return GetOfficialPctNow()
+            if (isOff and v == nil) or (v ~= nil and v < 0) then
+                return GetOfficialPctNow()
+            end
+            return 50
         end,
         function(val)
             if ns.db and ns.db.settings then
-                ns.db.settings.quickReplyInactiveAlpha = math.max(0, math.min(100, math.floor((tonumber(val) or 16) + 0.5)))
+                local isOff = IsOfficialChatStyleActive()
+                local defVal = isOff and GetOfficialPctNow() or 50
+                local clamped = math.max(0, math.min(100, math.floor((tonumber(val) or defVal) + 0.5)))
+                if isOff then
+                    ns.db.settings.quickReplyInactiveAlpha = clamped
+                else
+                    ns.db.settings.quickReplyModernInactiveAlpha = clamped
+                end
                 ApplyLiveOpacity()
             end
         end,
@@ -3674,55 +3724,76 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
     )
 
     local qrIdleFadeCb = CreateCheckbox(
-        nf, L["Make Quick Reply background transparent after inactivity"], qrEnterOpenCb, -6,
-        function() return not ns.db or not ns.db.settings or ns.db.settings.quickReplyIdleFade ~= false end,
+        nf, L["Make Quick Reply transparent over time after inactivity"], qrEnterOpenCb, -6,
+        function()
+            local s = ns.db and ns.db.settings
+            if not s then return true end
+            if IsOfficialChatStyleActive() then
+                return s.quickReplyIdleFade ~= false
+            end
+            return s.quickReplyModernIdleFade ~= false
+        end,
         function(checked)
-            ns.db.settings.quickReplyIdleFade = checked
+            if ns.db and ns.db.settings then
+                if IsOfficialChatStyleActive() then
+                    ns.db.settings.quickReplyIdleFade = checked
+                else
+                    ns.db.settings.quickReplyModernIdleFade = checked
+                end
+            end
             if ns.Theme and ns.Theme.MarkPromptAnswered then
                 ns.Theme:MarkPromptAnswered("quickReplyFadePromptAnswered", "quick_reply_fade_prompt")
             end
             if ns.QuickReply then
                 ns.QuickReply._lastOpaqueActivityAt = (GetTime and GetTime()) or 0
+                if ns.QuickReply.ResetIdleWakeTimer then ns.QuickReply:ResetIdleWakeTimer() end
                 if ns.QuickReply.UpdateAutoCloseButton then ns.QuickReply:UpdateAutoCloseButton() end
                 if ns.QuickReply.ApplyCombatFadeStep then ns.QuickReply:ApplyCombatFadeStep(0, true) end
             end
             NotifySettingChanged("CHAT_UPDATED")
         end,
         L["Help: Quick Reply Idle Transparency"],
-        L["Keeps SC Chat visible at all times while smoothly fading its background and frame chrome to Official Blizzard Chat transparency (or your custom level) without dimming chat text."],
-        L["Hovering, clicking, or typing immediately restores your Active opacity. Set the timer to 0s (Always) for instant idle transparency, or uncheck to stay at Active opacity."]
+        L["Keeps SC Chat visible at all times while fading after inactivity. Official WoW gently dims only its glass background (35% active to Official Chat after 5s); Inline Modern and Speech Bubbles stay crisp while active (100%) and soften uniformly after idle (50% after 15s)."],
+        L["Hovering, clicking, scrolling, or typing immediately restores full Active opacity. Set the timer to 0s (Always) for immediate idle transparency, or uncheck to stay at Active opacity."]
     )
 
     local qrFadeDurLbl = nf:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     qrFadeDurLbl:SetPoint("TOPLEFT", qrIdleFadeCb, "BOTTOMLEFT", 24, -6)
-    qrFadeDurLbl:SetText(L["Seconds before SC Chat background turns transparent (0s = Always):"])
+    qrFadeDurLbl:SetText(L["Seconds before SC Chat fades to idle transparency (0s = Always):"])
     HelpBtn(
         nf, qrFadeDurLbl, L["Help: Quick Reply Transparency Delay"],
-        L["Sets how many seconds SC Chat waits without interaction before turning transparent (0s = Always Transparent immediately when unfocused, 5s by default)."],
+        L["Sets how many seconds SC Chat waits without interaction before fading to idle transparency for your active Chat Design (5s by default in Official WoW, 15s in Inline Modern and Speech Bubbles, or 0s for Always Transparent)."],
         L["You can also select Always Transparent, 5s-120s presets, or Always Opaque from the '...' button -> Visibility & Transparency in the SC Chat header."]
     )
 
     Search.SetPendingMeta(
-        L["Seconds before SC Chat background turns transparent (0s = Always):"],
+        L["Seconds before SC Chat fades to idle transparency (0s = Always):"],
         L["Help: Quick Reply Transparency Delay"],
-        L["Sets how many seconds SC Chat waits without interaction before turning transparent (0s = Always Transparent immediately when unfocused, 5s by default)."],
+        L["Sets how many seconds SC Chat waits without interaction before fading to idle transparency for your active Chat Design (5s by default in Official WoW, 15s in Inline Modern and Speech Bubbles, or 0s for Always Transparent)."],
         L["You can also select Always Transparent, 5s-120s presets, or Always Opaque from the '...' button -> Visibility & Transparency in the SC Chat header."]
     )
     local qrFadeDurStep = CreateStepperRow(
         nf, qrFadeDurLbl, -4, 0, 120, "s",
         function()
-            local v = ns.db and ns.db.settings and tonumber(ns.db.settings.quickReplyFadeDelay)
-            return (v ~= nil) and v or 5
+            local isOff = IsOfficialChatStyleActive()
+            local v = ns.db and ns.db.settings and tonumber(isOff and ns.db.settings.quickReplyFadeDelay or ns.db.settings.quickReplyModernFadeDelay)
+            return (v ~= nil) and v or (isOff and 5 or 15)
         end,
         function(val)
             if ns.db and ns.db.settings then
-                ns.db.settings.quickReplyFadeDelay = val
-                ns.db.settings.quickReplyIdleFade = true
+                if IsOfficialChatStyleActive() then
+                    ns.db.settings.quickReplyFadeDelay = val
+                    ns.db.settings.quickReplyIdleFade = true
+                else
+                    ns.db.settings.quickReplyModernFadeDelay = val
+                    ns.db.settings.quickReplyModernIdleFade = true
+                end
                 if ns.Theme and ns.Theme.MarkPromptAnswered then
                     ns.Theme:MarkPromptAnswered("quickReplyFadePromptAnswered", "quick_reply_fade_prompt")
                 end
                 if ns.QuickReply then
                     ns.QuickReply._lastOpaqueActivityAt = (val == 0) and 0 or ((GetTime and GetTime()) or 0)
+                    if ns.QuickReply.ResetIdleWakeTimer then ns.QuickReply:ResetIdleWakeTimer() end
                     if ns.QuickReply.UpdateAutoCloseButton then ns.QuickReply:UpdateAutoCloseButton() end
                     if ns.QuickReply.ApplyCombatFadeStep then ns.QuickReply:ApplyCombatFadeStep(0, true) end
                 end
@@ -3734,7 +3805,7 @@ local function BuildMinimapPreviewSettingsSection(nf, anchorTo, deps, NotifySett
             if (tonumber(val) or 0) <= 0 then
                 return L["Always (0s)"]
             end
-            return string.format("%d s", math.floor((tonumber(val) or 15) + 0.5))
+            return string.format("%d s", math.floor((tonumber(val) or (IsOfficialChatStyleActive() and 5 or 15)) + 0.5))
         end
     )
 
@@ -5215,6 +5286,10 @@ local function BuildNotificationsTab(nf, deps, refs, NotifySettingChanged)
                 s.quickReplyFadeDelay = 5
                 s.quickReplyActiveAlpha = 35
                 s.quickReplyInactiveAlpha = -1
+                s.quickReplyModernIdleFade = true
+                s.quickReplyModernFadeDelay = 15
+                s.quickReplyModernActiveAlpha = 100
+                s.quickReplyModernInactiveAlpha = 50
                 s.quickReplyAutoClose = false
                 s.quickReplyAutoCloseDelay = 10
                 s.quickReplyFadeInCombat = false
@@ -6829,8 +6904,8 @@ local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySetting
         anchorTo,
         -14,
         L["Help: Group Loot & Key Item Tracker"],
-        L["Tracks every drop, chest pickup, quest piece, dungeon key, and trade inside your group together with who currently holds each item — and alerts immediately when combinable pieces (such as Uldaman's Shaft of Tsol + Gni'kiv Medallion) split across two players."],
-        L["Enable below (or toggle Group Loot in Esc -> AddOns), or open the live list anytime with /sc drops, the Quick Access Bar, or Minimap menu."]
+        L["Tracks only combinable dungeon progression pieces (such as Uldaman's Shaft of Tsol + Gni'kiv Medallion), map/boss-interactive items, and keys — leaving normal drops and dice rolls in the Dice Roll Results window."],
+        L["Enable below (or toggle Group Loot in Esc -> AddOns), or open manually with /sc drops, the Quick Access Bar, or Minimap menu."]
     )
     if refs then
         refs.sectionTargets = refs.sectionTargets or {}
@@ -6876,13 +6951,13 @@ local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySetting
             end
         end,
         L["Help: Enable Group Loot Tracker"],
-        L["Records who picked up each dungeon/raid drop, chest item, quest item, or key (works even if teammates don't use SocialCentral, and works independently from Loot Roll cards)."],
+        L["Tracks who holds combinable progression pieces, map/boss-interactive items, and dungeon/raid keys (normal equipment & dice rolls stay exclusively in Roll Results)."],
         L["Can be disabled anytime here, from Chromie's intro dialog, or by unchecking Group Loot in WoW's Esc -> AddOns window."]
     )
 
     local trackerFixedHudCb = CreateCheckbox(
         gn,
-        L["Keep fixed compact mini-window on screen in groups & dungeons (ignores ESC)"],
+        L["Auto-show compact window when progression, boss/map, or key items exist (ignores ESC)"],
         trackerEnabledCb,
         -4,
         function() return not ns.db or not ns.db.settings or ns.db.settings.lootTrackerFixedHud ~= false end,
@@ -6897,8 +6972,8 @@ local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySetting
             end
         end,
         L["Help: Keep Fixed Mini-Window"],
-        L["Shows the small Who-Has-What mini-window automatically inside dungeons/raids (or active outdoor groups once real loot drops), never closing on ESC, and auto-tucking away when solo outside instances until your next run."],
-        L["Uncheck if you only want to open the loot list manually with /sc drops or the Minimap menu."]
+        L["Shows the compact Who Has What mini-window automatically only when combinable progression pieces, map/boss-interactive items, or dungeon keys are present in your group or bags (never closes on ESC and stays hidden in ordinary runs)."],
+        L["Uncheck if you only want to open this tracker manually with /sc drops or the Minimap menu."]
     )
 
     local trackerCompactCb = CreateCheckbox(
@@ -6946,30 +7021,10 @@ local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySetting
         L["Leave unchecked if you prefer only the floating alert toast without opening another window automatically."]
     )
 
-    local trackerImportantCb = CreateCheckbox(
-        gn,
-        L["Filter important drops by default (Quest pieces, Keys, Green+)"],
-        trackerAutoOpenCb,
-        -4,
-        function() return not ns.db or not ns.db.settings or ns.db.settings.lootTrackerImportantOnlyDefault ~= false end,
-        function(checked)
-            SetTrackerSetting("lootTrackerImportantOnlyDefault", checked)
-            if ns.LootTrackerUI then
-                ns.LootTrackerUI.filterMode = checked and "important" or "all"
-                if ns.LootTrackerUI.Refresh then
-                    ns.LootTrackerUI:Refresh()
-                end
-            end
-        end,
-        L["Help: Important Filter Default"],
-        L["Starts the Group Loot Tracker filtered to Quest items, Keys, Split Pieces, and Uncommon+ gear while still recording common white drops under the 'All' tab."],
-        L["You can switch between 'Important' and 'All' inside the tracker window at any time."]
-    )
-
     local trackerLockCb = CreateCheckbox(
         gn,
         L["Lock Group Loot Tracker window position"],
-        trackerImportantCb,
+        trackerAutoOpenCb,
         -4,
         function() return ns.db and ns.db.settings and ns.db.settings.lootTrackerWindowLock == true end,
         function(checked)
@@ -7030,11 +7085,11 @@ local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySetting
         elseif not (ns.db and ns.db.settings and ns.db.settings.lootTrackerEnabled == true) then
             trackerStatusLbl:SetText("|cff9da7b5" .. L["Currently off (optional) — check the box above or reply to Chromie on your first dungeon drop to enable."] .. "|r")
         else
-            local tot, imp = 0, 0
+            local tot = 0
             if ns.LootTracker and ns.LootTracker.GetCounts then
-                tot, imp = ns.LootTracker:GetCounts()
+                tot = ns.LootTracker:GetCounts()
             end
-            trackerStatusLbl:SetText(string.format("|cff4ade80" .. L["Active (%d important / %d total drops tracked this session)."] .. "|r", imp or 0, tot or 0))
+            trackerStatusLbl:SetText(string.format("|cff4ade80" .. L["Active (%d progression / key items tracked this session)."] .. "|r", tot or 0))
         end
     end
 
@@ -7042,7 +7097,7 @@ local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySetting
         AddDeps(deps.primaryBtns, openTrackerBtn)
     end
     if deps and deps.loottracker then
-        AddDeps(deps.loottracker, trackerFixedHudCb, trackerCompactCb, trackerToastCb, trackerAutoOpenCb, trackerImportantCb, trackerLockCb)
+        AddDeps(deps.loottracker, trackerFixedHudCb, trackerCompactCb, trackerToastCb, trackerAutoOpenCb, trackerLockCb)
     end
     return trackerActRow
 end
@@ -9657,10 +9712,17 @@ local function BuildPanelUnsafe()
         end
         local chatModOn = modStates.chat and true or false
         local qrActiveOn = chatModOn and (not s or s.quickReplyEnabled ~= false)
+        local qrFadeEnabled = true
+        if ns.QuickReply and ns.QuickReply.IsIdleFadeEnabledForActiveStyle then
+            qrFadeEnabled = ns.QuickReply:IsIdleFadeEnabledForActiveStyle()
+        elseif s then
+            qrFadeEnabled = (IsOfficialChatStyleActive() and (s.quickReplyIdleFade ~= false))
+                or ((not IsOfficialChatStyleActive()) and (s.quickReplyModernIdleFade ~= false))
+        end
         local subStates = {
             { "mpActive", chatModOn and (not s or s.msgPreviewEnabled ~= false) },
             { "qrActive", qrActiveOn },
-            { "qrFade", qrActiveOn and (not s or s.quickReplyIdleFade ~= false) },
+            { "qrFade", qrActiveOn and qrFadeEnabled },
             { "qrAutoClose", qrActiveOn and (s ~= nil and s.quickReplyAutoClose == true) },
             { "qrSayOn", qrActiveOn and (not s or s.quickReplyRecordSay ~= false) },
             { "mentionsOn", chatModOn and (not s or s.mentionAlertsEnabled ~= false) },

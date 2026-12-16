@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.58"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.58" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.59"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.59" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -285,10 +285,14 @@ local DEFAULTS = {
         quickReplyEnterOpen = true,     -- press ENTER when pending notifications/drafts exist to open Quick Reply over Blizzard chat
         quickReplyAutoClose = false,    -- stay always visible by default; opt-in auto-close on inactivity while preserving typed draft
         quickReplyAutoCloseDelay = 10,  -- seconds before Quick Reply auto-closes when auto-close is enabled (default 10s)
-        quickReplyIdleFade = true,      -- fade Quick Reply background to transparent after inactivity while staying visible
-        quickReplyFadeDelay = 5,        -- seconds of inactivity before Quick Reply becomes transparent (0 = always transparent, default 5s)
-        quickReplyActiveAlpha = 35,     -- 0..100 background & frame opacity (%) when SC Chat is active (default 35% translucent WoW scrim)
+        quickReplyIdleFade = true,      -- fade Official WoW chat background to transparent after inactivity while staying visible
+        quickReplyFadeDelay = 5,        -- seconds of inactivity before Official WoW chat becomes transparent (0 = always transparent, default 5s)
+        quickReplyActiveAlpha = 35,     -- 0..100 background & frame opacity (%) when Official WoW SC Chat is active (default 35% translucent WoW scrim)
         quickReplyInactiveAlpha = -1,   -- -1 = match Blizzard Official Chat opacity (~16%-25%), or 0..100 custom opacity (%) when idle
+        quickReplyModernIdleFade = true, -- fade Inline Modern & Speech Bubbles smoothly over time after inactivity while staying visible
+        quickReplyModernFadeDelay = 15, -- seconds of inactivity before Inline Modern & Speech Bubbles fade to idle opacity (default 15s)
+        quickReplyModernActiveAlpha = 100, -- 0..100 uniform opacity (%) when Inline Modern / Speech Bubbles is active (default 100% clear visibility)
+        quickReplyModernInactiveAlpha = 50, -- 0..100 uniform idle opacity (%) for Inline Modern / Speech Bubbles after fade delay (default 50%)
         quickReplyFade15Migrated = false, -- one-time upgrade tightening default idle fade from 30s to 15s
         quickReplyFadeInCombat = false, -- opt-in: hide Quick Reply and pass clicks through during combat (off by default)
         quickReplyAlwaysShowV1Migrated = false, -- one-time upgrade enabling always-open Quick Reply + 15s idle transparency
@@ -299,7 +303,9 @@ local DEFAULTS = {
         chatVisualStyle = "official",   -- "official" (Blizzard Official inline minimalist) | "compact" (Inline Modern) | "bubbles" (Classic Speech Bubbles)
         chatDesignRememberChoice = false, -- remember chosen SC Chat design and skip asking again when switching back from Official Chat
         chatOfficialMinimalV1Migrated = false, -- one-time upgrade introducing the Official WoW minimalist chat design
-        chatOfficialTranslucentV2Migrated = false, -- one-time upgrade tuning Official WoW chat scrim opacity & fade timing
+        chatOfficialTranslucentV2Migrated = false, -- legacy migration flag preserved for saved-profile compatibility
+        chatTransparencyDefaultsV3Migrated = false, -- legacy migration flag preserved for saved-profile compatibility
+        chatTransparencySplitV4Migrated = false, -- one-time upgrade keeping Official WoW glass transparency (35%/Blizzard/5s) while giving Modern/Bubbles 100%/50%/15s defaults
         uiFontSize = 0,                 -- SocialCentral window text size (0 = Auto sync with Official Chat; 11..22 = explicit pt)
         quickReplyFontSize = 0,         -- chat viewport font size override (0 = inherit ChatFontNormal default; 11..16 = explicit pt)
         chatHubFontSize = 0,            -- Conversations hub chat viewport font size override (0 = inherit ChatFontNormal; 11..16 = explicit pt)
@@ -1580,15 +1586,34 @@ ns.RegisterEvent(boot, "ADDON_LOADED", function(_, _, loaded)
         SocialCentralDB.settings.chatOfficialMinimalV1Migrated = true
     end
     if SocialCentralDB.settings and SocialCentralDB.settings.chatOfficialTranslucentV2Migrated ~= true then
-        if (SocialCentralDB.settings.chatVisualStyle == nil or SocialCentralDB.settings.chatVisualStyle == "official")
-            and tonumber(SocialCentralDB.settings.quickReplyActiveAlpha) == 100
-        then
+        SocialCentralDB.settings.chatOfficialTranslucentV2Migrated = true
+    end
+    if SocialCentralDB.settings and SocialCentralDB.settings.chatTransparencyDefaultsV3Migrated ~= true then
+        SocialCentralDB.settings.chatTransparencyDefaultsV3Migrated = true
+    end
+    if SocialCentralDB.settings and SocialCentralDB.settings.chatTransparencySplitV4Migrated ~= true then
+        if SocialCentralDB.settings.quickReplyModernIdleFade == nil then
+            SocialCentralDB.settings.quickReplyModernIdleFade = true
+        end
+        if tonumber(SocialCentralDB.settings.quickReplyModernActiveAlpha) == nil then
+            SocialCentralDB.settings.quickReplyModernActiveAlpha = 100
+        end
+        if tonumber(SocialCentralDB.settings.quickReplyModernInactiveAlpha) == nil then
+            SocialCentralDB.settings.quickReplyModernInactiveAlpha = 50
+        end
+        if tonumber(SocialCentralDB.settings.quickReplyModernFadeDelay) == nil then
+            SocialCentralDB.settings.quickReplyModernFadeDelay = 15
+        end
+        if tonumber(SocialCentralDB.settings.quickReplyActiveAlpha) == 100 then
             SocialCentralDB.settings.quickReplyActiveAlpha = 35
+        end
+        if tonumber(SocialCentralDB.settings.quickReplyInactiveAlpha) == 50 then
+            SocialCentralDB.settings.quickReplyInactiveAlpha = -1
         end
         if tonumber(SocialCentralDB.settings.quickReplyFadeDelay) == 15 then
             SocialCentralDB.settings.quickReplyFadeDelay = 5
         end
-        SocialCentralDB.settings.chatOfficialTranslucentV2Migrated = true
+        SocialCentralDB.settings.chatTransparencySplitV4Migrated = true
     end
     if SocialCentralDB.settings and SocialCentralDB.settings.lfgFilterCenterRoleResetV1 ~= true then
         if SocialCentralDB.settings.lfgBrowseRole == "MINE" then
@@ -1685,15 +1710,34 @@ ns.RegisterEvent(boot, "ADDON_LOADED", function(_, _, loaded)
                 SocialCentralCharDB.settings.chatOfficialMinimalV1Migrated = true
             end
             if SocialCentralCharDB.settings.chatOfficialTranslucentV2Migrated ~= true then
-                if (SocialCentralCharDB.settings.chatVisualStyle == nil or SocialCentralCharDB.settings.chatVisualStyle == "official")
-                    and tonumber(SocialCentralCharDB.settings.quickReplyActiveAlpha) == 100
-                then
+                SocialCentralCharDB.settings.chatOfficialTranslucentV2Migrated = true
+            end
+            if SocialCentralCharDB.settings.chatTransparencyDefaultsV3Migrated ~= true then
+                SocialCentralCharDB.settings.chatTransparencyDefaultsV3Migrated = true
+            end
+            if SocialCentralCharDB.settings.chatTransparencySplitV4Migrated ~= true then
+                if SocialCentralCharDB.settings.quickReplyModernIdleFade == nil then
+                    SocialCentralCharDB.settings.quickReplyModernIdleFade = true
+                end
+                if tonumber(SocialCentralCharDB.settings.quickReplyModernActiveAlpha) == nil then
+                    SocialCentralCharDB.settings.quickReplyModernActiveAlpha = 100
+                end
+                if tonumber(SocialCentralCharDB.settings.quickReplyModernInactiveAlpha) == nil then
+                    SocialCentralCharDB.settings.quickReplyModernInactiveAlpha = 50
+                end
+                if tonumber(SocialCentralCharDB.settings.quickReplyModernFadeDelay) == nil then
+                    SocialCentralCharDB.settings.quickReplyModernFadeDelay = 15
+                end
+                if tonumber(SocialCentralCharDB.settings.quickReplyActiveAlpha) == 100 then
                     SocialCentralCharDB.settings.quickReplyActiveAlpha = 35
+                end
+                if tonumber(SocialCentralCharDB.settings.quickReplyInactiveAlpha) == 50 then
+                    SocialCentralCharDB.settings.quickReplyInactiveAlpha = -1
                 end
                 if tonumber(SocialCentralCharDB.settings.quickReplyFadeDelay) == 15 then
                     SocialCentralCharDB.settings.quickReplyFadeDelay = 5
                 end
-                SocialCentralCharDB.settings.chatOfficialTranslucentV2Migrated = true
+                SocialCentralCharDB.settings.chatTransparencySplitV4Migrated = true
             end
             if SocialCentralCharDB.settings.lfgFilterCenterRoleResetV1 ~= true then
                 if SocialCentralCharDB.settings.lfgBrowseRole == "MINE" then
@@ -1796,6 +1840,8 @@ function ns:ResetCurrentSettingsToDefaults()
     fresh.minimapQuickReplyDefaultV1Migrated = true
     fresh.chatOfficialMinimalV1Migrated = true
     fresh.chatOfficialTranslucentV2Migrated = true
+    fresh.chatTransparencyDefaultsV3Migrated = true
+    fresh.chatTransparencySplitV4Migrated = true
     fresh.welcomeMenuShown = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("welcomeMenuShown")) and true or false
     if SocialCentralDB and type(SocialCentralDB.settings) == "table" then
         SocialCentralDB.settings.tutorialDismissAll = false
@@ -2076,102 +2122,107 @@ function ns:SetupOfficialChatConfigToggle()
 end
 
 local lastIdleGcAt = 0
+local lastFullCacheTrimAt = 0
 local idleGcQueued = false
 local idleMaintTimerStarted = false
 
-function ns:RunMemoryMaintenance(stepBudget)
+function ns:RunMemoryMaintenance(stepBudget, skipCacheTrim)
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
     if inCombat then
         return false
     end
-    if ns.Compat and ns.Compat.TrimMemoryCaches then
-        pcall(ns.Compat.TrimMemoryCaches)
-    end
-    if ns.Store and ns.Store.TrimRuntimeCaches then
-        pcall(ns.Store.TrimRuntimeCaches, ns.Store)
-    end
-    if ns.Chat and ns.Chat.TrimRuntimeMemory then
-        pcall(ns.Chat.TrimRuntimeMemory, ns.Chat)
-    end
-    if ns.Spotter and ns.Spotter.TrimRuntimeCaches then
-        pcall(ns.Spotter.TrimRuntimeCaches, ns.Spotter)
-    end
-    if ns.Clan and ns.Clan.TrimRuntimeCaches then
-        pcall(ns.Clan.TrimRuntimeCaches, ns.Clan)
-    end
-    if ns.Alts and ns.Alts.TrimRuntimeCaches then
-        pcall(ns.Alts.TrimRuntimeCaches, ns.Alts)
-    end
-    if ns.Nearby and ns.Nearby.TrimRuntimeCaches then
-        pcall(ns.Nearby.TrimRuntimeCaches, ns.Nearby)
-    end
-    if ns.WorldChatBubbles and ns.WorldChatBubbles.TrimRuntimeCaches then
-        pcall(ns.WorldChatBubbles.TrimRuntimeCaches, ns.WorldChatBubbles)
-    end
-    if type(collectgarbage) == "function" then
-        lastIdleGcAt = (GetTime and GetTime()) or 0
-        pcall(collectgarbage, "step", math.max(80, math.min(420, tonumber(stepBudget) or 220)))
-        local okK, memK = pcall(collectgarbage, "count")
-        if okK and type(memK) == "number" then
-            ns._lastIdleGcKB = memK
+    local monoNow = (GetTime and GetTime()) or 0
+    local shouldTrim = (not skipCacheTrim) and (lastFullCacheTrimAt == 0 or (monoNow - lastFullCacheTrimAt) >= 20.0)
+    if shouldTrim then
+        lastFullCacheTrimAt = monoNow
+        if ns.Compat and ns.Compat.TrimMemoryCaches then
+            pcall(ns.Compat.TrimMemoryCaches)
         end
+        if ns.Store and ns.Store.TrimRuntimeCaches then
+            pcall(ns.Store.TrimRuntimeCaches, ns.Store)
+        end
+        if ns.Chat and ns.Chat.TrimRuntimeMemory then
+            pcall(ns.Chat.TrimRuntimeMemory, ns.Chat)
+        end
+        if ns.Spotter and ns.Spotter.TrimRuntimeCaches then
+            pcall(ns.Spotter.TrimRuntimeCaches, ns.Spotter)
+        end
+        if ns.Clan and ns.Clan.TrimRuntimeCaches then
+            pcall(ns.Clan.TrimRuntimeCaches, ns.Clan)
+        end
+        if ns.LFGFrameTab and ns.LFGFrameTab.TrimBrowseCaches then
+            pcall(ns.LFGFrameTab.TrimBrowseCaches, ns.LFGFrameTab, false)
+        end
+        if ns.Alts and ns.Alts.TrimRuntimeCaches then
+            pcall(ns.Alts.TrimRuntimeCaches, ns.Alts)
+        end
+        if ns.Nearby and ns.Nearby.TrimRuntimeCaches then
+            pcall(ns.Nearby.TrimRuntimeCaches, ns.Nearby)
+        end
+        if ns.WorldChatBubbles and ns.WorldChatBubbles.TrimRuntimeCaches then
+            pcall(ns.WorldChatBubbles.TrimRuntimeCaches, ns.WorldChatBubbles)
+        end
+    end
+    local budget = tonumber(stepBudget) or 0
+    if budget > 0 and type(collectgarbage) == "function" and (lastIdleGcAt == 0 or (monoNow - lastIdleGcAt) >= 15.0) then
+        lastIdleGcAt = monoNow
+        pcall(collectgarbage, "step", math.max(20, math.min(60, budget)))
     end
     return true
 end
 
 ns._runIdleGcFn = ns._runIdleGcFn or function()
     idleGcQueued = false
-    ns:RunMemoryMaintenance(ns._queuedGcSteps or 220)
+    ns:RunMemoryMaintenance(ns._queuedGcSteps or 0, ns._queuedGcSkipTrim == true)
 end
 
-function ns:RequestIdleGcStep(steps, delay)
+function ns:RequestIdleGcStep(steps, delay, skipTrim)
     if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
         return
     end
-    if type(collectgarbage) ~= "function" or not (C_Timer and C_Timer.After) then
+    if not (C_Timer and C_Timer.After) then
         return
     end
     local now = (GetTime and GetTime()) or 0
-    if lastIdleGcAt > 0 and (now - lastIdleGcAt) < 8.0 then
+    if lastIdleGcAt > 0 and (now - lastIdleGcAt) < 15.0 and skipTrim == true then
         return
     end
     if idleGcQueued then
+        if skipTrim == false then
+            ns._queuedGcSkipTrim = false
+        end
         return
     end
     idleGcQueued = true
-    ns._queuedGcSteps = math.max(60, math.min(420, tonumber(steps) or 220))
+    ns._queuedGcSteps = math.max(0, math.min(60, tonumber(steps) or 0))
+    ns._queuedGcSkipTrim = (skipTrim == true)
     C_Timer.After(tonumber(delay) or 1.2, ns._runIdleGcFn)
 end
 
 ns._memMaintHost = ns._memMaintHost or {}
 ns.RegisterEvent(ns._memMaintHost, "PLAYER_REGEN_ENABLED", function()
-    ns:RequestIdleGcStep(260, 2.0)
+    ns:RequestIdleGcStep(50, 2.5)
 end)
 ns.RegisterEvent(ns._memMaintHost, "ZONE_CHANGED_NEW_AREA", function()
-    ns:RequestIdleGcStep(260, 1.5)
+    ns:RequestIdleGcStep(50, 2.0)
 end)
 ns.RegisterEvent(ns._memMaintHost, "PLAYER_CONTROL_GAINED", function()
-    ns:RequestIdleGcStep(280, 1.5)
+    ns:RequestIdleGcStep(40, 2.0)
 end)
 
 ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
     ns.UnregisterEvent(boot, "PLAYER_ENTERING_WORLD")
     if not idleMaintTimerStarted and C_Timer and C_Timer.NewTicker then
         idleMaintTimerStarted = true
-        ns._idleMaintTicker = C_Timer.NewTicker(20.0, function()
-            local budget = 220
-            if type(collectgarbage) == "function" and ns._lastIdleGcKB then
-                local okK, memK = pcall(collectgarbage, "count")
-                if okK and type(memK) == "number" then
-                    local deltaK = memK - ns._lastIdleGcKB
-                    if deltaK < 128 then
-                        budget = 90
-                    elseif deltaK >= 1024 then
-                        budget = 340
-                    end
-                end
+        ns._idleMaintTicker = C_Timer.NewTicker(25.0, function()
+            if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+                return
             end
-            ns:RequestIdleGcStep(budget, 0.5)
+            local monoNow = (GetTime and GetTime()) or 0
+            if lastFullCacheTrimAt > 0 and (monoNow - lastFullCacheTrimAt) < 22.0 then
+                return
+            end
+            ns:RunMemoryMaintenance(0, false)
         end)
     end
     if ns.Compat and ns.Compat.InvalidateRealmCache then
@@ -2241,7 +2292,7 @@ ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
             end
             if not (InCombatLockdown and InCombatLockdown()) then
                 lastIdleGcAt = (GetTime and GetTime()) or 0
-                pcall(collectgarbage, "step", 140)
+                pcall(collectgarbage, "step", 40)
             end
         end)
     end

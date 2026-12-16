@@ -31,7 +31,7 @@ local LootTracker = {
 ns.LootTracker = LootTracker
 table.insert(ns.modules, LootTracker)
 
-local CItemInstantFn = C_Item and C_Item.GetItemInfoInstant
+local CItemInstantFn = (C_Item and C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
 local CItemNameFn = C_Item and C_Item.GetItemNameByID
 local CItemIconFn = C_Item and C_Item.GetItemIconByID
 local CItemQualityFn = C_Item and C_Item.GetItemQualityByID
@@ -41,9 +41,7 @@ local GetContNumSlots = (C_Container and C_Container.GetContainerNumSlots) or Ge
 local GetContItemID = (C_Container and C_Container.GetContainerItemID) or GetContainerItemID
 local GetContItemLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
 
-local ITEM_CLASS_QUEST = (Enum and Enum.ItemClass and Enum.ItemClass.Questitem) or 12
 local ITEM_CLASS_KEY = (Enum and Enum.ItemClass and Enum.ItemClass.Key) or 13
-local ITEM_CLASS_RECIPE = (Enum and Enum.ItemClass and Enum.ItemClass.Recipe) or 9
 local MAX_SESSION_ITEMS = 180
 local MAX_PENDING_BUFFER = 24
 local BAG_SCAN_MIN_INTERVAL = 0.75
@@ -142,20 +140,6 @@ local SPLIT_SET_DEFS = {
         },
     },
     {
-        id = "uldaman_necklace",
-        titleKey = "Uldaman: Shattered Necklace",
-        zoneKey = "Uldaman",
-        purposeKey = "Collects the necklace and all three gems for the restoration chain.",
-        resultItemID = nil,
-        samePlayerRequired = false,
-        parts = {
-            { itemID = 7666, nameKey = "Shattered Necklace", sourceKey = "Uldaman Drops", nameHints = { "shattered necklace", "colar estilhacado", "colar estilhaçado", "collar destrozado" } },
-            { itemID = 7669, nameKey = "Shattered Necklace Ruby", sourceKey = "Shadowforge Cache", nameHints = { "shattered necklace ruby" } },
-            { itemID = 7670, nameKey = "Shattered Necklace Sapphire", sourceKey = "Grimlok", nameHints = { "shattered necklace sapphire" } },
-            { itemID = 7671, nameKey = "Shattered Necklace Topaz", sourceKey = "Conspicuous Urn", nameHints = { "shattered necklace topaz" } },
-        },
-    },
-    {
         id = "diremaul_gordok",
         titleKey = "Dire Maul North: Gordok Keys",
         zoneKey = "Dire Maul",
@@ -184,22 +168,52 @@ local SPLIT_SET_DEFS = {
     },
 }
 
+-- Map-interactive keys, boss-summoning triggers, and dungeon gate progression items.
 local SINGLE_KEY_DEFS = {
-    [4631] = { nameKey = "Tablet of Ryun'eh", zoneKey = "Uldaman", noteKey = "Ancient Chest quest item (Solution to Doom)" },
-    [6893] = { nameKey = "Workshop Key", zoneKey = "Gnomeregan", noteKey = "Opens Gnomeregan back entrance shortcut" },
-    [7146] = { nameKey = "The Scarlet Key", zoneKey = "Scarlet Monastery", noteKey = "Opens Armory, Cathedral & Stratholme Live" },
-    [9240] = { nameKey = "Mallet of Zul'Farrak", zoneKey = "Zul'Farrak", noteKey = "Summons Gahz'rilla at the Gong" },
-    [9241] = { nameKey = "Sacred Mallet", zoneKey = "The Hinterlands", noteKey = "Charge at Jintha'Alor altar for Zul'Farrak" },
-    [10818] = { nameKey = "Yeh'kinya's Scroll", zoneKey = "Sunken Temple", noteKey = "Summons Avatar of Hakkar" },
-    [11000] = { nameKey = "Shadowforge Key", zoneKey = "Blackrock Depths", noteKey = "Opens main inner gates & shortcuts in BRD" },
-    [11078] = { nameKey = "Relic Coffer Key", zoneKey = "Blackrock Depths", noteKey = "Unlocks Black Vault coffers in BRD" },
-    [11140] = { nameKey = "Prison Cell Key", zoneKey = "Blackrock Depths", noteKey = "Opens prison doors inside BRD" },
-    [12382] = { nameKey = "Key to the City", zoneKey = "Stratholme", noteKey = "Opens Service Gate to Undead Stratholme" },
-    [13523] = { nameKey = "Blood of Innocents", zoneKey = "Scholomance", noteKey = "Summons Kirtonos the Herald at the brazier" },
-    [13704] = { nameKey = "Skeleton Key", zoneKey = "Scholomance", noteKey = "Unlocks Scholomance front entrance gate" },
-    [13873] = { nameKey = "Viewing Room Key", zoneKey = "Scholomance", noteKey = "Dropped by Rattlegore to unlock Viewing Room" },
-    [18249] = { nameKey = "Crescent Key", zoneKey = "Dire Maul", noteKey = "Opens Dire Maul West and North doors" },
-    [28395] = { nameKey = "Shattered Halls Key", zoneKey = "Hellfire Citadel", noteKey = "Unlocks Shattered Halls front gate" },
+    [6893] = { nameKey = "Workshop Key", zoneKey = "Gnomeregan", noteKey = "Opens Gnomeregan back entrance shortcut", nameHints = { "workshop key", "chave da oficina", "llave del taller" } },
+    [7146] = { nameKey = "The Scarlet Key", zoneKey = "Scarlet Monastery", noteKey = "Opens Armory, Cathedral & Stratholme Live", nameHints = { "the scarlet key", "a chave escarlate", "la llave escarlata" } },
+    [9240] = { nameKey = "Mallet of Zul'Farrak", zoneKey = "Zul'Farrak", noteKey = "Summons Gahz'rilla at the Gong", nameHints = { "mallet of zul'farrak", "malho de zul'farrak", "mazo de zul'farrak" } },
+    [9241] = { nameKey = "Sacred Mallet", zoneKey = "The Hinterlands", noteKey = "Charge at Jintha'Alor altar for Zul'Farrak", nameHints = { "sacred mallet", "malho sagrado", "mazo sagrado" } },
+    [10662] = { nameKey = "Egg of Hakkar", zoneKey = "Sunken Temple", noteKey = "Charge at the brazier to summon Avatar of Hakkar", nameHints = { "egg of hakkar", "ovo de hakkar", "huevo de hakkar" } },
+    [10663] = { nameKey = "Filled Egg of Hakkar", zoneKey = "Sunken Temple", noteKey = "Summons Avatar of Hakkar in Sunken Temple", nameHints = { "filled egg of hakkar", "ovo de hakkar preenchido", "huevo de hakkar lleno" } },
+    [10818] = { nameKey = "Yeh'kinya's Scroll", zoneKey = "Sunken Temple", noteKey = "Summons Avatar of Hakkar", nameHints = { "yeh'kinya's scroll", "pergaminho de yeh'kinya", "pergamino de yeh'kinya" } },
+    [11000] = { nameKey = "Shadowforge Key", zoneKey = "Blackrock Depths", noteKey = "Opens main inner gates & shortcuts in BRD", nameHints = { "shadowforge key", "chave da umbraforja", "llave de forjatiniebla" } },
+    [11078] = { nameKey = "Relic Coffer Key", zoneKey = "Blackrock Depths", noteKey = "Unlocks Black Vault coffers in BRD", nameHints = { "relic coffer key", "chave do cofre de reliquias", "chave do cofre de relíquias", "llave de arca de reliquias" } },
+    [11140] = { nameKey = "Prison Cell Key", zoneKey = "Blackrock Depths", noteKey = "Opens prison doors inside BRD", nameHints = { "prison cell key", "chave da cela da prisao", "chave da cela da prisão", "llave de celda de prision" } },
+    [11885] = { nameKey = "Shadowforge Torch", zoneKey = "Blackrock Depths", noteKey = "Lights the Lyceum braziers to open Magmus and Emperor door.", nameHints = { "shadowforge torch", "tocha da umbraforja", "antorcha de forjatiniebla" } },
+    [12382] = { nameKey = "Key to the City", zoneKey = "Stratholme", noteKey = "Opens Service Gate to Undead Stratholme", nameHints = { "key to the city", "chave da cidade", "llave de la ciudad" } },
+    [12534] = { nameKey = "Roughshod Pike", zoneKey = "Lower Blackrock Spire", noteKey = "Summons Urok Doomhowl at Urok's Tribute Pile.", nameHints = { "roughshod pike", "pique bruto", "pica tosca" } },
+    [13302] = { nameKey = "Market Row Postbox Key", zoneKey = "Stratholme", noteKey = "Opens Stratholme postbox and summons Postmaster Malown.", nameHints = { "market row postbox key" } },
+    [13303] = { nameKey = "Crusaders' Square Postbox Key", zoneKey = "Stratholme", noteKey = "Opens Stratholme postbox and summons Postmaster Malown.", nameHints = { "crusaders' square postbox key" } },
+    [13304] = { nameKey = "Festival Lane Postbox Key", zoneKey = "Stratholme", noteKey = "Opens Stratholme postbox and summons Postmaster Malown.", nameHints = { "festival lane postbox key" } },
+    [13305] = { nameKey = "Elders' Square Postbox Key", zoneKey = "Stratholme", noteKey = "Opens Stratholme postbox and summons Postmaster Malown.", nameHints = { "elders' square postbox key" } },
+    [13306] = { nameKey = "King's Square Postbox Key", zoneKey = "Stratholme", noteKey = "Opens Stratholme postbox and summons Postmaster Malown.", nameHints = { "king's square postbox key" } },
+    [13307] = { nameKey = "Fras Siabi's Postbox Key", zoneKey = "Stratholme", noteKey = "Opens Stratholme postbox and summons Postmaster Malown.", nameHints = { "fras siabi's postbox key" } },
+    [13523] = { nameKey = "Blood of Innocents", zoneKey = "Scholomance", noteKey = "Summons Kirtonos the Herald at the brazier", nameHints = { "blood of innocents", "sangue dos inocentes", "sangre de los inocentes" } },
+    [13704] = { nameKey = "Skeleton Key", zoneKey = "Scholomance", noteKey = "Unlocks Scholomance front entrance gate", nameHints = { "skeleton key", "chave-mestra", "llave maestra" } },
+    [13873] = { nameKey = "Viewing Room Key", zoneKey = "Scholomance", noteKey = "Dropped by Rattlegore to unlock Viewing Room", nameHints = { "viewing room key", "chave da sala de visitas", "llave de la sala de vision" } },
+    [16309] = { nameKey = "Drakefire Amulet", zoneKey = "Onyxia's Lair", noteKey = "Grants entry to Onyxia's Lair.", nameHints = { "drakefire amulet", "amuleto draconico", "amuleto de dracofuego" } },
+    [17333] = { nameKey = "Aqual Quintessence", zoneKey = "Molten Core", noteKey = "Extinguishes Firelord runes to summon Majordomo Executus and Ragnaros.", nameHints = { "aqual quintessence", "quintessencia aqual", "quintaesencia acual" } },
+    [18249] = { nameKey = "Crescent Key", zoneKey = "Dire Maul", noteKey = "Opens Dire Maul West and North doors", nameHints = { "crescent key", "chave do crescente", "llave creciente" } },
+    [21986] = { nameKey = "Banner of Provocation", zoneKey = "Blackrock Depths", noteKey = "Summons Theldren in the Ring of Law arena.", nameHints = { "banner of provocation", "estandarte da provocacao", "estandarte de provocacion" } },
+    [22057] = { nameKey = "Brazier of Invocation", zoneKey = "Upper Blackrock Spire", noteKey = "Summons Tier 0.5 dungeon bosses including Lord Valthalak.", nameHints = { "brazier of invocation", "braseiro da invocacao", "brasero de invocacion" } },
+    [22115] = { nameKey = "Extra-Dimensional Ghost Revealer", zoneKey = "Stratholme", noteKey = "Reveals spirit encounters for Tier 0.5 bosses.", nameHints = { "extra-dimensional ghost revealer" } },
+    [22754] = { nameKey = "Eternal Quintessence", zoneKey = "Molten Core", noteKey = "Extinguishes Firelord runes to summon Majordomo Executus and Ragnaros.", nameHints = { "eternal quintessence", "quintessencia eterna", "quintaesencia eterna" } },
+    [24490] = { nameKey = "The Master's Key", zoneKey = "Karazhan", noteKey = "Unlocks Karazhan entrance gate.", nameHints = { "the master's key", "a chave do mestre", "la llave del maestro" } },
+    [27991] = { nameKey = "Shadow Labyrinth Key", zoneKey = "Auchindoun", noteKey = "Unlocks Shadow Labyrinth door.", nameHints = { "shadow labyrinth key", "chave do labirinto das sombras", "llave del laberinto de las sombras" } },
+    [30623] = { nameKey = "Reservoir Key", zoneKey = "Coilfang Reservoir", noteKey = "Unlocks Heroic Coilfang Reservoir dungeons.", nameHints = { "reservoir key" } },
+    [30633] = { nameKey = "Auchenai Key", zoneKey = "Auchindoun", noteKey = "Unlocks Heroic Auchindoun dungeons.", nameHints = { "auchenai key" } },
+    [30634] = { nameKey = "Warpforged Key", zoneKey = "Tempest Keep", noteKey = "Unlocks Heroic Tempest Keep dungeons.", nameHints = { "warpforged key" } },
+    [30635] = { nameKey = "Key of Time", zoneKey = "Caverns of Time", noteKey = "Unlocks Heroic Caverns of Time dungeons.", nameHints = { "key of time" } },
+    [30637] = { nameKey = "Flamewrought Key", zoneKey = "Hellfire Citadel", noteKey = "Unlocks Heroic Hellfire Citadel dungeons.", nameHints = { "flamewrought key" } },
+    [32449] = { nameKey = "Essence-Infused Moonstone", zoneKey = "Sethekk Halls", noteKey = "Summons Anzu at the Raven's Claw.", nameHints = { "essence-infused moonstone" } },
+    [267089] = { nameKey = "Krol'dok Compound Key", zoneKey = "Krol'dok Stronghold", noteKey = "Opens the shortcut door to Overlord Mugg.", nameHints = { "krol'dok compound key", "chave do complexo krol'dok", "llave del recinto krol'dok" } },
+    [267137] = { nameKey = "Krol'dok Moulding", zoneKey = "Krol'dok Stronghold", noteKey = "Forges the Krol'dok Compound Key shortcut.", nameHints = { "krol'dok moulding" } },
+    [267138] = { nameKey = "Krol'dok Moulding", zoneKey = "Krol'dok Stronghold", noteKey = "Forges the Krol'dok Compound Key shortcut.", nameHints = { "krol'dok moulding" } },
+    [274029] = { nameKey = "Ornate Shackle Key", zoneKey = "Alcaz Prison", noteKey = "Frees Mason Connery from chains in Alcaz Prison.", nameHints = { "ornate shackle key" } },
+    [275989] = { nameKey = "Tome of Dalaran", zoneKey = "City of Dalaran", noteKey = "Activates the Underbelly purple rune to summon secret boss Lyn the Ignored.", nameHints = { "tome of dalaran", "tomo de dalaran" } },
+    [276561] = { nameKey = "Black Tome", zoneKey = "City of Dalaran", noteKey = "Charge at Ambermill Leyline Focus into Tome of Dalaran for secret boss.", nameHints = { "black tome", "tomo negro" } },
+    [277507] = { nameKey = "Dalaran Sewer Key", zoneKey = "City of Dalaran", noteKey = "Unlocks the entrance gate to City of Dalaran.", nameHints = { "dalaran sewer key", "chave dos esgotos de dalaran", "llave de las cloacas de dalaran" } },
 }
 
 local PART_BY_ITEM_ID = {}
@@ -207,6 +221,7 @@ local RESULT_SET_BY_ITEM_ID = {}
 local SET_BY_ID = {}
 local PART_HINT_TO_DEF = {}
 local RESULT_HINT_TO_SET = {}
+local KEY_HINT_TO_ID = {}
 
 for _, setDef in ipairs(SPLIT_SET_DEFS) do
     SET_BY_ID[setDef.id] = setDef
@@ -224,6 +239,14 @@ for _, setDef in ipairs(SPLIT_SET_DEFS) do
             for _, hint in ipairs(part.nameHints) do
                 PART_HINT_TO_DEF[hint] = { set = setDef, part = part }
             end
+        end
+    end
+end
+
+for kId, keyDef in pairs(SINGLE_KEY_DEFS) do
+    if type(keyDef.nameHints) == "table" then
+        for _, hint in ipairs(keyDef.nameHints) do
+            KEY_HINT_TO_ID[hint] = kId
         end
     end
 end
@@ -276,12 +299,13 @@ local function ExtractQualityFromLink(link)
 end
 
 local function ResolveSafeItemMeta(itemRef)
-    if not itemRef then return nil, nil, nil, nil, nil end
-    local idNum, iconTex, classID, subClassID
+    if not itemRef then return nil, nil, nil, nil, nil, nil, nil end
+    local idNum, equipLoc, iconTex, classID, subClassID
     if CItemInstantFn then
-        local ok, rId, _, _, _, rIcon, rClass, rSub = pcall(CItemInstantFn, itemRef)
+        local ok, rId, _, _, rEq, rIcon, rClass, rSub = pcall(CItemInstantFn, itemRef)
         if ok then
             idNum = Safe.Number(rId)
+            equipLoc = Safe.String(rEq)
             iconTex = Safe.Value(rIcon)
             classID = Safe.Number(rClass)
             subClassID = Safe.Number(rSub)
@@ -318,7 +342,7 @@ local function ResolveSafeItemMeta(itemRef)
     if idNum and (not name or name == "") and CItemReqLoadFn then
         pcall(CItemReqLoadFn, idNum)
     end
-    return idNum, name, quality, iconTex, classID, subClassID
+    return idNum, name, quality, iconTex, classID, subClassID, equipLoc
 end
 
 local function BuildItemStackKey(itemLink, itemID, itemName)
@@ -559,9 +583,17 @@ local function MatchCatalogInfo(itemID, itemName, classID)
         if not partInfo then
             resultSet = RESULT_HINT_TO_SET[low]
         end
+        if not (partInfo or resultSet) then
+            local kMatchId = KEY_HINT_TO_ID[low]
+            keyInfo = kMatchId and SINGLE_KEY_DEFS[kMatchId] or nil
+        end
     end
-    local isQuestOrKey = (classID == ITEM_CLASS_QUEST) or (classID == ITEM_CLASS_KEY)
-    return partInfo, resultSet, keyInfo, isQuestOrKey
+    local isKeyItem = (classID == ITEM_CLASS_KEY)
+    return partInfo, resultSet, keyInfo, false, isKeyItem
+end
+
+local function ComputeIsTrackedProgressionItem(partInfo, resultSet, keyInfo, classID)
+    return (partInfo ~= nil) or (resultSet ~= nil) or (keyInfo ~= nil) or (classID == ITEM_CLASS_KEY)
 end
 
 local function ResolveZoneLabel()
@@ -760,10 +792,41 @@ local function EnsureCharSession(self)
             if idx >= MAX_SESSION_ITEMS then break end
         end
     end
-    for _, rec in ipairs(sess.items) do
-        if type(rec) == "table" and rec.classID == ITEM_CLASS_RECIPE and not rec.isRecipe then
-            rec.isRecipe = true
-            rec.isImportant = true
+    for idx = #sess.items, 1, -1 do
+        local rec = sess.items[idx]
+        if type(rec) == "table" then
+            local mId, mName, mQual, mIcon, mCls, mSub, mEq = ResolveSafeItemMeta(rec.itemLink or rec.itemID)
+            if mId and not rec.itemID then rec.itemID = mId end
+            if mName and mName ~= "" and (not rec.itemName or rec.itemName == "" or rec.itemName == "?") then
+                rec.itemName = mName
+            end
+            if mQual ~= nil then rec.quality = mQual end
+            if mCls ~= nil then rec.classID = mCls end
+            if mSub ~= nil then rec.subClassID = mSub end
+            if mEq and mEq ~= "" then rec.equipLoc = mEq end
+            if mIcon and (not rec.texture or rec.texture == "" or rec.texture == 0 or rec.texture == "Interface\\Icons\\INV_Misc_QuestionMark") then
+                rec.texture = mIcon
+            end
+            local partInfo, resultSet, keyInfo, _, isKeyItem = MatchCatalogInfo(rec.itemID, rec.itemName, rec.classID)
+            if not ComputeIsTrackedProgressionItem(partInfo, resultSet, keyInfo, rec.classID) then
+                if rec.entryKey and sess.byKey then
+                    sess.byKey[rec.entryKey] = nil
+                end
+                table.remove(sess.items, idx)
+            else
+                local isSpecial = (partInfo ~= nil) or (resultSet ~= nil) or (keyInfo ~= nil)
+                rec.isSpecial = isSpecial
+                rec.isKey = isKeyItem and true or nil
+                rec.isQuest = nil
+                rec.isRecipe = nil
+                rec.splitSetId = partInfo and partInfo.set.id or nil
+                rec.resultSetId = resultSet and resultSet.id or nil
+                rec.keyZone = keyInfo and L[keyInfo.zoneKey] or (partInfo and L[partInfo.set.zoneKey]) or (resultSet and L[resultSet.zoneKey]) or nil
+                rec.keyNote = keyInfo and L[keyInfo.noteKey] or (partInfo and L[partInfo.set.purposeKey]) or (resultSet and L[resultSet.purposeKey]) or nil
+                rec.isImportant = true
+            end
+        else
+            table.remove(sess.items, idx)
         end
     end
     if sess.hasGroupActivity == nil then
@@ -793,6 +856,21 @@ local function EnsureCharSession(self)
         end
     end
     if not (Compat and Compat.IsInGroup and Compat.IsInGroup()) then
+        sess.hasOutdoorGroupDrops = nil
+    elseif sess.hasOutdoorGroupDrops then
+        local hasOutdoorImp = false
+        for _, rec in ipairs(sess.items) do
+            if type(rec) == "table" and rec.source ~= "BAG" and rec.isImportant == true then
+                hasOutdoorImp = true
+                break
+            end
+        end
+        if not hasOutdoorImp then
+            sess.hasOutdoorGroupDrops = nil
+        end
+    end
+    if #sess.items == 0 then
+        sess.hasLiveGroupDrops = nil
         sess.hasOutdoorGroupDrops = nil
     end
     self._sessionCache = sess
@@ -876,11 +954,13 @@ function LootTracker:ShouldAutoShowHud()
     if sess.hudDismissed == true then
         return false
     end
-    if IsInPartyOrRaidInstanceNow() then
-        return true
-    end
+    local inInst = IsInPartyOrRaidInstanceNow()
     local inGroup = Compat and Compat.IsInGroup and Compat.IsInGroup()
-    if inGroup and sess.hasOutdoorGroupDrops == true then
+    if not inInst and not (inGroup and sess.hasOutdoorGroupDrops == true) then
+        return false
+    end
+    local statuses = self.GetSplitSetStatuses and self:GetSplitSetStatuses() or nil
+    if (type(statuses) == "table" and #statuses > 0) or #(sess.items or {}) > 0 then
         return true
     end
     return false
@@ -1026,6 +1106,20 @@ local function CheckAutoSessionReset(self, reason)
     end
 end
 
+local function HasCatalogItemsForZone(curZone, instName)
+    for _, setDef in ipairs(SPLIT_SET_DEFS) do
+        if DoesZoneKeyMatch(setDef.zoneKey, curZone, instName) then
+            return true
+        end
+    end
+    for _, keyDef in pairs(SINGLE_KEY_DEFS) do
+        if DoesZoneKeyMatch(keyDef.zoneKey, curZone, instName) then
+            return true
+        end
+    end
+    return false
+end
+
 local function MaybePromptOnDungeonEntry(self)
     if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
     if ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll() then return end
@@ -1036,18 +1130,14 @@ local function MaybePromptOnDungeonEntry(self)
     if not (Compat and Compat.IsInGroup and Compat.IsInGroup()) then
         return
     end
-    local inInst, instType
-    if IsInInstance then
-        local okI, rIn, rType = pcall(IsInInstance)
-        if okI then
-            inInst = (Safe.Bool(rIn) == true)
-            instType = Safe.String(rType)
-        end
-    end
+    local inInst, instType, instName, curZone = GetCurrentInstanceContext()
     if not (inInst and (instType == "party" or instType == "raid")) then
         return
     end
-    local zoneName = ResolveZoneLabel()
+    if not HasCatalogItemsForZone(curZone, instName) then
+        return
+    end
+    local zoneName = (curZone ~= "" and curZone) or instName or ResolveZoneLabel()
     if C_Timer and C_Timer.After then
         C_Timer.After(2.5, function()
             if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
@@ -1129,7 +1219,7 @@ end
 function LootTracker:RecordItemAcquisition(info, suppressAlerts)
     if type(info) ~= "table" then return false end
     local itemLink = Safe.String(info.itemLink)
-    local itemID, itemName, quality, iconTex, classID = ResolveSafeItemMeta(itemLink or info.itemID)
+    local itemID, itemName, quality, iconTex, classID, subClassID, equipLoc = ResolveSafeItemMeta(itemLink or info.itemID)
     if not itemID and info.itemID then
         itemID = tonumber(info.itemID)
     end
@@ -1140,11 +1230,12 @@ function LootTracker:RecordItemAcquisition(info, suppressAlerts)
         return false
     end
     quality = (info.quality ~= nil and tonumber(info.quality)) or quality or 1
-    local partInfo, resultSet, keyInfo, isQuestOrKey = MatchCatalogInfo(itemID, itemName, classID)
-    local isRecipe = (classID == ITEM_CLASS_RECIPE)
-    local isImportant = (partInfo ~= nil) or (resultSet ~= nil) or (keyInfo ~= nil) or isQuestOrKey or isRecipe or (quality >= 2)
-    -- Skip pure vendor gray trash unless explicitly cataloged/quest item.
-    if quality == 0 and not isImportant then
+    local cleanRollChoice = Safe.String(info.rollChoice)
+    local partInfo, resultSet, keyInfo, _, isKeyItem = MatchCatalogInfo(itemID, itemName, classID)
+    local isImportant = ComputeIsTrackedProgressionItem(partInfo, resultSet, keyInfo, classID)
+    -- Only combinable progression items, map/boss-interactive items, and keys belong in Who Has What.
+    -- General loot rolls and equipment belong exclusively in the Dice (Loot Roll Results) window.
+    if not isImportant then
         return false
     end
 
@@ -1166,7 +1257,7 @@ function LootTracker:RecordItemAcquisition(info, suppressAlerts)
 
     if not self:IsEnabled() then
         local inInstPrompt = IsInPartyOrRaidInstanceNow()
-        if self:IsFeatureAddonLoaded() and not self:HasAnsweredPrompt() and info.fromLiveGroup == true and ((not isSelf) or inInstPrompt) then
+        if isImportant and self:IsFeatureAddonLoaded() and not self:HasAnsweredPrompt() and info.fromLiveGroup == true and ((not isSelf) or inInstPrompt) then
             local inGrp = Compat and Compat.IsInGroup and Compat.IsInGroup()
             if inGrp then
                 if #self._pendingFirstPromptBuffer >= MAX_PENDING_BUFFER then
@@ -1211,7 +1302,7 @@ function LootTracker:RecordItemAcquisition(info, suppressAlerts)
     if sourceKind ~= "BAG" and ((not isSelf) or (info.fromLiveGroup == true) or inInstNow or inGroupNow) then
         sess.hasGroupActivity = true
         sess.hasLiveGroupDrops = true
-        if not inInstNow then
+        if (not inInstNow) and isImportant then
             sess.hasOutdoorGroupDrops = true
         end
     end
@@ -1244,13 +1335,29 @@ function LootTracker:RecordItemAcquisition(info, suppressAlerts)
         end
         existing.holderName = holderName
         existing.holderClass = holderClass or existing.holderClass
-        existing.isImportant = isImportant or existing.isImportant
-        existing.isQuest = isQuestOrKey or existing.isQuest
-        existing.isRecipe = isRecipe or existing.isRecipe or nil
+        if classID ~= nil then existing.classID = classID end
+        if subClassID ~= nil then existing.subClassID = subClassID end
+        if equipLoc and equipLoc ~= "" then existing.equipLoc = equipLoc end
+        if iconTex and (not existing.texture or existing.texture == "" or existing.texture == 0 or existing.texture == "Interface\\Icons\\INV_Misc_QuestionMark") then
+            existing.texture = iconTex
+        end
+        existing.isKey = isKeyItem and true or existing.isKey
+        existing.isQuest = nil
+        existing.isRecipe = nil
         existing.isSpecial = (partInfo ~= nil) or (resultSet ~= nil) or (keyInfo ~= nil)
+        existing.isImportant = true
         if partInfo then existing.splitSetId = partInfo.set.id end
         if resultSet then existing.resultSetId = resultSet.id end
-        if keyInfo then existing.keyZone = L[keyInfo.zoneKey] end
+        if keyInfo then
+            existing.keyZone = L[keyInfo.zoneKey]
+            existing.keyNote = L[keyInfo.noteKey]
+        elseif partInfo then
+            existing.keyZone = L[partInfo.set.zoneKey]
+            existing.keyNote = L[partInfo.set.purposeKey]
+        elseif resultSet then
+            existing.keyZone = L[resultSet.zoneKey]
+            existing.keyNote = L[resultSet.purposeKey]
+        end
         -- Move refreshed pickup near top
         for idx, rec in ipairs(sess.items) do
             if rec == existing then
@@ -1275,26 +1382,29 @@ function LootTracker:RecordItemAcquisition(info, suppressAlerts)
             quality = quality,
             texture = iconTex or "Interface\\Icons\\INV_Misc_QuestionMark",
             classID = classID,
+            subClassID = subClassID,
+            equipLoc = equipLoc,
             count = addCount,
             holderName = holderName,
             holderLk = holderLk,
             holderClass = holderClass,
             isSelf = isSelf,
             source = sourceKind,
-            rollChoice = Safe.String(info.rollChoice),
+            rollChoice = cleanRollChoice,
             _lastRawSource = sourceKind,
             zone = ResolveZoneLabel(),
             bossName = bossHint,
             ts = nowWall,
             lastEventAt = nowWall,
-            isImportant = isImportant,
-            isQuest = isQuestOrKey,
-            isRecipe = isRecipe and true or nil,
+            isImportant = true,
+            isKey = isKeyItem and true or nil,
+            isQuest = nil,
+            isRecipe = nil,
             isSpecial = (partInfo ~= nil) or (resultSet ~= nil) or (keyInfo ~= nil),
             splitSetId = partInfo and partInfo.set.id or nil,
             resultSetId = resultSet and resultSet.id or nil,
-            keyNote = keyInfo and L[keyInfo.noteKey] or (partInfo and L[partInfo.set.purposeKey] or nil),
-            keyZone = keyInfo and L[keyInfo.zoneKey] or (partInfo and L[partInfo.set.zoneKey] or nil),
+            keyNote = keyInfo and L[keyInfo.noteKey] or (partInfo and L[partInfo.set.purposeKey]) or (resultSet and L[resultSet.purposeKey]) or nil,
+            keyZone = keyInfo and L[keyInfo.zoneKey] or (partInfo and L[partInfo.set.zoneKey]) or (resultSet and L[resultSet.zoneKey]) or nil,
         }
         table.insert(sess.items, 1, rec)
         sess.byKey[entryKey] = rec
@@ -1403,6 +1513,10 @@ function LootTracker:ApplyTradeTransfer(fromName, fromLk, toName, toLk, toCls, i
     local resolvedId, resolvedName, quality, iconTex, classID = ResolveSafeItemMeta(cleanLink or idNum)
     idNum = resolvedId or idNum
     if not (idNum or (resolvedName and resolvedName ~= "")) then return false end
+    local partInfo, resultSet, keyInfo = MatchCatalogInfo(idNum, resolvedName, classID)
+    if not ComputeIsTrackedProgressionItem(partInfo, resultSet, keyInfo, classID) then
+        return false
+    end
     local stackKey = BuildItemStackKey(cleanLink, idNum, resolvedName)
     local oldEntryKey = (fromLk or "") .. "::" .. stackKey
     local oldRec = sess.byKey[oldEntryKey]
@@ -1444,7 +1558,6 @@ function LootTracker:GetSessionItems(filterMode, searchQuery, playerFilterLk)
     local out = {}
     for _, rec in ipairs(items) do
         if type(rec) == "table" then
-            local passMode = (mode ~= "important") or (rec.isImportant == true)
             local passPlayer = (not pFilter) or (rec.holderLk == pFilter)
             local passQuery = true
             if qLow then
@@ -1455,7 +1568,7 @@ function LootTracker:GetSessionItems(filterMode, searchQuery, playerFilterLk)
                     or (hLow:find(qLow, 1, true) ~= nil)
                     or (zLow:find(qLow, 1, true) ~= nil)
             end
-            if passMode and passPlayer and passQuery then
+            if passPlayer and passQuery then
                 out[#out + 1] = rec
             end
         end

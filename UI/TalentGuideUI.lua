@@ -1194,13 +1194,29 @@ local function PopulateRoleModal(m)
             local treeTag = (tInfo and tInfo.name) or (L["Tree %d"]:format(role.primaryTab or 1))
             card.nameFs:SetWidth(cardTextW)
             card.descFs:SetWidth(cardTextW)
+            if Theme and Theme.ApplyBackdrop then
+                Theme:ApplyBackdrop(card, isSel and "inset" or "surface", p)
+            end
             if isSel then
                 card.nameFs:SetText("|cff22c55e" .. (L[role.labelKey] or role.labelKey) .. "  (" .. L["Active"] .. ")|r")
-                card.bg:SetVertexColor(0.11, 0.22, 0.16, 1.0)
+                if card.SetBackdropColor then
+                    card:SetBackdropColor(0.11, 0.22, 0.16, 0.96)
+                end
+                if card.SetBackdropBorderColor then
+                    card:SetBackdropBorderColor(0.22, 0.86, 0.52, 0.92)
+                end
+                if card.bg then card.bg:Hide() end
                 card.stripe:SetVertexColor(0.22, 0.86, 0.52, 1.0)
             else
                 card.nameFs:SetText("|cffffd24d" .. (L[role.labelKey] or role.labelKey) .. "|r  |cff94a3b8(" .. treeTag .. ")|r")
-                card.bg:SetVertexColor(cardBg[1] or 0.13, cardBg[2] or 0.15, cardBg[3] or 0.20, 1.0)
+                if card.bg then
+                    if card.SetBackdrop then
+                        card.bg:Hide()
+                    else
+                        card.bg:SetVertexColor(cardBg[1] or 0.13, cardBg[2] or 0.15, cardBg[3] or 0.20, 1.0)
+                        card.bg:Show()
+                    end
+                end
                 card.stripe:SetVertexColor(accent[1] or 0.86, accent[2] or 0.64, accent[3] or 0.26, 0.85)
             end
             card.descFs:SetText(L[role.descKey] or role.descKey or "")
@@ -1306,7 +1322,7 @@ local function EnsureRolePickerModal()
 
     m.roleCards = {}
     for i = 1, 4 do
-        local card = CreateFrame("Button", nil, m)
+        local card = CreateFrame("Button", nil, m, "BackdropTemplate")
         card:Hide()
         local bg = card:CreateTexture(nil, "BACKGROUND")
         bg:SetTexture(WHITE8X8)

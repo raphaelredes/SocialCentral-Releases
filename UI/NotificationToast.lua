@@ -145,6 +145,17 @@ local function GetToastTooltipHint(item)
     return action .. " · " .. L["Right-click: options | Drag: move"]
 end
 
+local function FormatToastRoleLabel(rawRole)
+    if rawRole == "TANK" then
+        return L["Tank"]
+    elseif rawRole == "HEALER" then
+        return L["Healer"]
+    elseif rawRole == "DAMAGER" or rawRole == "DPS" then
+        return L["DPS"]
+    end
+    return nil
+end
+
 local function FormatCooldownKey(item)
     if item.kind == "MENTION" then
         return "MENTION:" .. tostring(item.threadKey or item.sender or "?")
@@ -748,7 +759,9 @@ local function BuildToastNavBar(f)
                 sender = Compat.MaskStreamerBNetName(sender)
             end
             local clsHex = (cand and cand.senderClass and Compat and Compat.ClassHex) and Compat.ClassHex(cand.senderClass) or "|cffffffff"
-            GameTooltip:AddLine(string.format("#%d · [%s] %s%s|r", idx, src, clsHex, sender), 1, 0.88, 0.38)
+            local navRoleLbl = cand and FormatToastRoleLabel(cand.senderRole)
+            local navRoleSuffix = navRoleLbl and (" |cff9da7b5(" .. navRoleLbl .. ")|r") or ""
+            GameTooltip:AddLine(string.format("#%d · [%s] %s%s|r%s", idx, src, clsHex, sender, navRoleSuffix), 1, 0.88, 0.38)
             local bodyTxt = tostring((cand and cand.text) or selfBtn._entryText or "")
             local cKind = cand and cand.kind
             if streamerOn and (cKind == "DIRECT" or cKind == "ROOM" or cKind == "INVITE" or cKind == "WHISPER" or cKind == "BN_WHISPER" or cKind == "RMI") then
@@ -1132,7 +1145,7 @@ function Toast:EnsureFrame(index)
         bodyLbl:SetSpacing(2)
     end
     if bodyLbl.SetMaxLines then
-        bodyLbl:SetMaxLines(4)
+        bodyLbl:SetMaxLines(5)
     end
     f.bodyLbl = bodyLbl
 
@@ -1396,7 +1409,9 @@ function Toast:EnsureFrame(index)
             if streamerOn and cur.kind == "ROOM" then
                 tipSrc = L["Private Room"]
             end
-            GameTooltip:AddDoubleLine(hex .. senderDisp .. "|r", tipSrc, 1, 1, 1, rgb[1], rgb[2], rgb[3])
+            local tipRoleLbl = FormatToastRoleLabel(cur.senderRole)
+            local tipSender = hex .. senderDisp .. "|r" .. (tipRoleLbl and (" |cff9da7b5(" .. tipRoleLbl .. ")|r") or "")
+            GameTooltip:AddDoubleLine(tipSender, tipSrc, 1, 1, 1, rgb[1], rgb[2], rgb[3])
             local rawBody = tostring(cur.text or "")
             if streamerOn and (cur.kind == "DIRECT" or cur.kind == "ROOM" or cur.kind == "INVITE" or cur.kind == "WHISPER" or cur.kind == "BN_WHISPER" or cur.kind == "RMI") then
                 rawBody = L["[Hidden in Streamer Mode]"]
@@ -1553,8 +1568,14 @@ local function RenderItemOnFrame(f, item, showNav)
         senderRaw = Compat.MaskStreamerBNetName(senderRaw)
     end
     local senderText = hex .. senderRaw .. "|r"
+    local roleLbl = FormatToastRoleLabel(item.senderRole)
+    local senderWithRole = roleLbl and (senderText .. " |cff9da7b5(" .. roleLbl .. ")|r") or senderText
     local mult = (item.coalescedCount and item.coalescedCount > 1) and (" |cff9da7b5(x" .. tostring(item.coalescedCount) .. ")|r") or ""
-    f.titleLbl:SetText(string.format("|cff%02x%02x%02x%s|r  ·  %s%s", math.floor(rgb[1] * 255), math.floor(rgb[2] * 255), math.floor(rgb[3] * 255), sourceTag, senderText, mult))
+    if item.kind == "AVOID_ALERT" or item.kind == "EARLY_LEAVER" then
+        f.titleLbl:SetText(string.format("|cff%02x%02x%02x%s|r%s", math.floor(rgb[1] * 255), math.floor(rgb[2] * 255), math.floor(rgb[3] * 255), sourceTag, mult))
+    else
+        f.titleLbl:SetText(string.format("|cff%02x%02x%02x%s|r  ·  %s%s", math.floor(rgb[1] * 255), math.floor(rgb[2] * 255), math.floor(rgb[3] * 255), sourceTag, senderText, mult))
+    end
 
     local bodyText = tostring(item.text or "")
     if streamerOn and (item.kind == "DIRECT" or item.kind == "ROOM" or item.kind == "INVITE" or item.kind == "WHISPER" or item.kind == "BN_WHISPER" or item.kind == "RMI") then
@@ -1565,6 +1586,16 @@ local function RenderItemOnFrame(f, item, showNav)
         local remSec = math.max(0, math.ceil(item.countdownUntil - (GetTime and GetTime() or 0)))
         item._lastShownSec = remSec
         bodyText = (remSec > 0) and L["Dropping in ~%ds!"]:format(remSec) or L["World Buff should be active now!"]
+    elseif item.kind == "AVOID_ALERT" then
+        local avoidLine = string.format(L["%s is on your Avoid List!"], senderWithRole)
+        if bodyText ~= "" and bodyText ~= L["In your group! Flagged as Avoid."] then
+            bodyText = avoidLine .. "\n" .. bodyText
+        else
+            bodyText = avoidLine
+        end
+    elseif item.kind == "EARLY_LEAVER" then
+        local leaverLine = string.format(L["%s left early!"], senderWithRole)
+        bodyText = (bodyText ~= "") and (leaverLine .. "\n" .. bodyText) or leaverLine
     end
     f.bodyLbl:SetText(bodyText)
 
@@ -2373,7 +2404,6 @@ function Toast:ShowConfirmDisablePopup(anchorToast, item)
 
         local title = pop:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         title:SetPoint("LEFT", ico, "RIGHT", 6, 0)
-        title:SetPoint("RIGHT", pop, "RIGHT", -28, 0)
         title:SetJustifyH("LEFT")
         title:SetWordWrap(false)
         title:SetText(L["Disable this notification?"])
@@ -2395,6 +2425,8 @@ function Toast:ShowConfirmDisablePopup(anchorToast, item)
             hBtn:SetPoint("RIGHT", xBtn, "LEFT", -3, 0)
             pop.helpBtn = hBtn
             title:SetPoint("RIGHT", hBtn, "LEFT", -6, 0)
+        else
+            title:SetPoint("RIGHT", pop, "RIGHT", -28, 0)
         end
 
         if Theme and Theme.MakeMovable then
@@ -2476,6 +2508,10 @@ function Toast:ShowConfirmDisablePopup(anchorToast, item)
         if pop._solidOpaqueBg then
             local wb = p.windowBg or { 0.06, 0.06, 0.08, 1.0 }
             pop._solidOpaqueBg:SetVertexColor(wb[1], wb[2], wb[3], 1.0)
+        end
+        if pop.titleLbl then
+            local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+            pop.titleLbl:SetTextColor(gc[1], gc[2], gc[3])
         end
         Theme:StyleButton(pop.xBtn, "default")
         Theme:StyleButton(pop.confirmBtn, "primary")
@@ -3205,6 +3241,10 @@ function Toast:Init()
                 if p and pop._solidOpaqueBg then
                     local wb = p.windowBg or { 0.06, 0.06, 0.08, 1.0 }
                     pop._solidOpaqueBg:SetVertexColor(wb[1], wb[2], wb[3], 1.0)
+                end
+                if p and pop.titleLbl then
+                    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+                    pop.titleLbl:SetTextColor(gc[1], gc[2], gc[3])
                 end
                 Theme:StyleButton(pop.xBtn, "default")
                 Theme:StyleButton(pop.confirmBtn, "primary")

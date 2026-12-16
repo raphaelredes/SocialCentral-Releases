@@ -243,16 +243,6 @@ local BLIZZ_TAB_BACKDROP = {
     insets = { left = 1, right = 1, top = 1, bottom = 0 },
 }
 
-local BLIZZ_TOOLTIP_CARD_BACKDROP = {
-    bgFile = WHITE8X8,
-    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-    tile = true,
-    tileEdge = true,
-    tileSize = 16,
-    edgeSize = 12,
-    insets = { left = 3, right = 3, top = 3, bottom = 3 },
-}
-
 function Theme:_FlipTexVertical(tex)
     if not (tex and tex.GetTexCoord and tex.SetTexCoord) then
         return
@@ -383,14 +373,6 @@ function Theme:_ResolveBlizzFrameAtlases()
     end
     self._blizzAtlasProbeDone = true
     local probe = {
-        hasMetalWin = HasAtlas("UI-Frame-Metal-CornerTopLeft")
-            and HasAtlas("UI-Frame-Metal-CornerTopRight")
-            and HasAtlas("UI-Frame-Metal-CornerBottomLeft")
-            and HasAtlas("UI-Frame-Metal-CornerBottomRight")
-            and HasAtlas("_UI-Frame-Metal-EdgeTop")
-            and HasAtlas("_UI-Frame-Metal-EdgeBottom")
-            and HasAtlas("UI-Frame-Metal-EdgeLeft")
-            and HasAtlas("UI-Frame-Metal-EdgeRight"),
         hasFolderTabs = HasAtlas("uiframe-activetab-left")
             and HasAtlas("_uiframe-activetab-center")
             and HasAtlas("uiframe-activetab-right")
@@ -405,19 +387,7 @@ function Theme:_ResolveBlizzFrameAtlases()
             and HasAtlas("minimal-scrollbar-track-middle")
             and HasAtlas("minimal-scrollbar-track-bottom"),
         hasQuickSlot = HasAtlas("UI-Quickslot2") or HasAtlas("hud-MainMenuBar-slot-background"),
-        cornerSize = 18,
-        edgeThick = 8,
     }
-    if probe.hasMetalWin and C_Texture and C_Texture.GetAtlasInfo then
-        local okC, cInfo = pcall(C_Texture.GetAtlasInfo, "UI-Frame-Metal-CornerTopLeft")
-        if okC and type(cInfo) == "table" and tonumber(cInfo.width) and cInfo.width > 0 then
-            probe.cornerSize = math.max(14, math.min(20, math.floor(cInfo.width * 0.45)))
-        end
-        local okE, eInfo = pcall(C_Texture.GetAtlasInfo, "_UI-Frame-Metal-EdgeTop")
-        if okE and type(eInfo) == "table" and tonumber(eInfo.height) and eInfo.height > 0 then
-            probe.edgeThick = math.max(6, math.min(11, math.floor(eInfo.height * 0.50)))
-        end
-    end
     self._blizzAtlasProbe = probe
     return probe
 end
@@ -431,9 +401,6 @@ function Theme:HideBlizzWindowChrome(frame)
         if type(reg) == "table" and reg.Hide then
             reg:Hide()
         end
-    end
-    if kit.nsHost and kit.nsHost.Hide then
-        kit.nsHost:Hide()
     end
     if type(frame._scDecoratedRules) == "table" then
         for _, sep in ipairs(frame._scDecoratedRules) do
@@ -458,12 +425,12 @@ function Theme:SyncBlizzWindowChrome(frame, kind, pal)
     end
     local nm = (frame.GetName and frame:GetName()) or ""
     if type(nm) == "string" and (
-        nm:find("SocialCentralQuickReply", 1, true) == 1
-        or nm:find("SocialCentralCombatLog", 1, true) == 1
-        or nm:find("SocialCentralMsgPreview", 1, true) == 1
+        nm == "SocialCentralQuickReplyFrame"
+        or (nm:find("SocialCentralMsgPreview", 1, true) == 1
+            and nm ~= "SocialCentralMsgPreviewSetupModal"
+            and nm ~= "SocialCentralMsgPreviewConfirmPopup")
         or nm:find("SocialCentralWorldBubble", 1, true) == 1
         or nm:find("SocialCentralChatAfkBanner", 1, true) == 1
-        or nm == "SocialCentralChatModePrompt"
         or nm:find("ChatFrame", 1, true) == 1
     ) then
         self:HideBlizzWindowChrome(frame)
@@ -483,17 +450,15 @@ function Theme:SyncBlizzWindowChrome(frame, kind, pal)
     local fw = math.floor((frame.GetWidth and frame:GetWidth() or 0) + 0.5)
     local fh = math.floor((frame.GetHeight and frame:GetHeight() or 0) + 0.5)
     local noHdr = frame._scNoBlizzHeader and "NH" or "H"
-    local isLargeWindow = (kind == "window") and (fw >= 140) and (fh >= 85)
-    local isMiniHud = (kind == "window") and (not isLargeWindow) and (fw >= 110) and (fh >= 30) and (not frame._scNoMiniMetal)
-    local isHeaderWindow = isLargeWindow and (fw >= 220) and (fh >= 120) and (not frame._scNoBlizzHeader)
+    local isHeaderWindow = (kind == "window") and (fw >= 220) and (fh >= 120) and (not frame._scNoBlizzHeader)
     local wantInside = (kind == "inset") and (fw >= 64) and (fh >= 48)
-    local sig = tostring(kind) .. ":" .. tostring(pal and pal.key or "blizzard") .. ":" .. noHdr .. ":" .. tostring(isLargeWindow) .. ":" .. tostring(isMiniHud) .. ":" .. tostring(isHeaderWindow) .. ":" .. tostring(wantInside)
+    local sig = tostring(kind) .. ":" .. tostring(pal and pal.key or "blizzard") .. ":" .. noHdr .. ":" .. tostring(isHeaderWindow) .. ":" .. tostring(wantInside)
     if frame._scBlizzWinKitSig == sig and frame._scBlizzWinKit then
         return
     end
     frame._scBlizzWinKitSig = sig
 
-    if (not isLargeWindow) and (not isMiniHud) and (not wantInside) then
+    if (not isHeaderWindow) and (not wantInside) then
         self:HideBlizzWindowChrome(frame)
         frame._scBlizzWinKitSig = sig
         return
@@ -506,191 +471,74 @@ function Theme:SyncBlizzWindowChrome(frame, kind, pal)
         frame._scBlizzWinKit = kit
     end
 
-    local nsUtil = _G.NineSliceUtil
-    local nsLayouts = _G.NineSliceLayouts
-    local nsLayoutName = (isLargeWindow and nsUtil and nsUtil.ApplyLayoutByName and nsLayouts)
-        and ((nsLayouts.GenericMetal and "GenericMetal") or (nsLayouts.ButtonFrameTemplateNoPortrait and "ButtonFrameTemplateNoPortrait"))
-        or nil
-
-    if (isLargeWindow or isMiniHud) and (probe.hasMetalWin or nsLayoutName) then
-        local usedNativeNs = false
-        if nsLayoutName then
-            if not kit.nsHost then
-                local nsh = CreateFrame("Frame", nil, frame)
-                nsh:SetAllPoints(frame)
-                nsh:EnableMouse(false)
-                nsh._scSkipLayerSync = true
-                kit.nsHost = nsh
-            end
-            kit.nsHost:SetFrameLevel(math.max(0, (frame.GetFrameLevel and frame:GetFrameLevel()) or 1))
-            if kit.nsHost._appliedLayout ~= nsLayoutName then
-                local okNs = pcall(nsUtil.ApplyLayoutByName, kit.nsHost, nsLayoutName)
-                if okNs and kit.nsHost.TopLeftCorner then
-                    kit.nsHost._appliedLayout = nsLayoutName
-                end
-            end
-            if kit.nsHost._appliedLayout == nsLayoutName and kit.nsHost.TopLeftCorner then
-                usedNativeNs = true
-                if kit.nsHost.Center and kit.nsHost.Center.Hide then kit.nsHost.Center:Hide() end
-                if kit.nsHost.Bg and kit.nsHost.Bg.Hide then kit.nsHost.Bg:Hide() end
-                kit.nsHost:Show()
-            else
-                kit.nsHost:Hide()
-            end
-        elseif kit.nsHost then
-            kit.nsHost:Hide()
+    if isHeaderWindow and probe.hasStoneHeader then
+        local hb = kit.headerBand
+        if not hb then
+            hb = frame:CreateTexture(nil, "BACKGROUND", nil, -5)
+            kit.headerBand = hb
         end
+        hb:SetAtlas("groupfinder-Stat-StoneBG", false)
+        hb:ClearAllPoints()
+        hb:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
+        hb:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -1)
+        hb:SetHeight(tonumber(frame._scBlizzHeaderH) or 33)
+        hb:SetVertexColor(0.56, 0.51, 0.45, 0.94)
+        hb:Show()
 
-        if usedNativeNs then
-            local edgeKeys = self._METAL_EDGE_KEYS
-            if not edgeKeys then
-                edgeKeys = { "tl", "tr", "bl", "br", "te", "be", "le", "re" }
-                self._METAL_EDGE_KEYS = edgeKeys
-            end
-            for _, k in ipairs(edgeKeys) do
-                if kit[k] then kit[k]:Hide() end
-            end
-        elseif probe.hasMetalWin then
-            local cSz = isLargeWindow and probe.cornerSize or math.max(10, math.min(12, math.floor(probe.cornerSize * 0.65)))
-            local eTh = isLargeWindow and probe.edgeThick or math.max(5, math.min(6, math.floor(probe.edgeThick * 0.68)))
-            local function GetCorner(k, atlas, p1, ox, oy)
-                local t = kit[k]
-                if not t then
-                    t = frame:CreateTexture(nil, "BORDER", nil, 6)
-                    kit[k] = t
-                end
-                t:SetAtlas(atlas, false)
-                t:SetSize(cSz, cSz)
-                t:ClearAllPoints()
-                t:SetPoint(p1, frame, p1, ox, oy)
-                t:SetVertexColor(0.95, 0.91, 0.84, 1.0)
-                t:Show()
-                return t
-            end
-            local tl = GetCorner("tl", "UI-Frame-Metal-CornerTopLeft", "TOPLEFT", -2, 2)
-            local tr = GetCorner("tr", "UI-Frame-Metal-CornerTopRight", "TOPRIGHT", 2, 2)
-            local bl = GetCorner("bl", "UI-Frame-Metal-CornerBottomLeft", "BOTTOMLEFT", -2, -2)
-            local br = GetCorner("br", "UI-Frame-Metal-CornerBottomRight", "BOTTOMRIGHT", 2, -2)
-
-            local function GetEdge(k, atlas, horiz)
-                local t = kit[k]
-                if not t then
-                    t = frame:CreateTexture(nil, "BORDER", nil, 5)
-                    kit[k] = t
-                end
-                t:SetAtlas(atlas, false)
-                if horiz and t.SetHorizTile then t:SetHorizTile(true) end
-                if (not horiz) and t.SetVertTile then t:SetVertTile(true) end
-                t:SetVertexColor(0.92, 0.88, 0.80, 1.0)
-                t:ClearAllPoints()
-                return t
-            end
-            local topE = GetEdge("te", "_UI-Frame-Metal-EdgeTop", true)
-            topE:SetHeight(eTh)
-            topE:SetPoint("TOPLEFT", tl, "TOPRIGHT", 0, 0)
-            topE:SetPoint("TOPRIGHT", tr, "TOPLEFT", 0, 0)
-            topE:Show()
-
-            local botE = GetEdge("be", "_UI-Frame-Metal-EdgeBottom", true)
-            botE:SetHeight(eTh)
-            botE:SetPoint("BOTTOMLEFT", bl, "BOTTOMRIGHT", 0, 0)
-            botE:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT", 0, 0)
-            botE:Show()
-
-            local leftE = GetEdge("le", "UI-Frame-Metal-EdgeLeft", false)
-            leftE:SetWidth(eTh)
-            leftE:SetPoint("TOPLEFT", tl, "BOTTOMLEFT", 0, 0)
-            leftE:SetPoint("BOTTOMLEFT", bl, "TOPLEFT", 0, 0)
-            leftE:Show()
-
-            local rightE = GetEdge("re", "UI-Frame-Metal-EdgeRight", false)
-            rightE:SetWidth(eTh)
-            rightE:SetPoint("TOPRIGHT", tr, "BOTTOMRIGHT", 0, 0)
-            rightE:SetPoint("BOTTOMRIGHT", br, "TOPRIGHT", 0, 0)
-            rightE:Show()
+        local hr = kit.headerRule
+        if not hr then
+            hr = frame:CreateTexture(nil, "BORDER", nil, 3)
+            kit.headerRule = hr
         end
-
-        if isHeaderWindow and probe.hasStoneHeader then
-            local hb = kit.headerBand
-            if not hb then
-                hb = frame:CreateTexture(nil, "BACKGROUND", nil, -5)
-                kit.headerBand = hb
-            end
-            hb:SetAtlas("groupfinder-Stat-StoneBG", false)
-            hb:ClearAllPoints()
-            hb:SetPoint("TOPLEFT", frame, "TOPLEFT", 3, -3)
-            hb:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -3, -3)
-            hb:SetHeight(tonumber(frame._scBlizzHeaderH) or 33)
-            hb:SetVertexColor(0.42, 0.39, 0.35, 0.92)
-            hb:Show()
-
-            local hr = kit.headerRule
-            if not hr then
-                hr = frame:CreateTexture(nil, "BORDER", nil, 3)
-                kit.headerRule = hr
-            end
-            hr:ClearAllPoints()
-            hr:SetPoint("TOPLEFT", hb, "BOTTOMLEFT", 5, 1)
-            hr:SetPoint("TOPRIGHT", hb, "BOTTOMRIGHT", -5, 1)
-            if probe.hasHorizDivider then
-                hr:SetAtlas("Options_HorizontalDivider", false)
-                hr:SetHeight(4)
-                hr:SetVertexColor(0.90, 0.80, 0.56, 0.88)
-            else
-                hr:SetTexture(WHITE8X8)
-                hr:SetHeight(1)
-                hr:SetVertexColor(0.58, 0.47, 0.28, 0.72)
-            end
-            hr:Show()
-            if kit.nsHost and kit.nsHost.Hide then
-        kit.nsHost:Hide()
-    end
-    if type(frame._scDecoratedRules) == "table" then
-                for _, sep in ipairs(frame._scDecoratedRules) do
-                    if sep and sep.Hide then sep:Hide() end
-                end
-            end
+        hr:ClearAllPoints()
+        hr:SetPoint("TOPLEFT", hb, "BOTTOMLEFT", 5, 1)
+        hr:SetPoint("TOPRIGHT", hb, "BOTTOMRIGHT", -5, 1)
+        if probe.hasHorizDivider then
+            hr:SetAtlas("Options_HorizontalDivider", false)
+            hr:SetHeight(4)
+            hr:SetVertexColor(0.94, 0.84, 0.58, 0.92)
         else
-            if kit.headerBand then kit.headerBand:Hide() end
-            if kit.headerRule then kit.headerRule:Hide() end
-            if kit.nsHost and kit.nsHost.Hide then
-        kit.nsHost:Hide()
-    end
-    if type(frame._scDecoratedRules) == "table" then
-                for _, sep in ipairs(frame._scDecoratedRules) do
-                    if sep and sep.Show then sep:Show() end
+            hr:SetTexture(WHITE8X8)
+            hr:SetHeight(1)
+            hr:SetVertexColor(0.58, 0.47, 0.28, 0.72)
+        end
+        hr:Show()
+        if type(frame._scDecoratedRules) == "table" then
+            for _, sep in ipairs(frame._scDecoratedRules) do
+                if sep and sep.Hide then sep:Hide() end
+            end
+        end
+    else
+        if kit.headerBand then kit.headerBand:Hide() end
+        if kit.headerRule then kit.headerRule:Hide() end
+        if type(frame._scDecoratedRules) == "table" then
+            for _, sep in ipairs(frame._scDecoratedRules) do
+                if sep and sep.Show then
+                    sep:Show()
+                    if sep._refreshRuleFn then sep._refreshRuleFn(sep, pal) end
                 end
             end
         end
-        if kit.insideFrame then kit.insideFrame:Hide() end
-    else
-        local allKeys = self._METAL_ALL_KEYS
-        if not allKeys then
-            allKeys = { "tl", "tr", "bl", "br", "te", "be", "le", "re", "headerBand", "headerRule" }
-            self._METAL_ALL_KEYS = allKeys
+    end
+
+    if wantInside then
+        local ins = kit.insideFrame
+        if not ins then
+            ins = frame:CreateTexture(nil, "BORDER", nil, 4)
+            kit.insideFrame = ins
         end
-        for _, k in ipairs(allKeys) do
-            if kit[k] then kit[k]:Hide() end
+        ins:ClearAllPoints()
+        ins:SetAllPoints(frame)
+        if probe.hasInsideFrame then
+            ins:SetAtlas("common-insideframe", false)
+            ins:SetVertexColor(0.74, 0.67, 0.56, 0.48)
+        else
+            ins:SetTexture("Interface\\FrameGeneral\\UI-Background-Rock")
+            ins:SetVertexColor(0.28, 0.25, 0.22, 0.22)
         end
-        if wantInside then
-            local ins = kit.insideFrame
-            if not ins then
-                ins = frame:CreateTexture(nil, "BORDER", nil, 4)
-                kit.insideFrame = ins
-            end
-            ins:ClearAllPoints()
-            ins:SetAllPoints(frame)
-            if probe.hasInsideFrame then
-                ins:SetAtlas("common-insideframe", false)
-                ins:SetVertexColor(0.74, 0.67, 0.56, 0.48)
-            else
-                ins:SetTexture("Interface\\FrameGeneral\\UI-Background-Rock")
-                ins:SetVertexColor(0.28, 0.25, 0.22, 0.22)
-            end
-            ins:Show()
-        elseif kit.insideFrame then
-            kit.insideFrame:Hide()
-        end
+        ins:Show()
+    elseif kit.insideFrame then
+        kit.insideFrame:Hide()
     end
 end
 
@@ -1392,14 +1240,12 @@ local function IsChatExcludedVisual(obj)
         if cur.GetName then
             local okN, nm = pcall(cur.GetName, cur)
             if okN and type(nm) == "string" and nm ~= "" then
-                if nm:find("SocialCentralQuickReply", 1, true) == 1
-                    or nm:find("SocialCentralCombatLog", 1, true) == 1
+                if nm == "SocialCentralQuickReplyFrame"
                     or (nm:find("SocialCentralMsgPreview", 1, true) == 1
                         and nm ~= "SocialCentralMsgPreviewSetupModal"
                         and nm ~= "SocialCentralMsgPreviewConfirmPopup")
                     or nm:find("SocialCentralWorldBubble", 1, true) == 1
                     or nm:find("SocialCentralChatAfkBanner", 1, true) == 1
-                    or nm == "SocialCentralChatModePrompt"
                     or nm:find("ChatFrame", 1, true) == 1
                 then
                     return true
@@ -1639,9 +1485,7 @@ local function SyncDepthPolish(frame, kind, p, isBlizz)
             bev:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -2, -1)
             frame._scTopBevel = bev
         end
-        if isBlizz and (kind == "window") and frame._scBlizzWinKit and ((frame._scBlizzWinKit.tl and frame._scBlizzWinKit.tl:IsShown()) or (frame._scBlizzWinKit.nsHost and frame._scBlizzWinKit.nsHost:IsShown())) then
-            frame._scTopBevel:Hide()
-        elseif isBlizz then
+        if isBlizz then
             frame._scTopBevel:SetColorTexture(0.96, 0.88, 0.68, 0.11)
             frame._scTopBevelBaseA = 0.11
             frame._scTopBevel:Show()
@@ -1684,13 +1528,9 @@ local function SyncDepthPolish(frame, kind, p, isBlizz)
             frame._scBotBevel = bBev
         end
         local bA = isBlizz and 0.48 or 0.38
-        if isBlizz and (kind == "window") and frame._scBlizzWinKit and ((frame._scBlizzWinKit.bl and frame._scBlizzWinKit.bl:IsShown()) or (frame._scBlizzWinKit.nsHost and frame._scBlizzWinKit.nsHost:IsShown())) then
-            frame._scBotBevel:Hide()
-        else
-            frame._scBotBevel:SetColorTexture(0, 0, 0, bA)
-            frame._scBotBevelBaseA = bA
-            frame._scBotBevel:Show()
-        end
+        frame._scBotBevel:SetColorTexture(0, 0, 0, bA)
+        frame._scBotBevelBaseA = bA
+        frame._scBotBevel:Show()
     elseif frame._scBotBevel then
         frame._scBotBevel:Hide()
     end
@@ -1990,16 +1830,8 @@ function Theme:ApplyBackdrop(frame, kind, palette)
                 end
                 SyncDepthPolish(frame, "none", p, true)
             else
-                local probe = self:_ResolveBlizzFrameAtlases()
-                local isBigWin = (fwCur >= 140 and fhCur >= 85)
-                local isMiniHud = (not isBigWin) and (fwCur >= 110 and fhCur >= 30) and (not frame._scNoMiniMetal)
-                local useTooltip = (not isBigWin) and (not isMiniHud) and (not isTinySurf) and (not probe.hasMetalWin or frame._scUseTooltipBorder == true)
-                local winSpec = (isBigWin and (not probe.hasMetalWin) and BLIZZ_DIALOG_BACKDROP)
-                    or (useTooltip and BLIZZ_TOOLTIP_CARD_BACKDROP)
-                    or (isCompactTrim and BLIZZ_INPUT_BACKDROP or BLIZZ_MODERN_WIN_BACKDROP)
-                local winBr = ((isBigWin or isMiniHud) and probe.hasMetalWin) and { 0.10, 0.09, 0.075, 1.0 }
-                    or (useTooltip and { 0.72, 0.62, 0.40, 1.0 })
-                    or { 0.56, 0.46, 0.28, 1.0 }
+                local winSpec = isCompactTrim and BLIZZ_INPUT_BACKDROP or BLIZZ_MODERN_WIN_BACKDROP
+                local winBr = (p and p.windowBorder) or { 0.56, 0.48, 0.30, 1.0 }
                 ApplyBackdropSpec(frame, winSpec, sc.blizzWinBg, winBr, true)
                 self:SyncBlizzWindowChrome(frame, "window", p)
                 SyncDepthPolish(frame, "window", p, true)
@@ -2492,7 +2324,7 @@ local function ApplyBlizzRedButton(btn, p, variant, hovered, pushed, enabled, bg
         sl.hl:SetAllPoints(btn)
         btn._blizzRedSlices = sl
     end
-    local capW = math.max(7, math.min(14, math.floor((bw or btn:GetWidth() or 60) * 0.22)))
+    local capW = math.max(5, math.min(12, math.floor((bw or btn:GetWidth() or 60) * 0.25)))
     if btn._scRedCapW ~= capW then
         btn._scRedCapW = capW
         sl.left:ClearAllPoints()
@@ -2907,11 +2739,13 @@ local function ApplyButtonColors(btn, hovered)
         return
     end
     if btn._scDropHilite then btn._scDropHilite:Hide() end
-    local isActionRedSized = ((variant == "primary" or variant == "danger") and (bw >= 36 and bh >= 18)) or (bw >= 48 and bh >= 21)
+    local isActionRedSized = ((variant == "primary" or variant == "danger") and (bw >= 24 and bh >= 16))
+        or ((bw >= 26 and bh >= 17) and ((not hasIco) or (btn.label and (btn.label:GetText() or "") ~= "")))
     local canBlizzRed = isBlizz
         and (not isIconToggle)
         and (not hasNavIcon)
         and (not btn._scIsDropdown)
+        and (not btn._scNoBlizzRed)
         and (variant == "primary" or variant == "danger" or variant == "default" or variant == "subtle")
         and isActionRedSized
         and ((not hasIco) or (btn.label and (btn.label:GetText() or "") ~= ""))
@@ -5217,6 +5051,18 @@ function Theme:HandleGameHyperlinkClick(link, text, button, ownerFrame, insertBo
     return false
 end
 
+--- Synchronize a native or custom CheckButton label and visual styling with the active theme palette.
+function Theme:StyleCheckbox(cb, label)
+    if not cb then return end
+    local p = self:GetPalette()
+    local lbl = label or cb.Text or cb.text or cb.label
+    if lbl and lbl.SetTextColor then
+        local enabled = (not cb.IsEnabled) or cb:IsEnabled()
+        local tc = enabled and p.text or (p.textDim or p.textMuted)
+        lbl:SetTextColor(tc[1], tc[2], tc[3])
+    end
+end
+
 function Theme:CreateEditBox(parent, opts, optHeight, optPlaceholder)
     if type(opts) ~= "table" then
         if type(opts) == "number" then
@@ -6540,13 +6386,13 @@ function Theme:PrepareTopOverlayModal(m, minLevel, opts)
     if not m._scModalTopRim and m.CreateTexture then
         local rim = m:CreateTexture(nil, "BORDER", nil, 2)
         rim:SetHeight(1)
-        rim:SetPoint("TOPLEFT", m, "TOPLEFT", 6, -5)
-        rim:SetPoint("TOPRIGHT", m, "TOPRIGHT", -6, -5)
+        rim:SetPoint("TOPLEFT", m, "TOPLEFT", 2, -2)
+        rim:SetPoint("TOPRIGHT", m, "TOPRIGHT", -2, -2)
         m._scModalTopRim = rim
     end
     if m._scModalTopRim then
-        local hasMetalHdr = (pal and self:IsBlizzard(pal)) and (m._scBlizzWinKit and ((m._scBlizzWinKit.tl and m._scBlizzWinKit.tl:IsShown()) or (m._scBlizzWinKit.nsHost and m._scBlizzWinKit.nsHost:IsShown())))
-        if hasMetalHdr then
+        local hasHeaderBand = (pal and self:IsBlizzard(pal)) and (m._scBlizzWinKit and m._scBlizzWinKit.headerBand and m._scBlizzWinKit.headerBand:IsShown())
+        if hasHeaderBand then
             m._scModalTopRim:Hide()
         else
             local isWarm = pal and (pal.key == "blizzard" or pal.key == "native")
@@ -6554,9 +6400,6 @@ function Theme:PrepareTopOverlayModal(m, minLevel, opts)
             m._scModalTopRim:SetColorTexture(rc[1], rc[2], rc[3], isWarm and 0.42 or 0.32)
             m._scModalTopRim:Show()
         end
-    end
-    if m._scBlizzWinKit and m._scBlizzWinKit.nsHost and m._scBlizzWinKit.nsHost.SetFrameLevel then
-        m._scBlizzWinKit.nsHost:SetFrameLevel(math.max(0, targetLevel))
     end
     local closeKeys = self._CLOSE_BTN_KEYS
     if not closeKeys then
@@ -6590,6 +6433,7 @@ local CHROMIE_TOUR_ASK_KEYS = {
 }
 local CHROMIE_PORTRAIT_ANIMS = { 67, 60, 68, 66 }
 local ADAPTED_HEX_CACHE = {}
+local ADAPTED_HEX_COUNT = 0
 
 local function AdaptHexColor(hex)
     local cached = ADAPTED_HEX_CACHE[hex]
@@ -6606,7 +6450,12 @@ local function AdaptHexColor(hex)
     else
         out = "|cff" .. hex
     end
+    if ADAPTED_HEX_COUNT >= 128 then
+        wipe(ADAPTED_HEX_CACHE)
+        ADAPTED_HEX_COUNT = 0
+    end
     ADAPTED_HEX_CACHE[hex] = out
+    ADAPTED_HEX_COUNT = ADAPTED_HEX_COUNT + 1
     return out
 end
 
@@ -9352,6 +9201,7 @@ function Theme:ShowUpdatePopup(localVer, remoteVer, url)
         local m = CreateFrame("Frame", "SocialCentralUpdatePopup", UIParent, "BackdropTemplate")
         m:Hide()
         m:SetSize(470, 225)
+        m._scBlizzHeaderH = 34
         m:SetPoint("CENTER")
         self:PrepareTopOverlayModal(m, 865)
         self:MakeMovable(m, { key = "updatePopup" })
@@ -9404,7 +9254,11 @@ function Theme:ShowUpdatePopup(localVer, remoteVer, url)
 
         self:RegisterListener(function()
             if m:IsShown() then
-                self:ApplyBackdrop(m, "window")
+                local p = self:GetPalette()
+                self:ApplyBackdrop(m, "window", p)
+                if m.title and p.textGold then
+                    m.title:SetTextColor(p.textGold[1], p.textGold[2], p.textGold[3])
+                end
                 self:StyleButton(m.topCloseBtn, "default")
                 self:StyleButton(m.btnUrl, "default")
                 self:StyleButton(m.btnCmd, "default")
@@ -9416,7 +9270,11 @@ function Theme:ShowUpdatePopup(localVer, remoteVer, url)
     end
 
     self:PrepareTopOverlayModal(updatePopup, 865)
-    self:ApplyBackdrop(updatePopup, "window")
+    local upPal = self:GetPalette()
+    self:ApplyBackdrop(updatePopup, "window", upPal)
+    if updatePopup.title and upPal.textGold then
+        updatePopup.title:SetTextColor(upPal.textGold[1], upPal.textGold[2], upPal.textGold[3])
+    end
     self:StyleButton(updatePopup.topCloseBtn, "default")
     self:StyleButton(updatePopup.btnUrl, "default")
     self:StyleButton(updatePopup.btnCmd, "default")
@@ -9457,6 +9315,7 @@ function Theme:ShowReloadPrompt(langLabel)
         local m = CreateFrame("Frame", "SocialCentralReloadPopup", UIParent, "BackdropTemplate")
         m:Hide()
         m:SetSize(410, 160)
+        m._scBlizzHeaderH = 34
         m:SetPoint("CENTER")
         self:PrepareTopOverlayModal(m, 870)
         self:MakeMovable(m, { key = "reloadPopup" })
@@ -9500,7 +9359,11 @@ function Theme:ShowReloadPrompt(langLabel)
 
         self:RegisterListener(function()
             if m:IsShown() then
-                self:ApplyBackdrop(m, "window")
+                local p = self:GetPalette()
+                self:ApplyBackdrop(m, "window", p)
+                if m.title and p.textGold then
+                    m.title:SetTextColor(p.textGold[1], p.textGold[2], p.textGold[3])
+                end
                 self:StyleButton(m.topCloseBtn, "default")
                 self:StyleButton(m.btnLater, "default")
                 self:StyleButton(m.btnReload, "primary")
@@ -9511,7 +9374,11 @@ function Theme:ShowReloadPrompt(langLabel)
     end
 
     self:PrepareTopOverlayModal(reloadPopup, 870)
-    self:ApplyBackdrop(reloadPopup, "window")
+    local rlPal = self:GetPalette()
+    self:ApplyBackdrop(reloadPopup, "window", rlPal)
+    if reloadPopup.title and rlPal.textGold then
+        reloadPopup.title:SetTextColor(rlPal.textGold[1], rlPal.textGold[2], rlPal.textGold[3])
+    end
     self:StyleButton(reloadPopup.topCloseBtn, "default")
     self:StyleButton(reloadPopup.btnLater, "default")
     self:StyleButton(reloadPopup.btnReload, "primary")
@@ -9901,6 +9768,12 @@ function Theme:ShowWelcomeSetupMenu(fromFirstLoad)
         m:Hide()
         m:SetSize(modalW, modalH)
         m:SetPoint("CENTER")
+        m._scBlizzHeaderH = 38
+        local solidBg = m:CreateTexture(nil, "BACKGROUND", nil, -8)
+        solidBg:SetAllPoints()
+        solidBg:SetTexture(WHITE8X8)
+        solidBg:SetVertexColor(0.08, 0.08, 0.08, 1.0)
+        m._solidOpaqueBg = solidBg
         self:PrepareTopOverlayModal(m, 885)
         table.insert(UISpecialFrames, "SocialCentralWelcomeMenu")
 
@@ -9947,6 +9820,7 @@ function Theme:ShowWelcomeSetupMenu(fromFirstLoad)
         sub:SetWordWrap(true)
         sub:SetText(L["Choose which features you want active. You can change any option anytime in Settings."])
         m.sub = sub
+        m._sub = sub
 
         local utilBar = CreateFrame("Frame", nil, m)
         utilBar:SetPoint("TOPLEFT", sub, "BOTTOMLEFT", 0, -8)
@@ -10041,6 +9915,7 @@ function Theme:ShowWelcomeSetupMenu(fromFirstLoad)
             end
             local active = (m._draftState[item.id] == true)
             row.cb:SetChecked(active)
+            Theme:StyleCheckbox(row.cb)
             row.titleFs:SetText(L[item.titleKey] or item.titleKey)
             row.descFs:SetText(L[item.descKey] or item.descKey)
             if active then
@@ -10170,7 +10045,21 @@ function Theme:ShowWelcomeSetupMenu(fromFirstLoad)
         self:RegisterListener(function()
             if m:IsShown() then
                 local p = Theme:GetPalette()
+                if m._solidOpaqueBg and p and p.windowBg then
+                    m._solidOpaqueBg:SetVertexColor(p.windowBg[1], p.windowBg[2], p.windowBg[3], 1.0)
+                end
                 Theme:ApplyBackdrop(m, "window", p)
+                if m.title and p then
+                    local tg = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+                    m.title:SetTextColor(tg[1], tg[2], tg[3])
+                end
+                if m.sub and p and p.textMuted then
+                    m.sub:SetTextColor(p.textMuted[1], p.textMuted[2], p.textMuted[3])
+                end
+                if m.countLbl and p then
+                    local cm = p.textDim or p.textMuted or { 0.60, 0.64, 0.70 }
+                    m.countLbl:SetTextColor(cm[1], cm[2], cm[3])
+                end
                 Theme:StyleButton(m.closeBtn, "default")
                 Theme:StyleButton(m.allBtn, "default")
                 Theme:StyleButton(m.recBtn, "default")
@@ -10192,11 +10081,26 @@ function Theme:ShowWelcomeSetupMenu(fromFirstLoad)
     welcomeSetupPopup.ResetAndSync(fromFirstLoad)
     self:PrepareTopOverlayModal(welcomeSetupPopup, 885)
     local p = self:GetPalette()
+    if welcomeSetupPopup._solidOpaqueBg and p and p.windowBg then
+        welcomeSetupPopup._solidOpaqueBg:SetVertexColor(p.windowBg[1], p.windowBg[2], p.windowBg[3], 1.0)
+    end
     self:ApplyBackdrop(welcomeSetupPopup, "window", p)
+    if welcomeSetupPopup.title and p then
+        local tg = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+        welcomeSetupPopup.title:SetTextColor(tg[1], tg[2], tg[3])
+    end
+    if welcomeSetupPopup.sub and p and p.textMuted then
+        welcomeSetupPopup.sub:SetTextColor(p.textMuted[1], p.textMuted[2], p.textMuted[3])
+    end
+    if welcomeSetupPopup.countLbl and p then
+        local cm = p.textDim or p.textMuted or { 0.60, 0.64, 0.70 }
+        welcomeSetupPopup.countLbl:SetTextColor(cm[1], cm[2], cm[3])
+    end
     self:StyleButton(welcomeSetupPopup.closeBtn, "default")
     self:StyleButton(welcomeSetupPopup.allBtn, "default")
     self:StyleButton(welcomeSetupPopup.recBtn, "default")
     self:StyleButton(welcomeSetupPopup.keepBtn, "default")
+    if welcomeSetupPopup.disableAllBtn then self:StyleButton(welcomeSetupPopup.disableAllBtn, "default") end
     self:StyleButton(welcomeSetupPopup.saveBtn, "primary")
     if welcomeSetupPopup.helpBtn and welcomeSetupPopup.helpBtn.RefreshTheme then
         welcomeSetupPopup.helpBtn:RefreshTheme()
@@ -10361,13 +10265,12 @@ function Theme:ShowThemeWelcomePicker()
             if isBlizzSample then
                 preview:SetBackdrop(BLIZZ_MODERN_WIN_BACKDROP)
                 preview:SetBackdropColor(0.085, 0.08, 0.072, 1.0)
-                preview:SetBackdropBorderColor(0.10, 0.09, 0.075, 1.0)
+                preview:SetBackdropBorderColor(0.56, 0.48, 0.30, 1.0)
                 preview._scNoBlizzHeader = true
-                Theme:SyncBlizzWindowChrome(preview, "window", self.PALETTES.blizzard)
 
                 local pHdr = preview:CreateTexture(nil, "ARTWORK")
-                pHdr:SetPoint("TOPLEFT", 3, -3)
-                pHdr:SetPoint("TOPRIGHT", -3, -3)
+                pHdr:SetPoint("TOPLEFT", 1, -1)
+                pHdr:SetPoint("TOPRIGHT", -1, -1)
                 pHdr:SetHeight(24)
                 if HasAtlas("groupfinder-Stat-StoneBG") then
                     pHdr:SetAtlas("groupfinder-Stat-StoneBG", false)
@@ -10401,16 +10304,13 @@ function Theme:ShowThemeWelcomePicker()
                 pTitle:SetText("SocialCentral")
                 pTitle:SetTextColor(1.0, 0.82, 0.0)
 
-                local pClose = CreateFrame("Frame", nil, preview, "BackdropTemplate")
-                pClose:SetSize(15, 15)
-                pClose:SetPoint("TOPRIGHT", -6, -6)
-                pClose:SetBackdrop(BACKDROP_SPEC)
-                pClose:SetBackdropColor(0.56, 0.12, 0.10, 1.0)
-                pClose:SetBackdropBorderColor(0.92, 0.74, 0.28, 1.0)
-                local pCloseTxt = pClose:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                pCloseTxt:SetPoint("CENTER", 0, 0)
-                pCloseTxt:SetText("x")
-                pCloseTxt:SetTextColor(1.0, 0.90, 0.56)
+                local pClose = CreateFrame("Frame", nil, preview)
+                pClose:SetSize(19, 19)
+                pClose:SetPoint("TOPRIGHT", -4, -4)
+                local pCloseTex = pClose:CreateTexture(nil, "ARTWORK")
+                pCloseTex:SetAllPoints()
+                pCloseTex:SetTexture("Interface\\Buttons\\UI-Panel-MinimizeButton-Up")
+                pCloseTex:SetTexCoord(0.18, 0.82, 0.18, 0.82)
 
                 local pTab1 = CreateFrame("Frame", nil, preview, "BackdropTemplate")
                 pTab1:SetSize(58, 19)
@@ -10714,7 +10614,7 @@ function Theme:ShowThemeWelcomePicker()
             cap:SetJustifyH("LEFT")
             cap:SetWordWrap(true)
             cap:SetText(isBlizzSample
-                and L["Metal frame, folder tabs, stone panels & bronze game buttons"]
+                and L["Blizzard frame, folder tabs, stone panels & bronze game buttons"]
                 or (isNativeSample
                     and L["Warm obsidian-bronze surface, gold accents & amber glow"]
                     or L["Dark slate surface, sky-blue accents & flat buttons"]))
@@ -13688,8 +13588,14 @@ do
         if cacheTbl and cacheBucketKey then
             local bucket = cacheTbl[cacheBucketKey]
             if not bucket then
+                local bCount = cacheTbl._bucketCount or 0
+                if bCount >= 6 then
+                    wipe(cacheTbl)
+                    bCount = 0
+                end
                 bucket = {}
                 cacheTbl[cacheBucketKey] = bucket
+                cacheTbl._bucketCount = bCount + 1
                 cacheTbl._counts = cacheTbl._counts or {}
                 cacheTbl._counts[cacheBucketKey] = 0
             end
@@ -15626,6 +15532,9 @@ local SLASH_POPUP_HEADER_H = 22
 local function RefreshSlashPopupLayout(p)
     if not (p and p.rows) then return end
     local pal = Theme:GetPalette()
+    if p._solidOpaqueBg and pal and pal.windowBg then
+        p._solidOpaqueBg:SetVertexColor(pal.windowBg[1], pal.windowBg[2], pal.windowBg[3], 1.0)
+    end
     local items = p._items or {}
     local total = #items
     local visCount = math.min(SLASH_POPUP_MAX_ROWS, total)
@@ -15664,6 +15573,10 @@ local function RefreshSlashPopupLayout(p)
     local colCmdLimit = math.max(72, math.min(math.floor(popW * 0.44), math.ceil(maxCmdW) + 4))
     local descX = 10 + colCmdLimit + 10
     local acc = pal.accent or { 0.85, 0.65, 0.25 }
+    local txtBright = pal.textBright or pal.text or { 0.94, 0.94, 0.96 }
+    local txtBody = pal.text or { 0.84, 0.84, 0.86 }
+    local txtMuted = pal.textMuted or { 0.64, 0.66, 0.70 }
+    local txtDim = pal.textDim or txtMuted
 
     for slot = 1, SLASH_POPUP_MAX_ROWS do
         local row = p.rows[slot]
@@ -15682,17 +15595,17 @@ local function RefreshSlashPopupLayout(p)
                 row.accentBar:Show()
                 row.tagText:SetText("Tab")
                 row.tagText:SetTextColor(acc[1], acc[2], acc[3])
-                row.descText:SetTextColor(0.92, 0.94, 0.98)
+                row.descText:SetTextColor(txtBright[1], txtBright[2], txtBright[3])
             else
                 row.highlightBg:Hide()
                 row.accentBar:Hide()
                 local tagStr = (type(item.tag) == "string" and item.tag ~= "") and item.tag or ""
                 row.tagText:SetText(tagStr)
-                row.tagText:SetTextColor(0.55, 0.62, 0.72)
+                row.tagText:SetTextColor(txtMuted[1], txtMuted[2], txtMuted[3])
                 if item.available == false then
-                    row.descText:SetTextColor(0.52, 0.56, 0.62)
+                    row.descText:SetTextColor(txtDim[1], txtDim[2], txtDim[3])
                 else
-                    row.descText:SetTextColor(0.76, 0.80, 0.86)
+                    row.descText:SetTextColor(txtBody[1], txtBody[2], txtBody[3])
                 end
             end
 
@@ -15722,10 +15635,12 @@ local function RefreshSlashPopupLayout(p)
             local endN = p._scrollOffset + visCount
             hintTxt = string.format("%d-%d/%d · %s", startN, endN, total, hintTxt)
         end
+        p.headerHint:SetTextColor(txtMuted[1], txtMuted[2], txtMuted[3])
         p.headerHint:SetText(hintTxt)
     end
     if p.headerDivider then
-        p.headerDivider:SetVertexColor(acc[1], acc[2], acc[3], 0.25)
+        local divCol = (pal and (pal.surfaceBorder or pal.accent)) or acc
+        p.headerDivider:SetVertexColor(divCol[1], divCol[2], divCol[3], 0.32)
     end
 end
 
@@ -15739,6 +15654,14 @@ local function EnsureSlashAutocomplete(self)
     p:EnableMouse(true)
     p:EnableMouseWheel(true)
     p:SetClampedToScreen(true)
+    p._scNoBlizzHeader = true
+    p._scNoStone = true
+    p._scBlizzHeaderH = SLASH_POPUP_HEADER_H + 1
+    local solidBg = p:CreateTexture(nil, "BACKGROUND", nil, -8)
+    solidBg:SetAllPoints()
+    solidBg:SetTexture(WHITE8X8)
+    solidBg:SetVertexColor(0.08, 0.08, 0.08, 1.0)
+    p._solidOpaqueBg = solidBg
     p._lastClickAt = 0
     p._openedAt = 0
     p._focusLostSeq = 0
@@ -15800,6 +15723,7 @@ local function EnsureSlashAutocomplete(self)
     div:SetPoint("TOPRIGHT", p, "TOPRIGHT", -6, -(SLASH_POPUP_HEADER_H + 1))
     div:SetTexture(WHITE8X8)
     p.headerDivider = div
+    p._scDecoratedRules = { div }
 
     for slot = 1, SLASH_POPUP_MAX_ROWS do
         local row = CreateFrame("Button", nil, p)
@@ -15869,6 +15793,12 @@ local function EnsureSlashAutocomplete(self)
     end
 
     p._hintText = L["↑↓  Tab  Esc"]
+    self:RegisterListener(function()
+        if p:IsShown() then
+            Theme:ApplyBackdrop(p, "window")
+            RefreshSlashPopupLayout(p)
+        end
+    end)
     self._slashAutocomplete = p
     return p
 end

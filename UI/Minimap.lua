@@ -4034,6 +4034,7 @@ function MinimapBtn:ShowChatDesignPrompt(opts)
     if not self._chatDesignPromptFrame then
         local mf = CreateFrame("Frame", "SocialCentralChatDesignPicker", UIParent, "BackdropTemplate")
         mf:Hide()
+        mf._scBlizzHeaderH = 36
         mf:SetSize(modalW, modalH)
         mf:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
         mf:SetClampedToScreen(true)
@@ -4480,6 +4481,7 @@ function MinimapBtn:ShowChatModePrompt(forceShow)
     if not self._chatModePromptFrame then
         local mf = CreateFrame("Frame", "SocialCentralChatModePrompt", UIParent, "BackdropTemplate")
         mf:Hide()
+        mf._scBlizzHeaderH = 34
         mf:SetSize(488, 224)
         mf:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
         mf:SetClampedToScreen(true)
@@ -4569,6 +4571,7 @@ function MinimapBtn:ShowChatModePrompt(forceShow)
         mf._btnAddon = btnAddon
         mf._btnOfficial = btnOfficial
         mf._helpBtn = helpBtn
+        mf._titleFs = titleFs
         self._chatModePromptFrame = mf
     end
     local pFrame = self._chatModePromptFrame
@@ -7700,15 +7703,14 @@ function MsgPreview:ShowConfirmMutePopup(anchorCard, item)
 
         local title = pop:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         title:SetPoint("LEFT", ico, "RIGHT", 6, 0)
-        title:SetPoint("RIGHT", pop, "RIGHT", -28, 0)
         title:SetJustifyH("LEFT")
         title:SetWordWrap(false)
         title:SetText(L["Disable this notification?"])
         pop.titleLbl = title
+        pop._scNoBlizzHeader = true
 
-        local xBtn = Theme:CreateButton(pop, 18, 18, "X", "default")
-        xBtn:SetPoint("TOPRIGHT", -6, -7)
-        xBtn:SetScript("OnClick", function() pop:Hide() end)
+        local xBtn = Theme:CreateCloseButton(pop, { size = 19, hitInset = -2, onClick = function() pop:Hide() end })
+        xBtn:SetPoint("TOPRIGHT", -6, -6)
         pop.xBtn = xBtn
 
         if Theme and Theme.CreateHelpButton then
@@ -7723,6 +7725,8 @@ function MsgPreview:ShowConfirmMutePopup(anchorCard, item)
             hBtn:SetPoint("RIGHT", xBtn, "LEFT", -3, 0)
             pop.helpBtn = hBtn
             title:SetPoint("RIGHT", hBtn, "LEFT", -6, 0)
+        else
+            title:SetPoint("RIGHT", pop, "RIGHT", -28, 0)
         end
 
         local subLbl = pop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -8546,7 +8550,8 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
     local b = (tone and tone[3]) or 0.36
     local hasFocus = (forcedFocus ~= nil) and (forcedFocus == true) or ((eb.HasFocus and eb:HasFocus() == true) == true)
     local hov = (not hasFocus) and ((eb.IsMouseOver and eb:IsMouseOver() == true) == true or (skin.IsMouseOver and skin:IsMouseOver() == true)) or false
-    local opA = (QuickReply._surfaceBgAlpha ~= nil) and QuickReply._surfaceBgAlpha or 1.0
+    local isOffLayout = (QuickReply and QuickReply.IsOfficialMinimalLayout and QuickReply:IsOfficialMinimalLayout()) == true
+    local opA = isOffLayout and ((QuickReply._surfaceBgAlpha ~= nil) and QuickReply._surfaceBgAlpha or 1.0) or 1.0
     local opSig = math.floor(opA * 100 + 0.5)
     local isOpaque = (opA >= 0.99)
     local br = hasFocus and (QuickReply._focusBorderR or math.min(1, r + (1 - r) * 0.25)) or -1
@@ -8560,6 +8565,7 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
         and skin._scSkinHov == hov
         and skin._scSkinOpSig == opSig
         and skin._scSkinOpaque == isOpaque
+        and skin._scSkinOffLayout == isOffLayout
         and skin._scSkinTR == r and skin._scSkinTG == g and skin._scSkinTB == b
         and skin._scSkinBR == br and skin._scSkinBG == bg and skin._scSkinBB == bb
         and skin._scSkinGKey == gKey
@@ -8572,6 +8578,7 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
     skin._scSkinHov = hov
     skin._scSkinOpSig = opSig
     skin._scSkinOpaque = isOpaque
+    skin._scSkinOffLayout = isOffLayout
     skin._scSkinTR, skin._scSkinTG, skin._scSkinTB = r, g, b
     skin._scSkinBR, skin._scSkinBG, skin._scSkinBB = br, bg, bb
     skin._scSkinGKey = gKey
@@ -8580,8 +8587,7 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
     if ns.Theme and ns.Theme.ApplyBackdrop then
         ns.Theme:ApplyBackdrop(skin, "inset", p)
     end
-    local isOffLayout = (QuickReply and QuickReply.IsOfficialMinimalLayout and QuickReply:IsOfficialMinimalLayout()) == true
-    local subFill = isOpaque and 1.0 or (isOffLayout and math.min(0.85, opA * 0.90) or 0.38)
+    local subFill = isOpaque and 1.0 or math.min(0.85, opA * 0.90)
     local inBg = (p and p.inputBg) or QuickReply._DEF_IN_BG
     if isOffLayout then
         if skin._scGradBg then skin._scGradBg:Hide() end
@@ -8595,7 +8601,7 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
         ns.Theme:SetBackdropSurfaceOpacity(skin, subFill, 1.0)
     end
     if skin.SetBackdropColor then
-        skin:SetBackdropColor(fillCol[1], fillCol[2], fillCol[3], ((not isOpaque) and hasGrad) and 0 or subFill)
+        skin:SetBackdropColor(fillCol[1], fillCol[2], fillCol[3], ((not isOffLayout) and hasGrad) and 0 or subFill)
     end
     if skin.SetBackdropBorderColor then
         if hasFocus then
@@ -8610,7 +8616,7 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
         skin._solidBg:SetVertexColor(fillCol[1], fillCol[2], fillCol[3], isOpaque and 1.0 or 0.0)
     end
     if skin.SetAlpha then
-        skin:SetAlpha(isOffLayout and 1.0 or opA)
+        skin:SetAlpha(1.0)
     end
     if skin._restingLabel then
         if not hasFocus then
@@ -8747,12 +8753,18 @@ local function ApplyDockedOfficialEditSkin(eb)
             end
         end)
         skin:SetScript("OnEnter", function()
+            if QuickReply and QuickReply.WakeOnUpdate then
+                QuickReply:WakeOnUpdate()
+            end
             if QuickReply and QuickReply.InvalidateFocusVisuals then
                 QuickReply:InvalidateFocusVisuals()
                 QuickReply:UpdateFocusVisuals()
             end
         end)
         skin:SetScript("OnLeave", function()
+            if QuickReply and QuickReply.WakeOnUpdate then
+                QuickReply:WakeOnUpdate()
+            end
             if QuickReply and QuickReply.InvalidateFocusVisuals then
                 QuickReply:InvalidateFocusVisuals()
                 QuickReply:UpdateFocusVisuals()
@@ -8782,6 +8794,7 @@ local function ApplyDockedOfficialEditSkin(eb)
             end
         end)
         btnSkinCh:SetScript("OnEnter", function(selfBtn)
+            if QuickReply and QuickReply.WakeOnUpdate then QuickReply:WakeOnUpdate() end
             if not GameTooltip then return end
             GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
             GameTooltip:SetText(L["Switch Channel"], 1.0, 0.85, 0.25)
@@ -8790,6 +8803,7 @@ local function ApplyDockedOfficialEditSkin(eb)
         end)
         btnSkinCh:SetScript("OnLeave", function(selfBtn)
             if GameTooltip and GameTooltip:IsOwned(selfBtn) then GameTooltip:Hide() end
+            if QuickReply and QuickReply.WakeOnUpdate then QuickReply:WakeOnUpdate() end
         end)
         btnSkinCh:Hide()
         skin._btnChannel = btnSkinCh
@@ -10371,11 +10385,32 @@ function QuickReply:GetAutoCloseSettings()
     return enabled, delay
 end
 
+function QuickReply:ResetIdleWakeTimer()
+    if self._idleWakeHandle and self._idleWakeHandle.Cancel then
+        self._idleWakeHandle:Cancel()
+    end
+    self._idleWakeHandle = nil
+    self._idleWakeTargetAt = nil
+    self._idleWakeNextScheduledAt = nil
+end
+
+function QuickReply:IsIdleFadeEnabledForActiveStyle()
+    local s = ns.db and ns.db.settings
+    if not s then
+        return true
+    end
+    if self:IsOfficialMinimalLayout() then
+        return s.quickReplyIdleFade ~= false
+    end
+    return s.quickReplyModernIdleFade ~= false
+end
+
 function QuickReply:GetFadeDelaySettings()
     local s = ns.db and ns.db.settings
-    local enabled = (not s) or (s.quickReplyIdleFade ~= false)
-    local raw = s and tonumber(s.quickReplyFadeDelay)
-    local delay = (raw ~= nil) and raw or 15
+    local isOff = self:IsOfficialMinimalLayout()
+    local enabled = (not s) or ((isOff and (s.quickReplyIdleFade ~= false)) or ((not isOff) and (s.quickReplyModernIdleFade ~= false)))
+    local raw = s and tonumber(isOff and s.quickReplyFadeDelay or s.quickReplyModernFadeDelay)
+    local delay = (raw ~= nil) and raw or (isOff and 5 or 15)
     if delay <= 0 then
         delay = 0
     elseif delay < 3 then
@@ -10386,6 +10421,23 @@ function QuickReply:GetFadeDelaySettings()
         delay = math.floor(delay + 0.5)
     end
     return enabled, delay
+end
+
+function QuickReply:SetFadeDelaySettings(enabled, delaySec)
+    local s = ns.db and ns.db.settings
+    if not s then return end
+    local isOff = self:IsOfficialMinimalLayout()
+    if isOff then
+        s.quickReplyIdleFade = enabled and true or false
+        if delaySec ~= nil then
+            s.quickReplyFadeDelay = delaySec
+        end
+    else
+        s.quickReplyModernIdleFade = enabled and true or false
+        if delaySec ~= nil then
+            s.quickReplyModernFadeDelay = delaySec
+        end
+    end
 end
 
 function QuickReply:GetBlizzardOfficialChatAlpha()
@@ -10402,13 +10454,20 @@ end
 
 function QuickReply:GetTransparencyLevelSettings()
     local s = ns.db and ns.db.settings
-    local rawAct = s and tonumber(s.quickReplyActiveAlpha)
-    local activePct = (rawAct ~= nil) and math.max(0, math.min(100, math.floor(rawAct + 0.5))) or 35
-    local rawInact = s and tonumber(s.quickReplyInactiveAlpha)
+    local isOff = self:IsOfficialMinimalLayout()
+    local rawAct = s and tonumber(isOff and s.quickReplyActiveAlpha or s.quickReplyModernActiveAlpha)
+    local activePct = (rawAct ~= nil) and math.max(0, math.min(100, math.floor(rawAct + 0.5))) or (isOff and 35 or 100)
+    local rawInact = s and tonumber(isOff and s.quickReplyInactiveAlpha or s.quickReplyModernInactiveAlpha)
     local blizzAlpha = self:GetBlizzardOfficialChatAlpha()
     local blizzPct = math.max(0, math.min(100, math.floor(blizzAlpha * 100 + 0.5)))
-    local inactiveIsOfficial = (rawInact == nil) or (rawInact < 0)
-    local inactivePct = inactiveIsOfficial and blizzPct or math.max(0, math.min(100, math.floor(rawInact + 0.5)))
+    local inactiveIsOfficial
+    if isOff then
+        inactiveIsOfficial = (rawInact == nil) or (rawInact < 0)
+    else
+        inactiveIsOfficial = (rawInact ~= nil) and (rawInact < 0)
+    end
+    local inactivePct = inactiveIsOfficial and blizzPct
+        or ((rawInact ~= nil) and math.max(0, math.min(100, math.floor(rawInact + 0.5))) or 50)
     return activePct, inactivePct, inactiveIsOfficial, (activePct / 100), (inactivePct / 100), blizzPct
 end
 
@@ -10494,11 +10553,11 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
     local curSkin = (dockedEb and dockedEb._scDockedSkin) or nil
     local skinVis = (curSkin and curSkin.IsShown and curSkin:IsShown()) == true
     local targetAct = (self._bgTargetIsActive == true)
-    local hoveredWin = (f.IsMouseOver and f:IsMouseOver() == true)
+    local hoveredWin = (self.IsMouseOrTooltipActive and self:IsMouseOrTooltipActive(f)) or ((f.IsMouseOver and f:IsMouseOver()) == true)
     local atBottomNow = (not f.msgFrame or not f.msgFrame.AtBottom or f.msgFrame:AtBottom() ~= false)
     if (not forceRefresh)
         and self._lastSurfaceBgAlpha ~= nil
-        and math.abs(self._lastSurfaceBgAlpha - curBgA) < 0.004
+        and ((not isOfficialLayout) or math.abs(self._lastSurfaceBgAlpha - curBgA) < 0.004)
         and self._lastSurfacePalKey == palKey
         and self._lastSurfaceOffLayout == isOfficialLayout
         and self._lastSurfaceSkin == curSkin
@@ -10513,8 +10572,9 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
     then
         return
     end
-    self._surfaceBgAlpha = curBgA
-    self._lastSurfaceBgAlpha = curBgA
+    local effBgA = isOfficialLayout and curBgA or 1.0
+    self._surfaceBgAlpha = effBgA
+    self._lastSurfaceBgAlpha = effBgA
     self._lastSurfacePalKey = palKey
     self._lastSurfaceOffLayout = isOfficialLayout
     self._lastSurfaceSkin = curSkin
@@ -10527,9 +10587,9 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
     self._lastSurfaceAtBottom = atBottomNow
     self._lastSurfaceDueBar = f.dueBar
 
-    local isOpaque = (curBgA >= 0.99)
-    local subFill = isOpaque and 1.0 or (isOfficialLayout and math.min(0.85, curBgA * 0.90) or 0.38)
     local inBg = (pal and pal.inputBg) or QuickReply._DEF_IN_BG
+    local isOpaque = (effBgA >= 0.99)
+    local subFill = isOfficialLayout and (isOpaque and 1.0 or math.min(0.85, curBgA * 0.90)) or 1.0
 
     if isOfficialLayout then
         local scrim = self:EnsureOfficialChatScrim(f)
@@ -10558,7 +10618,7 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
     end
 
     if ns.Theme.SetBackdropSurfaceOpacity then
-        ns.Theme:SetBackdropSurfaceOpacity(f, isOfficialLayout and 0 or curBgA, isOfficialLayout and 0 or curBgA, forceRefresh)
+        ns.Theme:SetBackdropSurfaceOpacity(f, isOfficialLayout and 0 or 1.0, isOfficialLayout and 0 or 1.0, forceRefresh)
         for _, childKey in ipairs(QuickReply._OPACITY_BACKDROP_CHILDS) do
             local child = f[childKey]
             if child then
@@ -10568,21 +10628,21 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
                     child._solidBg:SetVertexColor(sCol[1], sCol[2], sCol[3], isOpaque and ((childKey == "replyBanner") and 0.96 or 1.0) or 0.0)
                 end
                 if child.SetAlpha then
-                    if isOfficialLayout and childKey == "header" then
-                        child:SetAlpha(1.0)
-                    else
+                    if isOfficialLayout and childKey ~= "header" then
                         child:SetAlpha(curBgA)
+                    else
+                        child:SetAlpha(1.0)
                     end
                 end
             end
         end
         if f.msgSearchBar then
-            if searchFocused and not isOpaque then
+            if isOfficialLayout and searchFocused and not isOpaque then
                 ns.Theme:SetBackdropSurfaceOpacity(f.msgSearchBar, curBgA, math.max(0.35, curBgA), forceRefresh)
                 f.msgSearchBar:SetAlpha(1.0)
             else
                 ns.Theme:SetBackdropSurfaceOpacity(f.msgSearchBar, subFill, 1.0, forceRefresh)
-                f.msgSearchBar:SetAlpha(curBgA)
+                f.msgSearchBar:SetAlpha(effBgA)
             end
         end
         if f.inputWrap then
@@ -10595,12 +10655,9 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
                 if f.inputWrap._scCardSheen then f.inputWrap._scCardSheen:Hide() end
                 ns.Theme:SetBackdropSurfaceOpacity(f.inputWrap, subFill, ownFocused and 0.95 or (hoveredWin and 0.62 or math.max(0.24, curBgA * 0.95)), forceRefresh)
                 f.inputWrap:SetAlpha(1.0)
-            elseif ownFocused and not isOpaque then
-                ns.Theme:SetBackdropSurfaceOpacity(f.inputWrap, curBgA, math.max(0.35, curBgA), forceRefresh)
-                f.inputWrap:SetAlpha(1.0)
             else
-                ns.Theme:SetBackdropSurfaceOpacity(f.inputWrap, subFill, 1.0, forceRefresh)
-                f.inputWrap:SetAlpha(curBgA)
+                ns.Theme:SetBackdropSurfaceOpacity(f.inputWrap, 1.0, 1.0, forceRefresh)
+                f.inputWrap:SetAlpha(1.0)
             end
         end
         if curSkin then
@@ -10609,24 +10666,24 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
                 curSkin._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], isOpaque and 1.0 or 0.0)
             end
             if curSkin.SetAlpha then
-                curSkin:SetAlpha(isOfficialLayout and 1.0 or curBgA)
+                curSkin:SetAlpha(1.0)
             end
         end
     else
         for _, childKey in ipairs(QuickReply._OPACITY_BACKDROP_CHILDS) do
             local child = f[childKey]
             if child and child.SetAlpha then
-                child:SetAlpha((isOfficialLayout and childKey == "header") and 1.0 or curBgA)
+                child:SetAlpha((isOfficialLayout and childKey ~= "header") and curBgA or 1.0)
             end
         end
-        if f.msgSearchBar then f.msgSearchBar:SetAlpha((searchFocused and not isOpaque) and 1.0 or curBgA) end
-        if f.inputWrap then f.inputWrap:SetAlpha((isOfficialLayout or (ownFocused and not isOpaque)) and 1.0 or curBgA) end
-        if curSkin and curSkin.SetAlpha then curSkin:SetAlpha(isOfficialLayout and 1.0 or curBgA) end
+        if f.msgSearchBar then f.msgSearchBar:SetAlpha((isOfficialLayout and searchFocused and not isOpaque) and 1.0 or effBgA) end
+        if f.inputWrap then f.inputWrap:SetAlpha(1.0) end
+        if curSkin and curSkin.SetAlpha then curSkin:SetAlpha(1.0) end
     end
     for _, grpKey in ipairs(QuickReply._OPACITY_GROUP_CHILDS) do
         local grp = f[grpKey]
         if grp and grp.SetAlpha then
-            grp:SetAlpha((isOfficialLayout and grpKey == "chipsBar") and 1.0 or curBgA)
+            grp:SetAlpha((isOfficialLayout and grpKey ~= "chipsBar") and curBgA or 1.0)
         end
     end
     if isOfficialLayout then
@@ -10687,20 +10744,22 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
         if f.chipsPageText and f.chipsPageText.SetAlpha then f.chipsPageText:SetAlpha(1.0) end
         if type(f.chips) == "table" then
             for _, cBtn in ipairs(f.chips) do
-                if cBtn and cBtn.SetAlpha then cBtn:SetAlpha(1.0) end
+                if cBtn and cBtn:IsShown() and cBtn.SetAlpha then cBtn:SetAlpha(1.0) end
             end
         end
         if f.msgScrollTrack and f.msgScrollTrack.SetAlpha then f.msgScrollTrack:SetAlpha(1.0) end
+        if f.msgScrollUpBtn and f.msgScrollUpBtn.SetAlpha then f.msgScrollUpBtn:SetAlpha(1.0) end
+        if f.msgScrollDownBtn and f.msgScrollDownBtn.SetAlpha then f.msgScrollDownBtn:SetAlpha(1.0) end
     end
     if f.stickyHeader then
-        f.stickyHeader._scStickyBgOpacity = curBgA
+        f.stickyHeader._scStickyBgOpacity = effBgA
         if f.stickyHeader.bgTex and isOfficialLayout then
             local sBg = (pal and pal.surfaceBg) or { 0.09, 0.11, 0.15 }
             f.stickyHeader.bgTex:SetVertexColor(sBg[1], sBg[2], sBg[3], 0.58 * curBgA)
         end
     end
     if f.headerBottomRule and f.headerBottomRule.SetAlpha then
-        local seamA = isOfficialLayout and ((targetAct or hoveredWin) and 0.65 or math.max(0.32, curBgA * 0.90)) or (0.28 * curBgA)
+        local seamA = isOfficialLayout and ((targetAct or hoveredWin) and 0.65 or math.max(0.32, curBgA * 0.90)) or 0.85
         f.headerBottomRule:SetAlpha(seamA)
         if f.headerBottomRuleRight and f.headerBottomRuleRight.SetAlpha then
             f.headerBottomRuleRight:SetAlpha(seamA)
@@ -10709,12 +10768,12 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
     if type(f._scResizeGrips) == "table" then
         for _, grip in ipairs(f._scResizeGrips) do
             if grip and grip.SetAlpha then
-                grip:SetAlpha(isOfficialLayout and ((hoveredWin and 0.65) or 0.18) or curBgA)
+                grip:SetAlpha(isOfficialLayout and ((hoveredWin and 0.65) or 0.18) or 1.0)
             end
         end
     end
     if f.msgFrame and f.msgFrame.SetVisualFade then
-        f.msgFrame:SetVisualFade(curBgA, 1.0)
+        f.msgFrame:SetVisualFade(effBgA, 1.0)
     end
     if self.UpdateFocusVisuals then
         self:UpdateFocusVisuals()
@@ -10918,6 +10977,63 @@ function QuickReply._SafeBool(obj, methodName)
     return nil
 end
 
+function QuickReply:IsMouseOrTooltipActive(f)
+    if not f then
+        return false
+    end
+    if self._activeDockedSkinEb and self._activeDockedSkinEb._scDockedToQr then
+        if self._activeDockedSkinEb.IsMouseOver and self._activeDockedSkinEb:IsMouseOver() then
+            return true
+        end
+        local sk = self._activeDockedSkinEb._scDockedSkin
+        if sk and sk.IsShown and sk:IsShown() and sk.IsMouseOver and sk:IsMouseOver() then
+            return true
+        end
+    end
+    if f.IsMouseOver and f:IsMouseOver() then
+        return true
+    end
+    if type(f._scResizeGrips) == "table" then
+        for _, g in ipairs(f._scResizeGrips) do
+            if g and g.IsShown and g:IsShown() and g.IsMouseOver and g:IsMouseOver() then
+                return true
+            end
+        end
+    end
+    if f.msgFrame and f.msgFrame._scHoveredHyperlink ~= nil then
+        return true
+    end
+    local gt = _G.GameTooltip
+    if gt and gt.IsShown and QuickReply._SafeBool(gt, "IsShown") == true and gt.GetOwner then
+        local okOwn, cur = pcall(gt.GetOwner, gt)
+        if okOwn and cur then
+            for _ = 1, 8 do
+                if type(cur) ~= "table" then
+                    break
+                end
+                if cur == f then
+                    return true
+                end
+                if cur.IsForbidden then
+                    local okF, isF = pcall(cur.IsForbidden, cur)
+                    if (not okF) or isF then
+                        break
+                    end
+                end
+                if not cur.GetParent then
+                    break
+                end
+                local okPar, par = pcall(cur.GetParent, cur)
+                if not okPar then
+                    break
+                end
+                cur = par
+            end
+        end
+    end
+    return false
+end
+
 local function ShouldQuickReplyBeFullyOpaque(selfObj, f)
     local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
     if (selfObj._ownMenuOpen and QuickReply._SafeBool(mgr, "IsAnyMenuOpen") == true)
@@ -10942,12 +11058,8 @@ local function ShouldQuickReplyBeFullyOpaque(selfObj, f)
         return true
     end
     local now = _G.GetTime and _G.GetTime() or 0
-    if (selfObj._activeDockedSkinEb and selfObj._activeDockedSkinEb._scDockedToQr
-            and selfObj._activeDockedSkinEb.IsMouseOver and selfObj._activeDockedSkinEb:IsMouseOver())
-        or (f.IsMouseOver and f:IsMouseOver())
-        or (f.msgFrame and f.msgFrame._scHoveredHyperlink ~= nil)
-        or (_G.GameTooltip and f.msgFrame and _G.GameTooltip.IsOwned and _G.GameTooltip:IsOwned(f.msgFrame))
-    then
+    local blockedHover = (selfObj.IsMouseOverHigherBlizzardBlocker and selfObj:IsMouseOverHigherBlizzardBlocker()) == true
+    if (not blockedHover) and (selfObj.IsMouseOrTooltipActive and selfObj:IsMouseOrTooltipActive(f)) then
         selfObj._lastHoverActivityAt = now
         return true
     end
@@ -11023,9 +11135,11 @@ function QuickReply:ApplyCombatFadeStep(elapsed, instant)
     else
         local _, fadeDelay = self:GetFadeDelaySettings()
         local downSpeed = (fadeDelay <= 0) and 2.8 or 1.5
-        local bSpeed = (curBg < targetBgAlpha) and 7.0 or downSpeed
-        local bStep = math.min(0.14, math.max(0.006, elapsed * bSpeed))
-        if curBg < targetBgAlpha then
+        local brightening = (curBg < targetBgAlpha)
+        local bSpeed = brightening and 9.0 or downSpeed
+        local bCap = brightening and 0.20 or 0.14
+        local bStep = math.min(bCap, math.max(0.006, elapsed * bSpeed))
+        if brightening then
             curBg = math.min(targetBgAlpha, curBg + bStep)
         else
             curBg = math.max(targetBgAlpha, curBg - bStep)
@@ -11035,17 +11149,27 @@ function QuickReply:ApplyCombatFadeStep(elapsed, instant)
     self._bgFadeTargetAlpha = targetBgAlpha
     self._bgFadeAlpha = curBg
 
+    local fadeEnabled, fadeDelay = self:GetFadeDelaySettings()
     self._combatFadeAnimating = (math.abs(curCombat - wantCombatAlpha) > 0.01)
         or (math.abs(curBg - targetBgAlpha) > 0.008)
-    if self._combatFadeAnimating and self.WakeOnUpdate then
+    if (self._combatFadeAnimating
+            or (fadeEnabled and (fadeDelay > 0) and (not fadeActive) and isActiveWindow and (not self._idleWakeHandle)))
+        and self.WakeOnUpdate
+    then
         self:WakeOnUpdate()
     end
 
+    local isOffLayout = self:IsOfficialMinimalLayout()
+    local effFrameAlpha = isOffLayout and curCombat or (curCombat * curBg)
     local dockedEb = self._activeDockedSkinEb
-    if self._lastAppliedQrAlpha ~= curCombat then
-        self._lastAppliedQrAlpha = curCombat
+    if self._lastAppliedQrAlpha == nil
+        or math.abs(self._lastAppliedQrAlpha - effFrameAlpha) >= 0.002
+        or (effFrameAlpha <= 0.001 and self._lastAppliedQrAlpha > 0)
+        or (effFrameAlpha >= 0.999 and self._lastAppliedQrAlpha < 1)
+    then
+        self._lastAppliedQrAlpha = effFrameAlpha
         if f.SetAlpha then
-            f:SetAlpha(curCombat)
+            f:SetAlpha(effFrameAlpha)
         end
     end
     self:ApplySurfaceOpacity(curBg, false)
@@ -11059,8 +11183,8 @@ function QuickReply:ApplyCombatFadeStep(elapsed, instant)
         end
     end
     if dockedEb and dockedEb._scDockedToQr and dockedEb.SetAlpha then
-        local ebAlpha = (dockedEb.HasFocus and dockedEb:HasFocus()) and 1.0 or (fadeActive and 0 or 0.01)
-        if self._lastAppliedEbAlpha ~= ebAlpha then
+        local ebAlpha = (dockedEb.HasFocus and dockedEb:HasFocus()) and effFrameAlpha or (fadeActive and 0 or 0.01)
+        if self._lastAppliedEbAlpha == nil or math.abs(self._lastAppliedEbAlpha - ebAlpha) >= 0.002 then
             self._lastAppliedEbAlpha = ebAlpha
             pcall(dockedEb.SetAlpha, dockedEb, ebAlpha)
         end
@@ -11621,8 +11745,10 @@ function QuickReply:UpdateFocusVisuals(nowSec)
     local t = nowSec or (GetTime and GetTime()) or 0
     local edges = f._focusBorderEdges
     local halo = f._focusHaloLayer
-    local opA = (self._surfaceBgAlpha ~= nil) and self._surfaceBgAlpha or 1.0
+    local isOff = self:IsOfficialMinimalLayout()
+    local opA = isOff and ((self._surfaceBgAlpha ~= nil) and self._surfaceBgAlpha or 1.0) or 1.0
     local opSig = math.floor(opA * 100 + 0.5)
+    local isOpaque = (opA >= 0.99)
 
     if isFocused then
         if self._focusActiveShown
@@ -11648,10 +11774,8 @@ function QuickReply:UpdateFocusVisuals(nowSec)
         local br = r + (1 - r) * lift
         local bg = g + (1 - g) * lift
         local bb = b + (1 - b) * lift
-        local isOpaque = (opA >= 0.99)
         local ownFocused = (not (self.IsOfficialOnlyThread and self:IsOfficialOnlyThread())) and (box and box.HasFocus and box:HasFocus() == true) == true
         local coreAlpha = 0.88 + 0.12 * wave
-        local isOff = self:IsOfficialMinimalLayout()
 
         if f.SetBackdropBorderColor then
             f:SetBackdropBorderColor(br, bg, bb, isOff and 0 or opA)
@@ -11722,10 +11846,10 @@ function QuickReply:UpdateFocusVisuals(nowSec)
         if inputWrapTarget and inputWrapTarget.SetBackdropBorderColor then
             inputWrapTarget._scInputStyleSig = nil
             local hasGrad = (not isOff) and ((inputWrapTarget._scGradBg and inputWrapTarget._scGradBg.IsShown and inputWrapTarget._scGradBg:IsShown()) == true)
-            local useOwnFocusedAlpha = ownFocused and (not isOpaque)
+            local useOwnFocusedAlpha = isOff and ownFocused and (not isOpaque)
             inputWrapTarget:SetBackdropBorderColor(br, bg, bb, useOwnFocusedAlpha and math.max(0.45, opA) or 1.0)
-            local focFillA = (isOff and not isOpaque) and math.min(0.85, math.max(0.26, opA * 0.95)) or (useOwnFocusedAlpha and opA or (isOpaque and 1.0 or 0.38))
-            inputWrapTarget:SetBackdropColor(r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05, ((not isOpaque) and hasGrad) and 0 or focFillA)
+            local focFillA = (isOff and not isOpaque) and math.min(0.85, math.max(0.26, opA * 0.95)) or 1.0
+            inputWrapTarget:SetBackdropColor(r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05, ((not isOff) and hasGrad) and 0 or focFillA)
             if inputWrapTarget._solidBg then
                 inputWrapTarget._solidBg:SetVertexColor(r * 0.11 + 0.05, g * 0.11 + 0.05, b * 0.11 + 0.05, (isOpaque and not isOff) and 1.0 or 0.0)
             end
@@ -11734,7 +11858,6 @@ function QuickReply:UpdateFocusVisuals(nowSec)
         self._focusActiveShown = false
         self._focusAnimNextAt = nil
         local inputWrapTarget = f.inputWrap or box
-        local isOff = self:IsOfficialMinimalLayout()
         local hov = ((box and box._scHovered == true) or (f.inputWrap and f.inputWrap.IsMouseOver and f.inputWrap:IsMouseOver() == true)) == true
         local dimCached = (self._focusDimR == r and self._focusDimG == g and self._focusDimB == b and self._focusDimHover == hov and self._focusDimOpSig == opSig and self._focusDimOfficial == isOff and not (inputWrapTarget and inputWrapTarget._scInputStyleSig ~= nil))
         if not dimCached then
@@ -11744,7 +11867,6 @@ function QuickReply:UpdateFocusVisuals(nowSec)
             self._focusDimHover = hov
             self._focusDimOpSig = opSig
             self._focusDimOfficial = isOff
-            local isOpaque = (opA >= 0.99)
             local dr = 0.19 + r * 0.10
             local dg = 0.20 + g * 0.10
             local db = 0.23 + b * 0.10
@@ -11789,8 +11911,8 @@ function QuickReply:UpdateFocusVisuals(nowSec)
                 local pal = ns.Theme and ns.Theme.GetPalette and ns.Theme:GetPalette() or nil
                 local inBg = (pal and pal.inputBg) or QuickReply._DEF_IN_BG
                 local hasGrad = (not isOff) and ((inputWrapTarget._scGradBg and inputWrapTarget._scGradBg.IsShown and inputWrapTarget._scGradBg:IsShown()) == true)
-                local offFillA = (isOff and not isOpaque) and math.min(0.85, opA * 0.90) or (isOpaque and 1.0 or 0.38)
-                inputWrapTarget:SetBackdropColor(inBg[1], inBg[2], inBg[3], ((not isOpaque) and hasGrad) and 0 or offFillA)
+                local offFillA = (isOff and not isOpaque) and math.min(0.85, opA * 0.90) or 1.0
+                inputWrapTarget:SetBackdropColor(inBg[1], inBg[2], inBg[3], ((not isOff) and hasGrad) and 0 or offFillA)
                 if inputWrapTarget._solidBg then
                     inputWrapTarget._solidBg:SetVertexColor(inBg[1], inBg[2], inBg[3], (isOpaque and not isOff) and 1.0 or 0.0)
                 end
@@ -13104,8 +13226,8 @@ function QuickReply:RefreshCombatLogFrame()
     if pop._modeBtns and ns.Theme then
         for tk, tBtn in pairs(pop._modeBtns) do
             local isSel = (tk == logTab)
-            ns.Theme:StyleButton(tBtn, isSel and "primary" or "default")
-            ns.Theme:SetButtonActive(tBtn, isSel, isSel and "primary" or "default")
+            ns.Theme:StyleButton(tBtn, "tab")
+            ns.Theme:SetButtonActive(tBtn, isSel, "tab")
         end
     end
     local filterKind = isAddons and (pop._addonsFilterKind or "all") or (pop._filterKind or "all")
@@ -13186,6 +13308,7 @@ end
 
 local function BuildCombatLogFrameUnsafe(self, pop)
     local Theme = ns.Theme
+    pop._scBlizzHeaderH = 36
     pop:SetSize(510, 330)
     pop:SetFrameStrata("DIALOG")
     pop:SetFrameLevel(330)
@@ -13228,11 +13351,8 @@ local function BuildCombatLogFrameUnsafe(self, pop)
     countText:SetText("(0)")
     pop.countText = countText
 
-    local btnClose = Theme:CreateButton(hdr, 20, 20, "X", "default")
-    btnClose:SetPoint("RIGHT", hdr, "RIGHT", -4, 0)
-    btnClose:SetScript("OnClick", function()
-        pop:Hide()
-    end)
+    local btnClose = Theme:CreateCloseButton(hdr, { size = 21, onClick = function() pop:Hide() end })
+    btnClose:SetPoint("RIGHT", hdr, "RIGHT", -2, 0)
     pop.btnClose = btnClose
 
     local btnHelp = Theme:CreateHelpButton(
@@ -13301,7 +13421,7 @@ local function BuildCombatLogFrameUnsafe(self, pop)
     pop._modeBtns = {}
     pop._modeOrder = {}
 
-    local combatTabBtn = Theme:CreateButton(modeBar, 140, 21, L["Combat Log"], "primary")
+    local combatTabBtn = Theme:CreateButton(modeBar, 140, 21, L["Combat Log"], "tab")
     Theme:AutoFitButton(combatTabBtn, 92, 14, 188)
     combatTabBtn:SetScript("OnClick", function()
         pop._logTab = "combat"
@@ -13311,7 +13431,7 @@ local function BuildCombatLogFrameUnsafe(self, pop)
     pop._modeBtns.combat = combatTabBtn
     pop._modeOrder[1] = combatTabBtn
 
-    local addonsTabBtn = Theme:CreateButton(modeBar, 140, 21, L["Addons & Errors"], "default")
+    local addonsTabBtn = Theme:CreateButton(modeBar, 140, 21, L["Addons & Errors"], "tab")
     Theme:AutoFitButton(addonsTabBtn, 92, 14, 188)
     addonsTabBtn:SetScript("OnClick", function()
         pop._logTab = "addons"
@@ -13649,8 +13769,9 @@ function QuickReply:ApplyCombatLogTheme()
         local bg = (p and p.windowBg) or { 0.08, 0.08, 0.09, 1.0 }
         pop._solidOpaqueBg:SetVertexColor(bg[1], bg[2], bg[3], 1.0)
     end
+    local isBlizz = ns.Theme.IsBlizzard and ns.Theme:IsBlizzard(p)
     ns.Theme:ApplyBackdrop(pop, "window", p)
-    ns.Theme:ApplyBackdrop(pop.header, "surface", p)
+    ns.Theme:ApplyBackdrop(pop.header, isBlizz and "none" or "surface", p)
     ns.Theme:ApplyBackdrop(pop.msgBg, "inset", p)
     ns.Theme:StyleButton(pop.btnClose, "default")
     if pop.btnTextSize then
@@ -13677,7 +13798,10 @@ function QuickReply:ApplyCombatLogTheme()
     if pop._modeBtns then
         local curTab = (pop._logTab == "addons") and "addons" or "combat"
         for k, tb in pairs(pop._modeBtns) do
-            ns.Theme:StyleButton(tb, (k == curTab) and "primary" or "default")
+            ns.Theme:StyleButton(tb, "tab")
+            if ns.Theme.SetButtonActive then
+                ns.Theme:SetButtonActive(tb, k == curTab, "tab")
+            end
         end
     end
     if pop._worldJumpBtn then
@@ -14573,6 +14697,7 @@ function QuickReply:OpenClosePinnedTabConfirm(threadKey, threadTitle)
     if not self._closeConfirmModal then
         local m = CreateFrame("Frame", "SocialCentralQuickReplyCloseConfirm", UIParent, "BackdropTemplate")
         m:Hide()
+        m._scBlizzHeaderH = 32
         m:SetSize(296, 136)
         m:SetClampedToScreen(true)
         table.insert(UISpecialFrames, "SocialCentralQuickReplyCloseConfirm")
@@ -14583,9 +14708,8 @@ function QuickReply:OpenClosePinnedTabConfirm(threadKey, threadTitle)
         hdr:SetPoint("TOPRIGHT", -10, -8)
         hdr:SetHeight(22)
 
-        local closeBtn = Theme:CreateButton(hdr, 20, 18, "X", "default")
+        local closeBtn = Theme:CreateCloseButton(hdr, { size = 20, onClick = function() m:Hide() end })
         closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 0, 0)
-        closeBtn:SetScript("OnClick", function() m:Hide() end)
         m.closeBtn = closeBtn
 
         local helpBtn = Theme:CreateHelpButton(
@@ -16093,6 +16217,7 @@ function QuickReply:EnsureWhispersDropdown()
     local Theme = ns.Theme
     local pop = CreateFrame("Frame", "SocialCentralQuickReplyWhispersPopup", UIParent, "BackdropTemplate")
     pop:Hide()
+    pop._scBlizzHeaderH = 22
     pop:SetSize(292, 94)
     pop:SetClampedToScreen(true)
     pop:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -16135,6 +16260,7 @@ function QuickReply:EnsureWhispersDropdown()
     topRule:SetPoint("TOPRIGHT", pop, "TOPRIGHT", -8, -23)
     topRule:SetColorTexture(0.75, 0.62, 0.30, 0.35)
     pop.topRule = topRule
+    pop._scDecoratedRules = { topRule }
 
     local botRule = pop:CreateTexture(nil, "BORDER", nil, 1)
     botRule:SetHeight(1)
@@ -16626,6 +16752,7 @@ function QuickReply:EnsureChipButton(idx, targetFrame)
         end
     end)
     cBtn:SetScript("OnEnter", function(selfBtn)
+        QuickReply:WakeOnUpdate()
         if not (GameTooltip and selfBtn._fullChipTitle) then
             return
         end
@@ -16688,6 +16815,7 @@ function QuickReply:EnsureChipButton(idx, targetFrame)
         if GameTooltip and GameTooltip:IsOwned(selfBtn) then
             GameTooltip:Hide()
         end
+        QuickReply:WakeOnUpdate()
     end)
     f.chips[idx] = cBtn
     return cBtn
@@ -16917,11 +17045,15 @@ function QuickReply:SyncVisualStyleLayout(f, force)
     self._lastSurfaceBgAlpha = nil
     self:SyncStructuralBandHeights(f)
     self:UpdateMsgBgAnchors(f)
+    self:ApplySurfaceOpacity(self._surfaceBgAlpha or (isOfficial and 0.35 or 1.0), true)
 end
 
 function QuickReply:ApplyTheme()
     local f = self.frame
     if not f or not ns.Theme then return end
+    local curStyle = self:GetChatVisualStyle()
+    local styleChangedNow = (self._lastAppliedChatStyle ~= nil and self._lastAppliedChatStyle ~= curStyle)
+    self._lastAppliedChatStyle = curStyle
     local p = ns.Theme:GetPalette()
     if f._solidOpaqueBg then
         local bg = (p and p.windowBg) or { 0.08, 0.08, 0.09, 1.0 }
@@ -17122,7 +17254,16 @@ function QuickReply:ApplyTheme()
     end
     self:InvalidateFocusVisuals()
     self:UpdateFocusVisuals()
-    self:ApplySurfaceOpacity(self._surfaceBgAlpha or 1.0, true)
+    if styleChangedNow and self.ApplyCombatFadeStep then
+        self._lastOpaqueActivityAt = (GetTime and GetTime()) or 0
+        if self.ResetIdleWakeTimer then self:ResetIdleWakeTimer() end
+        self._bgFadeAlpha = nil
+        self._lastAppliedQrAlpha = nil
+        self._lastAppliedEbAlpha = nil
+        self:ApplyCombatFadeStep(0, true)
+    else
+        self:ApplySurfaceOpacity(self._surfaceBgAlpha or (isOfficialStyle and 0.35 or 1.0), true)
+    end
     if self.tutorialDialog and self.tutorialDialog.ApplyTheme then
         self.tutorialDialog:ApplyTheme()
     end
@@ -17133,7 +17274,7 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Clean Chat & ENTER",
         target = "frame",
         badgesKey = "TOUR_COLOR_BADGES",
-        captionKey = "Translucent WoW glass & crisp colors! Click folder tabs anytime without losing movement keys — press ENTER or click below only when typing (drafts save across /reload and logout).",
+        captionKey = "Official WoW keeps authentic translucent glass & crisp lines (5s idle fade), while Inline Modern & Speech Bubbles stay clearly visible (100% -> 50% after 15s idle)! Click tabs anytime without losing movement keys — press ENTER or click below only to type (drafts save across /reload and logout).",
     },
     {
         titleKey = "Ready Tabs, Filters & Channels",
@@ -17151,7 +17292,7 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Chat Design, Lock & Opacity",
         target = "lock",
         badgesKey = "TOUR_FOCUS_BADGES",
-        captionKey = "Switch live anytime via '...' -> Chat Design between Official WoW (Minimalist), Inline Modern, and Speech Bubbles. Official WoW matches Blizzard's native high transparency smoothly when idle or hovered, and '...' -> Lock & Position locks dragging anytime.",
+        captionKey = "Switch live anytime via '...' -> Chat Design between Official WoW (Minimalist translucent glass), Inline Modern, and Speech Bubbles (100% crisp active -> 50% idle after 15s by default). Customize opacity/timers in '...' -> Visibility & Transparency or Settings, and lock dragging in '...' -> Lock & Position.",
     },
     {
         titleKey = "Minimalist Header Controls",
@@ -18101,7 +18242,7 @@ end
 
 function QuickReply:MaybeShowIdleFadePrompt()
     local s = ns.db and ns.db.settings
-    if not s or s.quickReplyIdleFade == false or s.quickReplyAutoClose == true then
+    if not s or (not self:IsIdleFadeEnabledForActiveStyle()) or s.quickReplyAutoClose == true then
         return false
     end
     local answered = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("quickReplyFadePromptAnswered"))
@@ -18112,6 +18253,7 @@ function QuickReply:MaybeShowIdleFadePrompt()
     local Theme = ns.Theme
     if not (Theme and Theme.QueueNpcIntervention) then return false end
     local decided = false
+    local isOffPrompt = self:IsOfficialMinimalLayout()
     local function MarkDone()
         if ns.SetAccountTutorialShown then
             ns:SetAccountTutorialShown("quickReplyFadePromptAnswered", true)
@@ -18127,7 +18269,7 @@ function QuickReply:MaybeShowIdleFadePrompt()
         title = L["SC Chat Transparency"],
         skipLabel = L["Auto-Close"],
         midActionLabel = L["Always Opaque"],
-        doneLabel = L["Keep Transparent (15s)"],
+        doneLabel = isOffPrompt and L["Keep Official Fade (5s)"] or L["Keep Transparent (15s)"],
         showSkipOnLast = true,
         dropIfHiddenInQueue = true,
         defaultTarget = function()
@@ -18137,7 +18279,7 @@ function QuickReply:MaybeShowIdleFadePrompt()
             local curS = ns.db and ns.db.settings
             local done = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("quickReplyFadePromptAnswered"))
                 or (curS and curS.quickReplyFadePromptAnswered == true)
-            return (not done) and (not curS or (curS.quickReplyIdleFade ~= false and curS.quickReplyAutoClose ~= true))
+            return (not done) and QuickReply:IsIdleFadeEnabledForActiveStyle() and (not curS or curS.quickReplyAutoClose ~= true)
         end,
         isAnchorVisible = function()
             return (QuickReply.frame and QuickReply.frame:IsShown()) == true
@@ -18146,7 +18288,9 @@ function QuickReply:MaybeShowIdleFadePrompt()
             {
                 title = L["SC Chat Transparency"],
                 tag = "|cff6b3b09" .. L["Idle Visibility"] .. "|r",
-                text = L["When idle, SC Chat's background matches Blizzard Official Chat transparency while keeping all chat messages easy to read — hovering or typing brings back full visibility. Which style do you prefer?\n|cff5c4a35Customize Active/Idle opacity, Always Transparent, or timers anytime in '...' -> Visibility & Transparency or Settings -> Notifications.|r"],
+                text = isOffPrompt
+                    and L["In Official WoW Minimalist, SC Chat's glass background matches Blizzard Official Chat transparency after 5s idle while keeping all messages crystal clear — hovering or typing brightens it. Which style do you prefer?\n|cff5c4a35Customize Active/Idle opacity, Always Transparent, or timers anytime in '...' -> Visibility & Transparency or Settings -> Notifications.|r"]
+                    or L["While active (hovered, scrolling, or typing), Inline Modern and Speech Bubbles stay clearly visible (100% by default). After 15s of inactivity, the window fades cleanly to 50%, letting you see the world behind it. Which style do you prefer?\n|cff5c4a35Customize Active/Idle opacity, Match Blizzard Chat, Always Transparent, or timers anytime in '...' -> Visibility & Transparency or Settings -> Notifications.|r"],
                 target = function()
                     return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.btnWindowMenu or QuickReply.frame) or nil
                 end,
@@ -18156,7 +18300,9 @@ function QuickReply:MaybeShowIdleFadePrompt()
             {
                 title = L["Translucent Idle With Saved Drafts"],
                 tag = "|cff1d4ed8" .. L["Clean Screen View"] .. "|r",
-                text = L["By default (15s idle, or pick Always Transparent), only the window background & chrome fade to Official Chat opacity so messages stay crisp — hovering, scrolling, or typing restores your Active opacity immediately."],
+                text = isOffPrompt
+                    and L["By default in Official WoW (5s idle, or pick Always Transparent), only the window background & glass chrome fade to Official Chat opacity so messages stay crisp — hovering, scrolling, or typing restores your Active scrim immediately."]
+                    or L["By default in Inline Modern & Speech Bubbles (15s idle -> 50% transparent, or pick Always Transparent), SC Chat softens cleanly when unused — hovering, clicking, scrolling, or typing restores full visibility immediately."],
                 target = function()
                     return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.btnWindowMenu or QuickReply.frame) or nil
                 end,
@@ -18164,7 +18310,7 @@ function QuickReply:MaybeShowIdleFadePrompt()
             {
                 title = L["Always Opaque or Auto-Close"],
                 tag = "|cff15803d" .. L["Full Flexibility"] .. "|r",
-                text = L["Via the top '...' menu or Settings -> Notifications you can set Always Transparent, custom fade delays (5s-120s), separate Active and Inactive opacity levels, Always Opaque, or auto-close on idle with saved drafts."],
+                text = L["Via the top '...' menu or Settings -> Notifications you can set Always Transparent (0s), custom fade delays (5s-120s), separate Active and Inactive opacity levels per Chat Design, Always Opaque, or auto-close on idle with saved drafts."],
                 target = function()
                     return (QuickReply.frame and QuickReply.frame:IsShown()) and (QuickReply.frame.btnWindowMenu or QuickReply.frame) or nil
                 end,
@@ -18175,7 +18321,7 @@ function QuickReply:MaybeShowIdleFadePrompt()
             local curS = ns.db and ns.db.settings
             if curS then
                 curS.quickReplyAutoClose = true
-                curS.quickReplyIdleFade = true
+                QuickReply:SetFadeDelaySettings(true)
             end
             MarkDone()
             QuickReply:UpdateAutoCloseButton()
@@ -18187,7 +18333,7 @@ function QuickReply:MaybeShowIdleFadePrompt()
             decided = true
             local curS = ns.db and ns.db.settings
             if curS then
-                curS.quickReplyIdleFade = false
+                QuickReply:SetFadeDelaySettings(false)
                 curS.quickReplyAutoClose = false
             end
             MarkDone()
@@ -19542,10 +19688,7 @@ local function ApplyQuickReplyFadeOption(enabled, delaySec)
     if not (ns.db and ns.db.settings) then
         return
     end
-    ns.db.settings.quickReplyIdleFade = enabled and true or false
-    if delaySec ~= nil then
-        ns.db.settings.quickReplyFadeDelay = delaySec
-    end
+    QuickReply:SetFadeDelaySettings(enabled, delaySec)
     if ns.SetAccountTutorialShown then
         ns:SetAccountTutorialShown("quickReplyFadePromptAnswered", true)
     else
@@ -19555,6 +19698,9 @@ local function ApplyQuickReplyFadeOption(enabled, delaySec)
         ns.Theme:DismissNpcGuideSilently("quick_reply_fade_prompt")
     end
     QuickReply._menuActionPicked = true
+    if QuickReply.ResetIdleWakeTimer then
+        QuickReply:ResetIdleWakeTimer()
+    end
     if enabled and delaySec == 0 then
         QuickReply._lastOpaqueActivityAt = 0
         QuickReply._lastInteractAt = 0
@@ -19573,14 +19719,21 @@ function QuickReply:ApplyOpacityLevelOption(which, val)
     if not (ns.db and ns.db.settings) then
         return
     end
+    local isOff = self:IsOfficialMinimalLayout()
     local num = math.floor((tonumber(val) or 0) + 0.5)
     if which == "active" then
-        ns.db.settings.quickReplyActiveAlpha = math.max(0, math.min(100, num))
-    else
-        if num < 0 then
-            ns.db.settings.quickReplyInactiveAlpha = -1
+        local clamped = math.max(0, math.min(100, num))
+        if isOff then
+            ns.db.settings.quickReplyActiveAlpha = clamped
         else
-            ns.db.settings.quickReplyInactiveAlpha = math.max(0, math.min(100, num))
+            ns.db.settings.quickReplyModernActiveAlpha = clamped
+        end
+    else
+        local stored = (num < 0) and -1 or math.max(0, math.min(100, num))
+        if isOff then
+            ns.db.settings.quickReplyInactiveAlpha = stored
+        else
+            ns.db.settings.quickReplyModernInactiveAlpha = stored
         end
     end
     if ns.SetAccountTutorialShown then
@@ -19592,6 +19745,9 @@ function QuickReply:ApplyOpacityLevelOption(which, val)
         ns.Theme:DismissNpcGuideSilently("quick_reply_fade_prompt")
     end
     self._menuActionPicked = true
+    if self.ResetIdleWakeTimer then
+        self:ResetIdleWakeTimer()
+    end
     self:UpdateAutoCloseButton()
     self:ApplyCombatFadeStep(0, true)
     if ns.Emit then
@@ -19631,11 +19787,13 @@ end
 
 function QuickReply:PopulateVisibilityMenu(root)
     if not root then return end
+    local isOffStyle = QuickReply:IsOfficialMinimalLayout()
+    local defDelaySec = isOffStyle and 5 or 15
     root:CreateTitle(L["Transparency After Inactivity"])
     local addRadio = root.CreateRadio or root.CreateCheckbox
     for _, sec in ipairs(QUICK_REPLY_FADE_PRESETS) do
         local lbl = (sec == 0 and L["Always transparent"])
-            or (sec == 5 and L["%d seconds (Default)"]:format(sec))
+            or (sec == defDelaySec and L["%d seconds (Default)"]:format(sec))
             or L["%d seconds"]:format(sec)
         if addRadio then
             addRadio(root, lbl, function()
@@ -19677,7 +19835,8 @@ function QuickReply:PopulateVisibilityMenu(root)
         actSub:CreateDivider()
         for _, pct in ipairs(QuickReply._ALPHA_PRESETS) do
             local pLbl = (pct == 0 and L["0% (Clear background)"])
-                or (pct == 35 and L["35% (Official WoW · Default)"])
+                or (isOffStyle and pct == 35 and L["35% (Official WoW · Default)"])
+                or ((not isOffStyle) and pct == 100 and L["100% (Crisp · Default)"])
                 or (pct == 100 and L["100% (Opaque)"])
                 or string.format("%d%%", pct)
             if subRadio then
@@ -19699,7 +19858,9 @@ function QuickReply:PopulateVisibilityMenu(root)
     local inactSub = root:CreateButton(inactSubLbl)
     if inactSub then
         local subRadio = inactSub.CreateRadio or inactSub.CreateCheckbox
-        local offDefLbl = L["Match Blizzard Official Chat (~%d%% · Default)"]:format(blizzPct)
+        local offDefLbl = isOffStyle
+            and L["Match Blizzard Official Chat (~%d%% · Default)"]:format(blizzPct)
+            or L["Match Blizzard Official Chat (~%d%%)"]:format(blizzPct)
         if subRadio then
             subRadio(inactSub, offDefLbl, function()
                 local _, _, isOffNow = QuickReply:GetTransparencyLevelSettings()
@@ -19715,6 +19876,7 @@ function QuickReply:PopulateVisibilityMenu(root)
         inactSub:CreateDivider()
         for _, pct in ipairs(QuickReply._ALPHA_PRESETS) do
             local pLbl = (pct == 0 and L["0% (Clear background)"])
+                or ((not isOffStyle) and pct == 50 and L["50% (Balanced · Default)"])
                 or (pct == 100 and L["100% (Opaque)"])
                 or string.format("%d%%", pct)
             if subRadio then
@@ -20420,14 +20582,10 @@ function QuickReply:SyncOfficialScrollbarTheme(f)
         self:SyncScrollBottomPill(f, false)
     end
     if f.msgScrollUpBtn then
-        if isOff then
-            ns.Theme:StyleButton(f.msgScrollUpBtn, "ghost")
-        end
+        ns.Theme:StyleButton(f.msgScrollUpBtn, isOff and "ghost" or "default")
     end
     if f.msgScrollDownBtn then
-        if isOff then
-            ns.Theme:StyleButton(f.msgScrollDownBtn, "ghost")
-        end
+        ns.Theme:StyleButton(f.msgScrollDownBtn, isOff and "ghost" or "default")
     end
     if f.msgScrollTrack and f.msgBg then
         f.msgScrollTrack:ClearAllPoints()
@@ -22050,11 +22208,20 @@ function QuickReply:BuildMsgViewportExtras(f, Theme)
     sBar:Hide()
     f.msgSearchBar = sBar
 
-    local closeBtn = Theme:CreateButton(sBar, 20, 19, "X", "default")
+    local closeBtn = (Theme and Theme.CreateCloseButton)
+        and Theme:CreateCloseButton(sBar, {
+            size = 19,
+            onClick = function()
+                QuickReply:ToggleMsgSearchBar(false)
+            end,
+        })
+        or Theme:CreateButton(sBar, 20, 19, "X", "default")
     closeBtn:SetPoint("RIGHT", sBar, "RIGHT", -4, 0)
-    closeBtn:SetScript("OnClick", function()
-        QuickReply:ToggleMsgSearchBar(false)
-    end)
+    if not (Theme and Theme.CreateCloseButton) then
+        closeBtn:SetScript("OnClick", function()
+            QuickReply:ToggleMsgSearchBar(false)
+        end)
+    end
     f.msgSearchCloseBtn = closeBtn
 
     local matchFs = sBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -22384,7 +22551,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
     local btnHelp = Theme:CreateHelpButton(
         header,
         L["Quick Reply Guide"],
-        L["Official WoW Tabs & Transparency: By default SC Chat uses the authentic translucent WoW look with rounded folder tabs directly on the top row (General, Party, Guild, plus World/Loot/SC) and matches Blizzard's light idle opacity, gently warming on hover/typing. Switch live via '...' -> Chat Design between Official WoW, Inline Modern, and Speech Bubbles."] .. "\n\n" .. L["Minimalist Tools & Channels: Click 'Say:' (or '/1:') right on the typing bar — or right-click General / '...' — to switch outgoing channels and feed filters. 'Whispers' collects DMs, '+' opens new chats, and '...' holds Search (Ctrl+F), Character History, Actions, Lock, Transparency & Logs."] .. "\n\n" .. L["Smart Focus & Message Superpowers: Never steals movement keys on login — press ENTER or click below to type, keeping drafts across /reload and logout. Double-click any line or bubble to quote reply, right-click for reactions/actions, use '/' or '@' autocomplete, and click the speech-bubble button inside the typing bar for 1-click Quick Replies."],
+        L["Chat Designs & Transparency: Official WoW Minimalist mirrors Blizzard's translucent glass scrim (35% active -> Blizzard chat opacity after 5s idle) while keeping text crystal clear. Inline Modern and Speech Bubbles stay clearly visible (100% active) and fade uniformly to 50% after 15s idle. Customize anytime via '...' -> Visibility & Transparency or Settings."] .. "\n\n" .. L["Minimalist Tools & Channels: Click 'Say:' (or '/1:') right on the typing bar — or right-click General / '...' — to switch outgoing channels and feed filters. 'Whispers' collects DMs, '+' opens new chats, and '...' holds Search (Ctrl+F), Character History, Actions, Lock, Transparency & Logs."] .. "\n\n" .. L["Smart Focus & Message Superpowers: Never steals movement keys on login — press ENTER or click below to type, keeping drafts across /reload and logout. Double-click any line or bubble to quote reply, right-click for reactions/actions, use '/' or '@' autocomplete, and click the speech-bubble button inside the typing bar for 1-click Quick Replies."],
         L["Click '?' anytime to launch Chromie's Quick Reply tour and optionally click 'Explore more window parts >' to inspect every control individually."],
         20
     )
@@ -23131,10 +23298,12 @@ local function BuildQuickReplyFrameUnsafe(self, f)
     end)
 
     inputBox:HookScript("OnEnter", function()
+        QuickReply:WakeOnUpdate()
         QuickReply:InvalidateFocusVisuals()
         QuickReply:UpdateFocusVisuals()
     end)
     inputBox:HookScript("OnLeave", function()
+        QuickReply:WakeOnUpdate()
         QuickReply:InvalidateFocusVisuals()
         QuickReply:UpdateFocusVisuals()
     end)
@@ -23970,7 +24139,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
                 and (not selfFrame._scDragging) and (not selfFrame._scSizing) and (not guideActive)
             then
                 local hoveringNow = (not QuickReply._combatFaded)
-                    and (selfFrame.IsMouseOver and selfFrame:IsMouseOver() == true)
+                    and (QuickReply.IsMouseOrTooltipActive and QuickReply:IsMouseOrTooltipActive(selfFrame))
                     and (not (QuickReply.IsMouseOverHigherBlizzardBlocker and QuickReply:IsMouseOverHigherBlizzardBlocker()))
                 local fadeOn, fadeDelay = QuickReply:GetFadeDelaySettings()
                 if fadeOn and (fadeDelay > 0) and (not hoveringNow) and (not QuickReply._combatFaded) and (QuickReply._bgTargetIsActive == true) then
@@ -24084,19 +24253,28 @@ local function BuildQuickReplyFrameUnsafe(self, f)
             qrF:SetScript("OnUpdate", self._onUpdateFn)
         end
     end
-    f:HookScript("OnEnter", function()
+    local function WakeQuickReplyOnHover()
         QuickReply:WakeOnUpdate()
-    end)
-    f:HookScript("OnLeave", function()
-        QuickReply:WakeOnUpdate()
-    end)
-    if f.msgFrame and f.msgFrame.HookScript then
-        f.msgFrame:HookScript("OnEnter", function() QuickReply:WakeOnUpdate() end)
-        f.msgFrame:HookScript("OnLeave", function() QuickReply:WakeOnUpdate() end)
+    end
+    for _, hoverEl in ipairs({
+        f, f.header, f.infoBar, f.chipsBar, f.msgBg, f.inputWrap, f.inputBox,
+        f.btnInputChannel, f.btnInlineQuickReplies, f.btnAllQuickReplies,
+        f.msgFrame, f.msgScrollTrack, f.msgScrollUpBtn, f.msgScrollDownBtn, f.btnScrollBottom, f.stickyHeader,
+        f.btnClose, f.btnHelp, f.btnLock, f.btnWindowMenu, f.btnNewChat,
+        f.btnWhispers, f.chipsPrevBtn, f.chipsNextBtn,
+        f.btnPinned, f.btnWorldFilter, f.btnCheckWho, f.btnMentionCfg,
+        f.btnGenChannel, f.btnGenFilter, f.btnCharHistory, f.btnMsgSearch,
+        f.btnTextSize, f.btnAskChromie, f.btnHeaderUnread, f.btnGenDropdown, f.btnThreadOpts,
+        f.replyBanner, f.replyBannerClose, f.msgSearchBar, f.msgSearchBox, f.msgSearchCloseBtn, f.dueBar,
+    }) do
+        if hoverEl and hoverEl.HookScript then
+            hoverEl:HookScript("OnEnter", WakeQuickReplyOnHover)
+            hoverEl:HookScript("OnLeave", WakeQuickReplyOnHover)
+        end
     end
     if inputBox and inputBox.HookScript then
-        inputBox:HookScript("OnEditFocusGained", function() QuickReply:WakeOnUpdate() end)
-        inputBox:HookScript("OnEditFocusLost", function() QuickReply:WakeOnUpdate() end)
+        inputBox:HookScript("OnEditFocusGained", WakeQuickReplyOnHover)
+        inputBox:HookScript("OnEditFocusLost", WakeQuickReplyOnHover)
     end
 
     f:HookScript("OnShow", function(selfFrame)
@@ -24191,6 +24369,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
             ns.Theme:SetLastActiveWindow("external")
         end
         selfFrame:SetScript("OnUpdate", nil)
+        if QuickReply.ResetIdleWakeTimer then QuickReply:ResetIdleWakeTimer() end
         QuickReply:SetCombatMousePassThrough(false)
         QuickReply._combatFadeAlpha = 1.0
         QuickReply._combatFaded = false
@@ -24417,6 +24596,8 @@ local function BuildQuickReplyFrameUnsafe(self, f)
             f._scSizeCornerIcon = g:GetNormalTexture()
         end
         local resizePoint = gd.pt
+        g:SetScript("OnEnter", function() QuickReply:WakeOnUpdate() end)
+        g:SetScript("OnLeave", function() QuickReply:WakeOnUpdate() end)
         g:SetScript("OnMouseDown", function(_, btn)
             if btn == "LeftButton" then
                 BeginQrResize(resizePoint)
@@ -27166,6 +27347,7 @@ function QuickReply:OpenConfigModal(initialTab)
     if not self._configModal then
         local m = CreateFrame("Frame", "SocialCentralQuickReplyConfigModal", UIParent, "BackdropTemplate")
         m:Hide()
+        m._scBlizzHeaderH = 34
         m:SetSize(548, 448)
         m:SetPoint("CENTER")
         table.insert(UISpecialFrames, "SocialCentralQuickReplyConfigModal")
@@ -27180,9 +27362,8 @@ function QuickReply:OpenConfigModal(initialTab)
         titleFs:SetText(L["Quick Replies, Shortcuts & Ability Macros"])
         m.titleFs = titleFs
 
-        local closeBtn = Theme:CreateButton(hdr, 22, 20, "X", "default")
+        local closeBtn = Theme:CreateCloseButton(hdr, { size = 21, onClick = function() m:Hide() end })
         closeBtn:SetPoint("RIGHT", hdr, "RIGHT", 0, 0)
-        closeBtn:SetScript("OnClick", function() m:Hide() end)
         m.closeBtn = closeBtn
 
         local helpBtn = Theme:CreateHelpButton(
@@ -27204,10 +27385,10 @@ function QuickReply:OpenConfigModal(initialTab)
             handles = { hdr, m },
         })
 
-        local tabReplies = Theme:CreateButton(m, 160, 22, L["Quick Replies"], "primary")
+        local tabReplies = Theme:CreateButton(m, 160, 22, L["Quick Replies"], "tab")
         Theme:AutoFitButton(tabReplies, 140, 18, 220)
         tabReplies:SetPoint("TOPLEFT", m, "TOPLEFT", 14, -40)
-        local tabKeys = Theme:CreateButton(m, 190, 22, L["Shortcuts & Abilities"], "default")
+        local tabKeys = Theme:CreateButton(m, 190, 22, L["Shortcuts & Abilities"], "tab")
         Theme:AutoFitButton(tabKeys, 160, 18, 250)
         tabKeys:SetPoint("LEFT", tabReplies, "RIGHT", 6, 0)
 
@@ -27779,8 +27960,10 @@ function QuickReply:OpenConfigModal(initialTab)
                 if r.delB then Theme:StyleButton(r.delB, "danger") end
             end
             local isRep = (m._activeTab ~= "keys")
-            Theme:StyleButton(tabReplies, isRep and "primary" or "default")
-            Theme:StyleButton(tabKeys, (not isRep) and "primary" or "default")
+            Theme:StyleButton(tabReplies, "tab")
+            Theme:SetButtonActive(tabReplies, isRep, "tab")
+            Theme:StyleButton(tabKeys, "tab")
+            Theme:SetButtonActive(tabKeys, not isRep, "tab")
             for _, cb in ipairs(ctxBtns) do
                 Theme:StyleButton(cb, (cb._ctxId == m._selCtx) and "primary" or "default")
             end
@@ -29231,11 +29414,29 @@ function QuickReply:Init()
                     mf._solidOpaqueBg:SetVertexColor(bg[1], bg[2], bg[3], 1.0)
                 end
                 ns.Theme:ApplyBackdrop(mf, "window", p)
+                if mf._titleFs and p then
+                    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+                    mf._titleFs:SetTextColor(gc[1], gc[2], gc[3])
+                end
                 if mf._leftCard then ns.Theme:ApplyBackdrop(mf._leftCard, "inset", p) end
                 if mf._rightCard then ns.Theme:ApplyBackdrop(mf._rightCard, "inset", p) end
                 if mf._btnAddon then ns.Theme:StyleButton(mf._btnAddon, "primary") end
                 if mf._btnOfficial then ns.Theme:StyleButton(mf._btnOfficial, "default") end
                 if mf._helpBtn and mf._helpBtn.RefreshTheme then mf._helpBtn:RefreshTheme() end
+            end
+            local qrCloseConfirm = _G.SocialCentralQuickReplyCloseConfirm
+            if qrCloseConfirm and qrCloseConfirm:IsShown() then
+                if qrCloseConfirm._solidOpaqueBg and p then
+                    local bg = p.windowBg or { 0.08, 0.08, 0.09, 1.0 }
+                    qrCloseConfirm._solidOpaqueBg:SetVertexColor(bg[1], bg[2], bg[3], 1.0)
+                end
+                ns.Theme:ApplyBackdrop(qrCloseConfirm, "window", p)
+                if qrCloseConfirm.titleFs and p then
+                    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+                    qrCloseConfirm.titleFs:SetTextColor(gc[1], gc[2], gc[3])
+                end
+                if qrCloseConfirm.closeBtn then ns.Theme:StyleButton(qrCloseConfirm.closeBtn, "default") end
+                if qrCloseConfirm.helpBtn and qrCloseConfirm.helpBtn.RefreshTheme then qrCloseConfirm.helpBtn:RefreshTheme() end
             end
             if QuickReply._configModal and QuickReply._configModal:IsShown() then
                 local cm = QuickReply._configModal
@@ -29245,6 +29446,70 @@ function QuickReply:Init()
                     ns.Theme:ApplyBackdrop(cm, "window", p)
                 end
                 if cm.RefreshModal then cm:RefreshModal() end
+            end
+            local lc = _G.SocialCentralMinimapLeftChooser
+            if lc and lc:IsShown() then
+                if lc._solidOpaqueBg and p then
+                    local bg = p.windowBg or { 0.08, 0.08, 0.09, 1.0 }
+                    lc._solidOpaqueBg:SetVertexColor(bg[1], bg[2], bg[3], 1.0)
+                end
+                ns.Theme:ApplyBackdrop(lc, "window", p)
+                if lc.title and p then
+                    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+                    lc.title:SetTextColor(gc[1], gc[2], gc[3])
+                end
+                if lc.closeBtn then ns.Theme:StyleButton(lc.closeBtn, "default") end
+                if lc.btnMain then ns.Theme:StyleButton(lc.btnMain, "primary") end
+                if lc.btnSettings then ns.Theme:StyleButton(lc.btnSettings, "default") end
+                if lc.helpBtn and lc.helpBtn.RefreshTheme then lc.helpBtn:RefreshTheme() end
+            end
+            local sm = MsgPreview.setupModal
+            if sm and sm:IsShown() then
+                if sm._solidOpaqueBg and p then
+                    local bg = p.windowBg or { 0.08, 0.08, 0.09, 1.0 }
+                    sm._solidOpaqueBg:SetVertexColor(bg[1], bg[2], bg[3], 1.0)
+                end
+                ns.Theme:ApplyBackdrop(sm, "window", p)
+                if sm.chanBox then ns.Theme:ApplyBackdrop(sm.chanBox, "inset", p) end
+                if sm.ctxBox then ns.Theme:ApplyBackdrop(sm.ctxBox, "inset", p) end
+                if sm.titleFs and p then
+                    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+                    sm.titleFs:SetTextColor(gc[1], gc[2], gc[3])
+                end
+                if sm.closeBtn then ns.Theme:StyleButton(sm.closeBtn, "default") end
+                if sm.btnSettings then ns.Theme:StyleButton(sm.btnSettings, "default") end
+                if sm.btnDisable then ns.Theme:StyleButton(sm.btnDisable, "default") end
+                if sm.btnEnable then ns.Theme:StyleButton(sm.btnEnable, "primary") end
+                if sm.SyncEnableState then sm.SyncEnableState() end
+                if sm.helpBtn and sm.helpBtn.RefreshTheme then sm.helpBtn:RefreshTheme() end
+                if ns.Theme.StyleCheckbox then
+                    for _, cb in ipairs({ sm.cbWhispers, sm.cbBNet, sm.cbGroup, sm.cbGuild, sm.cbInst, sm.cbCombat }) do
+                        if cb then ns.Theme:StyleCheckbox(cb) end
+                    end
+                end
+            end
+            local am = MsgPreview.anchorMover
+            if am and am:IsShown() then
+                ns.Theme:ApplyBackdrop(am, "window", p)
+                if am.ctrlBar then ns.Theme:ApplyBackdrop(am.ctrlBar, "surface", p) end
+                if am.doneBtn then ns.Theme:StyleButton(am.doneBtn, "primary") end
+                if am.testBtn then ns.Theme:StyleButton(am.testBtn, "default") end
+                if am.resetBtn then ns.Theme:StyleButton(am.resetBtn, "default") end
+                if am.helpBtn and am.helpBtn.RefreshTheme then am.helpBtn:RefreshTheme() end
+            end
+            local wd = QuickReply._whispersDropdown
+            if wd and wd:IsShown() then
+                if wd._solidOpaqueBg and p then
+                    local wBg = p.windowBg or { 0.08, 0.08, 0.09, 1.0 }
+                    wd._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
+                end
+                ns.Theme:ApplyBackdrop(wd, "window", p)
+                if wd.titleFs and p then
+                    local gc = p.textGold or p.accent or { 1.0, 0.82, 0.25 }
+                    wd.titleFs:SetTextColor(gc[1], gc[2], gc[3])
+                end
+                if wd.openAllBtn then ns.Theme:StyleButton(wd.openAllBtn, "default") end
+                if wd.newChatDropBtn then ns.Theme:StyleButton(wd.newChatDropBtn, "primary") end
             end
         end)
     end

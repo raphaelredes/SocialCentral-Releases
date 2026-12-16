@@ -2007,13 +2007,13 @@ local function BuildSpellPickerUnsafe(pm)
         tabWrap:SetHeight(24)
         pm._tabWrap = tabWrap
 
-        local pTabSpells = Theme:CreateButton(tabWrap, 118, 22, L["Abilities"], "primary")
+        local pTabSpells = Theme:CreateButton(tabWrap, 118, 22, L["Abilities"], "tab")
         Theme:AutoFitButton(pTabSpells, 84, 14, 150)
 
-        local pTabItems = Theme:CreateButton(tabWrap, 144, 22, L["Trinkets & Items"], "default")
+        local pTabItems = Theme:CreateButton(tabWrap, 144, 22, L["Trinkets & Items"], "tab")
         Theme:AutoFitButton(pTabItems, 104, 14, 178)
 
-        local pTabActions = Theme:CreateButton(tabWrap, 108, 22, L["Actions"], "default")
+        local pTabActions = Theme:CreateButton(tabWrap, 108, 22, L["Actions"], "tab")
         Theme:AutoFitButton(pTabActions, 80, 14, 140)
         pm._tabBtns = { spells = pTabSpells, items = pTabItems, actions = pTabActions }
         pm._tabOrder = { pTabSpells, pTabItems, pTabActions }
@@ -2084,7 +2084,8 @@ local function BuildSpellPickerUnsafe(pm)
             end
             for tk, tb in pairs(pm._tabBtns) do
                 Theme:AutoFitButton(tb, 80, 14, 178)
-                Theme:StyleButton(tb, (pm._pickerTab == tk) and "primary" or "default")
+                Theme:StyleButton(tb, "tab")
+                Theme:SetButtonActive(tb, pm._pickerTab == tk, "tab")
             end
             if pm._tabWrap and pm._tabOrder then
                 local flowH = math.max(24, Theme:FlowButtonGroup(pm._tabWrap, pm._tabOrder, 6, 4, 0))
@@ -2178,6 +2179,7 @@ local function BuildSpellPickerUnsafe(pm)
 
         pm.ApplyTheme = function()
             local p = Theme:GetPalette()
+            pm._scBlizzHeaderH = 34
             Theme:ApplyBackdrop(pm, "window", p)
             if pm._solidOpaqueBg then
                 local bg = (p and p.windowBg) or { 0.08, 0.08, 0.09, 1.0 }
@@ -2236,6 +2238,19 @@ local function MakeInlineCheckBox(parent, labelText)
         cb:SetHitRectInsets(0, -(lw + 8), 0, 0)
     end
     cb._scLbl = lbl
+    if Theme and Theme.StyleCheckbox then
+        Theme:StyleCheckbox(cb, lbl)
+        cb:HookScript("OnShow", function()
+            Theme:StyleCheckbox(cb, lbl)
+        end)
+        if Theme.RegisterListener then
+            Theme:RegisterListener(function()
+                if cb and cb.IsVisible and cb:IsVisible() then
+                    Theme:StyleCheckbox(cb, lbl)
+                end
+            end)
+        end
+    end
     return cb
 end
 
@@ -3853,6 +3868,9 @@ local function BuildManagerModalUnsafe(m)
         end
         if m._sugList and m._sugList.RefreshTheme then m._sugList:RefreshTheme() end
         if m._myList and m._myList.RefreshTheme then m._myList:RefreshTheme() end
+        if m.RefreshCombineState then m:RefreshCombineState() end
+        if m.RefreshSuggestionsList then m:RefreshSuggestionsList() end
+        if m.RefreshMyList then m:RefreshMyList() end
         Theme:StyleButton(closeBtn, "default")
         if m._textSizeBtn then
             Theme:StyleButton(m._textSizeBtn, "default")

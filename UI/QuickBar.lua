@@ -474,7 +474,7 @@ local ACTION_CATALOG = {
         id = "loot_tracker",
         isToggle = true,
         nameKey = "Group Loot Tracker",
-        descKey = "Shows who holds every dungeon drop, chest pickup, quest piece & key, and warns immediately when combinable items split.",
+        descKey = "Tracks who holds combinable progression items, map/boss-interactive items & keys, and warns when pieces split.",
         icon = "Interface\\Icons\\INV_Misc_Bag_10_Blue",
         onClick = function()
             if ns.Compat and ns.Compat.IsAddonModuleLoaded and not ns.Compat.IsAddonModuleLoaded("loottracker") then
@@ -931,8 +931,24 @@ local function PopulateActionSpecificMenu(root, act)
             end
         end)
         root:CreateCheckbox(L["Fade when idle"], function()
+            if ns.QuickReply and ns.QuickReply.IsIdleFadeEnabledForActiveStyle then
+                return ns.QuickReply:IsIdleFadeEnabledForActiveStyle()
+            end
             return IsSettingOn("quickReplyIdleFade", true)
-        end, function() ToggleSimpleSetting("quickReplyIdleFade", true, "CHAT_UPDATED") end)
+        end, function()
+            if ns.QuickReply and ns.QuickReply.IsIdleFadeEnabledForActiveStyle and ns.QuickReply.SetFadeDelaySettings then
+                local nextVal = not ns.QuickReply:IsIdleFadeEnabledForActiveStyle()
+                ns.QuickReply:SetFadeDelaySettings(nextVal)
+                ns.QuickReply._lastOpaqueActivityAt = (GetTime and GetTime()) or 0
+                if ns.QuickReply.ResetIdleWakeTimer then ns.QuickReply:ResetIdleWakeTimer() end
+                if ns.QuickReply.UpdateAutoCloseButton then ns.QuickReply:UpdateAutoCloseButton() end
+                if ns.QuickReply.ApplyCombatFadeStep then ns.QuickReply:ApplyCombatFadeStep(0, true) end
+                ns:Emit("CHAT_UPDATED")
+                ns:Emit("SETTINGS_UPDATED")
+            else
+                ToggleSimpleSetting("quickReplyIdleFade", true, "CHAT_UPDATED")
+            end
+        end)
         root:CreateCheckbox(L["Open Quick Reply on ENTER when messages are pending"], function()
             return IsSettingOn("quickReplyEnterOpen", true)
         end, function() ToggleSimpleSetting("quickReplyEnterOpen", true, "CHAT_UPDATED") end)
@@ -1083,17 +1099,11 @@ local function PopulateActionSpecificMenu(root, act)
         root:CreateCheckbox(L["Auto-open Group Loot Tracker window when combinable pieces split"], function()
             return IsSettingOn("lootTrackerAutoOpenOnSplit", false)
         end, function() ToggleSimpleSetting("lootTrackerAutoOpenOnSplit", false, "LOOT_TRACKER_UPDATED") end)
-        root:CreateCheckbox(L["Filter important drops by default (Quest pieces, Keys, Green+)"], function()
-            return IsSettingOn("lootTrackerImportantOnlyDefault", true)
-        end, function()
-            ToggleSimpleSetting("lootTrackerImportantOnlyDefault", true, "LOOT_TRACKER_UPDATED")
-            if ns.LootTrackerUI then
-                ns.LootTrackerUI.filterMode = IsSettingOn("lootTrackerImportantOnlyDefault", true) and "important" or "all"
-                if ns.LootTrackerUI.Refresh then
-                    ns.LootTrackerUI:Refresh()
-                end
-            end
-        end)
+        if ns.LootRollUI and ns.LootRollUI.OpenResultsWindow then
+            root:CreateButton(L["Open Roll Results (Dice)"], function()
+                ns.LootRollUI:OpenResultsWindow()
+            end)
+        end
         root:CreateButton(L["Open Settings"], function()
             OpenSettingsSafe("general", "loottracker")
         end)
@@ -2341,12 +2351,11 @@ function QuickBar:EnsureCustomizeModal()
     return m
 end
 
-function QuickBar:OpenCustomizeModal()
-    local m = self:EnsureCustomizeModal()
+function QuickBar:ApplyCustomizeModalTheme()
+    local m = self.customModal
     local Theme = ns.Theme
     if not (m and Theme) then return end
     local p = Theme:GetPalette()
-    Theme:PrepareTopOverlayModal(m, 855)
     m._scBlizzHeaderH = 35
     Theme:ApplyBackdrop(m, "window", p)
     ApplySolidOpaqueBg(m, p)
@@ -2355,11 +2364,20 @@ function QuickBar:OpenCustomizeModal()
     Theme:ApplyBackdrop(m.ctrlBar, "surface", p)
     Theme:ApplyBackdrop(m.listBox, "inset", p)
     Theme:StyleButton(m.closeBtn, "default")
+    if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
     Theme:StyleButton(m.resetBtn, "default")
     Theme:StyleButton(m.doneBtn, "primary")
     for _, pBtn in ipairs(m.presetBtns or {}) do
         Theme:StyleButton(pBtn, "default")
     end
+end
+
+function QuickBar:OpenCustomizeModal()
+    local m = self:EnsureCustomizeModal()
+    local Theme = ns.Theme
+    if not (m and Theme) then return end
+    Theme:PrepareTopOverlayModal(m, 855)
+    self:ApplyCustomizeModalTheme()
     m._limitHint = nil
     m:RefreshRows()
     m:Show()
@@ -2519,8 +2537,13 @@ function QuickBar:Init()
     local function RunCoalescedRefresh()
         QuickBar._refreshQueued = false
         QuickBar:Refresh()
-        if QuickBar.customModal and QuickBar.customModal:IsShown() and QuickBar.customModal.RefreshRows then
-            QuickBar.customModal:RefreshRows()
+        if QuickBar.customModal and QuickBar.customModal:IsShown() then
+            if QuickBar.ApplyCustomizeModalTheme then
+                QuickBar:ApplyCustomizeModalTheme()
+            end
+            if QuickBar.customModal.RefreshRows then
+                QuickBar.customModal:RefreshRows()
+            end
         end
         if QuickBar._pendingIntroTutorial then
             QuickBar:MaybeShowIntroTutorial()

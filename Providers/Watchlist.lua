@@ -3323,6 +3323,7 @@ local function EnsureOfficialPopupAlertBanner()
     end
     local f = CreateFrame("Frame", "SocialCentralPopupAlertBanner", UIParent, "BackdropTemplate")
     f:Hide()
+    f._scNoBlizzHeader = true
     f:SetSize(392, 66)
     f:SetPoint("TOP", UIParent, "TOP", 0, -140)
     f:EnableMouse(true)
@@ -3340,27 +3341,23 @@ local function EnsureOfficialPopupAlertBanner()
     f._solidOpaqueBg = solidBg
     if ns.Theme and ns.Theme.ApplyBackdrop then
         ns.Theme:ApplyBackdrop(f, "window")
-        if f.SetBackdropBorderColor and not (ns.Theme.IsBlizzard and ns.Theme:IsBlizzard()) then
+        if f.SetBackdropBorderColor then
             f:SetBackdropBorderColor(0.92, 0.28, 0.24, 1.0)
         end
     elseif f.SetBackdrop then
         f:SetBackdrop({
             bgFile = "Interface\\Buttons\\WHITE8X8",
-            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            tile = true,
-            tileEdge = true,
-            tileSize = 16,
-            edgeSize = 14,
-            insets = { left = 3, right = 3, top = 3, bottom = 3 },
+            edgeFile = "Interface\\Buttons\\WHITE8X8",
+            edgeSize = 1,
+            insets = { left = 1, right = 1, top = 1, bottom = 1 },
         })
         f:SetBackdropColor(0.12, 0.05, 0.05, 1.0)
         f:SetBackdropBorderColor(0.92, 0.28, 0.24, 1.0)
     end
     local warnBar = f:CreateTexture(nil, "ARTWORK", nil, 2)
-    local isBlizzWarn = ns.Theme and ns.Theme.IsBlizzard and ns.Theme:IsBlizzard()
-    warnBar:SetWidth(isBlizzWarn and 2 or 3)
-    warnBar:SetPoint("TOPLEFT", f, "TOPLEFT", isBlizzWarn and 5 or 3, isBlizzWarn and -5 or -4)
-    warnBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", isBlizzWarn and 5 or 3, isBlizzWarn and 5 or 4)
+    warnBar:SetWidth(3)
+    warnBar:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -4)
+    warnBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 3, 4)
     warnBar:SetColorTexture(0.96, 0.26, 0.24, 0.96)
     f._warnBar = warnBar
     if type(UISpecialFrames) == "table" then
@@ -3528,7 +3525,7 @@ local function CheckOfficialPopupAlert(rawName, contextKind)
     local banner = EnsureOfficialPopupAlertBanner()
     if ns.Theme and ns.Theme.ApplyBackdrop then
         ns.Theme:ApplyBackdrop(banner, "window")
-        if banner.SetBackdropBorderColor and not (ns.Theme.IsBlizzard and ns.Theme:IsBlizzard()) then
+        if banner.SetBackdropBorderColor then
             banner:SetBackdropBorderColor(0.92, 0.28, 0.24, 1.0)
         end
     end
@@ -3678,4 +3675,28 @@ function Watchlist:Init()
             HideOfficialPopupAlertBanner()
         end
     end)
+    if ns.Theme and ns.Theme.RegisterListener then
+        ns.Theme:RegisterListener(function()
+            local bf = popupAlertBanner
+            if bf and bf:IsShown() then
+                local p = ns.Theme:GetPalette()
+                ns.Theme:ApplyBackdrop(bf, "window", p)
+                if bf.SetBackdropBorderColor then
+                    bf:SetBackdropBorderColor(0.92, 0.28, 0.24, 1.0)
+                end
+                if bf._warnBar then
+                    bf._warnBar:SetWidth(3)
+                    bf._warnBar:ClearAllPoints()
+                    bf._warnBar:SetPoint("TOPLEFT", bf, "TOPLEFT", 3, -4)
+                    bf._warnBar:SetPoint("BOTTOMLEFT", bf, "BOTTOMLEFT", 3, 4)
+                end
+                if bf.closeBtn then ns.Theme:StyleButton(bf.closeBtn, "default") end
+                if bf.quickBtn and bf.quickBtn.RefreshTheme then bf.quickBtn:RefreshTheme() end
+                if bf.titleFs and p then
+                    local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+                    bf.titleFs:SetTextColor(gc[1], gc[2], gc[3])
+                end
+            end
+        end)
+    end
 end

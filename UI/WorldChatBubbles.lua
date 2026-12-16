@@ -1918,6 +1918,7 @@ local function EnsureAfkBannerFrame()
     end
     local f = CreateFrame("Frame", "SocialCentralAfkBanner", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
     f:Hide()
+    f._scNoBlizzHeader = true
     f:SetFrameStrata("MEDIUM")
     f:SetFrameLevel(45)
     f:SetClampedToScreen(true)
@@ -1971,7 +1972,9 @@ local function EnsureAfkBannerFrame()
     ico:SetTexture(_G.FRIENDS_TEXTURE_AFK or "Interface\\FriendsFrame\\StatusIcon-Away")
     f.ico = ico
 
-    local closeBtn = Theme and Theme.CreateButton and Theme:CreateButton(f, 18, 18, "X", "default") or CreateFrame("Button", nil, f)
+    local closeBtn = (Theme and Theme.CreateCloseButton and Theme:CreateCloseButton(f, { size = 20 }))
+        or (Theme and Theme.CreateButton and Theme:CreateButton(f, 18, 18, "X", "default"))
+        or CreateFrame("Button", nil, f)
     closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -7, -7)
     closeBtn:SetScript("OnClick", function()
         WorldChatBubbles._afkDismissedSession = true
@@ -2062,6 +2065,17 @@ local function LayoutAndStyleAfkBanner(tickerOnly)
         end
         if Theme and Theme.StyleButton and f.closeBtn then
             Theme:StyleButton(f.closeBtn, "default")
+        end
+        if f.topGlow and pal then
+            local ac = pal.accent or { 1.0, 0.74, 0.22 }
+            f.topGlow:SetVertexColor(ac[1], ac[2], ac[3], 0.95)
+        end
+        if f.titleTxt and pal then
+            local gc = pal.textGold or pal.accent or { 1.0, 0.85, 0.30 }
+            f.titleTxt:SetTextColor(gc[1], gc[2], gc[3])
+        end
+        if f.subTxt and pal and pal.textMuted then
+            f.subTxt:SetTextColor(pal.textMuted[1], pal.textMuted[2], pal.textMuted[3])
         end
         if fPath and fSize then
             f.titleTxt:SetFont(fPath, math.max(13, math.min(20, fSize + 1)), fFlags or "")

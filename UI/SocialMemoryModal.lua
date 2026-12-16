@@ -1709,7 +1709,8 @@ function SocialMemoryUI:Refresh(resetScroll)
     if m.tabBtns then
         for _, tb in ipairs(m.tabBtns) do
             tb:SetShown(not isPlayerView)
-            Theme:SetButtonActive(tb, (not isPlayerView) and (self._tab == tb._tabId), "default")
+            Theme:StyleButton(tb, "tab")
+            Theme:SetButtonActive(tb, (not isPlayerView) and (self._tab == tb._tabId), "tab")
         end
     end
     m.backBtn:SetShown(isPlayerView)

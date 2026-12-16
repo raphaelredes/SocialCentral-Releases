@@ -2015,9 +2015,8 @@ function LootRollUI:ApplyTheme(force)
     f._lastLootThemeKey = pKey
     ApplySolidOpaqueBg(f, p)
     Theme:ApplyBackdrop(f, "window", p)
-    local isBlizz = Theme.IsBlizzard and Theme:IsBlizzard(p)
     if f.topAccentBar then
-        f.topAccentBar:SetShown(not isBlizz)
+        f.topAccentBar:Show()
     end
     if Theme.ApplyBlizzStatusBarLook then
         Theme:ApplyBlizzStatusBarLook(f.timerFill, f.timerSpark, f, 4)

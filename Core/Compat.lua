@@ -608,7 +608,7 @@ local parseCharCache = {}
 local parseCharCacheCount = 0
 local parseForeverCache = {}
 local parseForeverCacheCount = 0
-local PARSE_CACHE_LIMIT = 2000
+local PARSE_CACHE_LIMIT = 400
 
 local function IterChildrenVararg(fn, ...)
     local n = select("#", ...)
@@ -1462,6 +1462,39 @@ local function CleanForeverUnitRealm(resolvedParsed, rawRealm)
 end
 
 -- Resolve full WoW Forever "FirstName Surname" for any unit token ("target", "mouseover", "nameplate1", "party1", etc.).
+local PLACEHOLDER_UNIT_NAMES = {
+    unknown = true,
+    unknownobject = true,
+    desconhecido = true,
+    desconocido = true,
+}
+
+--- Return true when a unit or character string is empty or a temporary client placeholder ("Unknown" / UNKNOWNOBJECT).
+function Compat.IsPlaceholderUnitName(raw)
+    if type(raw) ~= "string" then return true end
+    local clean = Compat.CleanInput and Compat.CleanInput(raw) or raw:gsub("^%s*(.-)%s*$", "%1")
+    if not clean or clean == "" then return true end
+    clean = clean:gsub("%s*%([^%)]*%)$", ""):gsub("%s*%*$", ""):gsub("^%s*(.-)%s*$", "%1")
+    if clean == "" then return true end
+    local low = clean:lower()
+    if PLACEHOLDER_UNIT_NAMES[low] then
+        return true
+    end
+    local basePart = low:match("^([^%-]+)%-")
+    if basePart and PLACEHOLDER_UNIT_NAMES[basePart] then
+        return true
+    end
+    local unkObj = Safe.String(_G.UNKNOWNOBJECT)
+    if unkObj and unkObj ~= "" and low == unkObj:lower() then
+        return true
+    end
+    local unkPlain = Safe.String(_G.UNKNOWN)
+    if unkPlain and unkPlain ~= "" and low == unkPlain:lower() then
+        return true
+    end
+    return false
+end
+
 function Compat.ResolveUnitFullName(unit, guidHint, existingFullName, fastOnly)
     if not unit or Safe.IsSecret(unit) then return nil, nil end
 
@@ -1473,14 +1506,37 @@ function Compat.ResolveUnitFullName(unit, guidHint, existingFullName, fastOnly)
             rawRealm = Safe.String(fr)
         end
     end
-    if not rawName or rawName == "" then
-        rawName = Safe.String(Safe.Call(UnitName, unit))
-    end
-    if not rawName or rawName == "" then
-        return nil, nil
+    if not rawName or rawName == "" or Compat.IsPlaceholderUnitName(rawName) then
+        local fallbackName = Safe.String(Safe.Call(UnitName, unit))
+        if fallbackName and not Compat.IsPlaceholderUnitName(fallbackName) then
+            rawName = fallbackName
+        end
     end
 
     local guid = Safe.String(guidHint) or Safe.String(Safe.Call(UnitGUID, unit))
+    if not rawName or rawName == "" or Compat.IsPlaceholderUnitName(rawName) then
+        local getUnitTry = GetUnitName and Safe.String(Safe.Call(GetUnitName, unit, true)) or nil
+        if getUnitTry and not Compat.IsPlaceholderUnitName(getUnitTry) then
+            rawName = getUnitTry
+        elseif guid and foreverNameByGuid[guid] and not Compat.IsPlaceholderUnitName(foreverNameByGuid[guid].fullName or foreverNameByGuid[guid].firstName) then
+            local rec = foreverNameByGuid[guid]
+            return rec, CleanForeverUnitRealm(rec, rawRealm)
+        elseif guid and Compat.LookupForeverFullName then
+            local cachedRec = Compat.LookupForeverFullName(guid, nil, not fastOnly)
+            if cachedRec and not Compat.IsPlaceholderUnitName(cachedRec.fullName or cachedRec.firstName) then
+                return cachedRec, CleanForeverUnitRealm(cachedRec, rawRealm)
+            end
+        end
+        if (not rawName or rawName == "" or Compat.IsPlaceholderUnitName(rawName))
+            and existingFullName and existingFullName ~= "" and not Compat.IsPlaceholderUnitName(existingFullName)
+        then
+            rawName = existingFullName
+        end
+    end
+    if not rawName or rawName == "" or Compat.IsPlaceholderUnitName(rawName) then
+        return nil, nil
+    end
+
     local function SaveResolved(parsed)
         if not parsed or not parsed.surname then return parsed end
         local rec = guid and MakeForeverRecord(parsed, guid) or parsed

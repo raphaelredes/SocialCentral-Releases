@@ -510,6 +510,7 @@ local function EnsureModal()
     end
 
     local m = CreateFrame("Frame", "SocialCentralModal", UIParent, "BackdropTemplate")
+    m._scBlizzHeaderH = 34
     m:SetSize(418, 162)
     m:SetPoint("CENTER")
     if Theme and Theme.PrepareTopOverlayModal then
@@ -804,7 +805,7 @@ function UI:OpenConfirmModal(opts)
     local m = UI._confirmModal
     if not m then
         m = CreateFrame("Frame", "SocialCentralConfirmModal", UIParent, "BackdropTemplate")
-        m._scNoBlizzHeader = true
+        m._scBlizzHeaderH = 34
         m:SetSize(400, 168)
         m:SetPoint("CENTER")
         m:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -972,6 +973,7 @@ function UI:OpenWatchlistDisambiguation(entryId)
     if not disambigModalFrame then
         local m = CreateFrame("Frame", "SocialCentralDisambigModal", UIParent, "BackdropTemplate")
         m:Hide()
+        m._scBlizzHeaderH = 44
         m:SetSize(456, 270)
         m:SetPoint("CENTER")
         PrepareTopOverlayModal(m, 845)
@@ -1013,6 +1015,7 @@ function UI:OpenWatchlistDisambiguation(entryId)
         hdrRule:SetPoint("TOPLEFT", m, "TOPLEFT", 14, -48)
         hdrRule:SetPoint("TOPRIGHT", m, "TOPRIGHT", -14, -48)
         hdrRule:SetColorTexture(0.68, 0.56, 0.28, 0.30)
+        m._scDecoratedRules = { hdrRule }
 
         m.rows = {}
         for i = 1, 8 do
@@ -1545,6 +1548,7 @@ local function OpenEventModal(prefillTitle, prefillWhen, prefillCat)
     if not eventModalFrame then
         local m = CreateFrame("Frame", "SocialCentralEventModal", UIParent, "BackdropTemplate")
         m:Hide()
+        m._scBlizzHeaderH = 34
         m:SetSize(536, 472)
         m:SetPoint("CENTER")
         PrepareTopOverlayModal(m, 840)
@@ -1558,6 +1562,7 @@ local function OpenEventModal(prefillTitle, prefillWhen, prefillCat)
         title:SetJustifyH("LEFT")
         title:SetWordWrap(false)
         title:SetText(L["Create Clan Event Call"])
+        m.title = title
 
         local topCloseBtn = Theme:CreateCloseButton(m, {
             size = 22,
@@ -1727,6 +1732,7 @@ local function OpenEventModal(prefillTitle, prefillWhen, prefillCat)
         local calLbl = calCb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         calLbl:SetPoint("LEFT", calCb, "RIGHT", 4, 0)
         calLbl:SetText(L["Also post to WoW Guild Calendar (Officers)"])
+        calCb._label = calLbl
         m.calCheck = calCb
         AddHelp(m, calLbl, L["Help: WoW Guild Calendar"], L["Attempts to register a guild signup event in Blizzard's native in-game Calendar if your guild rank allows it."], L["All SocialCentral Clan events sync safely in the addon even without officer calendar permission."])
 
@@ -1736,6 +1742,7 @@ local function OpenEventModal(prefillTitle, prefillWhen, prefillCat)
         local gchatLbl = gchatCb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         gchatLbl:SetPoint("LEFT", gchatCb, "RIGHT", 4, 0)
         gchatLbl:SetText(L["Also pre-fill Guild Chat (/g) on Save"])
+        gchatCb._label = gchatLbl
         m.gchatCheck = gchatCb
 
         local allyCb = CreateFrame("CheckButton", nil, m, "UICheckButtonTemplate")
@@ -1744,6 +1751,7 @@ local function OpenEventModal(prefillTitle, prefillWhen, prefillCat)
         local allyLbl = allyCb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         allyLbl:SetPoint("LEFT", allyCb, "RIGHT", 4, 0)
         allyLbl:SetText(L["Also share with mutually authorized Allied Guilds"])
+        allyCb._label = allyLbl
         m.allyShareCheck = allyCb
         m.allyShareLbl = allyLbl
         AddHelp(
@@ -1875,10 +1883,21 @@ local function OpenEventModal(prefillTitle, prefillWhen, prefillCat)
     end
 
     PrepareTopOverlayModal(eventModalFrame, 840)
-    Theme:ApplyBackdrop(eventModalFrame, "window")
+    local evPal = Theme:GetPalette()
+    Theme:ApplyBackdrop(eventModalFrame, "window", evPal)
+    if eventModalFrame.title and evPal then
+        local tg = evPal.textGold or evPal.accent or { 1.0, 0.85, 0.30 }
+        eventModalFrame.title:SetTextColor(tg[1], tg[2], tg[3])
+    end
     Theme:StyleButton(eventModalFrame.topCloseBtn, "default")
+    if eventModalFrame.helpBtn and eventModalFrame.helpBtn.RefreshTheme then
+        eventModalFrame.helpBtn:RefreshTheme()
+    end
     Theme:StyleButton(eventModalFrame.btnSave, "primary")
     Theme:StyleButton(eventModalFrame.btnCancel, "default")
+    for _, pb in ipairs(eventModalFrame._presetBtns or {}) do
+        Theme:StyleButton(pb, "default")
+    end
     if type(prefillCat) == "string" and CAT_LABELS[prefillCat] then
         eventModalFrame._cat = prefillCat
     end
@@ -1906,6 +1925,11 @@ local function OpenEventModal(prefillTitle, prefillWhen, prefillCat)
     local mutualList = (ns.Clan and ns.Clan.GetMutuallyAuthorizedAlliedGuilds) and ns.Clan:GetMutuallyAuthorizedAlliedGuilds() or {}
     if eventModalFrame.allyShareCheck then
         eventModalFrame.allyShareCheck:SetChecked(true)
+    end
+    if Theme.StyleCheckbox then
+        Theme:StyleCheckbox(eventModalFrame.calCheck, eventModalFrame.calCheck._label)
+        Theme:StyleCheckbox(eventModalFrame.gchatCheck, eventModalFrame.gchatCheck and eventModalFrame.gchatCheck._label)
+        Theme:StyleCheckbox(eventModalFrame.allyShareCheck, eventModalFrame.allyShareLbl)
     end
     if eventModalFrame.allyShareLbl then
         eventModalFrame.allyShareLbl:SetText((#mutualList == 1)
@@ -1935,6 +1959,7 @@ local function OpenClanInfoModal()
     if not clanInfoModalFrame then
         local m = CreateFrame("Frame", "SocialCentralClanInfoModal", UIParent, "BackdropTemplate")
         m:Hide()
+        m._scBlizzHeaderH = 34
         m:SetSize(590, 424)
         m:SetPoint("CENTER")
         PrepareTopOverlayModal(m, 840)
@@ -1948,6 +1973,7 @@ local function OpenClanInfoModal()
         title:SetJustifyH("LEFT")
         title:SetWordWrap(false)
         title:SetText(L["Clan Management & Info"])
+        m.title = title
 
         local topCloseBtn = Theme:CreateCloseButton(m, {
             size = 22,
@@ -2121,7 +2147,12 @@ local function OpenClanInfoModal()
     clanInfoModalFrame._editMode = curInfoMode
 
     PrepareTopOverlayModal(clanInfoModalFrame, 840)
-    Theme:ApplyBackdrop(clanInfoModalFrame, "window")
+    local ciPal = Theme:GetPalette()
+    Theme:ApplyBackdrop(clanInfoModalFrame, "window", ciPal)
+    if clanInfoModalFrame.title and ciPal then
+        local tg = ciPal.textGold or ciPal.accent or { 1.0, 0.85, 0.30 }
+        clanInfoModalFrame.title:SetTextColor(tg[1], tg[2], tg[3])
+    end
     Theme:StyleButton(clanInfoModalFrame.topCloseBtn, "default")
     if clanInfoModalFrame.helpBtn and clanInfoModalFrame.helpBtn.RefreshTheme then
         clanInfoModalFrame.helpBtn:RefreshTheme()
@@ -2161,6 +2192,7 @@ local function OpenDiplomacyModal(prefillGuild, prefillStance, prefillFaction)
     if not diplomacyModalFrame then
         local m = CreateFrame("Frame", "SocialCentralDiplomacyModal", UIParent, "BackdropTemplate")
         m:Hide()
+        m._scBlizzHeaderH = 34
         m:SetSize(486, 326)
         m:SetPoint("CENTER")
         PrepareTopOverlayModal(m, 840)
@@ -2174,6 +2206,7 @@ local function OpenDiplomacyModal(prefillGuild, prefillStance, prefillFaction)
         title:SetJustifyH("LEFT")
         title:SetWordWrap(false)
         title:SetText(L["Guild Diplomacy Registry"])
+        m.title = title
 
         local topCloseBtn = Theme:CreateCloseButton(m, {
             size = 22,
@@ -2312,6 +2345,7 @@ local function OpenDiplomacyModal(prefillGuild, prefillStance, prefillFaction)
         shareLbl:SetWordWrap(true)
         shareLbl:SetText(L["Authorize shared Calendar & Events with this Allied Guild (requires both guilds)"])
         m.shareEventsCheck = shareCb
+        shareCb._label = shareLbl
         m.shareEventsLbl = shareLbl
         AddHelp(
             m,
@@ -2395,7 +2429,12 @@ local function OpenDiplomacyModal(prefillGuild, prefillStance, prefillFaction)
     diplomacyModalFrame._canShareEvents = (canDip == true) or (canShare == true)
 
     PrepareTopOverlayModal(diplomacyModalFrame, 840)
-    Theme:ApplyBackdrop(diplomacyModalFrame, "window")
+    local dipPal = Theme:GetPalette()
+    Theme:ApplyBackdrop(diplomacyModalFrame, "window", dipPal)
+    if diplomacyModalFrame.title and dipPal then
+        local tg = dipPal.textGold or dipPal.accent or { 1.0, 0.85, 0.30 }
+        diplomacyModalFrame.title:SetTextColor(tg[1], tg[2], tg[3])
+    end
     Theme:StyleButton(diplomacyModalFrame.topCloseBtn, "default")
     if diplomacyModalFrame.helpBtn and diplomacyModalFrame.helpBtn.RefreshTheme then
         diplomacyModalFrame.helpBtn:RefreshTheme()
@@ -2425,6 +2464,9 @@ local function OpenDiplomacyModal(prefillGuild, prefillStance, prefillFaction)
         diplomacyModalFrame.shareEventsCheck:SetChecked((existingEntry and existingEntry.shareEvents == true) and true or false)
         local shareEnabled = (diplomacyModalFrame._stance == "ALLY") and (diplomacyModalFrame._canShareEvents == true)
         diplomacyModalFrame.shareEventsCheck:SetEnabled(shareEnabled)
+        if Theme.StyleCheckbox then
+            Theme:StyleCheckbox(diplomacyModalFrame.shareEventsCheck, diplomacyModalFrame.shareEventsLbl)
+        end
         if diplomacyModalFrame.shareEventsLbl then
             diplomacyModalFrame.shareEventsLbl:SetAlpha(shareEnabled and 1.0 or 0.45)
         end
@@ -2462,6 +2504,7 @@ function UI:OpenClanAbsenceModal()
     local f = UI._modals.clanAbsence
     if not f then
         local m = CreateFrame("Frame", "SocialCentralClanAbsenceModal", UIParent, "BackdropTemplate")
+        m._scBlizzHeaderH = 34
         m:Hide()
         m:SetSize(380, 210)
         m:SetPoint("CENTER")
@@ -2472,6 +2515,7 @@ function UI:OpenClanAbsenceModal()
         local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
         title:SetPoint("TOPLEFT", 16, -14)
         title:SetText(L["Guild Absence / Vacation"])
+        m._title = title
 
         local closeX = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
         closeX:SetPoint("TOPRIGHT", -8, -8)
@@ -2563,6 +2607,7 @@ function UI:OpenCreateGuildPollModal(onCreated)
     local f = UI._modals.guildPollCreate
     if not f then
         local m = CreateFrame("Frame", "SocialCentralCreatePollModal", UIParent, "BackdropTemplate")
+        m._scBlizzHeaderH = 34
         m:Hide()
         m:SetSize(410, 290)
         m:SetPoint("CENTER")
@@ -2573,6 +2618,7 @@ function UI:OpenCreateGuildPollModal(onCreated)
         local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
         title:SetPoint("TOPLEFT", 16, -14)
         title:SetText(L["Create Guild Poll"])
+        m._title = title
 
         local closeX = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
         closeX:SetPoint("TOPRIGHT", -8, -8)
@@ -2658,6 +2704,7 @@ function UI:OpenGuildPollsModal()
     local f = UI._modals.guildPolls
     if not f then
         local m = CreateFrame("Frame", "SocialCentralGuildPollsModal", UIParent, "BackdropTemplate")
+        m._scBlizzHeaderH = 34
         m:Hide()
         m:SetSize(450, 380)
         m:SetPoint("CENTER")
@@ -2668,6 +2715,7 @@ function UI:OpenGuildPollsModal()
         local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
         title:SetPoint("TOPLEFT", 16, -14)
         title:SetText(L["Guild Polls & Voting"])
+        m._title = title
 
         local closeX = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
         closeX:SetPoint("TOPRIGHT", -8, -8)
@@ -2805,6 +2853,7 @@ function UI:OpenGuildRecruitmentModal()
     local f = UI._modals.guildRecruit
     if not f then
         local m = CreateFrame("Frame", "SocialCentralGuildRecruitModal", UIParent, "BackdropTemplate")
+        m._scBlizzHeaderH = 34
         m:Hide()
         m:SetSize(440, 310)
         m:SetPoint("CENTER")
@@ -2815,6 +2864,7 @@ function UI:OpenGuildRecruitmentModal()
         local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
         title:SetPoint("TOPLEFT", 16, -14)
         title:SetText(L["Guild Recruitment Card"])
+        m._title = title
 
         local closeX = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
         closeX:SetPoint("TOPRIGHT", -8, -8)
@@ -2844,6 +2894,7 @@ function UI:OpenGuildRecruitmentModal()
         recLbl:SetPoint("LEFT", recCb, "RIGHT", 6, 0)
         recLbl:SetText(L["Guild is actively recruiting"])
         m.recCb = recCb
+        m._recLbl = recLbl
 
         local rLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         rLbl:SetPoint("TOPLEFT", 16, -74)
@@ -2935,6 +2986,7 @@ function UI:OpenMySocialProfileModal()
     local f = UI._modals.mySocialProfile
     if not f then
         local m = CreateFrame("Frame", "SocialCentralMyProfileModal", UIParent, "BackdropTemplate")
+        m._scBlizzHeaderH = 34
         m:Hide()
         m:SetSize(478, 286)
         m:SetPoint("CENTER")
@@ -2945,6 +2997,7 @@ function UI:OpenMySocialProfileModal()
         local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
         title:SetPoint("TOPLEFT", 16, -14)
         title:SetText(L["My Social Profile (Opt-In)"])
+        m._title = title
 
         local closeX = Theme:CreateCloseButton(m, { size = 22, onClick = function() m:Hide() end })
         closeX:SetPoint("TOPRIGHT", -8, -8)
@@ -2977,6 +3030,7 @@ function UI:OpenMySocialProfileModal()
         enLbl:SetWordWrap(false)
         enLbl:SetText(L["Share my voluntary Social Profile in tooltips"])
         m.enCb = enCb
+        m._enLbl = enLbl
 
         local roleLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         roleLbl:SetPoint("TOPLEFT", 16, -74)
@@ -3106,6 +3160,7 @@ local function OpenAllianceManagementModal()
     if not allianceModalFrame then
         local m = CreateFrame("Frame", "SocialCentralAllianceModal", UIParent, "BackdropTemplate")
         m:Hide()
+        m._scBlizzHeaderH = 34
         m:SetSize(520, 440)
         m:SetPoint("CENTER")
         PrepareTopOverlayModal(m, 840)
@@ -3119,6 +3174,7 @@ local function OpenAllianceManagementModal()
         title:SetJustifyH("LEFT")
         title:SetWordWrap(false)
         title:SetText(L["Alliance Management & Whitelist"])
+        m.title = title
 
         local topCloseBtn = Theme:CreateCloseButton(m, {
             size = 22,
@@ -3157,6 +3213,7 @@ local function OpenAllianceManagementModal()
         local chkLabel = chkEnabled:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         chkLabel:SetPoint("LEFT", chkEnabled, "RIGHT", 4, 0)
         chkLabel:SetText(L["Enable Cross-Guild Alliance"])
+        chkEnabled._label = chkLabel
         m.chkEnabled = chkEnabled
 
         -- Alliance Name input
@@ -3337,9 +3394,14 @@ local function OpenAllianceManagementModal()
     end
 
     PrepareTopOverlayModal(allianceModalFrame, 840)
-    Theme:ApplyBackdrop(allianceModalFrame, "window")
+    local alPal = Theme:GetPalette()
+    Theme:ApplyBackdrop(allianceModalFrame, "window", alPal)
+    if allianceModalFrame.title and alPal then
+        local tg = alPal.textGold or alPal.accent or { 1.0, 0.85, 0.30 }
+        allianceModalFrame.title:SetTextColor(tg[1], tg[2], tg[3])
+    end
     if allianceModalFrame.memberHolder then
-        Theme:ApplyBackdrop(allianceModalFrame.memberHolder, "inset")
+        Theme:ApplyBackdrop(allianceModalFrame.memberHolder, "inset", alPal)
     end
     if allianceModalFrame.memberScroll and allianceModalFrame.memberScroll.RefreshTheme then
         allianceModalFrame.memberScroll:RefreshTheme()
@@ -3356,6 +3418,9 @@ local function OpenAllianceManagementModal()
 
     local cfg = ns.Clan and ns.Clan.GetAllianceConfig and ns.Clan:GetAllianceConfig() or {}
     allianceModalFrame.chkEnabled:SetChecked(cfg.enabled == true)
+    if Theme.StyleCheckbox then
+        Theme:StyleCheckbox(allianceModalFrame.chkEnabled, allianceModalFrame.chkEnabled._label)
+    end
     allianceModalFrame.nameIn:SetText(cfg.name or "")
     allianceModalFrame.tokenIn:SetText(cfg.token or "")
     allianceModalFrame._accessMode = (cfg.accessMode == "ALL") and "ALL" or "WHITELIST"
@@ -4028,6 +4093,7 @@ local function CreateListRow(parent, _, rowHeight)
     row._rowSep:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 8, 0)
     row._rowSep:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -8, 0)
     row._rowSep:SetColorTexture(0.45, 0.38, 0.25, isBlizzRow and 0.22 or 0.08)
+    row._scRowSep = row._rowSep
 
     row.dotBg = row:CreateTexture(nil, "OVERLAY", nil, 2)
     row.dotBg:SetSize(11, 11)
@@ -4521,6 +4587,8 @@ local function CreateListRow(parent, _, rowHeight)
                 local curAltKey = (Store and Store.GetCurrentAltKey and Store:GetCurrentAltKey()) or Compat.CharacterKey()
                 if item.key == curAltKey then
                     GameTooltip:AddLine(L["Current Character"] .. " — " .. L["Active on this WoW Forever account."], 0.39, 0.89, 0.60, true)
+                elseif item.deleted then
+                    GameTooltip:AddLine(L["Deleted Character"] .. " — " .. L["No longer found on this account (excluded from gold and mail)."], 0.96, 0.36, 0.36, true)
                 else
                     GameTooltip:AddLine(L["Alt"] .. " — " .. L["Saved character on this WoW Forever account."], 0.62, 0.66, 0.71, true)
                 end
@@ -5779,29 +5847,32 @@ local function UpdateListRow(row, item, idx, palette)
     elseif tab == "alts" then
         local curKey = (Store and Store.GetCurrentAltKey and Store:GetCurrentAltKey()) or Compat.CharacterKey()
         local isCurrent = (item.key == curKey)
-        Theme:ApplyStatusColor(row.dot, isCurrent and "online" or "offline")
+        Theme:ApplyStatusColor(row.dot, isCurrent and "online" or (item.deleted and "busy" or "offline"))
         if row.statusBar then
-            Theme:ApplyStatusColor(row.statusBar, isCurrent and "online" or "offline")
-            row.statusBar:SetAlpha(isCurrent and 0.92 or 0.28)
+            Theme:ApplyStatusColor(row.statusBar, isCurrent and "online" or (item.deleted and "busy" or "offline"))
+            row.statusBar:SetAlpha(isCurrent and 0.92 or (item.deleted and 0.72 or 0.28))
         end
         local fac = item.faction or (Compat.ResolveCharacterFaction and Compat.ResolveCharacterFaction(item.fullName or item.name or item.key))
         local facIco = (Compat.FactionIconMarkup and Compat.FactionIconMarkup(fac, 12)) or ""
         local shownName = item.fullName or item.name or ""
+        local delBadge = (item.deleted == true) and (" |cfff54747[" .. L["Deleted"] .. "]|r") or ""
         local roleBadge = isCurrent and (" " .. (Compat.StatusIconMarkup and Compat.StatusIconMarkup("GOOD", 13) or ("|cff63e29a[" .. L["Current Character"] .. "]|r"))) or ""
         local parts = {}
+        if item.deleted then table.insert(parts, "|cfff54747" .. L["No longer exists on account"] .. "|r") end
         if item.zone and item.zone ~= "" then table.insert(parts, item.zone) end
         if item.guild and item.guild ~= "" then table.insert(parts, "<" .. item.guild .. ">") end
         table.insert(parts, Compat.FormatMoney(item.money))
         if item.itemLevel and item.itemLevel > 0 then
             table.insert(parts, "iLvl " .. item.itemLevel)
         end
-        if (tonumber(item.level) or 0) < 60 and item.rested and item.rested > 0 then
+        if (not item.deleted) and (tonumber(item.level) or 0) < 60 and item.rested and item.rested > 0 then
             table.insert(parts, L["Rested"] .. ": " .. tostring(math.floor(item.rested)) .. " XP")
         end
         table.insert(parts, Compat.FormatRelativeTime(item.lastActive, L))
         local altSub = table.concat(parts, "  ·  ")
         local compactSuffix = (isCompactRows and altSub ~= "") and ("  |cff9da7b5·  " .. altSub .. "|r") or ""
-        row.nameText:SetText(facIco .. hex .. shownName .. "|r" .. levelStr .. compactSuffix)
+        local nameHex = item.deleted and "|cff8d98a6" or hex
+        row.nameText:SetText(facIco .. nameHex .. shownName .. "|r" .. delBadge .. levelStr .. compactSuffix)
         row.subText:SetText(altSub)
         metaRightText = roleBadge
 
@@ -6012,7 +6083,7 @@ local function BuildFilteredRows()
             end
         end
     elseif activeTab == "alts" and ns.Store then
-        for _, alt in ipairs(ns.Store:GetAltsList()) do
+        for _, alt in ipairs(ns.Store:GetAltsList(nil, true)) do
             if SafeTextMatches(searchQuery, alt.fullName, alt.surname, alt.name, alt.zone, alt.guild, alt.faction) then
                 table.insert(out, alt)
             end
@@ -6673,6 +6744,7 @@ local function CreatePeerRow(parent, _, rowHeight)
     row._rowSep:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 8, 0)
     row._rowSep:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -8, 0)
     row._rowSep:SetColorTexture(0.45, 0.38, 0.25, isBlizzPeer and 0.22 or 0.08)
+    row._scRowSep = row._rowSep
 
     row.dotBg = row:CreateTexture(nil, "OVERLAY", nil, 2)
     row.dotBg:SetSize(11, 11)
@@ -7235,7 +7307,7 @@ local function UpdatePeerRow(row, item, idx, palette)
     local peerStar = isPeerFav and (Compat.FavoriteStarMarkup and Compat.FavoriteStarMarkup(13) or "") or ""
 
     if view == "lfg" then
-        SyncPeerRowLayout(row, hasClassIcon, "|cff8b949e" .. Compat.FormatRelativeTime(item.updatedAt, L) .. "|r")
+        SyncPeerRowLayout(row, hasClassIcon, "|cff8b949e" .. Compat.FormatRelativeTime(item.listedAt or item.updatedAt, L) .. "|r")
         local modeCol = (item.mode == "LFM") and "|cff58a6ff[LFM]|r" or "|cff3fb950[LFG]|r"
         local roleTag = (item.role and item.role ~= "ANY") and (" [" .. (ROLE_LABELS[item.role] or item.role) .. "]") or ""
         local keyTag = (item.keyLvl and item.keyLvl > 0) and (" |cfff2c94c+" .. item.keyLvl .. "|r") or ""
@@ -7415,6 +7487,9 @@ do
         end
         if clanPanel._heroBottomSep then
             clanPanel._heroBottomSep:SetColorTexture(ruleCol[1], ruleCol[2], ruleCol[3], 0.40)
+        end
+        if clanPanel._sidebarDiv then
+            clanPanel._sidebarDiv:SetColorTexture(ruleCol[1], ruleCol[2], ruleCol[3], 0.55)
         end
     end
 
@@ -7832,6 +7907,10 @@ do
             clanPanel.eventsScroll:SetData(events, L["No Clan event calls yet. Click '+ Event Call' to create one!"], false)
         end
     elseif clanRightView == "lfg" then
+        if clanPanel._deferredClanLfgRefresh and clanPanel.peersScroll and clanPanel.peersScroll.container and clanPanel.peersScroll.container.IsMouseOver and clanPanel.peersScroll.container:IsMouseOver() then
+            return
+        end
+        clanPanel._deferredClanLfgRefresh = false
         local lfgList = (ns.Clan and ns.Clan:GetClanLFGList(clanLfgQuery, clanLfgDungeonsOnly, clanLfgSourceFilter)) or {}
         clanPanel.peersScroll:SetData(lfgList, L["No active Clan LFG posts yet. Click '+ Clan LFG' or 'Share Queue/Key' to post!"], false)
     elseif clanRightView == "prof" then
@@ -8514,6 +8593,7 @@ local function CreateClanPanel(parent)
     sidebarDiv:SetPoint("TOPRIGHT", guildHead, "BOTTOMRIGHT", 0, -4)
     sidebarDiv:SetTexture("Interface\\Buttons\\WHITE8X8")
     sidebarDiv:SetVertexColor(0.35, 0.30, 0.22, 0.65)
+    panel._sidebarDiv = sidebarDiv
 
     local navDefs = {
         { id = "peers", label = L["Roster"], icon = "Interface\\FriendsFrame\\UI-Toast-FriendOnlineIcon" },
@@ -9607,6 +9687,23 @@ local function CreateClanPanel(parent)
 
     local peersScroll = Theme:CreateScrollList(listHolder, 42, CreatePeerRow, UpdatePeerRow)
     peersScroll.container:SetAllPoints()
+    if peersScroll.container and peersScroll.container.HookScript then
+        peersScroll.container:HookScript("OnLeave", function()
+            if panel._deferredClanLfgRefresh and clanRightView == "lfg" and UI and UI.QueueRefresh then
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0.25, function()
+                        if panel._deferredClanLfgRefresh and clanRightView == "lfg" and not (peersScroll.container:IsMouseOver()) then
+                            panel._deferredClanLfgRefresh = false
+                            UI:QueueRefresh(false, "clan")
+                        end
+                    end)
+                else
+                    panel._deferredClanLfgRefresh = false
+                    UI:QueueRefresh(false, "clan")
+                end
+            end
+        end)
+    end
 
     local eventsScroll = Theme:CreateScrollList(listHolder, 54, CreateEventRow, UpdateEventRow)
     eventsScroll.container:SetAllPoints()
@@ -10165,10 +10262,11 @@ local EMBED_HOST_SPECS = {
             end
             return groupPanel
         end,
-        updatePanel = function()
-            if groupPanel and groupPanel.Refresh then groupPanel:Refresh(false) end
+        updatePanel = function(isPassive)
+            if groupPanel and groupPanel.Refresh then groupPanel:Refresh(false, isPassive == true) end
         end,
-        reflowPanel = function()
+        reflowPanel = function(isPassive)
+            if isPassive then return end
             if groupPanel and groupPanel.browseView and groupPanel.browseView:IsShown() and groupPanel.browseView.Refresh then
                 groupPanel.browseView:Refresh(false)
             end
@@ -10181,6 +10279,7 @@ function UI:OpenGuildRosterHistoryModal()
     if not m then
         m = CreateFrame("Frame", "SocialCentralRosterHistoryModal", UIParent, "BackdropTemplate")
         m:Hide()
+        m._scBlizzHeaderH = 34
         m:SetSize(540, 420)
         m:SetPoint("CENTER")
         PrepareTopOverlayModal(m, 840)
@@ -11716,6 +11815,9 @@ local function ApplyTheme()
         end
         if UI._ReflowSocialChipsBar then UI._ReflowSocialChipsBar() end
     end
+    if frame.socialBar and frame.socialBar._sepLine then
+        frame.socialBar._sepLine:SetColorTexture(barRuleCol[1], barRuleCol[2], barRuleCol[3], 0.42)
+    end
     if frame.watchBar then
         frame.watchBar:SetFrameLevel(interactiveBase + 8)
         Theme:ApplyBackdrop(frame.watchBar, "none", p)
@@ -11758,13 +11860,19 @@ local function ApplyTheme()
     end
     if modalFrame and modalFrame:IsShown() then
         Theme:ApplyBackdrop(modalFrame, "window", p)
+        if modalFrame.title and p.textGold then
+            modalFrame.title:SetTextColor(p.textGold[1], p.textGold[2], p.textGold[3])
+        end
         if modalFrame.topCloseBtn then Theme:StyleButton(modalFrame.topCloseBtn, "default") end
+        if modalFrame.helpBtn and modalFrame.helpBtn.RefreshTheme then modalFrame.helpBtn:RefreshTheme() end
+        if modalFrame.input and Theme.StyleEditBox then Theme:StyleEditBox(modalFrame.input) end
         if modalFrame.btnSave then Theme:StyleButton(modalFrame.btnSave, "primary") end
         if modalFrame.btnCancel then Theme:StyleButton(modalFrame.btnCancel, "default") end
     end
     if eventModalFrame and eventModalFrame:IsShown() then
         Theme:ApplyBackdrop(eventModalFrame, "window", p)
         if eventModalFrame.topCloseBtn then Theme:StyleButton(eventModalFrame.topCloseBtn, "default") end
+        if eventModalFrame.helpBtn and eventModalFrame.helpBtn.RefreshTheme then eventModalFrame.helpBtn:RefreshTheme() end
         if eventModalFrame.btnSave then Theme:StyleButton(eventModalFrame.btnSave, "primary") end
         if eventModalFrame.btnCancel then Theme:StyleButton(eventModalFrame.btnCancel, "default") end
         for _, item in ipairs(eventModalFrame._catBtns or {}) do
@@ -11785,6 +11893,7 @@ local function ApplyTheme()
     if clanInfoModalFrame and clanInfoModalFrame:IsShown() then
         Theme:ApplyBackdrop(clanInfoModalFrame, "window", p)
         if clanInfoModalFrame.topCloseBtn then Theme:StyleButton(clanInfoModalFrame.topCloseBtn, "default") end
+        if clanInfoModalFrame.helpBtn and clanInfoModalFrame.helpBtn.RefreshTheme then clanInfoModalFrame.helpBtn:RefreshTheme() end
         if clanInfoModalFrame.btnSave then Theme:StyleButton(clanInfoModalFrame.btnSave, "primary") end
         if clanInfoModalFrame.btnSync then Theme:StyleButton(clanInfoModalFrame.btnSync, "default") end
         if clanInfoModalFrame.btnCancel then Theme:StyleButton(clanInfoModalFrame.btnCancel, "default") end
@@ -11793,6 +11902,7 @@ local function ApplyTheme()
     if diplomacyModalFrame and diplomacyModalFrame:IsShown() then
         Theme:ApplyBackdrop(diplomacyModalFrame, "window", p)
         if diplomacyModalFrame.topCloseBtn then Theme:StyleButton(diplomacyModalFrame.topCloseBtn, "default") end
+        if diplomacyModalFrame.helpBtn and diplomacyModalFrame.helpBtn.RefreshTheme then diplomacyModalFrame.helpBtn:RefreshTheme() end
         if diplomacyModalFrame.btnSave then Theme:StyleButton(diplomacyModalFrame.btnSave, "primary") end
         if diplomacyModalFrame.btnCancel then Theme:StyleButton(diplomacyModalFrame.btnCancel, "default") end
         if diplomacyModalFrame.tgtGuildBtn then Theme:StyleButton(diplomacyModalFrame.tgtGuildBtn, "default") end
@@ -11801,6 +11911,7 @@ local function ApplyTheme()
         Theme:ApplyBackdrop(allianceModalFrame, "window", p)
         if allianceModalFrame.memberHolder then Theme:ApplyBackdrop(allianceModalFrame.memberHolder, "inset", p) end
         if allianceModalFrame.topCloseBtn then Theme:StyleButton(allianceModalFrame.topCloseBtn, "default") end
+        if allianceModalFrame.helpBtn and allianceModalFrame.helpBtn.RefreshTheme then allianceModalFrame.helpBtn:RefreshTheme() end
         if allianceModalFrame.btnSave then Theme:StyleButton(allianceModalFrame.btnSave, "primary") end
         if allianceModalFrame.btnClose then Theme:StyleButton(allianceModalFrame.btnClose, "default") end
         if allianceModalFrame.memberScroll and allianceModalFrame.memberScroll.RefreshTheme then
@@ -11809,19 +11920,36 @@ local function ApplyTheme()
     end
     if disambigModalFrame and disambigModalFrame:IsShown() then
         Theme:ApplyBackdrop(disambigModalFrame, "window", p)
-        if disambigModalFrame.topCloseBtn then Theme:StyleButton(disambigModalFrame.topCloseBtn, "default") end
+        if disambigModalFrame.title and p.textGold then
+            disambigModalFrame.title:SetTextColor(p.textGold[1], p.textGold[2], p.textGold[3])
+        end
+        local dc = disambigModalFrame.topCloseBtn or disambigModalFrame.topClose
+        if dc then Theme:StyleButton(dc, "default") end
+        if disambigModalFrame.helpBtn and disambigModalFrame.helpBtn.RefreshTheme then disambigModalFrame.helpBtn:RefreshTheme() end
         if disambigModalFrame.btnCancel then Theme:StyleButton(disambigModalFrame.btnCancel, "default") end
+        for _, rb in ipairs(disambigModalFrame.rows or {}) do
+            Theme:StyleButton(rb, "default")
+        end
     end
     if UI._confirmModal and UI._confirmModal:IsShown() then
         Theme:ApplyBackdrop(UI._confirmModal, "window", p)
+        if UI._confirmModal.title and p.textGold then
+            UI._confirmModal.title:SetTextColor(p.textGold[1], p.textGold[2], p.textGold[3])
+        end
+        if UI._confirmModal.topCloseBtn then Theme:StyleButton(UI._confirmModal.topCloseBtn, "default") end
+        if UI._confirmModal.helpBtn and UI._confirmModal.helpBtn.RefreshTheme then UI._confirmModal.helpBtn:RefreshTheme() end
         if UI._confirmModal.btnConfirm then Theme:StyleButton(UI._confirmModal.btnConfirm, UI._confirmModal._confirmVariant or "danger") end
         if UI._confirmModal.btnCancel then Theme:StyleButton(UI._confirmModal.btnCancel, "default") end
     end
     if UI._rosterHistoryModal and UI._rosterHistoryModal:IsShown() then
         local hm = UI._rosterHistoryModal
         Theme:ApplyBackdrop(hm, "window", p)
+        if hm.title and p.textGold then
+            hm.title:SetTextColor(p.textGold[1], p.textGold[2], p.textGold[3])
+        end
         if hm.listHolder then Theme:ApplyBackdrop(hm.listHolder, "inset", p) end
         if hm.closeBtn then Theme:StyleButton(hm.closeBtn, "default") end
+        if hm.helpBtn and hm.helpBtn.RefreshTheme then hm.helpBtn:RefreshTheme() end
         if hm.clearBtn then Theme:StyleButton(hm.clearBtn, "danger") end
         if hm.copyBtn then Theme:StyleButton(hm.copyBtn, "default") end
         if hm.limitBtn then Theme:StyleButton(hm.limitBtn, "default") end
@@ -11831,13 +11959,27 @@ local function ApplyTheme()
         for _, subM in pairs(UI._modals) do
             if subM and subM:IsShown() then
                 Theme:ApplyBackdrop(subM, "window", p)
+                if subM._title and p.textGold then
+                    subM._title:SetTextColor(p.textGold[1], p.textGold[2], p.textGold[3])
+                end
                 if subM.closeX then Theme:StyleButton(subM.closeX, "default") end
+                if subM.helpBtn and subM.helpBtn.RefreshTheme then subM.helpBtn:RefreshTheme() end
                 if subM.btnSave then Theme:StyleButton(subM.btnSave, "primary") end
                 if subM.btnCancel then Theme:StyleButton(subM.btnCancel, "default") end
                 if subM.btnClose then Theme:StyleButton(subM.btnClose, "default") end
                 if subM.btnNew then Theme:StyleButton(subM.btnNew, "primary") end
                 if subM.btnCopy then Theme:StyleButton(subM.btnCopy, "default") end
                 if subM.btnClear then Theme:StyleButton(subM.btnClear, "danger") end
+                for _, item in ipairs(subM._roleBtns or {}) do
+                    Theme:StyleButton(item.btn, "default")
+                    Theme:SetButtonActive(item.btn, subM._role == item.id, "default")
+                end
+                for _, item in ipairs(subM._availBtns or {}) do
+                    Theme:StyleButton(item.btn, "default")
+                    Theme:SetButtonActive(item.btn, subM._avail == item.id, "default")
+                end
+                if subM.recCb then Theme:StyleCheckbox(subM.recCb, subM._recLbl) end
+                if subM.enCb then Theme:StyleCheckbox(subM.enCb, subM._enLbl) end
                 if subM.scroll and subM.scroll.RefreshTheme then subM.scroll:RefreshTheme() end
             end
         end
@@ -13262,8 +13404,8 @@ function UI._BuildMainFrameUnsafe()
         altsBar,
         altsBar,
         L["Help: Account Alts & Gold"],
-        L["Lists your active WoW Forever character ([Current Character]) alongside other characters (Alts) you have logged in on this account, including full FirstName Surname, rested XP, guild, zone, and combined gold."],
-        L["Character names are captured automatically on login. Right-click any alt to inspect it, copy its Web Armory URL, or remove offline snapshots."],
+        L["Lists your active WoW Forever character ([Current Character]) alongside other characters (Alts) you have logged in on this account, including full FirstName Surname, rested XP, guild, zone, and combined gold. Deleted same-faction characters are tagged [Deleted] and excluded from totals."],
+        L["Character names are captured automatically on login. Right-click any alt to inspect it, copy its Web Armory URL, toggle deleted status, or remove offline snapshots."],
         "RIGHT",
         "RIGHT",
         -2,
@@ -13294,7 +13436,7 @@ function UI._BuildMainFrameUnsafe()
                 {
                     title = L["Inspector & Quick Actions"],
                     tag = "4/4 · " .. L["Actions"],
-                    text = L["Right-click any alt row to open its equipment/professions snapshot, copy its Armory link, compare builds, or remove stale offline characters."],
+                    text = L["Right-click any alt row to open its equipment/professions snapshot, copy its Armory link, mark/restore deleted characters, or remove stale offline snapshots."],
                     target = function() return frame and frame.content end,
                 },
             },
@@ -14738,7 +14880,7 @@ function UI:_RefreshDirtyTabBadgesOnly(dirtyDomains)
 end
 
 --- Queue a coalesced refresh on the next short tick for burst background events.
-function UI:QueueRefresh(resetScroll, domains)
+function UI:QueueRefresh(resetScroll, domains, isPassive)
     local anyVisible = (frame and frame:IsShown()) and true or false
     if not anyVisible then
         for _, container in pairs(embedContainers) do
@@ -14754,6 +14896,11 @@ function UI:QueueRefresh(resetScroll, domains)
     if resetScroll then
         self._pendingResetScroll = true
     end
+    if not self._refreshQueued then
+        self._pendingPassive = (isPassive == true)
+    elseif not isPassive then
+        self._pendingPassive = false
+    end
     self:_MergeRefreshDomains(domains)
     local touchesVisibleNow = self:_DoesDomainSetTouchVisible(self._pendingDirtyAll, self._pendingDomains)
     local wantMode = touchesVisibleNow and "active" or "badge"
@@ -14767,7 +14914,14 @@ function UI:QueueRefresh(resetScroll, domains)
     local delay = 0.25
     if touchesVisibleNow then
         delay = 0.10
-        if (not self._pendingDirtyAll) and self._pendingDomains and self._pendingDomains["chat"] and activeTab == "chat" then
+        if activeTab == "clan" and clanRightView == "lfg" and not resetScroll and not self._pendingResetScroll then
+            if clanPanel and clanPanel.peersScroll and clanPanel.peersScroll.container and clanPanel.peersScroll.container.IsMouseOver and clanPanel.peersScroll.container:IsMouseOver() then
+                clanPanel._deferredClanLfgRefresh = true
+            end
+            delay = 1.4
+        elseif activeTab == "group" and groupPanel and groupPanel._view == "browse" and not resetScroll and not self._pendingResetScroll then
+            delay = 1.6
+        elseif (not self._pendingDirtyAll) and self._pendingDomains and self._pendingDomains["chat"] and activeTab == "chat" then
             local nowMono = (GetTime and GetTime()) or 0
             if self._lastChatBurstFlushAt and (nowMono - self._lastChatBurstFlushAt) < 0.20 then
                 delay = 0.15
@@ -14784,8 +14938,10 @@ function UI:QueueRefresh(resetScroll, domains)
         local doReset = self._pendingResetScroll
         local dirtyAll = self._pendingDirtyAll
         local doms = self._pendingDomains
+        local wasPassive = (self._pendingPassive == true)
         self._pendingResetScroll = false
         self._pendingDirtyAll = false
+        self._pendingPassive = false
         self._pendingDomains = self._pendingDomainsSwap or {}
         if self._pendingDomains == doms then
             self._pendingDomains = {}
@@ -14794,7 +14950,7 @@ function UI:QueueRefresh(resetScroll, domains)
         end
         self._pendingDomainsSwap = doms
         if self:_DoesDomainSetTouchVisible(dirtyAll, doms) then
-            self:Refresh(doReset, dirtyAll and "all" or doms)
+            self:Refresh(doReset, dirtyAll and "all" or doms, wasPassive)
         else
             self:_RefreshDirtyTabBadgesOnly(doms)
         end
@@ -14851,7 +15007,7 @@ end
 UI._TriggerTabRefresh = TriggerTabRefresh
 
 --- Refresh active tab state, badges, and visible list items.
-function UI:Refresh(resetScroll, dirtyDomains)
+function UI:Refresh(resetScroll, dirtyDomains, isPassive)
     local isFullRefresh = (dirtyDomains == nil)
         or (dirtyDomains == "all")
         or (type(dirtyDomains) == "table" and dirtyDomains.all == true)
@@ -14866,9 +15022,9 @@ function UI:Refresh(resetScroll, dirtyDomains)
                 end
                 panel:Show()
                 if spec.updatePanel then
-                    spec.updatePanel()
+                    spec.updatePanel(isPassive == true)
                 end
-                if spec.reflowPanel then
+                if tabKey ~= "group" and spec.reflowPanel then
                     spec.reflowPanel()
                 end
             end
@@ -15226,7 +15382,7 @@ function UI:Refresh(resetScroll, dirtyDomains)
         end
     elseif activeTab == "group" and groupPanel then
         if showGroup then
-            groupPanel:Refresh(resetScroll)
+            groupPanel:Refresh(resetScroll, isPassive == true)
         end
     elseif activeTab == "chat" and chatPanel then
         if showChat then
@@ -17878,7 +18034,7 @@ function UI:OpenEmbedded(hostFrame, allowedTabs, defaultTab, forceKeepOpen)
         if spec.updatePanel then
             spec.updatePanel()
         end
-        if spec.reflowPanel then
+        if singleKey ~= "group" and spec.reflowPanel then
             spec.reflowPanel()
         end
         if not useCombatOverlay then
@@ -18562,6 +18718,7 @@ function UI._PopulateCommandsModal(m)
             table.insert(UISpecialFrames, "SocialCentralCommandsModal")
         end
     end
+    m._scBlizzHeaderH = 34
     Theme:PrepareTopOverlayModal(m, 855, { aboveShownModals = true })
 
     local solid = m:CreateTexture(nil, "BACKGROUND", nil, -8)
@@ -19076,6 +19233,7 @@ function UI:OpenCommandsModal(tabKey, addonFilter)
     else
         m._addonFilter = "all"
     end
+    m._scBlizzHeaderH = 34
     Theme:PrepareTopOverlayModal(m, 855, { aboveShownModals = true })
     m:ApplyTheme()
     m:RenderList(true)
@@ -19108,7 +19266,7 @@ end
 
 for ev, domains in pairs(UI._EVENT_DOMAINS) do
     ns:On(ev, function()
-        UI:QueueRefresh(false, domains)
+        UI:QueueRefresh(false, domains, true)
     end)
 end
 

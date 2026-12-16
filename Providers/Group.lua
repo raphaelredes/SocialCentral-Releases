@@ -62,6 +62,9 @@ function Group:Scan()
     if not inGroup then
         self.members = {}
         self._compCache = nil
+        self._guidNameCache = {}
+        self._unresolvedScanRetries = 0
+        self._hasUnresolvedRoster = false
         self.readyCheckActive = false
         self.readyStates = {}
         self.readyStatesByGuid = {}
@@ -90,10 +93,19 @@ function Group:Scan()
     end
 
     local prevByGuid = {}
+    if type(self._guidNameCache) == "table" then
+        for cachedGuid, cachedName in pairs(self._guidNameCache) do
+            if type(cachedName) == "string" and cachedName ~= "" and not (Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(cachedName)) then
+                prevByGuid[cachedGuid] = cachedName
+            end
+        end
+    end
     if self.members then
         for _, m in ipairs(self.members) do
-            if m.guid and m.displayName and m.displayName:find("%s") then
-                prevByGuid[m.guid] = m.displayName
+            if m.guid and m.displayName and not (Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(m.displayName)) then
+                if (not prevByGuid[m.guid]) or m.displayName:find("%s") then
+                    prevByGuid[m.guid] = m.displayName
+                end
             end
         end
     end
@@ -127,6 +139,8 @@ function Group:Scan()
     local myInst = self:GetHourlyInstanceStatus()
     local nowCaps = time()
     local seen = {}
+    local hasUnresolved = false
+    self._guidNameCache = self._guidNameCache or {}
     for idx, unit in ipairs(unitTokens) do
         if UnitExists and Safe.Value(UnitExists(unit)) == true then
             local guid = Safe.String(Safe.Call(UnitGUID, unit))
@@ -135,9 +149,23 @@ function Group:Scan()
             local rawName = (resolved and resolved.fullName)
                 or Safe.String(Safe.Call(GetUnitName, unit, true))
                 or Safe.String(Safe.Call(UnitName, unit))
+            if rawName and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(rawName) then
+                rawName = nil
+            end
+            if (not rawName) and existingName then
+                rawName = existingName
+            end
             local parsed = rawName and Compat.ParseCharacterName(rawName)
-            if parsed and not seen[parsed.lookupKey] then
+            if not parsed or (Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(parsed.displayName)) then
+                hasUnresolved = true
+            elseif not seen[parsed.lookupKey] then
                 seen[parsed.lookupKey] = true
+                if guid and parsed.displayName then
+                    local cachedPrev = self._guidNameCache[guid]
+                    if (not cachedPrev) or (parsed.displayName:find("%s") and not cachedPrev:find("%s")) then
+                        self._guidNameCache[guid] = parsed.displayName
+                    end
+                end
                 if guid and Compat.CacheForeverFullName then
                     Compat.CacheForeverFullName(guid, parsed.displayName, parsed.firstName)
                 end
@@ -221,7 +249,12 @@ function Group:Scan()
                                 else
                                     noteText = (meta and meta.note and meta.note ~= "") and (L["Note: %s"]:format(meta.note)) or L["In your group! Flagged as Avoid."]
                                 end
-                                ns:Print("|cffff4d4d[!] %s:|r %s (%s) — %s", L["Avoid Warning"], parsed.displayName, item.role or "", noteText)
+                                local roleBadge = (item.role == "TANK" and L["Tank"])
+                                    or (item.role == "HEALER" and L["Healer"])
+                                    or (item.role == "DAMAGER" and L["DPS"])
+                                    or nil
+                                local rolePart = roleBadge and (" (" .. roleBadge .. ")") or ""
+                                ns:Print("|cffff4d4d[!] %s:|r %s%s — %s", L["Avoid Warning"], parsed.displayName, rolePart, noteText)
                                 local nowMono = (GetTime and GetTime()) or time()
                                 if PlaySound and SOUNDKIT and (SOUNDKIT.RAID_WARNING or 8959) and (nowMono - (self._lastAvoidSoundAt or 0)) >= 3.0 then
                                     self._lastAvoidSoundAt = nowMono
@@ -233,6 +266,7 @@ function Group:Scan()
                                     sourceTag = L["Avoid Warning"],
                                     sender = parsed.displayName,
                                     senderClass = item.classFile,
+                                    senderRole = (item.role and item.role ~= "NONE") and item.role or nil,
                                     lookupKey = parsed.lookupKey,
                                     text = noteText,
                                     ts = time(),
@@ -323,8 +357,25 @@ function Group:Scan()
 
     self.members = nextList
     self._compCache = nil
+    self._hasUnresolvedRoster = hasUnresolved
+    if hasUnresolved then
+        local retries = self._unresolvedScanRetries or 0
+        if retries < 8 and not self._unresolvedRetryPending and C_Timer and C_Timer.After then
+            self._unresolvedScanRetries = retries + 1
+            self._unresolvedRetryPending = true
+            C_Timer.After(0.75, function()
+                Group._unresolvedRetryPending = nil
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+                if Compat.IsInGroup() then
+                    Group:Scan()
+                end
+            end)
+        end
+    else
+        self._unresolvedScanRetries = 0
+    end
     if self.OnActiveRunRosterUpdated then
-        self:OnActiveRunRosterUpdated(true)
+        self:OnActiveRunRosterUpdated(true, hasUnresolved)
     end
     if Compat.IsInGroup() and ns.Clan and ns.Clan.BroadcastGroupInstanceCap then
         ns.Clan:BroadcastGroupInstanceCap(myInst and myInst.used or 0, myInst and myInst.max or 5)
@@ -979,6 +1030,7 @@ local function ExtractCleanPlayerFromSysArg(rawWho)
     end
     who = who:gsub("[%.!]+$", ""):gsub("^%s+", ""):gsub("%s+$", "")
     if who == "" or who:find("|", 1, true) then return nil end
+    if Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(who) then return nil end
     return who
 end
 
@@ -1119,9 +1171,14 @@ end
 
 function Group:AddLeaverToAvoidList(rawTarget, isAuto)
     if type(rawTarget) ~= "string" or rawTarget == "" then return false end
+    if Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(rawTarget) then
+        return false
+    end
     local parsed = Compat and Compat.ParseCharacterName and Compat.ParseCharacterName(rawTarget) or nil
     local key = (parsed and parsed.lookupKey) or rawTarget:lower()
-    if not key or key == "" then return false end
+    if not key or key == "" or (Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(key)) then
+        return false
+    end
     if Compat and Compat.IsMe and Compat.IsMe((parsed and parsed.displayName) or rawTarget) then
         return false
     end
@@ -1160,6 +1217,9 @@ function Group:TriggerEarlyLeaverNotification(run, rec)
     run._leaverAlertedKeys[rec.k] = true
 
     local dispName = rec.n or rec.k
+    if Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(dispName) then
+        return
+    end
     local noteSummary = self:BuildLeaverAvoidNote(run, rec)
     self._earlyLeaverDetails = self._earlyLeaverDetails or {}
     self._earlyLeaverDetails[rec.k] = {
@@ -1191,6 +1251,7 @@ function Group:TriggerEarlyLeaverNotification(run, rec)
                 sourceTag = L["Early Leaver (Auto-Avoid)"],
                 sender = dispName,
                 senderClass = rec.c,
+                senderRole = (rec.r and rec.r ~= "NONE") and rec.r or nil,
                 lookupKey = rec.k,
                 text = noteSummary .. " · " .. L["Added to Avoid List"],
                 ts = time(),
@@ -1221,6 +1282,7 @@ function Group:TriggerEarlyLeaverNotification(run, rec)
             sourceTag = L["Early Leaver"],
             sender = dispName,
             senderClass = rec.c,
+            senderRole = (rec.r and rec.r ~= "NONE") and rec.r or nil,
             lookupKey = rec.k,
             text = noteSummary .. " — " .. L["Before final or all bosses died."],
             ts = time(),
@@ -1339,6 +1401,7 @@ end
 
 function Group:ScheduleEarlyLeaverCheck(run, rec, explicitSysLeave)
     if not (run and run.started and rec and rec.k) then return end
+    if Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(rec.n or rec.k) then return end
     if not self:IsLeaverVerificationEnabled() then return end
     if run.completed or run.finalBossKilled or run.allBossesKilled then return end
     if run.disbandedAt and (time() - run.disbandedAt) <= 15 then return end
@@ -2014,18 +2077,14 @@ function Group:FormatCopperCompact(copper)
 end
 
 local function IsPlaceholderUnitName(raw)
+    if Compat and Compat.IsPlaceholderUnitName then
+        return Compat.IsPlaceholderUnitName(raw)
+    end
     if type(raw) ~= "string" or raw == "" then
         return true
     end
     local low = raw:lower()
-    if low == "unknown" or low == "desconhecido" or low == "desconocido" then
-        return true
-    end
-    local unkObj = Safe.String(_G.UNKNOWNOBJECT)
-    if unkObj and low == unkObj:lower() then
-        return true
-    end
-    return false
+    return low == "unknown" or low == "desconhecido" or low == "desconocido"
 end
 
 local function ResolveDeathMemberKey(run, u)
@@ -2434,7 +2493,7 @@ function Group:ClearDungeonHistory()
     return true
 end
 
-function Group:CaptureActiveRunMembers(isInitial)
+function Group:CaptureActiveRunMembers(isInitial, hasUnresolved)
     local run = self._activeRun
     if not run then return end
     run.membersByKey = run.membersByKey or {}
@@ -2446,7 +2505,7 @@ function Group:CaptureActiveRunMembers(isInitial)
     local liveCount = 0
     local joinedNew = false
     for _, m in ipairs(self.members or {}) do
-        if m and m.lookupKey then
+        if m and m.lookupKey and not IsPlaceholderUnitName(m.displayName or m.lookupKey) then
             liveCount = liveCount + 1
             liveKeys[m.lookupKey] = true
             if m.guid then
@@ -2520,18 +2579,24 @@ function Group:CaptureActiveRunMembers(isInitial)
         local leftNow = 0
         for prevKey in pairs(run.presentKeys) do
             if not liveKeys[prevKey] and prevKey ~= run.myKey then
-                leftNow = leftNow + 1
-                local rec = run.membersByKey[prevKey]
-                if rec then
-                    local wasKicked = run.recentKicks and run.recentKicks[prevKey] and (now - run.recentKicks[prevKey]) <= 20
-                    if wasKicked then
-                        rec.lv = nil
-                        rec.kicked = true
-                    elseif not isCompleted and not recentDisband then
-                        rec.lv = true
-                        rec.lvBoss = run.bossKills or 0
-                        rec.lvReq = run.expectedBosses
-                        self:ScheduleEarlyLeaverCheck(run, rec, false)
+                local wasSysLeft = run.recentSysLeaves and run.recentSysLeaves[prevKey]
+                local wasKicked = run.recentKicks and run.recentKicks[prevKey] and (now - run.recentKicks[prevKey]) <= 20
+                if hasUnresolved and not wasSysLeft and not wasKicked then
+                    -- A party member is still resolving ("Unknown") after loading or roster change: hold prevKey until resolved.
+                    liveKeys[prevKey] = true
+                else
+                    leftNow = leftNow + 1
+                    local rec = run.membersByKey[prevKey]
+                    if rec then
+                        if wasKicked then
+                            rec.lv = nil
+                            rec.kicked = true
+                        elseif not isCompleted and not recentDisband and not IsPlaceholderUnitName(rec.n or rec.k) then
+                            rec.lv = true
+                            rec.lvBoss = run.bossKills or 0
+                            rec.lvReq = run.expectedBosses
+                            self:ScheduleEarlyLeaverCheck(run, rec, false)
+                        end
                     end
                 end
             end
@@ -2751,31 +2816,37 @@ function Group:FinalizeActiveDungeonRun(reason, silent)
     local memberList = {}
     local roleRank = { TANK = 1, HEALER = 2, DAMAGER = 3, NONE = 4 }
     for mk, m in pairs(run.membersByKey or {}) do
-        if m.lv and not (run._leaverAlertedKeys and run._leaverAlertedKeys[mk]) and (isCompleted or run.disbandedAt ~= nil) then
+        if IsPlaceholderUnitName(m.n or mk) then
             m.lv = nil
             m.lvBoss = nil
             m.lvReq = nil
-        end
-        local mDm = m.k and dmLive[m.k]
-        if m.deaths and m.deaths > 0 then
-            m.d = m.deaths
-        end
-        m.deaths = nil
-        if mDm then
-            if (mDm.dmg or 0) > 0 then
-                m.dmg = mDm.dmg
-                m.dps = math.floor((mDm.dmg / combatDur) + 0.5)
+        else
+            if m.lv and not (run._leaverAlertedKeys and run._leaverAlertedKeys[mk]) and (isCompleted or run.disbandedAt ~= nil) then
+                m.lv = nil
+                m.lvBoss = nil
+                m.lvReq = nil
             end
-            if (mDm.heal or 0) > 0 then
-                m.heal = mDm.heal
-                m.hps = math.floor((mDm.heal / combatDur) + 0.5)
+            local mDm = m.k and dmLive[m.k]
+            if m.deaths and m.deaths > 0 then
+                m.d = m.deaths
             end
-            if (mDm.tkn or 0) > 0 then m.tkn = mDm.tkn end
-            if (mDm.intr or 0) > 0 then m.intr = mDm.intr end
-            if (mDm.disp or 0) > 0 then m.disp = mDm.disp end
-            if (mDm.d or 0) > (m.d or 0) then m.d = mDm.d end
+            m.deaths = nil
+            if mDm then
+                if (mDm.dmg or 0) > 0 then
+                    m.dmg = mDm.dmg
+                    m.dps = math.floor((mDm.dmg / combatDur) + 0.5)
+                end
+                if (mDm.heal or 0) > 0 then
+                    m.heal = mDm.heal
+                    m.hps = math.floor((mDm.heal / combatDur) + 0.5)
+                end
+                if (mDm.tkn or 0) > 0 then m.tkn = mDm.tkn end
+                if (mDm.intr or 0) > 0 then m.intr = mDm.intr end
+                if (mDm.disp or 0) > 0 then m.disp = mDm.disp end
+                if (mDm.d or 0) > (m.d or 0) then m.d = mDm.d end
+            end
+            memberList[#memberList + 1] = m
         end
-        memberList[#memberList + 1] = m
     end
     table.sort(memberList, function(a, b)
         local ra, rb = roleRank[a.r or "NONE"] or 4, roleRank[b.r or "NONE"] or 4
@@ -3304,7 +3375,7 @@ function Group:CheckActiveDungeonRunZone()
     end
 end
 
-function Group:OnActiveRunRosterUpdated(inGroupNow)
+function Group:OnActiveRunRosterUpdated(inGroupNow, hasUnresolved)
     local run = self._activeRun
     if not run then
         if not inGroupNow then
@@ -3332,7 +3403,7 @@ function Group:OnActiveRunRosterUpdated(inGroupNow)
         end
         return
     end
-    self:CaptureActiveRunMembers(false)
+    self:CaptureActiveRunMembers(false, hasUnresolved)
 end
 
 function Group:OnDungeonRunCombatStart()
