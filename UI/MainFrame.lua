@@ -17669,6 +17669,33 @@ function UI:ShouldBlockFriendsTooltip(selfTip)
     if not selfTip or not IsSafeHostObj(selfTip, true) then
         return false, nil
     end
+    -- Never let a Blizzard friend card float over SC Chat unless a visible Blizzard UI sits above SC Chat.
+    local qrFrame = ns.QuickReply and ns.QuickReply.frame
+    if qrFrame and qrFrame.IsShown and qrFrame:IsShown() and qrFrame.IsMouseOver and qrFrame:IsMouseOver() then
+        local qrBlockedByHigher = ns.QuickReply.IsMouseOverHigherBlizzardBlocker
+            and ns.QuickReply:IsMouseOverHigherBlizzardBlocker(true)
+        if not qrBlockedByHigher then
+            return true, nil
+        end
+    end
+    -- Friend cards belong to a visible Social window ('O'); with none visible, the card is stale.
+    local anySocialVisible = false
+    for _, socHost in ipairs({ _G.SocialUIFrame, _G.FriendsFrame }) do
+        if socHost and IsSafeHostObj(socHost, true) and socHost.IsVisible and socHost:IsVisible() then
+            local effA = 1
+            if socHost.GetEffectiveAlpha then
+                local okE, rawE = pcall(socHost.GetEffectiveAlpha, socHost)
+                effA = (okE and Safe and Safe.Number and Safe.Number(rawE)) or 1
+            end
+            if effA > 0.01 then
+                anySocialVisible = true
+                break
+            end
+        end
+    end
+    if not anySocialVisible then
+        return true, nil
+    end
     local candidates = {}
     local function addCand(obj)
         if obj and IsSafeHostObj(obj, true) then
@@ -17755,6 +17782,15 @@ function UI:EnsureFriendsTooltipGuard()
         if hooksecurefunc and type(ft.Show) == "function" and not ft._scGuardShowHooked then
             ft._scGuardShowHooked = true
             hooksecurefunc(ft, "Show", HandleFriendsTooltipGuard)
+        end
+        if ft.HookScript and not ft._scGuardUpdateHooked then
+            ft._scGuardUpdateHooked = true
+            ft:HookScript("OnUpdate", function(selfTip, elapsed)
+                selfTip._scGuardAccum = (selfTip._scGuardAccum or 0) + (elapsed or 0)
+                if selfTip._scGuardAccum < 0.15 then return end
+                selfTip._scGuardAccum = 0
+                HandleFriendsTooltipGuard(selfTip)
+            end)
         end
         if hooksecurefunc and type(ft.SetPoint) == "function" and not ft._scGuardSetPointHooked then
             ft._scGuardSetPointHooked = true

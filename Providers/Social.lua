@@ -2181,8 +2181,11 @@ local function ApplyBlizzardToastSuppressionToFrame(hideNow)
             touchedBlizzardToastFrames[bf] = true
         end
         if not inCombatNow then
-            local function SuppressToastMouseNode(node)
+            local visitedToast = {}
+            local function SuppressToastMouseNode(node, depth)
+                if not node or (depth or 0) <= 0 or visitedToast[node] then return end
                 if not CanAccessBlizzardToastFrame(node) then return end
+                visitedToast[node] = true
                 local isProtNode = false
                 if node.IsProtected then
                     local okP, prot = pcall(node.IsProtected, node)
@@ -2207,17 +2210,18 @@ local function ApplyBlizzardToastSuppressionToFrame(hideNow)
                 if node.EnableMouseWheel then
                     pcall(node.EnableMouseWheel, node, false)
                 end
-            end
-            SuppressToastMouseNode(bf)
-            if bf.GetChildren then
-                local function SuppressToastChildrenVararg(...)
-                    local n = select("#", ...)
-                    for ci = 1, n do
-                        SuppressToastMouseNode(select(ci, ...))
+                if (depth or 0) > 1 and node.GetChildren then
+                    local nextD = (depth or 1) - 1
+                    local function SuppressToastChildrenVararg(...)
+                        local n = select("#", ...)
+                        for ci = 1, n do
+                            SuppressToastMouseNode(select(ci, ...), nextD)
+                        end
                     end
+                    pcall(function() SuppressToastChildrenVararg(node:GetChildren()) end)
                 end
-                pcall(function() SuppressToastChildrenVararg(bf:GetChildren()) end)
             end
+            SuppressToastMouseNode(bf, 6)
         end
         local isProt = false
         if bf.IsProtected then

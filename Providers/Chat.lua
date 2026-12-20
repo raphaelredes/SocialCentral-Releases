@@ -12330,12 +12330,32 @@ function Chat:SetReadyDefaultTabDismissed(threadKey, dismissed)
     end
 end
 
+function Chat:IsInActivePartyGroup()
+    if Compat.IsInRaid and Compat.IsInRaid() == true then
+        return false
+    end
+    if not (Compat.IsInGroup and Compat.IsInGroup() == true) then
+        return false
+    end
+    local numMembers = (Compat.GetNumGroupMembers and Compat.GetNumGroupMembers()) or 0
+    if numMembers >= 2 then
+        return true
+    end
+    if UnitExists then
+        local okU, ex = pcall(UnitExists, "party1")
+        if okU and Safe.Value(ex) == true then
+            return true
+        end
+    end
+    return false
+end
+
 function Chat:HasAnyDismissedReadyTab()
     local d = ns.charDb and ns.charDb.quickReplyDismissedReadyTabs
     if type(d) ~= "table" then
         return false
     end
-    if d["ch:party"] == true then
+    if self:IsInActivePartyGroup() and d["ch:party"] == true then
         return true
     end
     local inGuild = (Compat.ShouldShowGuildFeatures and Compat.ShouldShowGuildFeatures() == true)
@@ -12372,7 +12392,7 @@ function Chat:IsQuickReplyPinned(threadKey)
     end
     if self:IsReadyDefaultTabKey(threadKey) and not self:IsReadyDefaultTabDismissed(threadKey) then
         if threadKey == "ch:party" then
-            return true
+            return self:IsInActivePartyGroup()
         elseif threadKey == "ch:guild" then
             return (Compat.ShouldShowGuildFeatures and Compat.ShouldShowGuildFeatures() == true)
                 or (Compat.IsInGuild and Compat.IsInGuild() == true)
@@ -12942,7 +12962,8 @@ function Chat:GetQuickReplyThreads()
             inGuild = Compat.IsInGuild() == true
         end
         local inRaid = (Compat.IsInRaid and Compat.IsInRaid() == true) or false
-        if not self:IsReadyDefaultTabDismissed("ch:party") then
+        local inParty = self:IsInActivePartyGroup()
+        if inParty and not self:IsReadyDefaultTabDismissed("ch:party") then
             local pMeta = STATIC_CHANNEL_ORDER["ch:party"]
             EnsureThread("ch:party", "PARTY", (pMeta and L[pMeta.titleKey]) or L["Party"], { slash = "/p " })
         end
@@ -12986,7 +13007,7 @@ function Chat:GetQuickReplyThreads()
                 end
                 local isMuted = (not isGeneral and not isWorld and not isLoot and not isSc and not isAddons and not isNotes) and self:IsThreadMuted(key)
                 local hasUnread = (not isNotes and not isAddons and not isWorld and not isLoot and not isSc) and (u > 0) and (not isMuted) and self:IsQuickReplyKindEnabled(t.kind)
-                local isReadyDefaultTab = (key == "ch:party" and not self:IsReadyDefaultTabDismissed("ch:party"))
+                local isReadyDefaultTab = (key == "ch:party" and inParty and not self:IsReadyDefaultTabDismissed("ch:party"))
                     or (key == "ch:guild" and inGuild and not self:IsReadyDefaultTabDismissed("ch:guild"))
                     or (key == "ch:raid" and inRaid and not self:IsReadyDefaultTabDismissed("ch:raid"))
                 local isPinned = isGeneral or isReadyDefaultTab or (isWorld and showWorldTab) or (isLoot and showLootTab) or (isSc and showScTab) or (isAddons and showAddonTab) or self:IsQuickReplyPinned(key)
@@ -21907,6 +21928,12 @@ function Chat:OpenDirectConversation(opts)
 end
 
 function Chat:CloseBlizzardFriendsHostIfOpen()
+    if _G.FriendsTooltip and _G.FriendsTooltip.IsShown and _G.FriendsTooltip.Hide
+        and not (_G.FriendsTooltip.IsForbidden and _G.FriendsTooltip:IsForbidden())
+        and _G.FriendsTooltip:IsShown()
+    then
+        pcall(_G.FriendsTooltip.Hide, _G.FriendsTooltip)
+    end
     local inC = (_G.InCombatLockdown and _G.InCombatLockdown()) or (_G.UnitAffectingCombat and _G.UnitAffectingCombat("player"))
     if inC then return end
     for _, host in ipairs({ _G.FriendsFrame, _G.SocialUIFrame }) do
@@ -30074,6 +30101,12 @@ function Chat:Init()
         if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         self:SyncGroupRosterSessionState()
         self:SyncGroupConnectionSnapshot(false)
+        local gSig = (self:IsInActivePartyGroup() and "P" or "-") .. ((Compat and Compat.IsInRaid and Compat.IsInRaid() == true) and "R" or "-")
+        if self._lastQrGroupSig ~= gSig then
+            self._lastQrGroupSig = gSig
+            self:BumpPeerStateGen()
+            ns:Emit("CHAT_UPDATED")
+        end
     end)
 
     ns.RegisterEvent(self, "PLAYER_GUILD_UPDATE", function(_, _, unitToken)
