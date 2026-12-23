@@ -5,6 +5,18 @@ Versioning follows Semantic Versioning (`MAJOR.MINOR.PATCH`). Ongoing developmen
 
 ## [Unreleased]
 
+## [0.2.62] - 2026-12-23
+### Added
+- **Universal Bell-Off Silence Controls Across All Floating HUDs (`UI/Theme.lua`, `UI/UtilityAlertsHUD.lua`, `UI/ClanSpotterHUD.lua`, `Providers/FlightTimes.lua`, `UI/LootTrackerFrame.lua`, `UI/LootRollFrame.lua`, `Modules/SocialCentral_Locale_ptBR`, `Modules/SocialCentral_Locale_esES`):**
+  - Added shared `Theme:CreateMuteButton` (`Media/bell-off.tga`) and opaque `Theme:OpenMuteChoiceModal` (`SocialCentralMuteChoiceModal`, registered in `UISpecialFrames` and `HideAllOverlaysForDisable()`) beside `[?]` on **Utility Alerts Pill**, **Target Radar**, **Flight Countdown Bar**, **Who Has What**, and **Group Loot Roll**, always letting players disable **only that specific alert/sub-feature** or **all alerts in that area** alongside **Open Settings** and Chromie's **Restore Now** notice.
+  - Extended `Theme:PromptWindowTutorial` with optional `disableLabel`/`onDisable` and added direct per-feature disable buttons to **Utility Alerts** (all 7 categories + pill intro, with 3-way choice on **Bags Almost Full**: `Only Junk Suggestion`, `Disable Bag Space Alerts`, or dismiss), **Keep Tracking** (recovery button & picker), **Target Radar** & **Nameplate Indicators**, and **Collectibles Highlight**.
+- **Cheapest Gray Junk Suggestion & Full-Bag Loot Error Trigger (`Core/Init.lua`, `Providers/UtilityAlerts.lua`, `UI/UtilityAlertsHUD.lua`, `UI/Settings.lua`):**
+  - Added `utilityBagSpaceShowJunk` (default `true`), scanning normal bags (`bagType == 0`) strictly for unlocked, non-quest poor-quality (`quality == 0`) items sorted by lowest total stack vendor value via `C_TooltipInfo.GetBagItem` (`Enum.TooltipDataLineType.SellPrice` — zero banned APIs), showing top 3 candidates in tooltips, and offering a manual confirm-only **Discard Junk** button (`OpenConfirmModal` -> `C_Container.PickupContainerItem` + `DeleteCursorItem` with item/quality/stack parity checks).
+  - Hooked `UI_ERROR_MESSAGE` (`LE_GAME_ERR_INV_FULL` / `ERR_INV_FULL` / localized full-inventory strings) so trying to loot or buy with full bags pops the pill immediately (or right after combat) even if previously dismissed.
+- **Hide Utility Alerts Pill During Combat (`Core/Init.lua`, `UI/UtilityAlertsHUD.lua`, `UI/Settings.lua`):** Added `utilityAlertsHideInCombat = true` (default on) so the pill disappears cleanly on `PLAYER_REGEN_DISABLED` and returns on `PLAYER_REGEN_ENABLED` instead of lingering darkened over combat.
+### Fixed
+- **HUD Subtitle Truncation & Filtered Radar Pagination (`Providers/UtilityAlerts.lua`, `UI/UtilityAlertsHUD.lua`, `UI/ClanSpotterHUD.lua`, `UI/LootTrackerFrame.lua`):** Shortened Well Fed, Weapon Enchant, and Bag Space pill subtitles to eliminate `...` truncation at `320px`, cleared `_invFullForced` cleanly once freeing a slot, updated `ClanSpotterHUD` to `320px` with `PAGE_SIZE = 5` (and `2` buttons per page when filtered) so controls never collide with the new mute button, and kept `LootTrackerFrame` mute button sized cleanly in compact/expanded modes.
+
 ## [0.2.61] - 2026-12-23
 ### Added
 - **Radar-Style Utility Alerts Pill (`Providers/UtilityAlerts.lua`, `UI/UtilityAlertsHUD.lua`, `Providers/Alts.lua`, `UI/ClanSpotterHUD.lua`, `UI/NotificationToast.lua`, `UI/Settings.lua`, `Core/Init.lua`, `SocialCentral.toc`, `Modules/SocialCentral_Locale_ptBR`, `Modules/SocialCentral_Locale_esES`):**

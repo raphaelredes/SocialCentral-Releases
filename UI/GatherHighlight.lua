@@ -1251,8 +1251,18 @@ function GatherUI:ShowGatherTutorial(force)
         nextLabel = L["Next"],
         prevLabel = L["Back"],
         doneLabel = L["Got it!"],
+        skipLabel = L["Disable Collectibles"],
+        showSkipOnLast = true,
         defaultTarget = function()
             return (GatherUI.toggleBtnFrame and GatherUI.toggleBtnFrame:IsShown()) and GatherUI.toggleBtnFrame or nil
+        end,
+        onSkip = function()
+            MarkAcked()
+            if ns.GatherHighlight and ns.GatherHighlight.SetEnabled then
+                ns.GatherHighlight:SetEnabled(false, true)
+            elseif ns.db and ns.db.settings then
+                ns.db.settings.gatherHighlightEnabled = false
+            end
         end,
         onAcknowledge = MarkAcked,
         onComplete = MarkAcked,

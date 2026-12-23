@@ -33,7 +33,7 @@ local SpotterHUD = {
     _fadedHiddenInCombat = nil,
 }
 
-local HUD_WIDTH = 312
+local HUD_WIDTH = 320
 local NAV_H = 21
 local PILL_H = 44
 local ACTION_H = 44
@@ -905,8 +905,8 @@ local function CycleRadarPage(pageDelta)
     local hasFilter = (SpotterHUD.filterMode or "ALL") ~= "ALL"
     local all = ns.Spotter and ns.Spotter:GetActiveTargets(SpotterHUD.filterMode or "ALL") or {}
     local total = #all
-    local maxAllowedSlots = hasFilter and 3 or MAX_NAV_NUMS
-    local pageStride = hasFilter and 3 or PAGE_SIZE
+    local maxAllowedSlots = hasFilter and 2 or PAGE_SIZE
+    local pageStride = hasFilter and 2 or PAGE_SIZE
     if total <= maxAllowedSlots then
         CycleRadarTarget(pageDelta)
         return
@@ -962,7 +962,7 @@ local function ApplySpotterFrameLayout(f, showNav, actionOpen, hasActionNote, cu
         f.compassBar:ClearAllPoints()
         f.compassBar:SetPoint("TOPLEFT", f, "TOPLEFT", 5, -(3 + topOffset))
         -- Reserve space for [?][X] only when navBar is hidden and compassBar shares the top row.
-        f.compassBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", isNav and -6 or -48, -(3 + topOffset))
+        f.compassBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", isNav and -6 or -68, -(3 + topOffset))
         if f.compassBar.nameFs and f.compassBar.arrowBox then
             f.compassBar.nameFs:ClearAllPoints()
             f.compassBar.nameFs:SetPoint("TOPLEFT", f.compassBar.arrowBox, "TOPRIGHT", 8, 1)
@@ -1026,7 +1026,7 @@ local function BuildSpotterNavBar(f)
     local navBar = CreateFrame("Frame", nil, f)
     navBar:SetHeight(NAV_H)
     navBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -3)
-    navBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -46, -3)
+    navBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -66, -3)
     navBar:SetFrameLevel(math.max((f:GetFrameLevel() or 40) + 10, 50))
     if navBar.SetClipsChildren then
         navBar:SetClipsChildren(true)
@@ -1177,7 +1177,7 @@ local function UpdateSpotterNavBar(f, allTargets, activeIdx, totalCount, p)
             if navBar.filterBtn._lastFTag ~= fText then
                 navBar.filterBtn._lastFTag = fText
                 Theme:SetButtonText(navBar.filterBtn, fText)
-                Theme:AutoFitButton(navBar.filterBtn, 46, 10, 88)
+                Theme:AutoFitButton(navBar.filterBtn, 44, 10, 74)
             end
             navBar.filterBtn:Show()
         else
@@ -1212,7 +1212,7 @@ local function UpdateSpotterNavBar(f, allTargets, activeIdx, totalCount, p)
     navBar.prevBtn:Show()
     navBar.nextBtn:Show()
 
-    local maxAllowedSlots = hasFilter and 3 or MAX_NAV_NUMS
+    local maxAllowedSlots = hasFilter and 3 or PAGE_SIZE
     local paged = (safeTotal > maxAllowedSlots)
     local pageStride = hasFilter and 3 or PAGE_SIZE
     local curPage = paged and (math.floor((idx - 1) / pageStride) + 1) or 1
@@ -1366,7 +1366,7 @@ function SpotterHUD:BuildFrame()
     local compassBar = CreateFrame("Button", "SocialCentralSpotterCompass", f, "SecureActionButtonTemplate,BackdropTemplate")
     compassBar:SetHeight(PILL_H - 6)
     compassBar:SetPoint("TOPLEFT", f, "TOPLEFT", 5, -3)
-    compassBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -48, -3)
+    compassBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -68, -3)
     if compassBar.SetClipsChildren then
         compassBar:SetClipsChildren(true)
     end
@@ -1496,6 +1496,88 @@ function SpotterHUD:BuildFrame()
             SpotterHUD:ShowRadarTutorial(true)
         end)
         f.helpBtn = helpBtn
+    end
+
+    if Theme and Theme.CreateMuteButton then
+        local muteBtn = Theme:CreateMuteButton(
+            f,
+            18,
+            L["Silence Target Radar"],
+            L["Choose whether to turn off only this radar category or all Target Radar alerts."],
+            function()
+                if GameTooltip then GameTooltip:Hide() end
+                if not (Theme and Theme.OpenMuteChoiceModal) then return end
+                local e = SpotterHUD._compassEntry
+                local stance = e and e.stance
+                local catMap = {
+                    ENEMY = { key = "spotterNotifyEnemy", lbl = L["Only Enemy Guild Alerts"] },
+                    ALLY = { key = "spotterNotifyAlly", lbl = L["Only Ally Guild Alerts"] },
+                    WATCHLIST = { key = "spotterNotifyWatchlist", lbl = L["Only Watchlist Alerts"] },
+                    FRIEND = { key = "spotterNotifyFriends", lbl = L["Only Friend Alerts"] },
+                    BLOCKED = { key = "spotterNotifyBlocked", lbl = L["Only Blocked/Avoid Alerts"] },
+                    SAME = { key = "spotterNotifySameClan", lbl = L["Only Same Guild Alerts"] },
+                }
+                local cat = stance and catMap[stance] or nil
+                Theme:OpenMuteChoiceModal({
+                    title = L["Silence Target Radar"],
+                    message = L["Do you want to turn off only this category or all Target Radar alerts so they stop appearing?"],
+                    onlyLabel = cat and cat.lbl or nil,
+                    onlyFn = cat and function()
+                        if ns.db and ns.db.settings then
+                            ns.db.settings[cat.key] = false
+                        end
+                        if ns.Spotter and ns.Spotter.ReclassifyActiveEntries then
+                            ns.Spotter:ReclassifyActiveEntries()
+                        end
+                        SpotterHUD:Refresh()
+                        if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                        if Theme and Theme.NotifyElementHiddenByChromie then
+                            Theme:NotifyElementHiddenByChromie({
+                                key = "spotter_cat_muted_" .. cat.key,
+                                title = L["Target Radar Category Muted"],
+                                howText = L["You can re-enable it anytime in Options -> AddOns -> SocialCentral -> Radar & Map -> Screen Clan Radar."],
+                                settingsTab = "radar",
+                                settingsSection = "radar",
+                                isStillHidden = function() return ns.db and ns.db.settings and ns.db.settings[cat.key] == false end,
+                                onReenable = function()
+                                    if ns.db and ns.db.settings then ns.db.settings[cat.key] = true end
+                                    if ns.Spotter and ns.Spotter.ReclassifyActiveEntries then ns.Spotter:ReclassifyActiveEntries() end
+                                    SpotterHUD:Refresh()
+                                    if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                                end,
+                            })
+                        end
+                    end or nil,
+                    allLabel = L["Disable ALL Target Radar Alerts"],
+                    allFn = function()
+                        if ns.db and ns.db.settings then
+                            ns.db.settings.spotterEnabled = false
+                        end
+                        SpotterHUD:Hide()
+                        if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                        if Theme and Theme.NotifyElementHiddenByChromie then
+                            Theme:NotifyElementHiddenByChromie({
+                                key = "spotter_radar_disabled_tip",
+                                title = L["Target Radar"],
+                                howText = L["You can re-enable it anytime in Options -> AddOns -> SocialCentral -> Radar & Map -> Screen Clan Radar."],
+                                settingsTab = "radar",
+                                settingsSection = "radar",
+                                isStillHidden = function() return ns.db and ns.db.settings and ns.db.settings.spotterEnabled == false end,
+                                onReenable = function()
+                                    if ns.db and ns.db.settings then ns.db.settings.spotterEnabled = true end
+                                    if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                                end,
+                            })
+                        end
+                    end,
+                    settingsTab = "radar",
+                    settingsSection = "radar",
+                })
+            end
+        )
+        muteBtn:SetPoint("RIGHT", f.helpBtn or closeBtn, "LEFT", -3, 0)
+        muteBtn:SetFrameLevel(closeBtn:GetFrameLevel())
+        f.muteBtn = muteBtn
     end
 
     -- Expandable On-Click Interaction Drawer anchored cleanly across FULL frame width (zero right seam/clipping!)
@@ -1695,7 +1777,7 @@ function SpotterHUD:BuildFrame()
     })
 
     BindSpotterHoverWake({
-        f, compassBar, navBar, actionPanel, closeBtn, f.helpBtn,
+        f, compassBar, navBar, actionPanel, closeBtn, f.helpBtn, f.muteBtn,
         navBar.prevPageBtn, navBar.prevBtn, navBar.nextBtn, navBar.nextPageBtn, navBar.filterBtn,
         actionPanel.whisperBtn, actionPanel.scoutBtn, actionPanel.inviteBtn, actionPanel.watchBtn,
     })
@@ -2089,6 +2171,7 @@ function SpotterHUD:UpdateAppearance()
     end
 
     Theme:StyleButton(f.closeBtn, "danger")
+    if f.muteBtn and f.muteBtn.RefreshTheme then f.muteBtn:RefreshTheme() end
     self:Refresh()
 end
 
@@ -2758,10 +2841,43 @@ function SpotterHUD:ShowNameplateTutorial(forceShow)
     local function ResolveRadarHudTarget()
         return (_G.SocialCentralSpotterFrame and _G.SocialCentralSpotterFrame:IsShown()) and _G.SocialCentralSpotterFrame or nil
     end
+    local function DisablePlateIndicatorsWithNotice()
+        if ns.db and ns.db.settings then
+            ns.db.settings.spotterNameplateArrow = false
+            ns.db.settings.spotterNameplateBadges = false
+        end
+        if SpotterHUD.Refresh then
+            SpotterHUD:Refresh()
+        end
+        if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+        if Theme and Theme.NotifyElementHiddenByChromie then
+            Theme:NotifyElementHiddenByChromie({
+                key = "spotter_plates_disabled_tip",
+                title = L["Target Radar Nameplates"],
+                howText = L["You can re-enable them anytime in Options -> AddOns -> SocialCentral -> Radar & Map -> Screen Clan Radar."],
+                settingsTab = "radar",
+                settingsSection = "radar",
+                isStillHidden = function()
+                    local st = ns.db and ns.db.settings
+                    return st and st.spotterNameplateArrow == false and st.spotterNameplateBadges == false
+                end,
+                onReenable = function()
+                    if ns.db and ns.db.settings then
+                        ns.db.settings.spotterNameplateArrow = true
+                        ns.db.settings.spotterNameplateBadges = true
+                    end
+                    if SpotterHUD.Refresh then SpotterHUD:Refresh() end
+                    if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                end,
+            })
+        end
+    end
     local plateSpec = {
         key = "spotter_plate",
         manual = (forceShow == true),
         doneLabel = L["Got it, don't show again"],
+        skipLabel = L["Disable nameplate indicators"],
+        showSkipOnLast = true,
         defaultTarget = ResolveRadarHudTarget,
         isAnchorVisible = function()
             return (_G.SocialCentralSpotterFrame and _G.SocialCentralSpotterFrame:IsShown()) == true
@@ -2776,6 +2892,7 @@ function SpotterHUD:ShowNameplateTutorial(forceShow)
                 text = L["Shift+V toggles friendly plates · V toggles enemy plates."],
             },
         },
+        onSkip = DisablePlateIndicatorsWithNotice,
     }
     if not forceShow and Theme and Theme.PromptWindowTutorial then
         Theme:PromptWindowTutorial({
@@ -2783,6 +2900,8 @@ function SpotterHUD:ShowNameplateTutorial(forceShow)
             title = L["Target Radar Nameplates"],
             guideSpec = plateSpec,
             isWindowVisible = plateSpec.isAnchorVisible,
+            disableLabel = L["Disable nameplate indicators"],
+            onDisable = DisablePlateIndicatorsWithNotice,
             onSkip = function()
                 if ns.SetAccountTutorialShown then
                     ns:SetAccountTutorialShown("spotterPlateTutorialShown", true)
@@ -2828,10 +2947,37 @@ function SpotterHUD:ShowRadarTutorial(forceShow)
     local function ResolveRadarHudTarget()
         return (_G.SocialCentralSpotterFrame and _G.SocialCentralSpotterFrame:IsShown()) and _G.SocialCentralSpotterFrame or nil
     end
+    local function DisableSpotterRadarWithNotice()
+        if ns.db and ns.db.settings then
+            ns.db.settings.spotterEnabled = false
+        end
+        SpotterHUD:Hide()
+        if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+        if Theme and Theme.NotifyElementHiddenByChromie then
+            Theme:NotifyElementHiddenByChromie({
+                key = "spotter_radar_disabled_tip",
+                title = L["Target Radar"],
+                howText = L["You can re-enable it anytime in Options -> AddOns -> SocialCentral -> Radar & Map -> Screen Clan Radar."],
+                settingsTab = "radar",
+                settingsSection = "radar",
+                isStillHidden = function()
+                    return ns.db and ns.db.settings and ns.db.settings.spotterEnabled == false
+                end,
+                onReenable = function()
+                    if ns.db and ns.db.settings then
+                        ns.db.settings.spotterEnabled = true
+                    end
+                    if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                end,
+            })
+        end
+    end
     local radarSpec = {
         key = "spotter_radar",
         manual = (forceShow == true),
         doneLabel = L["Got it, don't show again"],
+        skipLabel = L["Disable Target Radar"],
+        showSkipOnLast = true,
         defaultTarget = ResolveRadarHudTarget,
         isAnchorVisible = function()
             return (_G.SocialCentralSpotterFrame and _G.SocialCentralSpotterFrame:IsShown()) == true
@@ -2850,6 +2996,7 @@ function SpotterHUD:ShowRadarTutorial(forceShow)
                 text = L["Idle targets gently turn transparent and auto-hide shortly after so they never stay stuck on screen. Hover or click anytime to wake them back up."],
             },
         },
+        onSkip = DisableSpotterRadarWithNotice,
     }
     if not forceShow and Theme and Theme.PromptWindowTutorial then
         Theme:PromptWindowTutorial({
@@ -2857,6 +3004,8 @@ function SpotterHUD:ShowRadarTutorial(forceShow)
             title = L["Target Radar"],
             guideSpec = radarSpec,
             isWindowVisible = radarSpec.isAnchorVisible,
+            disableLabel = L["Disable Target Radar"],
+            onDisable = DisableSpotterRadarWithNotice,
             onSkip = function()
                 if ns.SetAccountTutorialShown then
                     ns:SetAccountTutorialShown("spotterRadarTutorialShown", true)

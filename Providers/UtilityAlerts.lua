@@ -15,6 +15,11 @@ local UtilityAlerts = {
     _questStarterItems = {},
     _lowDurability = nil,
     _lowBagSpace = nil,
+    _cheapestJunk = nil,
+    _junkCandidates = {},
+    _invFullForced = false,
+    _lastInvFullAt = 0,
+    _pendingInvFull = false,
     _starterCache = {},
     _recentlyTurnedIn = {},
     _recentlyRemoved = {},
@@ -827,9 +832,173 @@ function UtilityAlerts:ScanDurability()
     end
 end
 
+local function ReadBagItemSellPrice(bag, slot, hasNoValue)
+    if hasNoValue == true then
+        return 0
+    end
+    if IsInCombatNow() or not (C_TooltipInfo and C_TooltipInfo.GetBagItem) then
+        return nil
+    end
+    local ok, tip = pcall(C_TooltipInfo.GetBagItem, bag, slot)
+    if not (ok and type(tip) == "table" and type(tip.lines) == "table") then
+        return nil
+    end
+    if TooltipUtil and TooltipUtil.SurfaceArgs then
+        pcall(TooltipUtil.SurfaceArgs, tip)
+    end
+    local sellType = (Enum and Enum.TooltipDataLineType and Enum.TooltipDataLineType.SellPrice) or 11
+    for _, ln in ipairs(tip.lines) do
+        if type(ln) == "table" then
+            if TooltipUtil and TooltipUtil.SurfaceArgs then
+                pcall(TooltipUtil.SurfaceArgs, ln)
+            end
+            if Safe.Number(ln.type) == sellType then
+                local price = Safe.Number(ln.price)
+                if price and price >= 0 then
+                    return math.floor(price)
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function ScanJunkItemsInNormalBags()
+    local found = {}
+    if IsInCombatNow() or not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo) then
+        return found
+    end
+    for bag = 0, 4 do
+        local isNormal = true
+        if C_Container.GetContainerNumFreeSlots then
+            local okF, _, bagType = pcall(C_Container.GetContainerNumFreeSlots, bag)
+            if okF then
+                local bType = Safe.Number(bagType) or 0
+                isNormal = (bType == 0)
+            end
+        end
+        if isNormal then
+            local okN, numSlots = pcall(C_Container.GetContainerNumSlots, bag)
+            local n = okN and (Safe.Number(numSlots) or 0) or 0
+            for slot = 1, n do
+                local okI, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+                if okI and type(info) == "table" then
+                    local itemID = Safe.Number(info.itemID)
+                    local quality = Safe.Number(info.quality)
+                    local isLocked = Safe.Bool(info.isLocked) == true
+                    if itemID and itemID > 0 and quality == 0 and (not isLocked) then
+                        local isQuest = false
+                        if C_Container.GetContainerItemQuestInfo then
+                            local okQ, qInfo = pcall(C_Container.GetContainerItemQuestInfo, bag, slot)
+                            if okQ and type(qInfo) == "table" and Safe.Bool(qInfo.isQuestItem) == true then
+                                isQuest = true
+                            end
+                        end
+                        if (not isQuest) and _G.GetItemInfoInstant then
+                            local okInst, _, _, _, _, _, cid = pcall(_G.GetItemInfoInstant, itemID)
+                            if okInst and Safe.Number(cid) == 12 then
+                                isQuest = true
+                            end
+                        end
+                        if not isQuest then
+                            local stackCount = math.max(1, Safe.Number(info.stackCount) or 1)
+                            local hasNoValue = Safe.Bool(info.hasNoValue) == true
+                            local totalPrice = ReadBagItemSellPrice(bag, slot, hasNoValue)
+                            local itemName = GetSafeItemName(itemID)
+                            local icon = Safe.Value(info.iconFileID) or GetSafeItemIcon(itemID)
+                            found[#found + 1] = {
+                                itemID = itemID,
+                                bag = bag,
+                                slot = slot,
+                                name = itemName,
+                                icon = icon,
+                                stackCount = stackCount,
+                                totalValue = totalPrice,
+                                hasPrice = (totalPrice ~= nil),
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(found, function(a, b)
+        if a.hasPrice ~= b.hasPrice then
+            return a.hasPrice == true
+        end
+        if a.hasPrice and b.hasPrice and a.totalValue ~= b.totalValue then
+            return a.totalValue < b.totalValue
+        end
+        if a.stackCount ~= b.stackCount then
+            return a.stackCount < b.stackCount
+        end
+        if a.bag ~= b.bag then
+            return a.bag < b.bag
+        end
+        return a.slot < b.slot
+    end)
+    return found
+end
+
+function UtilityAlerts:DiscardJunkItem(junk)
+    if type(junk) ~= "table" or not junk.bag or not junk.slot or not junk.itemID then
+        return false, "invalid"
+    end
+    if IsInCombatNow() then
+        ns:Print("%s", L["Cannot discard items during combat."])
+        return false, "combat"
+    end
+    if CursorHasItem and CursorHasItem() then
+        ns:Print("%s", L["Drop the item on your cursor first before discarding junk."])
+        return false, "cursor_busy"
+    end
+    if not (C_Container and C_Container.GetContainerItemInfo and C_Container.PickupContainerItem and _G.DeleteCursorItem) then
+        return false, "unavailable"
+    end
+    local okI, info = pcall(C_Container.GetContainerItemInfo, junk.bag, junk.slot)
+    if not (okI and type(info) == "table") then
+        self:ScheduleBagScan(0.5)
+        return false, "missing"
+    end
+    local curId = Safe.Number(info.itemID)
+    local curQ = Safe.Number(info.quality)
+    local curCnt = math.max(1, Safe.Number(info.stackCount) or 1)
+    local curLocked = Safe.Bool(info.isLocked) == true
+    if curLocked or curQ ~= 0 or curId ~= junk.itemID or curCnt ~= (junk.stackCount or 1) then
+        ns:Print("%s", L["Item moved or changed; please check your bags again."])
+        self:ScheduleBagScan(0.5)
+        return false, "changed"
+    end
+    local okPick = pcall(C_Container.PickupContainerItem, junk.bag, junk.slot)
+    if not okPick or not (CursorHasItem and CursorHasItem()) then
+        return false, "pickup_failed"
+    end
+    local okCur, curKind, curItemId = pcall(_G.GetCursorInfo)
+    if not okCur or curKind ~= "item" or Safe.Number(curItemId) ~= junk.itemID then
+        if ClearCursor then pcall(ClearCursor) end
+        return false, "mismatch"
+    end
+    local okDel = pcall(_G.DeleteCursorItem)
+    if not okDel then
+        if ClearCursor then pcall(ClearCursor) end
+        return false, "delete_failed"
+    end
+    local valTxt = (junk.totalValue ~= nil and Compat and Compat.FormatMoney)
+        and (junk.totalValue == 0 and L["0c"] or Compat.FormatMoney(junk.totalValue))
+        or ""
+    local suffix = (valTxt ~= "") and (" (" .. valTxt .. ")") or ""
+    ns:Print("%s", string.format(L["Discarded %s%s."], junk.name or ("Item #" .. tostring(junk.itemID)), suffix))
+    self._invFullForced = false
+    self:ScheduleBagScan(0.5)
+    return true
+end
+
 function UtilityAlerts:ScanBagSpace()
     if (not IsMasterEnabled()) or (GetSettings().utilityBagSpaceAlertsEnabled == false) then
         self._lowBagSpace = nil
+        self._cheapestJunk = nil
+        self._junkCandidates = {}
+        self._invFullForced = false
         return
     end
     if IsInCombatNow() or not (C_Container and C_Container.GetContainerNumFreeSlots) then
@@ -854,16 +1023,34 @@ function UtilityAlerts:ScanBagSpace()
     end
     if totalNormalCap <= 0 then
         self._lowBagSpace = nil
+        self._cheapestJunk = nil
+        self._junkCandidates = {}
+        self._invFullForced = false
         return
     end
-    -- Hysteresis: alert at <= 2 free normal slots, clear only once >= 4 free.
-    if totalNormalFree <= 2 then
+    local nowMono = (GetTime and GetTime()) or 0
+    if self._invFullForced and totalNormalFree > 0 and (nowMono - (self._lastInvFullAt or 0)) > 2.0 then
+        self._invFullForced = false
+    end
+    -- Hysteresis: alert at <= 2 free normal slots (or immediately on ERR_INV_FULL), clear once >= 4 free.
+    if totalNormalFree <= 2 or self._invFullForced then
+        if GetSettings().utilityBagSpaceShowJunk ~= false then
+            local junkList = ScanJunkItemsInNormalBags()
+            self._cheapestJunk = junkList[1]
+            self._junkCandidates = { junkList[1], junkList[2], junkList[3] }
+        else
+            self._cheapestJunk = nil
+            self._junkCandidates = {}
+        end
         self._lowBagSpace = {
             free = totalNormalFree,
             cap = totalNormalCap,
+            forcedByError = (self._invFullForced == true),
         }
     elseif totalNormalFree >= 4 then
         self._lowBagSpace = nil
+        self._cheapestJunk = nil
+        self._junkCandidates = {}
         for k in pairs(self._sessionDismissed) do
             if type(k) == "string" and k:sub(1, 9) == "bagspace:" then
                 self._sessionDismissed[k] = nil
@@ -1104,8 +1291,8 @@ function UtilityAlerts:RebuildAlerts(allowSound)
         local alertId = "wellfed:" .. tostring(math.floor(wf.expirationTime / 30))
         if rem <= (wf.warnSec or 300) and rem > -180 and (not self._sessionDismissed[alertId]) then
             local subTxt = (rem > 0)
-                and string.format(L["Expires in %s · eat food to keep XP bonus"], Compat.FormatDurationShort(math.ceil(rem)))
-                or L["Expired · eat food to restore XP bonus"]
+                and string.format(L["Expires in %s · eat food"], Compat.FormatDurationShort(math.ceil(rem)))
+                or L["Expired · eat food"]
             nextList[#nextList + 1] = {
                 id = alertId,
                 kind = "BUFF_EXPIRING",
@@ -1130,8 +1317,8 @@ function UtilityAlerts:RebuildAlerts(allowSound)
                 local alertId = "wenc:" .. slotKey .. ":" .. tostring(math.floor(we.expirationTime / 30))
                 if rem <= (we.warnSec or 300) and rem > -120 and (not self._sessionDismissed[alertId]) then
                     local subTxt = (rem > 0)
-                        and string.format(L["Expires in %s · reapply oil, stone, or poison"], Compat.FormatDurationShort(math.ceil(rem)))
-                        or L["Expired · reapply weapon enhancement"]
+                        and string.format(L["Expires in %s · reapply on weapon"], Compat.FormatDurationShort(math.ceil(rem)))
+                        or L["Expired · reapply on weapon"]
                     nextList[#nextList + 1] = {
                         id = alertId,
                         kind = "WEAPON_ENCHANT",
@@ -1148,21 +1335,37 @@ function UtilityAlerts:RebuildAlerts(allowSound)
         end
     end
 
-    -- 4. Almost-full / full normal bags
+    -- 4. Almost-full / full normal bags (+ cheapest gray junk item to discard)
     if s.utilityBagSpaceAlertsEnabled ~= false and self._lowBagSpace then
         local bs = self._lowBagSpace
-        local bsId = "bagspace:" .. tostring(bs.free)
+        local bsId = "bagspace:" .. tostring(bs.forcedByError and "fullerr" or bs.free)
         if not self._sessionDismissed[bsId] then
-            local isFull = (bs.free <= 0)
+            local isFull = (bs.free <= 0) or (bs.forcedByError == true)
+            local junk = (s.utilityBagSpaceShowJunk ~= false) and self._cheapestJunk or nil
+            local junkCandidates = (s.utilityBagSpaceShowJunk ~= false) and self._junkCandidates or {}
+            local subTxt
+            if junk then
+                local shortNm = (Compat and Compat.TruncateUtf8) and Compat.TruncateUtf8(junk.name or "?", 20) or tostring(junk.name or "?")
+                if junk.totalValue ~= nil then
+                    local valStr = (junk.totalValue == 0) and L["0c"] or (Compat and Compat.FormatMoney and Compat.FormatMoney(junk.totalValue) or (tostring(junk.totalValue) .. "c"))
+                    subTxt = string.format(L["Trash: %s (%s)"], shortNm, valStr)
+                else
+                    subTxt = string.format(L["Trash: %s"], shortNm)
+                end
+            else
+                subTxt = L["Normal bags only · sell or bank"]
+            end
             nextList[#nextList + 1] = {
                 id = bsId,
                 kind = "BAG_SPACE",
                 title = isFull and L["Bags full!"] or string.format(L["Bags almost full (%d free)"], bs.free),
-                subText = L["Specialty bags excluded · sell or bank items"],
-                icon = "Interface\\Icons\\INV_Misc_Bag_08",
+                subText = subTxt,
+                icon = (junk and junk.icon) or "Interface\\Icons\\INV_Misc_Bag_08",
                 color = isFull and { 0.96, 0.24, 0.24 } or { 0.98, 0.66, 0.24 },
+                junk = junk,
+                junkList = junkCandidates,
                 priorityRank = PRIORITY_RANK.BAG_SPACE,
-                sortTs = bs.free,
+                sortTs = isFull and -1 or bs.free,
             }
         end
     end
@@ -1434,8 +1637,48 @@ function UtilityAlerts:Init()
         self:ScheduleBagScan(BAG_SCAN_DEBOUNCE_SEC)
     end)
 
+    ns.RegisterEvent(self, "UI_ERROR_MESSAGE", function(_, _, errorType, message)
+        if not IsMasterEnabled() or GetSettings().utilityBagSpaceAlertsEnabled == false then
+            return
+        end
+        local errType = Safe.Number(errorType)
+        local msg = Safe.String(message)
+        local matched = (errType ~= nil and _G.LE_GAME_ERR_INV_FULL ~= nil and errType == _G.LE_GAME_ERR_INV_FULL)
+            or (msg ~= nil and _G.ERR_INV_FULL ~= nil and msg == _G.ERR_INV_FULL)
+        if (not matched) and msg and msg ~= "" then
+            local low = LowerSafe(msg)
+            if low:find("inventory is full", 1, true)
+                or low:find("inventário está cheio", 1, true)
+                or low:find("inventario está lleno", 1, true)
+                or low:find("mochila cheia", 1, true)
+                or low:find("bolsas llenas", 1, true)
+            then
+                matched = true
+            end
+        end
+        if not matched then return end
+        local nowMono = (GetTime and GetTime()) or 0
+        if (nowMono - (self._lastInvFullAt or 0)) < 1.5 then
+            return
+        end
+        self._lastInvFullAt = nowMono
+        self._invFullForced = true
+        for k in pairs(self._sessionDismissed) do
+            if type(k) == "string" and k:sub(1, 9) == "bagspace:" then
+                self._sessionDismissed[k] = nil
+            end
+        end
+        if IsInCombatNow() then
+            self._pendingInvFull = true
+            return
+        end
+        self:ScanBagSpace()
+        self:RebuildAlerts(true)
+    end)
+
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
         if not IsMasterEnabled() then return end
+        self._pendingInvFull = false
         self:ScanDurability()
         self:ScanItemCraftCooldowns()
         self:ScanBuffPresets()

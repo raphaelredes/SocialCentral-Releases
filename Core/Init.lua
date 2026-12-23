@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.61"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.61" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.62"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.62" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -374,9 +374,11 @@ local DEFAULTS = {
         utilityWeaponEnchantAlertsEnabled = true, -- alert before temporary weapon enchants expire
         utilityDurabilityAlertsEnabled = true, -- alert when equipped gear durability is low (<= 25% / <= 10%)
         utilityBagSpaceAlertsEnabled = true, -- alert when normal bags are almost full (<= 2 free slots)
+        utilityBagSpaceShowJunk = true,    -- highlight cheapest gray junk item to discard when bags are full/low
         utilityBuffWarnMin = 5,            -- minutes before buff expires to alert (default 5m)
         utilityAlertsSound = true,         -- subtle chime on new utility alert (under anti-spam cooldown)
         utilityAlertsLockHUD = false,      -- lock utility alerts pill position
+        utilityAlertsHideInCombat = true,  -- hide utility alerts pill completely during combat, restore after
         utilityAlertsFadeDelay = 5,        -- seconds idle before utility alerts pill turns semi-transparent
         spotterNameplateArrow = true, -- show animated red arrow above focused/selected target nameplate when visible
         spotterNameplateBadges = true, -- show lightweight stance tags above visible tracked player nameplates

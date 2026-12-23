@@ -5766,7 +5766,7 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
         L["Dismissing snoozes until durability drops another 10% (or hits critical 10%) and resets automatically once repaired to 80% or higher."]
     )
 
-    Search.SetPendingMeta(nil, nil, nil, nil, "bag space full mochila cheia bolsa llena slots free")
+    Search.SetPendingMeta(nil, nil, nil, nil, "bag space full trash junk lixo basura discard descartar mochila cheia bolsa llena slots free")
     local utilBagSpaceCb = CreateCheckbox(
         rd, L["Alert when normal bags are almost full (<= 2 slots)"], utilDurabilityCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.utilityBagSpaceAlertsEnabled ~= false end,
@@ -5776,12 +5776,26 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
             NotifySettingChanged()
         end,
         L["Help: Bag Space Alerts"],
-        L["Warns when your normal bags have 2 or fewer free slots left (specialty bags like quivers and soul bags are excluded)."],
-        L["Clears automatically once you free up at least 4 slots so the pill never flickers."]
+        L["Warns when your normal bags have 2 or fewer free slots left (or when you try to loot with full bags), highlighting the cheapest gray junk item so you can discard it with confirmation."],
+        L["Specialty bags are excluded. Never deletes anything automatically; clears once you free up at least 4 slots."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "trash junk lixo basura discard descartar cheapest gray cinza mochila cheia")
+    local utilBagJunkCb = CreateCheckbox(
+        rd, L["Show cheapest gray junk item to discard when bags are full"], utilBagSpaceCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityBagSpaceShowJunk ~= false end,
+        function(checked)
+            ns.db.settings.utilityBagSpaceShowJunk = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Cheapest Junk Suggestion"],
+        L["Highlights the lowest-value gray (poor quality) non-quest item in your normal bags when space runs low or when looting fails due to full bags."],
+        L["Turn off to keep only the free-slot warning without the junk item or Discard button. Nothing is ever deleted automatically."]
     )
 
     local utilSoundCb = CreateCheckbox(
-        rd, L["Play subtle sound on new utility alert"], utilBagSpaceCb, -8,
+        rd, L["Play subtle sound on new utility alert"], utilBagJunkCb, -8,
         function() return not ns.db or not ns.db.settings or ns.db.settings.utilityAlertsSound ~= false end,
         function(checked)
             ns.db.settings.utilityAlertsSound = checked
@@ -5804,9 +5818,23 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
         L["Uncheck anytime to drag it to a new position, or use Reset Position below."]
     )
 
+    Search.SetPendingMeta(nil, nil, nil, nil, "combat hide utility pill combate esconder ocultar")
+    local utilHideCombatCb = CreateCheckbox(
+        rd, L["Hide Utility Alerts pill during combat"], utilLockCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityAlertsHideInCombat ~= false end,
+        function(checked)
+            ns.db.settings.utilityAlertsHideInCombat = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Hide Utility Pill in Combat"],
+        L["Hides the Utility Alerts pill completely while you are in combat and brings it back right after combat ends so it never clutters your fight."],
+        L["Uncheck if you want alerts to remain visible during combat."]
+    )
+
     local utilResetIgnoredBtn = ns.Theme:CreateButton(rd, 200, 22, L["Reset Ignored Quest Items"], "default")
     ns.Theme:AutoFitButton(utilResetIgnoredBtn, 168, 16, 280)
-    utilResetIgnoredBtn:SetPoint("TOPLEFT", utilLockCb, "BOTTOMLEFT", 0, -8)
+    utilResetIgnoredBtn:SetPoint("TOPLEFT", utilHideCombatCb, "BOTTOMLEFT", 0, -8)
     utilResetIgnoredBtn:SetScript("OnClick", function()
         local function DoClearIgnored()
             if ns.UtilityAlerts and ns.UtilityAlerts.ResetIgnoredQuestItems then
@@ -6309,9 +6337,11 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
                 s.utilityWeaponEnchantAlertsEnabled = true
                 s.utilityDurabilityAlertsEnabled = true
                 s.utilityBagSpaceAlertsEnabled = true
+                s.utilityBagSpaceShowJunk = true
                 s.utilityBuffWarnMin = 5
                 s.utilityAlertsSound = true
                 s.utilityAlertsLockHUD = false
+                s.utilityAlertsHideInCombat = true
                 s.utilityAlertsFadeDelay = 5
                 if ns.Theme and ns.Theme.ResetWindowPosition then
                     ns.Theme:ResetWindowPosition("utility_alerts", true)

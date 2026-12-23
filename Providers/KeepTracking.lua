@@ -394,6 +394,37 @@ local function MarkKtTutorialShown(flagKey)
     end
 end
 
+local function DisableKeepTrackingWithNotice()
+    if ns.db and ns.db.settings then
+        ns.db.settings.keepTrackingEnabled = false
+    end
+    HideRecoveryButton()
+    if KeepTracking.picker and KeepTracking.picker:IsShown() then
+        KeepTracking.picker:Hide()
+    end
+    if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+    if ns.Theme and ns.Theme.NotifyElementHiddenByChromie then
+        ns.Theme:NotifyElementHiddenByChromie({
+            key = "keep_tracking_disabled_tip",
+            title = L["Keep Tracking"],
+            howText = L["You can re-enable it anytime in Options -> AddOns -> SocialCentral -> Radar & Map -> Keep Tracking."],
+            settingsTab = "radar",
+            settingsSection = "keepTracking",
+            isStillHidden = function()
+                return ns.db and ns.db.settings and ns.db.settings.keepTrackingEnabled == false
+            end,
+            onReenable = function()
+                if ns.db and ns.db.settings then
+                    ns.db.settings.keepTrackingEnabled = true
+                end
+                KeepTracking.tries = 0
+                KeepTracking:Evaluate()
+                if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+            end,
+        })
+    end
+end
+
 local function MaybeShowKeepTrackingBtnChromie(btn)
     local themeRef = ns.Theme
     if not (btn and themeRef and themeRef.QueueNpcIntervention) then return end
@@ -404,6 +435,8 @@ local function MaybeShowKeepTrackingBtnChromie(btn)
         tutorialKey = "keepTrackingBtnTutorialShown",
         title = L["Chromie — Keep Tracking Button"],
         doneLabel = L["Got it, don't show again"],
+        skipLabel = L["Disable Keep Tracking"],
+        showSkipOnLast = true,
         defaultTarget = function() return KeepTracking.recoveryBtn end,
         isAnchorVisible = function() return (KeepTracking.recoveryBtn and KeepTracking.recoveryBtn:IsShown()) == true end,
         isStillValid = function()
@@ -418,6 +451,10 @@ local function MaybeShowKeepTrackingBtnChromie(btn)
                 target = function() return KeepTracking.recoveryBtn end,
             },
         },
+        onSkip = function()
+            MarkKtTutorialShown("keepTrackingBtnTutorialShown")
+            DisableKeepTrackingWithNotice()
+        end,
         onClose = function()
             MarkKtTutorialShown("keepTrackingBtnTutorialShown")
         end,
@@ -437,6 +474,8 @@ local function MaybeShowKeepTrackingPickerChromie(win)
         tutorialKey = "keepTrackingPickerTutorialShown",
         title = L["Help: Keep Tracking"],
         doneLabel = L["Got it, don't show again"],
+        skipLabel = L["Disable Keep Tracking"],
+        showSkipOnLast = true,
         defaultTarget = function() return win end,
         isAnchorVisible = function() return (KeepTracking.picker and KeepTracking.picker:IsShown()) == true end,
         isStillValid = function()
@@ -458,6 +497,10 @@ local function MaybeShowKeepTrackingPickerChromie(win)
                 target = function() return (KeepTracking.picker and KeepTracking.picker._optionsBar) or KeepTracking.picker end,
             },
         },
+        onSkip = function()
+            MarkKtTutorialShown("keepTrackingPickerTutorialShown")
+            DisableKeepTrackingWithNotice()
+        end,
         onClose = function()
             MarkKtTutorialShown("keepTrackingPickerTutorialShown")
         end,

@@ -470,6 +470,7 @@ local function SyncModeHeaderControls(f)
     end
     if f.closeBtn then f.closeBtn:SetSize(btnW, btnH) end
     if f.helpBtn then f.helpBtn:SetSize(compact and 15 or 16, compact and 15 or 16) end
+    if f.muteBtn then f.muteBtn:SetSize(compact and 15 or 16, compact and 15 or 16) end
     if f.lockBtn then
         f.lockBtn:SetSize(btnW, btnH)
         if f.lockBtn._ico then
@@ -590,6 +591,7 @@ local function UpdateWindowThemeAndFonts(f)
     Theme:StyleButton(f.clearBtn, "default")
     Theme:StyleButton(f.settingsBtn, "default")
     if f.helpBtn and f.helpBtn.RefreshTheme then f.helpBtn:RefreshTheme() end
+    if f.muteBtn and f.muteBtn.RefreshTheme then f.muteBtn:RefreshTheme() end
     if f.enableNowBtn then
         Theme:StyleButton(f.enableNowBtn, "primary")
         Theme:AutoFitButton(f.enableNowBtn, 108, 16, 220)
@@ -1461,8 +1463,56 @@ function LootTrackerUI:EnsureWindow()
     helpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -3, 0)
     f.helpBtn = helpBtn
 
+    local lockAnchor = helpBtn
+    if Theme and Theme.CreateMuteButton then
+        local muteBtn = Theme:CreateMuteButton(
+            hdr,
+            16,
+            L["Silence Loot Tracker"],
+            L["Choose whether to mute split/key alerts or turn off the Who Has What tracker completely."],
+            function()
+                if GameTooltip then GameTooltip:Hide() end
+                if not (Theme and Theme.OpenMuteChoiceModal) then return end
+                Theme:OpenMuteChoiceModal({
+                    title = L["Silence Loot Tracker"],
+                    message = L["Do you want to turn off only split/key popup alerts or disable the Who Has What tracker?"],
+                    onlyLabel = L["Only Split/Key Toast Alerts"],
+                    onlyFn = function()
+                        if ns.db and ns.db.settings then ns.db.settings.lootTrackerAlertSplitToast = false end
+                        if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                    end,
+                    allLabel = L["Disable Who Has What Tracker"],
+                    allFn = function()
+                        if ns.db and ns.db.settings then ns.db.settings.lootTrackerEnabled = false end
+                        LootTrackerUI:CloseWindow(true)
+                        if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                        if Theme and Theme.NotifyElementHiddenByChromie then
+                            Theme:NotifyElementHiddenByChromie({
+                                key = "loot_tracker_disabled_tip",
+                                title = L["Who Has What"],
+                                howText = L["You can re-enable it anytime in Options -> AddOns -> SocialCentral -> General & Tools -> Who Has What."],
+                                settingsTab = "general",
+                                settingsSection = "loottracker",
+                                isStillHidden = function() return ns.db and ns.db.settings and ns.db.settings.lootTrackerEnabled == false end,
+                                onReenable = function()
+                                    if ns.db and ns.db.settings then ns.db.settings.lootTrackerEnabled = true end
+                                    if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                                end,
+                            })
+                        end
+                    end,
+                    settingsTab = "general",
+                    settingsSection = "loottracker",
+                })
+            end
+        )
+        muteBtn:SetPoint("RIGHT", helpBtn, "LEFT", -3, 0)
+        f.muteBtn = muteBtn
+        lockAnchor = muteBtn
+    end
+
     local lockBtn = Theme:CreateButton(hdr, 19, 18, "", "default")
-    lockBtn:SetPoint("RIGHT", helpBtn, "LEFT", -3, 0)
+    lockBtn:SetPoint("RIGHT", lockAnchor, "LEFT", -3, 0)
     local lockIco = lockBtn:CreateTexture(nil, "OVERLAY")
     lockIco:SetSize(12, 12)
     lockIco:SetPoint("CENTER")

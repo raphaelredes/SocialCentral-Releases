@@ -1443,8 +1443,61 @@ function LootRollUI:EnsureFrame()
     helpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -3, 0)
     f.helpBtn = helpBtn
 
+    local lockAnchor = helpBtn
+    if Theme and Theme.CreateMuteButton then
+        local muteBtn = Theme:CreateMuteButton(
+            hdr,
+            18,
+            L["Silence Group Loot Roll"],
+            L["Choose whether to turn off only win popups/sounds or disable the Group Loot Roll card."],
+            function()
+                if GameTooltip then GameTooltip:Hide() end
+                if not (Theme and Theme.OpenMuteChoiceModal) then return end
+                Theme:OpenMuteChoiceModal({
+                    title = L["Silence Group Loot Roll"],
+                    message = L["Do you want to turn off only the win popup & chime or disable SocialCentral's Loot Roll card (restoring Blizzard's official bars)?"],
+                    onlyLabel = L["Only Win Popup & Sound"],
+                    onlyFn = function()
+                        if ns.db and ns.db.settings then
+                            ns.db.settings.lootRollWinnerToast = false
+                            ns.db.settings.lootRollWinnerSound = false
+                        end
+                        if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                    end,
+                    allLabel = L["Disable Group Loot Roll Card"],
+                    allFn = function()
+                        if ns.db and ns.db.settings then ns.db.settings.lootRollHelperEnabled = false end
+                        LootRollUI._userClosedActive = true
+                        f:Hide()
+                        if LootRollUI.SyncResultsButton then LootRollUI:SyncResultsButton() end
+                        if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                        if Theme and Theme.NotifyElementHiddenByChromie then
+                            Theme:NotifyElementHiddenByChromie({
+                                key = "loot_roll_disabled_tip",
+                                title = L["Group Loot Roll"],
+                                howText = L["You can re-enable it anytime in Options -> AddOns -> SocialCentral -> General & Tools -> Group Loot Roll."],
+                                settingsTab = "general",
+                                settingsSection = "lootroll",
+                                isStillHidden = function() return ns.db and ns.db.settings and ns.db.settings.lootRollHelperEnabled == false end,
+                                onReenable = function()
+                                    if ns.db and ns.db.settings then ns.db.settings.lootRollHelperEnabled = true end
+                                    if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                                end,
+                            })
+                        end
+                    end,
+                    settingsTab = "general",
+                    settingsSection = "lootroll",
+                })
+            end
+        )
+        muteBtn:SetPoint("RIGHT", helpBtn, "LEFT", -3, 0)
+        f.muteBtn = muteBtn
+        lockAnchor = muteBtn
+    end
+
     local lockBtn = Theme:CreateButton(hdr, 20, 20, "", "default")
-    lockBtn:SetPoint("RIGHT", helpBtn, "LEFT", -3, 0)
+    lockBtn:SetPoint("RIGHT", lockAnchor, "LEFT", -3, 0)
     lockBtn:SetScript("OnClick", function()
         local cur = ns.db and ns.db.settings and ns.db.settings.lootRollCardLock == true
         local nextVal = not cur
@@ -2055,6 +2108,7 @@ function LootRollUI:ApplyTheme(force)
     if f.expandBtn then Theme:StyleButton(f.expandBtn, "default") end
     if f.closeBtn then Theme:StyleButton(f.closeBtn, "default") end
     if f.lockBtn then Theme:StyleButton(f.lockBtn, "default") end
+    if f.muteBtn and f.muteBtn.RefreshTheme then f.muteBtn:RefreshTheme() end
     if f.stackModeBtn then Theme:StyleButton(f.stackModeBtn, "default") end
     if f.slotSwapBtn then Theme:StyleButton(f.slotSwapBtn, "default") end
     if f.tabPrevBtn then Theme:StyleButton(f.tabPrevBtn, "default") end

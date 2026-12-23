@@ -3706,6 +3706,10 @@ function Theme:StyleButton(btn, variant)
         SyncCloseButtonVisual(btn)
         return
     end
+    if btn._scIsMuteBtn then
+        if btn.RefreshTheme then btn:RefreshTheme() end
+        return
+    end
     if btn._scIsHelpBtn then
         SyncHelpButtonVisual(btn)
         if btn._scLiteHelpBtn or (self:IsBlizzard() and (not IsChatExcludedVisual(btn))) then
@@ -8674,7 +8678,7 @@ function Theme:PromptWindowTutorial(spec)
     local askKey = CHROMIE_TOUR_ASK_KEYS[math.random(1, #CHROMIE_TOUR_ASK_KEYS)] or "ChromieTourAsk1"
     local askBody = spec.askText or string.format(L[askKey], winTitle)
     local guideTopicHint = (spec.guideSpec and spec.guideSpec.guideTopic) or spec.tutorialKey
-    return self:ShowNpcGuide({
+    local promptSpec = {
         key = "prompt_" .. tostring(spec.tutorialKey),
         guideTopic = guideTopicHint,
         title = string.format(L["Chromie — %s"], winTitle),
@@ -8743,7 +8747,22 @@ function Theme:PromptWindowTutorial(spec)
                 launch()
             end
         end,
-    })
+    }
+    if type(spec.disableLabel) == "string" and spec.disableLabel ~= "" and type(spec.onDisable) == "function" then
+        promptSpec.midActionLabel = spec.disableLabel
+        promptSpec.midActionVariant = "default"
+        promptSpec.onMidAction = function()
+            accepted = true
+            if ns.SetAccountTutorialShown then
+                ns:SetAccountTutorialShown(spec.tutorialKey, true)
+            end
+            if Theme.DismissNpcGuideSilently then
+                Theme:DismissNpcGuideSilently(promptSpec.key)
+            end
+            pcall(spec.onDisable)
+        end
+    end
+    return self:ShowNpcGuide(promptSpec)
 end
 
 --- Show a friendly Chromie speech-bubble tip explaining how to re-enable a bar, tab, button, or window
@@ -16751,6 +16770,229 @@ function Theme:GetBubbleStyleSpec(opts)
 end
 
 --- Hide all SocialCentral overlays, HUDs, popups, and official-window UI overlays when the user disables the addon in-game.
+local muteChoiceModal
+
+--- Create a compact bell-off silence button (consistent across every floating alert HUD).
+function Theme:CreateMuteButton(parent, size, tipTitle, tipBody, onClick, opts)
+    local sz = size or 18
+    local btn = CreateFrame("Button", nil, parent)
+    btn:SetSize(sz, sz)
+    btn._scIsMuteBtn = true
+    btn:SetHitRectInsets(-3, -3, -3, -3)
+    btn:RegisterForClicks("AnyUp")
+
+    local bg = btn:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetTexture(WHITE8X8)
+    bg:SetVertexColor(0.14, 0.12, 0.08, 0.72)
+    btn._bg = bg
+
+    local bdr = btn:CreateTexture(nil, "BORDER")
+    bdr:SetAllPoints()
+    bdr:SetTexture(WHITE8X8)
+    bdr:SetVertexColor(0.68, 0.56, 0.28, 0.45)
+    bg:ClearAllPoints()
+    bg:SetPoint("TOPLEFT", 1, -1)
+    bg:SetPoint("BOTTOMRIGHT", -1, 1)
+    btn._bdr = bdr
+
+    local ico = btn:CreateTexture(nil, "ARTWORK")
+    local pad = math.max(2, math.floor(sz * 0.14))
+    ico:SetPoint("TOPLEFT", pad, -pad)
+    ico:SetPoint("BOTTOMRIGHT", -pad, pad)
+    ico:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\bell-off")
+    ico:SetTexCoord(0.02, 0.98, 0.00, 1.00)
+    ico:SetVertexColor(1.0, 0.76, 0.36, 0.95)
+    btn._ico = ico
+
+    local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetTexture(WHITE8X8)
+    hl:SetVertexColor(1.0, 0.80, 0.38, 0.18)
+
+    function btn:RefreshTheme()
+        local p = Theme:GetPalette()
+        local bgCol = (p and p.windowBg) or { 0.10, 0.10, 0.12 }
+        local brCol = (p and p.border) or { 0.68, 0.56, 0.28 }
+        btn._bg:SetVertexColor(bgCol[1], bgCol[2], bgCol[3], 0.82)
+        btn._bdr:SetVertexColor(brCol[1], brCol[2], brCol[3], 0.65)
+        btn._ico:SetVertexColor(1.0, 0.76, 0.36, 0.95)
+    end
+    btn:RefreshTheme()
+
+    btn:SetScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        local anchor = (opts and opts.tooltipAnchor) or "ANCHOR_TOP"
+        GameTooltip:SetOwner(selfBtn, anchor)
+        GameTooltip:SetText(tipTitle or L["Silence Alert"], 1.0, 0.85, 0.30)
+        GameTooltip:AddLine(tipBody or L["Choose whether to disable only this alert or all alerts in this area."], 0.90, 0.93, 0.96, true)
+        GameTooltip:Show()
+    end)
+    btn:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    if type(onClick) == "function" then
+        btn:SetScript("OnClick", onClick)
+    end
+    return btn
+end
+
+--- Open a universal opaque modal asking whether to disable only this alert, an optional sub-feature, or all alerts in this area.
+function Theme:OpenMuteChoiceModal(opts)
+    if type(opts) ~= "table" then return nil end
+    if not muteChoiceModal then
+        local m = CreateFrame("Frame", "SocialCentralMuteChoiceModal", UIParent, "BackdropTemplate")
+        m._scNoBlizzHeader = true
+        m:SetSize(356, 210)
+        m:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
+        m:SetClampedToScreen(true)
+        m:EnableMouse(true)
+        m:Hide()
+        if type(_G.UISpecialFrames) == "table" then
+            table.insert(_G.UISpecialFrames, "SocialCentralMuteChoiceModal")
+        end
+
+        local solidBg = m:CreateTexture(nil, "BACKGROUND", nil, -8)
+        solidBg:SetAllPoints()
+        solidBg:SetTexture(WHITE8X8)
+        solidBg:SetVertexColor(0.06, 0.06, 0.08, 1.0)
+        m._solidOpaqueBg = solidBg
+
+        local ico = m:CreateTexture(nil, "OVERLAY")
+        ico:SetSize(18, 18)
+        ico:SetPoint("TOPLEFT", 14, -12)
+        ico:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\bell-off")
+        ico:SetTexCoord(0.02, 0.98, 0.00, 1.00)
+        ico:SetVertexColor(1.0, 0.74, 0.32)
+        m.ico = ico
+
+        local closeBtn = Theme:CreateCloseButton(m, { size = 20, hitInset = -2, onClick = function() m:Hide() end })
+        closeBtn:SetPoint("TOPRIGHT", -8, -8)
+        m.closeBtn = closeBtn
+
+        local helpBtn = Theme:CreateHelpButton(
+            m,
+            L["Silence Alert"],
+            L["Lets you turn off only this specific alert, a single sub-feature, or every alert in this area without affecting other SocialCentral modules."],
+            L["Re-enable any silenced alert anytime in Settings or via Chromie's Restore Now button."],
+            18,
+            { target = m }
+        )
+        helpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
+        m.helpBtn = helpBtn
+
+        local titleFs = m:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("heading"))
+        titleFs:SetPoint("LEFT", ico, "RIGHT", 7, 0)
+        titleFs:SetPoint("RIGHT", helpBtn, "LEFT", -6, 0)
+        titleFs:SetJustifyH("LEFT")
+        titleFs:SetWordWrap(false)
+        m.titleFs = titleFs
+
+        local msgFs = m:CreateFontString(nil, "OVERLAY", Theme:GetFontObject("body"))
+        msgFs:SetPoint("TOPLEFT", 14, -38)
+        msgFs:SetPoint("TOPRIGHT", -14, -38)
+        msgFs:SetJustifyH("LEFT")
+        msgFs:SetWordWrap(true)
+        m.msgFs = msgFs
+
+        local function MakeRowBtn(variant)
+            local b = Theme:CreateButton(m, 328, 24, "", variant or "default")
+            b:Hide()
+            return b
+        end
+        m.extraBtn = MakeRowBtn("default")
+        m.onlyBtn = MakeRowBtn("primary")
+        m.allBtn = MakeRowBtn("danger")
+
+        local cfgBtn = Theme:CreateButton(m, 140, 22, L["Open Settings"], "default")
+        m.cfgBtn = cfgBtn
+
+        local cancelBtn = Theme:CreateButton(m, 100, 22, L["Cancel"], "default")
+        cancelBtn:SetScript("OnClick", function() m:Hide() end)
+        m.cancelBtn = cancelBtn
+
+        Theme:MakeMovable(m, { key = "mute_choice_modal", skipAutoRestore = true, handles = { m } })
+        muteChoiceModal = m
+    end
+
+    local m = muteChoiceModal
+    Theme:PrepareTopOverlayModal(m, 890, { aboveShownModals = true })
+    Theme:ApplyBackdrop(m, "window")
+    local p = Theme:GetPalette()
+    if p then
+        if m._solidOpaqueBg and p.windowBg then
+            m._solidOpaqueBg:SetVertexColor(p.windowBg[1], p.windowBg[2], p.windowBg[3], 1.0)
+        end
+        if m.titleFs then
+            local gc = p.textGold or p.accent or { 1.0, 0.85, 0.30 }
+            m.titleFs:SetTextColor(gc[1], gc[2], gc[3])
+        end
+        if m.msgFs and p.text then
+            m.msgFs:SetTextColor(p.text[1], p.text[2], p.text[3])
+        end
+    end
+    if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
+    Theme:StyleButton(m.closeBtn, "default")
+    Theme:StyleButton(m.extraBtn, "default")
+    Theme:StyleButton(m.onlyBtn, "primary")
+    Theme:StyleButton(m.allBtn, "danger")
+    Theme:StyleButton(m.cfgBtn, "default")
+    Theme:StyleButton(m.cancelBtn, "default")
+
+    m.titleFs:SetText(opts.title or L["Silence Alert"])
+    m.msgFs:SetText(opts.message or L["Choose what you want to disable:"])
+
+    local msgH = math.max(18, math.ceil((m.msgFs.GetStringHeight and m.msgFs:GetStringHeight()) or 20))
+    local curY = -(38 + msgH + 12)
+    local function PlaceActionBtn(btn, label, fn)
+        if type(label) == "string" and label ~= "" and type(fn) == "function" then
+            Theme:SetButtonText(btn, label)
+            btn:ClearAllPoints()
+            btn:SetPoint("TOPLEFT", m, "TOPLEFT", 14, curY)
+            btn:SetPoint("TOPRIGHT", m, "TOPRIGHT", -14, curY)
+            btn:SetScript("OnClick", function()
+                m:Hide()
+                pcall(fn)
+            end)
+            btn:Show()
+            curY = curY - 30
+        else
+            btn:Hide()
+        end
+    end
+
+    PlaceActionBtn(m.extraBtn, opts.extraLabel, opts.extraFn)
+    PlaceActionBtn(m.onlyBtn, opts.onlyLabel, opts.onlyFn)
+    PlaceActionBtn(m.allBtn, opts.allLabel, opts.allFn)
+
+    m.cfgBtn:ClearAllPoints()
+    m.cfgBtn:SetPoint("BOTTOMLEFT", m, "BOTTOMLEFT", 14, 12)
+    if opts.settingsTab and ns.Settings and ns.Settings.Open then
+        m.cfgBtn:SetScript("OnClick", function()
+            m:Hide()
+            ns:RunAfterCombat("open_cfg_mute", function()
+                if ns.Settings and ns.Settings.Open then
+                    ns.Settings:Open(opts.settingsTab, opts.settingsSection)
+                end
+            end, L["Will finish right after combat ends."])
+        end)
+        Theme:AutoFitButton(m.cfgBtn, 112, 16, 180)
+        m.cfgBtn:Show()
+    else
+        m.cfgBtn:Hide()
+    end
+
+    m.cancelBtn:ClearAllPoints()
+    m.cancelBtn:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -14, 12)
+    Theme:AutoFitButton(m.cancelBtn, 86, 14, 130)
+
+    local needH = math.abs(curY) + 46
+    m:SetHeight(math.max(150, math.ceil(needH)))
+    m:Show()
+    if m.Raise then m:Raise() end
+    return m
+end
+
 function Theme:HideAllOverlaysForDisable()
     if self.CancelPendingNpcInterventions then
         self:CancelPendingNpcInterventions()
@@ -16781,6 +17023,7 @@ function Theme:HideAllOverlaysForDisable()
         "SocialCentralMsgPreviewSetupModal",
         "SocialCentralNotificationToastAnchor",
         "SocialCentralToastConfirmPopup",
+        "SocialCentralMuteChoiceModal",
         "SocialCentralCombatLogFrame",
         "SocialCentralCommandsModal",
         "SocialCentralGuideFrame",

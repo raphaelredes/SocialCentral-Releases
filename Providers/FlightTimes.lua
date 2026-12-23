@@ -1220,6 +1220,9 @@ local function ApplyTimerBarTheme()
     if f.helpBtn and f.helpBtn.RefreshTheme then
         f.helpBtn:RefreshTheme()
     end
+    if f.muteBtn and f.muteBtn.RefreshTheme then
+        f.muteBtn:RefreshTheme()
+    end
     if f.closeBtn and Theme and Theme.StyleButton then
         Theme:StyleButton(f.closeBtn, "danger")
     end
@@ -1480,6 +1483,66 @@ local function EnsureTimerBar()
         helpBtn:SetFrameLevel(closeBtn:GetFrameLevel())
         f.helpBtn = helpBtn
         rightTextAnchor = helpBtn
+    end
+
+    if Theme and Theme.CreateMuteButton then
+        local muteBtn = Theme:CreateMuteButton(
+            f,
+            18,
+            L["Silence Flight Times"],
+            L["Choose whether to turn off only the countdown bar or all Flight Times."],
+            function()
+                if GameTooltip then GameTooltip:Hide() end
+                if not (Theme and Theme.OpenMuteChoiceModal) then return end
+                Theme:OpenMuteChoiceModal({
+                    title = L["Silence Flight Times"],
+                    message = L["Do you want to turn off only the live countdown bar or all Flight Times (including map tooltips)?"],
+                    onlyLabel = L["Only Countdown Bar"],
+                    onlyFn = function()
+                        if ns.db and ns.db.settings then ns.db.settings.flightTimerBarEnabled = false end
+                        StopTimerOnUpdate(f)
+                        f:Hide()
+                        if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                    end,
+                    allLabel = L["Disable ALL Flight Times"],
+                    allFn = function()
+                        if ns.db and ns.db.settings then
+                            ns.db.settings.flightTimerBarEnabled = false
+                            ns.db.settings.flightMapTimesEnabled = false
+                        end
+                        StopTimerOnUpdate(f)
+                        f:Hide()
+                        if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                        if Theme and Theme.NotifyElementHiddenByChromie then
+                            Theme:NotifyElementHiddenByChromie({
+                                key = "flight_times_disabled_tip",
+                                title = L["Flight Times"],
+                                howText = L["You can re-enable them anytime in Options -> AddOns -> SocialCentral -> Radar & Map -> Flight Times."],
+                                settingsTab = "radar",
+                                settingsSection = "flightTimes",
+                                isStillHidden = function()
+                                    local st = ns.db and ns.db.settings
+                                    return st and st.flightTimerBarEnabled == false and st.flightMapTimesEnabled == false
+                                end,
+                                onReenable = function()
+                                    if ns.db and ns.db.settings then
+                                        ns.db.settings.flightTimerBarEnabled = true
+                                        ns.db.settings.flightMapTimesEnabled = true
+                                    end
+                                    if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                                end,
+                            })
+                        end
+                    end,
+                    settingsTab = "radar",
+                    settingsSection = "flightTimes",
+                })
+            end
+        )
+        muteBtn:SetPoint("RIGHT", rightTextAnchor, "LEFT", -3, 0)
+        muteBtn:SetFrameLevel(closeBtn:GetFrameLevel())
+        f.muteBtn = muteBtn
+        rightTextAnchor = muteBtn
     end
 
     local timeFs = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")

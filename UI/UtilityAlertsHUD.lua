@@ -21,12 +21,49 @@ local UtilityAlertsHUD = {
     _pendingBuild = false,
 }
 
-local HUD_WIDTH = 312
+local HUD_WIDTH = 320
 local NAV_H = 21
 local PILL_H = 44
 local ACTION_H = 44
 local MAX_NAV_NUMS = 5
 local HUD_TRANSPARENT_ALPHA = 0.35
+
+local function ShouldHideInCombat()
+    local s = ns.db and ns.db.settings
+    return (not s) or s.utilityAlertsHideInCombat ~= false
+end
+
+local function MuteCategorySetting(settingKey, titleKey)
+    if not settingKey then return end
+    if ns.db and ns.db.settings then
+        ns.db.settings[settingKey] = false
+    end
+    if ns.UtilityAlerts and ns.UtilityAlerts.RefreshNow then
+        ns.UtilityAlerts:RefreshNow(false)
+    end
+    if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+    if Theme and Theme.NotifyElementHiddenByChromie then
+        Theme:NotifyElementHiddenByChromie({
+            key = "utility_mute_" .. settingKey,
+            title = L[titleKey or "Alert Type Muted"],
+            howText = L["You can re-enable it anytime in Options -> AddOns -> SocialCentral -> Radar & Map -> Utility Alerts Pill."],
+            settingsTab = "radar",
+            settingsSection = "utilityAlerts",
+            isStillHidden = function()
+                return ns.db and ns.db.settings and ns.db.settings[settingKey] == false
+            end,
+            onReenable = function()
+                if ns.db and ns.db.settings then
+                    ns.db.settings[settingKey] = true
+                end
+                if ns.UtilityAlerts and ns.UtilityAlerts.RefreshNow then
+                    ns.UtilityAlerts:RefreshNow(false)
+                end
+                if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+            end,
+        })
+    end
+end
 
 local CATEGORY_SETTING_KEY = {
     BUFF_EXPIRING = "utilityBuffAlertsEnabled",
@@ -72,7 +109,7 @@ local CATEGORY_TUTORIAL_INFO = {
     BAG_SPACE = {
         flag = "utilityBagSpaceTutorialShown",
         titleKey = "Chromie — Bags Almost Full",
-        textKey = "Your normal bags are almost out of free slots (specialty bags like quivers and soul bags are excluded). Sell or bank items soon so you do not miss loot!",
+        textKey = "Your normal bags are almost full (specialty bags like quivers and soul bags are excluded). It also triggers if you try to loot with full bags and highlights your cheapest gray junk item so you can review and discard it manually!",
     },
 }
 
@@ -190,6 +227,15 @@ local function StepFade(selfObj, elapsed, instant)
         selfObj._fadeAlpha = 1.0
         selfObj._fadeTarget = 1.0
         selfObj._fadePhase = "opaque"
+        return
+    end
+    if IsInCombatNow() and ShouldHideInCombat() then
+        CancelFadeWake(selfObj)
+        AttachFadeOnUpdate(selfObj, false)
+        selfObj._fadeAlpha = 0.0
+        selfObj._fadeTarget = 0.0
+        selfObj._fadePhase = "combat_hidden"
+        ApplyHudAlpha(selfObj, 0.0)
         return
     end
     local now = (GetTime and GetTime()) or 0
@@ -362,6 +408,8 @@ function UtilityAlertsHUD:MaybeShowFirstTimeChromie(alertItem)
             tutorialKey = "utilityAlertsTutorialShown",
             title = L["Utility Alerts Pill"],
             doneLabel = L["Got it, don't show again"],
+            skipLabel = L["Disable Utility Alerts"],
+            showSkipOnLast = true,
             defaultTarget = function() return selfObj.frame end,
             isAnchorVisible = function() return (selfObj.frame and selfObj.frame:IsShown()) == true end,
             isStillValid = function()
@@ -370,6 +418,13 @@ function UtilityAlertsHUD:MaybeShowFirstTimeChromie(alertItem)
                     and not (Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
             end,
             steps = steps,
+            onSkip = function()
+                MarkTutorialShown("utilityAlertsTutorialShown")
+                if firstCatFlag then
+                    MarkTutorialShown(firstCatFlag)
+                end
+                MuteCategorySetting("utilityAlertsEnabled", "Utility Alerts Pill")
+            end,
             onClose = function()
                 MarkTutorialShown("utilityAlertsTutorialShown")
                 if firstCatFlag then
@@ -398,11 +453,17 @@ function UtilityAlertsHUD:MaybeShowFirstTimeChromie(alertItem)
     local info = CATEGORY_TUTORIAL_INFO[alertItem.kind]
     if not info or IsTutorialShown(info.flag) then return end
     local catKey = info.flag
+    local catSettingKey = (alertItem.isWellFed and "utilityWellFedAlertsEnabled") or CATEGORY_SETTING_KEY[alertItem.kind]
+    local catTitleKey = info.titleKey
+    local isBagSpaceCat = (alertItem.kind == "BAG_SPACE")
+        and (not ns.db or not ns.db.settings or ns.db.settings.utilityBagSpaceShowJunk ~= false)
     local spec = {
         key = "utility_cat_" .. tostring(alertItem.kind),
         tutorialKey = catKey,
-        title = L[info.titleKey],
+        title = L[catTitleKey],
         doneLabel = L["Got it, don't show again"],
+        skipLabel = catSettingKey and (isBagSpaceCat and L["Disable Bag Space Alerts"] or L["Disable this alert"]) or nil,
+        showSkipOnLast = (catSettingKey ~= nil),
         defaultTarget = function() return selfObj.frame end,
         isAnchorVisible = function() return (selfObj.frame and selfObj.frame:IsShown()) == true end,
         isStillValid = function()
@@ -412,15 +473,30 @@ function UtilityAlertsHUD:MaybeShowFirstTimeChromie(alertItem)
         end,
         steps = {
             {
-                title = L[info.titleKey],
+                title = L[catTitleKey],
                 text = L[info.textKey],
                 target = function() return selfObj.frame and selfObj.frame.pillBtn or selfObj.frame end,
             },
         },
+        onSkip = catSettingKey and function()
+            MarkTutorialShown(catKey)
+            MuteCategorySetting(catSettingKey, "Alert Type Muted")
+        end or nil,
         onClose = function()
             MarkTutorialShown(catKey)
         end,
     }
+    if isBagSpaceCat then
+        spec.midActionLabel = L["Only Junk Suggestion"]
+        spec.midActionVariant = "default"
+        spec.onMidAction = function()
+            MarkTutorialShown(catKey)
+            if Theme.DismissNpcGuideSilently then
+                Theme:DismissNpcGuideSilently(spec.key)
+            end
+            MuteCategorySetting("utilityBagSpaceShowJunk", "Cheapest Junk Suggestion")
+        end
+    end
     if Theme.QueueNpcIntervention then
         if Theme:QueueNpcIntervention(spec) then
             MarkTutorialShown(catKey)
@@ -462,8 +538,8 @@ function UtilityAlertsHUD:UpdateLiveText()
         local subTxt
         if item.isWellFed then
             subTxt = (rem > 0)
-                and string.format(L["Expires in %s · eat food to keep XP bonus"], Compat.FormatDurationShort(math.ceil(rem)))
-                or L["Expired · eat food to restore XP bonus"]
+                and string.format(L["Expires in %s · eat food"], Compat.FormatDurationShort(math.ceil(rem)))
+                or L["Expired · eat food"]
         else
             subTxt = (rem > 0)
                 and string.format(L["Expires in %s · in your bag"], Compat.FormatDurationShort(math.ceil(rem)))
@@ -476,8 +552,8 @@ function UtilityAlertsHUD:UpdateLiveText()
     elseif item.kind == "WEAPON_ENCHANT" and item.expirationTime then
         local rem = item.expirationTime - ((GetTime and GetTime()) or 0)
         local subTxt = (rem > 0)
-            and string.format(L["Expires in %s · reapply oil, stone, or poison"], Compat.FormatDurationShort(math.ceil(rem)))
-            or L["Expired · reapply weapon enhancement"]
+            and string.format(L["Expires in %s · reapply on weapon"], Compat.FormatDurationShort(math.ceil(rem)))
+            or L["Expired · reapply on weapon"]
         f.pillBtn.subFs:SetText(subTxt)
     end
 end
@@ -498,7 +574,7 @@ local function BuildNavBar(f)
     local navBar = CreateFrame("Frame", nil, f)
     navBar:SetHeight(NAV_H)
     navBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -3)
-    navBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -48, -3)
+    navBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -68, -3)
 
     local div = navBar:CreateTexture(nil, "ARTWORK", nil, 1)
     div:SetHeight(1)
@@ -572,7 +648,10 @@ function UtilityAlertsHUD:ApplyTheme()
     end
     if f.actionPanel then
         local ap = f.actionPanel
-        if ap.primaryBtn and Theme.StyleButton then Theme:StyleButton(ap.primaryBtn, "primary") end
+        local curAlerts = ns.UtilityAlerts and ns.UtilityAlerts:GetAlerts() or {}
+        local curItem = curAlerts[self.activeIndex]
+        local priVar = (curItem and curItem.kind == "BAG_SPACE") and "danger" or "primary"
+        if ap.primaryBtn and Theme.StyleButton then Theme:StyleButton(ap.primaryBtn, priVar) end
         if ap.secondaryBtn and Theme.StyleButton then Theme:StyleButton(ap.secondaryBtn, "default") end
         if ap.combatLockedBtn and Theme.StyleButton then Theme:StyleButton(ap.combatLockedBtn, "default") end
         if ap.secureUseBtn and Theme.ApplyBackdrop then
@@ -601,9 +680,42 @@ function UtilityAlertsHUD:ApplyTheme()
     if f.helpBtn and f.helpBtn.RefreshTheme then
         f.helpBtn:RefreshTheme()
     end
+    if f.muteBtn and f.muteBtn.RefreshTheme then
+        f.muteBtn:RefreshTheme()
+    end
     if f.closeBtn and Theme.StyleButton then
         Theme:StyleButton(f.closeBtn, "default")
     end
+end
+
+local function OpenUtilityMuteDialog(item)
+    if not (Theme and Theme.OpenMuteChoiceModal) then return end
+    local settingKey = (item and item.isWellFed and "utilityWellFedAlertsEnabled")
+        or (item and item.kind and CATEGORY_SETTING_KEY[item.kind])
+        or nil
+    local isBagSpaceWithJunk = item and item.kind == "BAG_SPACE"
+        and (not ns.db or not ns.db.settings or ns.db.settings.utilityBagSpaceShowJunk ~= false)
+    local opts = {
+        title = L["Silence Utility Alerts"],
+        message = L["Do you want to turn off only this alert or all Utility Alerts?"],
+        onlyLabel = isBagSpaceWithJunk and L["Only Bag Space Alerts"] or L["Only This Alert Type"],
+        onlyFn = settingKey and function()
+            MuteCategorySetting(settingKey, "Alert Type Muted")
+        end or nil,
+        allLabel = L["Disable ALL Utility Alerts"],
+        allFn = function()
+            MuteCategorySetting("utilityAlertsEnabled", "Utility Alerts Pill")
+        end,
+        settingsTab = "radar",
+        settingsSection = "utilityAlerts",
+    }
+    if isBagSpaceWithJunk then
+        opts.extraLabel = L["Only Junk Suggestion"]
+        opts.extraFn = function()
+            MuteCategorySetting("utilityBagSpaceShowJunk", "Cheapest Junk Suggestion")
+        end
+    end
+    Theme:OpenMuteChoiceModal(opts)
 end
 
 local function OpenPillContextMenu(anchorBtn, item)
@@ -620,41 +732,9 @@ local function OpenPillContextMenu(anchorBtn, item)
                 ns.UtilityAlerts:DismissAllCraftAlerts()
             end)
         end
-        if item and item.kind then
-            local settingKey = (item.isWellFed and "utilityWellFedAlertsEnabled") or CATEGORY_SETTING_KEY[item.kind]
-            if settingKey then
-                root:CreateButton(L["Mute This Alert Type"], function()
-                    if ns.db and ns.db.settings then
-                        ns.db.settings[settingKey] = false
-                    end
-                    if ns.UtilityAlerts and ns.UtilityAlerts.RefreshNow then
-                        ns.UtilityAlerts:RefreshNow(false)
-                    end
-                    if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
-                    if Theme and Theme.NotifyElementHiddenByChromie then
-                        Theme:NotifyElementHiddenByChromie({
-                            key = "utility_mute_" .. settingKey,
-                            title = L["Alert Type Muted"],
-                            howText = L["You can re-enable it anytime in Options -> AddOns -> SocialCentral -> Radar & Map -> Utility Alerts Pill."],
-                            settingsTab = "radar",
-                            settingsSection = "utilityAlerts",
-                            isStillHidden = function()
-                                return ns.db and ns.db.settings and ns.db.settings[settingKey] == false
-                            end,
-                            onReenable = function()
-                                if ns.db and ns.db.settings then
-                                    ns.db.settings[settingKey] = true
-                                end
-                                if ns.UtilityAlerts and ns.UtilityAlerts.RefreshNow then
-                                    ns.UtilityAlerts:RefreshNow(false)
-                                end
-                                if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
-                            end,
-                        })
-                    end
-                end)
-            end
-        end
+        root:CreateButton(L["Mute Alerts..."], function()
+            OpenUtilityMuteDialog(item)
+        end)
         root:CreateDivider()
         root:CreateButton(L["Reset Position"], function()
             if Theme and Theme.ResetWindowPosition then
@@ -705,7 +785,7 @@ function UtilityAlertsHUD:BuildFrame()
     local pillBtn = CreateFrame("Button", nil, f)
     pillBtn:SetHeight(PILL_H - 6)
     pillBtn:SetPoint("TOPLEFT", f, "TOPLEFT", 5, -3)
-    pillBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -48, -3)
+    pillBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -68, -3)
     pillBtn:RegisterForClicks("AnyUp")
     pillBtn:RegisterForDrag("LeftButton")
 
@@ -775,6 +855,18 @@ function UtilityAlertsHUD:BuildFrame()
                         extras[#extras + 1] = "· " .. tostring(it.title or "?") .. " — " .. tostring(it.charName or "")
                     end
                 end
+            elseif item.kind == "BAG_SPACE" and type(item.junkList) == "table" and #item.junkList > 0 then
+                extras = { L["Cheapest gray junk items:"] }
+                for _, jk in ipairs(item.junkList) do
+                    if type(jk) == "table" then
+                        local stStr = (jk.stackCount and jk.stackCount > 1) and (" x" .. tostring(jk.stackCount)) or ""
+                        local vStr = (jk.totalValue ~= nil)
+                            and ((jk.totalValue == 0) and L["0c"] or (Compat and Compat.FormatMoney and Compat.FormatMoney(jk.totalValue) or (tostring(jk.totalValue) .. "c")))
+                            or "?"
+                        local bLbl = (jk.bag == 0) and L["Backpack"] or string.format(L["Bag %d"], jk.bag or 0)
+                        extras[#extras + 1] = "· " .. tostring(jk.name or "?") .. stStr .. " — " .. vStr .. " (" .. bLbl .. ", " .. string.format(L["Slot %d"], jk.slot or 0) .. ")"
+                    end
+                end
             end
             ShowTip(
                 selfBtn,
@@ -824,6 +916,23 @@ function UtilityAlertsHUD:BuildFrame()
         f.helpBtn = helpBtn
     end
 
+    if Theme and Theme.CreateMuteButton then
+        local muteBtn = Theme:CreateMuteButton(
+            f,
+            18,
+            L["Silence Utility Alerts"],
+            L["Choose whether to turn off only this alert (or junk suggestion) or all Utility Alerts."],
+            function()
+                if GameTooltip then GameTooltip:Hide() end
+                local alerts = ns.UtilityAlerts and ns.UtilityAlerts:GetAlerts() or {}
+                OpenUtilityMuteDialog(alerts[UtilityAlertsHUD.activeIndex])
+            end
+        )
+        muteBtn:SetPoint("RIGHT", f.helpBtn or closeBtn, "LEFT", -3, 0)
+        muteBtn:SetFrameLevel(closeBtn:GetFrameLevel())
+        f.muteBtn = muteBtn
+    end
+
     local actionPanel = CreateFrame("Frame", nil, f, "BackdropTemplate")
     actionPanel:SetHeight(ACTION_H)
     actionPanel:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -(PILL_H - 1))
@@ -850,6 +959,27 @@ function UtilityAlertsHUD:BuildFrame()
         elseif (item.kind == "QUEST_ITEM" or item.kind == "QUEST_STARTER") and item.itemID and ns.UtilityAlerts then
             UtilityAlertsHUD.drawerOpen = false
             ns.UtilityAlerts:IgnoreQuestItem(item.itemID)
+        elseif item.kind == "BAG_SPACE" and item.junk and ns.UtilityAlerts and ns.UtilityAlerts.DiscardJunkItem then
+            local jk = item.junk
+            local stStr = (jk.stackCount and jk.stackCount > 1) and (" x" .. tostring(jk.stackCount)) or ""
+            local vStr = (jk.totalValue ~= nil)
+                and ((jk.totalValue == 0) and L["0c"] or (Compat and Compat.FormatMoney and Compat.FormatMoney(jk.totalValue) or (tostring(jk.totalValue) .. "c")))
+                or "?"
+            local bLbl = (jk.bag == 0) and L["Backpack"] or string.format(L["Bag %d"], jk.bag or 0)
+            local msg = string.format(L["Permanently discard %s (%s) from %s, %s?"], tostring(jk.name or "?") .. stStr, vStr, bLbl, string.format(L["Slot %d"], jk.slot or 0))
+            UtilityAlertsHUD.drawerOpen = false
+            UtilityAlertsHUD:Refresh()
+            if ns.UI and ns.UI.OpenConfirmModal then
+                ns.UI:OpenConfirmModal({
+                    title = L["Discard Junk Item?"],
+                    message = msg,
+                    confirmText = L["Discard"],
+                    confirmVariant = "danger",
+                    onConfirm = function()
+                        ns.UtilityAlerts:DiscardJunkItem(jk)
+                    end,
+                })
+            end
         end
     end)
     actionPanel.primaryBtn = primaryBtn
@@ -941,7 +1071,7 @@ function UtilityAlertsHUD:BuildFrame()
     })
 
     BindHoverWake({
-        f, pillBtn, navBar, actionPanel, closeBtn, f.helpBtn,
+        f, pillBtn, navBar, actionPanel, closeBtn, f.helpBtn, f.muteBtn,
         navBar.prevBtn, navBar.nextBtn, primaryBtn, secondaryBtn, secureUseBtn, combatLockedBtn,
     })
     BindHoverWake(navBar.numBtns)
@@ -1021,6 +1151,22 @@ function UtilityAlertsHUD:Refresh()
         return
     end
 
+    if IsInCombatNow() and ShouldHideInCombat() then
+        self._hiddenForCombat = true
+        self._pendingBuild = true
+        if self.frame and self.frame:IsShown() then
+            local secS = (self.frame.actionPanel and self.frame.actionPanel.secureUseBtn and self.frame.actionPanel.secureUseBtn:IsShown()) == true
+            ApplyHudAlpha(self, 0.0)
+            if not secS then
+                self.frame:Hide()
+            else
+                self._pendingSecureSync = true
+            end
+        end
+        return
+    end
+    self._hiddenForCombat = nil
+
     local f = self:BuildFrame()
     if not f then return end
 
@@ -1069,7 +1215,7 @@ function UtilityAlertsHUD:Refresh()
 
     f.pillBtn:ClearAllPoints()
     f.pillBtn:SetPoint("TOPLEFT", f, "TOPLEFT", 5, -topY)
-    f.pillBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -48, -topY)
+    f.pillBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -68, -topY)
 
     local rgb = item.color or { 0.98, 0.72, 0.22 }
     f.accentBar:SetColorTexture(rgb[1], rgb[2], rgb[3], 1.0)
@@ -1119,6 +1265,7 @@ function UtilityAlertsHUD:Refresh()
             if not (inCombat and secShown) then
                 ap.combatLockedBtn:Hide()
                 SyncSecureUseButton(ap, nil, false)
+                Theme:StyleButton(ap.primaryBtn, "primary")
                 Theme:SetButtonText(ap.primaryBtn, L["Open Alts"])
                 if Theme.AutoFitButton then Theme:AutoFitButton(ap.primaryBtn, 108, 16, 172) end
                 ap.primaryBtn:Show()
@@ -1128,6 +1275,7 @@ function UtilityAlertsHUD:Refresh()
             if not (inCombat and secShown) then
                 ap.combatLockedBtn:Hide()
                 SyncSecureUseButton(ap, nil, false)
+                Theme:StyleButton(ap.primaryBtn, "primary")
                 Theme:SetButtonText(ap.primaryBtn, L["Ignore Item"])
                 if Theme.AutoFitButton then Theme:AutoFitButton(ap.primaryBtn, 108, 16, 172) end
                 ap.primaryBtn:Show()
@@ -1137,6 +1285,7 @@ function UtilityAlertsHUD:Refresh()
             if not (inCombat and secShown) then
                 ap.combatLockedBtn:Hide()
                 SyncSecureUseButton(ap, nil, false)
+                Theme:StyleButton(ap.primaryBtn, "primary")
                 Theme:SetButtonText(ap.primaryBtn, L["Ignore Item"])
                 if Theme.AutoFitButton then Theme:AutoFitButton(ap.primaryBtn, 108, 16, 172) end
                 ap.primaryBtn:Show()
@@ -1150,12 +1299,35 @@ function UtilityAlertsHUD:Refresh()
             end
             ap.promptFs:SetText(L["Repair your equipped gear before the next pull."])
         else
-            if not (inCombat and secShown) then
-                ap.combatLockedBtn:Hide()
-                SyncSecureUseButton(ap, nil, false)
-                ap.primaryBtn:Hide()
+            if item.junk then
+                local jk = item.junk
+                local stStr = (jk.stackCount and jk.stackCount > 1) and (" x" .. tostring(jk.stackCount)) or ""
+                local vStr = (jk.totalValue ~= nil)
+                    and ((jk.totalValue == 0) and L["0c"] or (Compat and Compat.FormatMoney and Compat.FormatMoney(jk.totalValue) or (tostring(jk.totalValue) .. "c")))
+                    or "?"
+                local bLbl = (jk.bag == 0) and L["Backpack"] or string.format(L["Bag %d"], jk.bag or 0)
+                ap.promptFs:SetText(string.format("%s%s · %s · %s, %s", tostring(jk.name or "?"), stStr, vStr, bLbl, string.format(L["Slot %d"], jk.slot or 0)))
+                if not (inCombat and secShown) then
+                    SyncSecureUseButton(ap, nil, false)
+                    if inCombat then
+                        ap.primaryBtn:Hide()
+                        ap.combatLockedBtn:Show()
+                    else
+                        ap.combatLockedBtn:Hide()
+                        Theme:StyleButton(ap.primaryBtn, "danger")
+                        Theme:SetButtonText(ap.primaryBtn, L["Discard Junk"])
+                        if Theme.AutoFitButton then Theme:AutoFitButton(ap.primaryBtn, 108, 16, 172) end
+                        ap.primaryBtn:Show()
+                    end
+                end
+            else
+                if not (inCombat and secShown) then
+                    ap.combatLockedBtn:Hide()
+                    SyncSecureUseButton(ap, nil, false)
+                    ap.primaryBtn:Hide()
+                end
+                ap.promptFs:SetText(L["Free bag space so you do not miss incoming loot."])
             end
-            ap.promptFs:SetText(L["Free bag space so you do not miss incoming loot."])
         end
         if not (inCombat and secShown) then
             ap:Show()
@@ -1198,6 +1370,7 @@ function UtilityAlertsHUD:Init()
         local f = self.frame
         if not f or (InCombatLockdown and InCombatLockdown()) then return end
         local ap = f.actionPanel
+        local shrunk = false
         if ap and ap.secureUseBtn and ap.secureUseBtn:IsShown() then
             ap.secureUseBtn:Hide()
             self.drawerOpen = false
@@ -1205,19 +1378,25 @@ function UtilityAlertsHUD:Init()
             local alerts = ns.UtilityAlerts and ns.UtilityAlerts:GetAlerts() or {}
             local topY = (#alerts > 1) and (NAV_H + 3) or 3
             f:SetHeight(topY + PILL_H + 2)
-            if ns.NotificationToast and ns.NotificationToast.LayoutStack then
-                ns.NotificationToast:LayoutStack()
-            end
+            shrunk = true
+        end
+        if ShouldHideInCombat() and f:IsShown() then
+            self._hiddenForCombat = true
+            self._pendingBuild = true
+            CancelFadeWake(self)
+            AttachFadeOnUpdate(self, false)
+            f:Hide()
+            shrunk = true
+        end
+        if shrunk and ns.NotificationToast and ns.NotificationToast.LayoutStack then
+            ns.NotificationToast:LayoutStack()
         end
     end)
 
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
-        if self._pendingBuild then
+        if self._hiddenForCombat or self._pendingBuild or self._pendingSecureSync then
+            self._hiddenForCombat = nil
             self._pendingBuild = false
-            self:Refresh()
-            return
-        end
-        if self._pendingSecureSync then
             self:Refresh()
         end
     end)
