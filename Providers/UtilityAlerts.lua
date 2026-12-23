@@ -1,0 +1,1475 @@
+local _, ns = ...
+
+local Compat = ns.Compat
+local Safe = ns.Safe
+local L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
+
+local UtilityAlerts = {
+    initialized = false,
+    alerts = {},
+    _alertById = {},
+    _buffState = {},
+    _wellFedState = nil,
+    _weaponEnchantState = { mh = nil, oh = nil },
+    _orphanItems = {},
+    _questStarterItems = {},
+    _lowDurability = nil,
+    _lowBagSpace = nil,
+    _starterCache = {},
+    _recentlyTurnedIn = {},
+    _recentlyRemoved = {},
+    _sessionDismissed = {},
+    _snoozedDurabilityPct = nil,
+    _buffTimer = nil,
+    _craftTimer = nil,
+    _weaponTimer = nil,
+    _bagTimer = nil,
+    _auraTimer = nil,
+    _lastAlertSoundAt = 0,
+    _lastKnownAlertIds = {},
+    _lastLoginCraftReadyCheckDone = false,
+}
+
+-- Verified WoW Forever / Classic item & spell IDs (language-independent primary match).
+local BUFF_PRESETS = {
+    {
+        key = "cozy_sleeping_bag",
+        itemID = 211527,
+        spellID = 429959, -- Well-Rested (2h, up to 3 stacks / +3% XP); 429960 is internal tracking aura
+        fallbackBuffNames = {
+            "well-rested",
+            "bem descansado",
+            "bien descansado",
+        },
+        defaultWarnMin = 5,
+        requireItemInBags = true,
+    },
+}
+
+local WELL_FED_NAMES = {
+    "well fed",
+    "bem alimentado",
+    "bien alimentado",
+}
+
+local ITEM_CRAFT_COOLDOWNS = {
+    { itemID = 15846, defaultName = "Salt Shaker" },
+    { itemID = 17716, defaultName = "Snowmaster 9000" },
+    { itemID = 279978, defaultName = "Camp Tent", levelingOnly = true },
+}
+
+local DURABILITY_SLOTS = {
+    { id = 1, key = "Head" },
+    { id = 3, key = "Shoulders" },
+    { id = 5, key = "Chest" },
+    { id = 6, key = "Waist" },
+    { id = 7, key = "Legs" },
+    { id = 8, key = "Feet" },
+    { id = 9, key = "Wrist" },
+    { id = 10, key = "Hands" },
+    { id = 16, key = "Main Hand" },
+    { id = 17, key = "Off Hand" },
+    { id = 18, key = "Ranged" },
+}
+
+local PRIORITY_RANK = {
+    DURABILITY_CRITICAL = 1,
+    BUFF_EXPIRING = 2,
+    WEAPON_ENCHANT = 3,
+    DURABILITY_LOW = 4,
+    BAG_SPACE = 5,
+    CRAFT_CD = 6,
+    QUEST_STARTER = 7,
+    QUEST_ITEM = 8,
+}
+
+local MAX_DISMISSED_CRAFT_AGE = 14 * 86400
+local MIN_SOUND_COOLDOWN_SEC = 5.0
+local BAG_SCAN_DEBOUNCE_SEC = 2.0
+local RECENT_QUEST_GRACE_SEC = 10.0
+local MAX_PLAYER_LEVEL = 60
+
+local function IsInCombatNow()
+    return ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
+end
+
+local function GetSettings()
+    return (ns.db and ns.db.settings) or {}
+end
+
+local function EnsureSavedBucket()
+    if not ns.db then return nil end
+    if type(ns.db.utilityAlerts) ~= "table" then
+        ns.db.utilityAlerts = {}
+    end
+    local b = ns.db.utilityAlerts
+    if type(b.dismissedCraft) ~= "table" then
+        b.dismissedCraft = {}
+    end
+    if type(b.ignoredQuestItems) ~= "table" then
+        b.ignoredQuestItems = {}
+    end
+    return b
+end
+
+local function PruneDismissedCraft()
+    local b = EnsureSavedBucket()
+    if not b then return end
+    local cutoff = time() - MAX_DISMISSED_CRAFT_AGE
+    for k, ts in pairs(b.dismissedCraft) do
+        if type(ts) ~= "number" or ts < cutoff then
+            b.dismissedCraft[k] = nil
+        end
+    end
+end
+
+local function LowerSafe(raw)
+    local s = Safe.String(raw)
+    if not s or s == "" then return "" end
+    if Compat and Compat.LowerUtf8 then
+        return Compat.LowerUtf8(s)
+    end
+    return s:lower()
+end
+
+local function GetPlayerLevelSafe()
+    if UnitLevel then
+        local lvl = Safe.Number(Safe.Call(UnitLevel, "player"))
+        if lvl and lvl > 0 then
+            return lvl
+        end
+    end
+    return 1
+end
+
+local function GetBagItemCount(itemID)
+    if not itemID then return 0 end
+    if C_Item and C_Item.GetItemCount then
+        local ok, cnt = pcall(C_Item.GetItemCount, itemID, false)
+        if ok then
+            return Safe.Number(cnt) or 0
+        end
+    elseif _G.GetItemCount then
+        local ok, cnt = pcall(_G.GetItemCount, itemID, false)
+        if ok then
+            return Safe.Number(cnt) or 0
+        end
+    end
+    return 0
+end
+
+local function GetSafeItemName(itemID, fallback)
+    if C_Item and C_Item.GetItemNameByID and itemID then
+        local ok, nm = pcall(C_Item.GetItemNameByID, itemID)
+        local s = ok and Safe.String(nm) or nil
+        if s and s ~= "" then
+            return s
+        end
+    end
+    return fallback or ("Item #" .. tostring(itemID or "?"))
+end
+
+local function GetSafeItemIcon(itemID, fallback)
+    if C_Item and C_Item.GetItemIconByID and itemID then
+        local ok, tex = pcall(C_Item.GetItemIconByID, itemID)
+        if ok and tex then
+            local val = Safe.Value(tex)
+            if val then return val end
+        end
+    end
+    if _G.GetItemInfoInstant and itemID then
+        local ok, _, _, _, _, icon = pcall(_G.GetItemInfoInstant, itemID)
+        if ok and icon then
+            local val = Safe.Value(icon)
+            if val then return val end
+        end
+    end
+    return fallback or "Interface\\Icons\\INV_Misc_QuestionMark"
+end
+
+local function GetSafeItemCooldownRemaining(itemID)
+    if not itemID then return 0 end
+    local now = (GetTime and GetTime()) or 0
+    if C_Item and C_Item.GetItemCooldown then
+        local ok, startT, dur, enable = pcall(C_Item.GetItemCooldown, itemID)
+        if ok then
+            local s = Safe.Number(startT) or 0
+            local d = Safe.Number(dur) or 0
+            local en = Safe.Number(enable)
+            if (en == nil or en == 1) and s > 0 and d > 1.5 then
+                return math.max(0, (s + d) - now)
+            end
+        end
+    end
+    if C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemID and C_Container.GetContainerItemCooldown then
+        for bag = 0, 4 do
+            local okN, numSlots = pcall(C_Container.GetContainerNumSlots, bag)
+            local n = okN and (Safe.Number(numSlots) or 0) or 0
+            for slot = 1, n do
+                local okI, id = pcall(C_Container.GetContainerItemID, bag, slot)
+                if okI and Safe.Number(id) == itemID then
+                    local okC, startT, dur, enable = pcall(C_Container.GetContainerItemCooldown, bag, slot)
+                    if okC then
+                        local s = Safe.Number(startT) or 0
+                        local d = Safe.Number(dur) or 0
+                        local en = Safe.Number(enable)
+                        if (en == nil or en == 1) and s > 0 and d > 1.5 then
+                            return math.max(0, (s + d) - now)
+                        end
+                    end
+                    return 0
+                end
+            end
+        end
+    end
+    return 0
+end
+
+local function CancelTimerField(selfObj, fieldName)
+    local t = selfObj[fieldName]
+    if t and t.Cancel then
+        pcall(t.Cancel, t)
+    end
+    selfObj[fieldName] = nil
+end
+
+local function ShouldPlayUtilitySound()
+    local s = GetSettings()
+    if s.utilityAlertsSound == false then return false end
+    if Compat and Compat.IsFocusSilenced and Compat.IsFocusSilenced() then return false end
+    local now = (GetTime and GetTime()) or 0
+    if (now - (UtilityAlerts._lastAlertSoundAt or 0)) < MIN_SOUND_COOLDOWN_SEC then
+        return false
+    end
+    UtilityAlerts._lastAlertSoundAt = now
+    return true
+end
+
+local function PlayUtilityChime(kind)
+    if not ShouldPlayUtilitySound() then return end
+    if not PlaySound then return end
+    local kit = nil
+    if SOUNDKIT then
+        if kind == "BUFF_EXPIRING" or kind == "WEAPON_ENCHANT" or kind == "DURABILITY" then
+            kit = SOUNDKIT.RAID_WARNING or SOUNDKIT.IG_QUEST_LIST_OPEN or SOUNDKIT.MAP_PING
+        else
+            kit = SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or SOUNDKIT.MAP_PING
+        end
+    end
+    if kit then
+        pcall(PlaySound, kit, "SFX")
+    end
+end
+
+local function IsMasterEnabled()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    local s = GetSettings()
+    return s.utilityAlertsEnabled ~= false
+end
+
+local function GetBuffWarnSeconds(defaultMin)
+    local s = GetSettings()
+    local raw = tonumber(s.utilityBuffWarnMin)
+    local mins = (raw and raw >= 1) and math.min(15, math.floor(raw + 0.5)) or (defaultMin or 5)
+    return mins * 60
+end
+
+local function GetCraftEarlyWarnSeconds()
+    local s = GetSettings()
+    local raw = tonumber(s.utilityCraftEarlyWarnMin)
+    if not raw or raw <= 0 then return 0 end
+    return math.min(120, math.floor(raw + 0.5)) * 60
+end
+
+local function GetActiveCraftScope()
+    local s = GetSettings()
+    local sc = s.utilityCraftScope
+    if sc == "char" or sc == "all" or sc == "pool" then
+        return sc
+    end
+    return "pool"
+end
+
+local function ReadPlayerPresetAura(preset)
+    if not (C_UnitAuras and (C_UnitAuras.GetPlayerAuraBySpellID or C_UnitAuras.GetAuraDataByIndex)) then
+        return nil
+    end
+    if IsInCombatNow() then
+        return "combat_locked"
+    end
+    if C_UnitAuras.GetPlayerAuraBySpellID and preset.spellID then
+        local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, preset.spellID)
+        if ok and type(aura) == "table" then
+            local dur = Safe.Number(aura.duration)
+            local exp = Safe.Number(aura.expirationTime)
+            if dur and dur > 0 and exp and exp > 0 then
+                return {
+                    spellID = Safe.Number(aura.spellId) or preset.spellID,
+                    name = Safe.String(aura.name) or "",
+                    icon = Safe.Value(aura.icon),
+                    applications = Safe.Number(aura.applications) or 0,
+                    duration = dur,
+                    expirationTime = exp,
+                }
+            end
+        end
+    end
+    if C_UnitAuras.GetAuraDataByIndex then
+        for idx = 1, 40 do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", idx, "HELPFUL")
+            if not ok or not aura then
+                break
+            end
+            local sid = Safe.Number(aura.spellId)
+            local nm = LowerSafe(aura.name)
+            local matched = (preset.spellID and sid == preset.spellID) or false
+            if (not matched) and nm ~= "" and type(preset.fallbackBuffNames) == "table" then
+                for _, fb in ipairs(preset.fallbackBuffNames) do
+                    if nm == fb or nm:find(fb, 1, true) then
+                        matched = true
+                        break
+                    end
+                end
+            end
+            if matched and sid ~= 429960 then
+                local dur = Safe.Number(aura.duration)
+                local exp = Safe.Number(aura.expirationTime)
+                if dur and dur > 0 and exp and exp > 0 then
+                    return {
+                        spellID = sid or preset.spellID,
+                        name = Safe.String(aura.name) or "",
+                        icon = Safe.Value(aura.icon),
+                        applications = Safe.Number(aura.applications) or 0,
+                        duration = dur,
+                        expirationTime = exp,
+                    }
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function ReadWellFedAura()
+    if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then
+        return nil
+    end
+    if IsInCombatNow() then
+        return "combat_locked"
+    end
+    for idx = 1, 40 do
+        local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", idx, "HELPFUL")
+        if not ok or not aura then
+            break
+        end
+        local nm = LowerSafe(aura.name)
+        if nm ~= "" then
+            for _, wf in ipairs(WELL_FED_NAMES) do
+                if nm == wf or nm:find(wf, 1, true) then
+                    local dur = Safe.Number(aura.duration)
+                    local exp = Safe.Number(aura.expirationTime)
+                    if dur and dur > 0 and exp and exp > 0 then
+                        return {
+                            name = Safe.String(aura.name) or L["Well Fed"],
+                            icon = Safe.Value(aura.icon) or "Interface\\Icons\\Spell_Misc_Food",
+                            duration = dur,
+                            expirationTime = exp,
+                        }
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function CheckItemStartsQuestOutOfCombat(bag, slot, itemID)
+    if IsInCombatNow() then
+        return true -- fail closed during combat
+    end
+    if itemID and UtilityAlerts._starterCache[itemID] ~= nil then
+        return UtilityAlerts._starterCache[itemID]
+    end
+    local startsQuest = false
+    local tipLoaded = false
+    if C_TooltipInfo and C_TooltipInfo.GetBagItem then
+        local ok, tip = pcall(C_TooltipInfo.GetBagItem, bag, slot)
+        if ok and type(tip) == "table" and type(tip.lines) == "table" and #tip.lines > 0 then
+            tipLoaded = true
+            local gStart = Safe.String(_G.ITEM_STARTS_QUEST)
+            local gStartLow = gStart and LowerSafe(gStart) or nil
+            for _, ln in ipairs(tip.lines) do
+                if type(ln) == "table" then
+                    local txt = LowerSafe(ln.leftText)
+                    if txt ~= "" then
+                        if (gStartLow and gStartLow ~= "" and txt:find(gStartLow, 1, true))
+                            or txt:find("begins a quest", 1, true)
+                            or txt:find("starts a quest", 1, true)
+                            or txt:find("inicia uma miss", 1, true)
+                            or txt:find("inicia una misi", 1, true)
+                        then
+                            startsQuest = true
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if itemID and (tipLoaded or startsQuest) then
+        UtilityAlerts._starterCache[itemID] = startsQuest
+    end
+    return startsQuest
+end
+
+local function IsQuestActiveInLog(questID)
+    if not questID or questID <= 0 then return false end
+    if C_QuestLog and C_QuestLog.IsOnQuest then
+        local ok, onQ = pcall(C_QuestLog.IsOnQuest, questID)
+        if ok and Safe.Bool(onQ) == true then
+            return true
+        end
+    end
+    if C_QuestLog and C_QuestLog.GetLogIndexForQuestID then
+        local ok, idx = pcall(C_QuestLog.GetLogIndexForQuestID, questID)
+        local n = ok and Safe.Number(idx) or nil
+        if n and n > 0 then
+            return true
+        end
+    end
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+        local okN, numEntries = pcall(C_QuestLog.GetNumQuestLogEntries)
+        local cnt = okN and (Safe.Number(numEntries) or 0) or 0
+        for i = 1, cnt do
+            local okI, info = pcall(C_QuestLog.GetInfo, i)
+            if okI and type(info) == "table" and not info.isHeader then
+                if Safe.Number(info.questID) == questID then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function IsQuestCompletedSafe(questID)
+    if not questID or questID <= 0 then return false end
+    if UtilityAlerts._recentlyTurnedIn[questID] then
+        return true
+    end
+    if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+        local ok, done = pcall(C_QuestLog.IsQuestFlaggedCompleted, questID)
+        if ok and Safe.Bool(done) == true then
+            return true
+        end
+    elseif _G.IsQuestFlaggedCompleted then
+        local ok, done = pcall(_G.IsQuestFlaggedCompleted, questID)
+        if ok and Safe.Bool(done) == true then
+            return true
+        end
+    end
+    return false
+end
+
+local function AltMatchesCraftScope(altKey, altData, curKey, myFaction, scope)
+    if type(altData) ~= "table" then return false end
+    if scope == "char" then
+        return altKey == curKey
+    end
+    local altFaction = altData.faction and Compat and Compat.NormalizeFaction and Compat.NormalizeFaction(altData.faction) or altData.faction
+    if myFaction and altFaction and altFaction ~= myFaction then
+        return false
+    end
+    if scope == "pool" and ns.Store and ns.Store.AltMatchesWorldScope then
+        return ns.Store:AltMatchesWorldScope(altData, "pool") == true
+    end
+    return true
+end
+
+local function CollectCraftCooldownAlerts(nowWall, earlySec)
+    local out = {}
+    local s = GetSettings()
+    if s.utilityCraftAlertsEnabled == false then
+        return out, nil
+    end
+    local alts = ns.db and ns.db.alts
+    if type(alts) ~= "table" then
+        return out, nil
+    end
+    local bucket = EnsureSavedBucket()
+    local dismissed = bucket and bucket.dismissedCraft or {}
+    local curKey = ns.Store and ns.Store.GetCurrentAltKey and ns.Store:GetCurrentAltKey() or nil
+    local myFaction = Compat and Compat.PlayerFaction and Compat.PlayerFaction() or nil
+    local scope = GetActiveCraftScope()
+    local playerLevel = GetPlayerLevelSafe()
+    local nextWakeWall = nil
+
+    for altKey, altData in pairs(alts) do
+        if type(altData) == "table" and altData.deleted ~= true and type(altData.craftCooldowns) == "table"
+            and AltMatchesCraftScope(altKey, altData, curKey, myFaction, scope)
+        then
+            local charDisp = altData.fullName or altData.name or altKey
+            local isCurrentChar = (curKey ~= nil and altKey == curKey)
+            for _, cd in ipairs(altData.craftCooldowns) do
+                if type(cd) == "table" and cd.name and cd.name ~= ""
+                    and not (cd.itemID == 279978 and isCurrentChar and playerLevel >= MAX_PLAYER_LEVEL)
+                then
+                    local readyAt = tonumber(cd.readyAt) or 0
+                    if readyAt > 0 and (nowWall - readyAt) <= (7 * 86400) then
+                        local triggerAt = readyAt - earlySec
+                        local dedupKey = tostring(altKey) .. ":" .. tostring(cd.name) .. ":" .. tostring(math.floor(readyAt / 60))
+                        if not dismissed[dedupKey] then
+                            if triggerAt <= nowWall then
+                                local remSec = math.max(0, readyAt - nowWall)
+                                local isReady = (remSec <= 0)
+                                local subText
+                                if isReady then
+                                    subText = string.format("%s · %s", charDisp, L["Ready to craft!"])
+                                else
+                                    subText = string.format("%s · %s", charDisp, string.format(L["Ready in %s"], Compat.FormatDurationShort(remSec)))
+                                end
+                                if cd.prof and cd.prof ~= "" and cd.prof ~= "Item" then
+                                    subText = subText .. " · " .. cd.prof
+                                end
+                                local itemIcon = (cd.icon) or GetSafeItemIcon(cd.itemID, "Interface\\Icons\\Trade_Alchemy")
+                                out[#out + 1] = {
+                                    id = "craft:" .. dedupKey,
+                                    dedupKey = dedupKey,
+                                    kind = "CRAFT_CD",
+                                    title = cd.name,
+                                    subText = subText,
+                                    icon = itemIcon,
+                                    color = isReady and { 0.28, 0.86, 0.56 } or { 0.42, 0.78, 0.96 },
+                                    readyAt = readyAt,
+                                    isReady = isReady,
+                                    isCurrentChar = isCurrentChar,
+                                    charName = charDisp,
+                                    prof = cd.prof or "",
+                                    priorityRank = PRIORITY_RANK.CRAFT_CD,
+                                    sortTs = readyAt,
+                                }
+                            elseif (not nextWakeWall) or triggerAt < nextWakeWall then
+                                nextWakeWall = triggerAt
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return out, nextWakeWall
+end
+
+function UtilityAlerts:ScanItemCraftCooldowns()
+    local curKey = ns.Store and ns.Store.GetCurrentAltKey and ns.Store:GetCurrentAltKey()
+    local rec = curKey and ns.db and ns.db.alts and ns.db.alts[curKey]
+    if type(rec) ~= "table" then return end
+
+    local nowWall = time()
+    local playerLevel = GetPlayerLevelSafe()
+    local foundByName = {}
+    local changed = false
+    for _, spec in ipairs(ITEM_CRAFT_COOLDOWNS) do
+        local skipMaxLevel = (spec.levelingOnly == true) and (playerLevel >= MAX_PLAYER_LEVEL)
+        local cnt = skipMaxLevel and 0 or GetBagItemCount(spec.itemID)
+        if cnt > 0 then
+            local rem = GetSafeItemCooldownRemaining(spec.itemID)
+            local itemName = GetSafeItemName(spec.itemID, spec.defaultName)
+            local icon = GetSafeItemIcon(spec.itemID)
+            local prevFound = nil
+            if type(rec.craftCooldowns) == "table" then
+                for _, oldCd in ipairs(rec.craftCooldowns) do
+                    if type(oldCd) == "table" and oldCd.itemID == spec.itemID then
+                        prevFound = oldCd
+                        break
+                    end
+                end
+            end
+            if rem > 60 then
+                local readyAt = nowWall + math.floor(rem + 0.5)
+                foundByName[itemName] = {
+                    name = itemName,
+                    prof = "Item",
+                    itemID = spec.itemID,
+                    icon = icon,
+                    readyAt = readyAt,
+                }
+                if (not prevFound) or math.abs((tonumber(prevFound.readyAt) or 0) - readyAt) > 30 then
+                    changed = true
+                end
+            elseif prevFound then
+                local prevReady = tonumber(prevFound.readyAt) or 0
+                if prevReady > 0 and (nowWall - prevReady) <= (7 * 86400) then
+                    foundByName[itemName] = prevFound
+                else
+                    changed = true
+                end
+            end
+        end
+    end
+
+    if not changed then
+        return
+    end
+    local nextList = {}
+    if type(rec.craftCooldowns) == "table" then
+        for _, oldCd in ipairs(rec.craftCooldowns) do
+            if type(oldCd) == "table" and (not oldCd.itemID) and (nowWall - (tonumber(oldCd.readyAt) or 0)) <= (7 * 86400) then
+                nextList[#nextList + 1] = oldCd
+            end
+        end
+    end
+    for _, item in pairs(foundByName) do
+        nextList[#nextList + 1] = item
+    end
+    while #nextList > 14 do
+        table.remove(nextList)
+    end
+    rec.craftCooldowns = (#nextList > 0) and nextList or nil
+end
+
+function UtilityAlerts:ScheduleNextCraftTimer(nextWakeWall)
+    CancelTimerField(self, "_craftTimer")
+    if not IsMasterEnabled() then return end
+    local s = GetSettings()
+    if s.utilityCraftAlertsEnabled == false then return end
+    if not nextWakeWall or not (C_Timer and C_Timer.NewTimer) then return end
+    local delay = math.max(1.0, nextWakeWall - time())
+    if delay > 43200 then delay = 43200 end
+    self._craftTimer = C_Timer.NewTimer(delay, function()
+        UtilityAlerts._craftTimer = nil
+        UtilityAlerts:RebuildAlerts(true)
+    end)
+end
+
+function UtilityAlerts:ScanBuffPresets()
+    local s = GetSettings()
+    local wantPreset = (s.utilityBuffAlertsEnabled ~= false)
+    local wantWellFed = (s.utilityWellFedAlertsEnabled ~= false)
+    if (not IsMasterEnabled()) or (not wantPreset and not wantWellFed) then
+        CancelTimerField(self, "_buffTimer")
+        self._buffState = {}
+        self._wellFedState = nil
+        return
+    end
+    if IsInCombatNow() then
+        return
+    end
+    local now = (GetTime and GetTime()) or 0
+    local nextWakeSec = nil
+
+    if wantPreset then
+        for _, preset in ipairs(BUFF_PRESETS) do
+            local warnSec = GetBuffWarnSeconds(preset.defaultWarnMin)
+            local hasItem = (not preset.requireItemInBags) or (GetBagItemCount(preset.itemID) > 0)
+            local aura = ReadPlayerPresetAura(preset)
+            if aura == "combat_locked" then
+                return
+            end
+            if type(aura) == "table" and hasItem then
+                local rem = aura.expirationTime - now
+                local itemCdRem = preset.itemID and GetSafeItemCooldownRemaining(preset.itemID) or 0
+                self._buffState[preset.key] = {
+                    preset = preset,
+                    spellID = aura.spellID,
+                    buffName = (aura.name ~= "" and aura.name) or L["Well-Rested"],
+                    itemName = GetSafeItemName(preset.itemID, L["Cozy Sleeping Bag"]),
+                    itemID = preset.itemID,
+                    icon = aura.icon or GetSafeItemIcon(preset.itemID),
+                    applications = aura.applications or 0,
+                    duration = aura.duration,
+                    expirationTime = aura.expirationTime,
+                    itemCdRem = itemCdRem,
+                    hasItem = true,
+                    warnSec = warnSec,
+                }
+                local triggerIn = rem - warnSec
+                if triggerIn > 0 and ((not nextWakeSec) or triggerIn < nextWakeSec) then
+                    nextWakeSec = triggerIn
+                end
+            else
+                self._buffState[preset.key] = nil
+            end
+        end
+    else
+        self._buffState = {}
+    end
+
+    if wantWellFed then
+        local wfAura = ReadWellFedAura()
+        if wfAura == "combat_locked" then
+            return
+        end
+        if type(wfAura) == "table" then
+            local warnSec = GetBuffWarnSeconds(5)
+            local rem = wfAura.expirationTime - now
+            self._wellFedState = {
+                buffName = wfAura.name,
+                icon = wfAura.icon,
+                duration = wfAura.duration,
+                expirationTime = wfAura.expirationTime,
+                warnSec = warnSec,
+            }
+            local triggerIn = rem - warnSec
+            if triggerIn > 0 and ((not nextWakeSec) or triggerIn < nextWakeSec) then
+                nextWakeSec = triggerIn
+            end
+        else
+            self._wellFedState = nil
+        end
+    else
+        self._wellFedState = nil
+    end
+
+    CancelTimerField(self, "_buffTimer")
+    if nextWakeSec and nextWakeSec > 0 and C_Timer and C_Timer.NewTimer then
+        self._buffTimer = C_Timer.NewTimer(math.max(0.5, nextWakeSec + 0.1), function()
+            UtilityAlerts._buffTimer = nil
+            UtilityAlerts:RebuildAlerts(true)
+        end)
+    end
+end
+
+function UtilityAlerts:ScanWeaponEnchants()
+    if (not IsMasterEnabled()) or (GetSettings().utilityWeaponEnchantAlertsEnabled == false) then
+        CancelTimerField(self, "_weaponTimer")
+        self._weaponEnchantState.mh = nil
+        self._weaponEnchantState.oh = nil
+        return
+    end
+    if IsInCombatNow() or not _G.GetWeaponEnchantInfo then
+        return
+    end
+    local ok, hasMh, mhExp, mhCharges, _, hasOh, ohExp, ohCharges = pcall(_G.GetWeaponEnchantInfo)
+    if not ok then return end
+    local now = (GetTime and GetTime()) or 0
+    local warnSec = GetBuffWarnSeconds(5)
+    local nextWakeSec = nil
+
+    local function CaptureSlot(flag, expMs, charges, invSlot, labelKey)
+        local isOn = Safe.Bool(flag) == true
+        local ms = Safe.Number(expMs) or 0
+        if isOn and ms > 0 then
+            local remSec = ms / 1000
+            local expMono = now + remSec
+            local tex = GetInventoryItemTexture and Safe.Value(Safe.Call(GetInventoryItemTexture, "player", invSlot)) or nil
+            local triggerIn = remSec - warnSec
+            if triggerIn > 0 and ((not nextWakeSec) or triggerIn < nextWakeSec) then
+                nextWakeSec = triggerIn
+            end
+            return {
+                slotLabel = L[labelKey],
+                invSlot = invSlot,
+                icon = tex or "Interface\\Icons\\INV_Stone_SharpeningStone_05",
+                charges = Safe.Number(charges) or 0,
+                expirationTime = expMono,
+                warnSec = warnSec,
+            }
+        end
+        return nil
+    end
+
+    self._weaponEnchantState.mh = CaptureSlot(hasMh, mhExp, mhCharges, 16, "Main Hand")
+    self._weaponEnchantState.oh = CaptureSlot(hasOh, ohExp, ohCharges, 17, "Off Hand")
+
+    CancelTimerField(self, "_weaponTimer")
+    if nextWakeSec and nextWakeSec > 0 and C_Timer and C_Timer.NewTimer then
+        self._weaponTimer = C_Timer.NewTimer(math.max(0.5, nextWakeSec + 0.1), function()
+            UtilityAlerts._weaponTimer = nil
+            UtilityAlerts:RebuildAlerts(true)
+        end)
+    end
+end
+
+function UtilityAlerts:ScanDurability()
+    if (not IsMasterEnabled()) or (GetSettings().utilityDurabilityAlertsEnabled == false) then
+        self._lowDurability = nil
+        return
+    end
+    if not _G.GetInventoryItemDurability then return end
+    local worstPct, worstKey, worstTex = nil, nil, nil
+    for _, slot in ipairs(DURABILITY_SLOTS) do
+        local ok, cur, maxD = pcall(_G.GetInventoryItemDurability, slot.id)
+        if ok then
+            local c = Safe.Number(cur)
+            local m = Safe.Number(maxD)
+            if c and m and m > 0 then
+                local pct = math.floor((c / m) * 100 + 0.5)
+                if (worstPct == nil) or pct < worstPct then
+                    worstPct = pct
+                    worstKey = slot.key
+                    if GetInventoryItemTexture then
+                        worstTex = Safe.Value(Safe.Call(GetInventoryItemTexture, "player", slot.id))
+                    end
+                end
+            end
+        end
+    end
+    if worstPct and worstPct >= 80 then
+        self._snoozedDurabilityPct = nil
+    end
+    if worstPct and worstPct <= 25 then
+        local enteringCritical = (worstPct <= 10) and self._snoozedDurabilityPct and (self._snoozedDurabilityPct > 10)
+        if (not enteringCritical) and self._snoozedDurabilityPct and worstPct > (self._snoozedDurabilityPct - 10) then
+            self._lowDurability = nil
+        else
+            self._lowDurability = {
+                pct = worstPct,
+                slotLabel = L[worstKey or "Chest"],
+                icon = worstTex or "Interface\\Icons\\Trade_BlackSmithing",
+            }
+        end
+    else
+        self._lowDurability = nil
+    end
+end
+
+function UtilityAlerts:ScanBagSpace()
+    if (not IsMasterEnabled()) or (GetSettings().utilityBagSpaceAlertsEnabled == false) then
+        self._lowBagSpace = nil
+        return
+    end
+    if IsInCombatNow() or not (C_Container and C_Container.GetContainerNumFreeSlots) then
+        return
+    end
+    local totalNormalFree = 0
+    local totalNormalCap = 0
+    for bag = 0, 4 do
+        local okF, free, bagType = pcall(C_Container.GetContainerNumFreeSlots, bag)
+        if okF then
+            local bType = Safe.Number(bagType) or 0
+            if bType == 0 then
+                totalNormalFree = totalNormalFree + (Safe.Number(free) or 0)
+                if C_Container.GetContainerNumSlots then
+                    local okS, cap = pcall(C_Container.GetContainerNumSlots, bag)
+                    if okS then
+                        totalNormalCap = totalNormalCap + (Safe.Number(cap) or 0)
+                    end
+                end
+            end
+        end
+    end
+    if totalNormalCap <= 0 then
+        self._lowBagSpace = nil
+        return
+    end
+    -- Hysteresis: alert at <= 2 free normal slots, clear only once >= 4 free.
+    if totalNormalFree <= 2 then
+        self._lowBagSpace = {
+            free = totalNormalFree,
+            cap = totalNormalCap,
+        }
+    elseif totalNormalFree >= 4 then
+        self._lowBagSpace = nil
+        for k in pairs(self._sessionDismissed) do
+            if type(k) == "string" and k:sub(1, 9) == "bagspace:" then
+                self._sessionDismissed[k] = nil
+            end
+        end
+    end
+end
+
+function UtilityAlerts:ScanOrphanQuestItems()
+    local s = GetSettings()
+    local wantOrphan = (s.utilityQuestItemAlertsEnabled ~= false)
+    local wantStarter = (s.utilityQuestStarterAlertsEnabled ~= false)
+    if (not IsMasterEnabled()) or (not wantOrphan and not wantStarter) then
+        self._orphanItems = {}
+        self._questStarterItems = {}
+        return
+    end
+    if IsInCombatNow() then
+        return
+    end
+    if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemID and C_Container.GetContainerItemQuestInfo) then
+        return
+    end
+    local bucket = EnsureSavedBucket()
+    local ignored = bucket and bucket.ignoredQuestItems or {}
+    local nowMono = (GetTime and GetTime()) or 0
+
+    for qid, ts in pairs(self._recentlyTurnedIn) do
+        if (nowMono - ts) > 30 then
+            self._recentlyTurnedIn[qid] = nil
+        end
+    end
+    for qid, ts in pairs(self._recentlyRemoved) do
+        if (nowMono - ts) > 30 then
+            self._recentlyRemoved[qid] = nil
+        end
+    end
+
+    local foundOrphan = {}
+    local foundStarter = {}
+    local seenItem = {}
+    for bag = 0, 4 do
+        local okN, numSlots = pcall(C_Container.GetContainerNumSlots, bag)
+        local n = okN and (Safe.Number(numSlots) or 0) or 0
+        for slot = 1, n do
+            local okI, rawId = pcall(C_Container.GetContainerItemID, bag, slot)
+            local itemID = okI and Safe.Number(rawId) or nil
+            if itemID and itemID > 0 and (not ignored[itemID]) and (not seenItem[itemID]) then
+                local okQ, qInfo = pcall(C_Container.GetContainerItemQuestInfo, bag, slot)
+                if okQ and type(qInfo) == "table" then
+                    local questID = Safe.Number(qInfo.questID)
+                    local isQuestItem = Safe.Bool(qInfo.isQuestItem) == true
+                    local isActive = Safe.Bool(qInfo.isActive) == true
+                    if questID and questID > 0 and not isActive then
+                        local onQuest = IsQuestActiveInLog(questID)
+                        if not onQuest then
+                            local turnedInAt = self._recentlyTurnedIn[questID]
+                            local removedAt = self._recentlyRemoved[questID]
+                            local inGrace = (turnedInAt and (nowMono - turnedInAt) < RECENT_QUEST_GRACE_SEC)
+                                or (removedAt and (nowMono - removedAt) < 2.0)
+                            if not inGrace then
+                                local completed = IsQuestCompletedSafe(questID)
+                                local classID = nil
+                                if _G.GetItemInfoInstant then
+                                    local okInst, _, _, _, _, _, cid = pcall(_G.GetItemInfoInstant, itemID)
+                                    if okInst then
+                                        classID = Safe.Number(cid)
+                                    end
+                                end
+                                local isTradeGoods = (classID == 7)
+                                local isStarter = (not completed) and CheckItemStartsQuestOutOfCombat(bag, slot, itemID)
+                                if completed and wantOrphan then
+                                    seenItem[itemID] = true
+                                    foundOrphan[#foundOrphan + 1] = {
+                                        itemID = itemID,
+                                        questID = questID,
+                                        bag = bag,
+                                        slot = slot,
+                                        name = GetSafeItemName(itemID),
+                                        icon = GetSafeItemIcon(itemID),
+                                        status = "completed",
+                                    }
+                                elseif isStarter and wantStarter then
+                                    seenItem[itemID] = true
+                                    foundStarter[#foundStarter + 1] = {
+                                        itemID = itemID,
+                                        questID = questID,
+                                        bag = bag,
+                                        slot = slot,
+                                        name = GetSafeItemName(itemID),
+                                        icon = GetSafeItemIcon(itemID),
+                                    }
+                                elseif (not completed) and (not isStarter) and (not isTradeGoods) and (isQuestItem or classID == 12) and wantOrphan then
+                                    seenItem[itemID] = true
+                                    foundOrphan[#foundOrphan + 1] = {
+                                        itemID = itemID,
+                                        questID = questID,
+                                        bag = bag,
+                                        slot = slot,
+                                        name = GetSafeItemName(itemID),
+                                        icon = GetSafeItemIcon(itemID),
+                                        status = "abandoned",
+                                    }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    self._orphanItems = foundOrphan
+    self._questStarterItems = foundStarter
+end
+
+function UtilityAlerts:ScheduleBagScan(delaySec)
+    CancelTimerField(self, "_bagTimer")
+    if not IsMasterEnabled() then return end
+    if not (C_Timer and C_Timer.NewTimer) then return end
+    local wait = math.max(0.5, tonumber(delaySec) or BAG_SCAN_DEBOUNCE_SEC)
+    self._bagTimer = C_Timer.NewTimer(wait, function()
+        UtilityAlerts._bagTimer = nil
+        if IsInCombatNow() then return end
+        UtilityAlerts:ScanItemCraftCooldowns()
+        UtilityAlerts:ScanBuffPresets()
+        UtilityAlerts:ScanWeaponEnchants()
+        UtilityAlerts:ScanBagSpace()
+        UtilityAlerts:ScanOrphanQuestItems()
+        UtilityAlerts:RebuildAlerts(true)
+    end)
+end
+
+function UtilityAlerts:ScheduleAuraScan(delaySec)
+    CancelTimerField(self, "_auraTimer")
+    if not IsMasterEnabled() then return end
+    local s = GetSettings()
+    if s.utilityBuffAlertsEnabled == false
+        and s.utilityWellFedAlertsEnabled == false
+        and s.utilityWeaponEnchantAlertsEnabled == false
+    then
+        return
+    end
+    if not (C_Timer and C_Timer.NewTimer) then return end
+    local wait = math.max(0.15, tonumber(delaySec) or 0.35)
+    self._auraTimer = C_Timer.NewTimer(wait, function()
+        UtilityAlerts._auraTimer = nil
+        if IsInCombatNow() then return end
+        UtilityAlerts:ScanBuffPresets()
+        UtilityAlerts:ScanWeaponEnchants()
+        UtilityAlerts:RebuildAlerts(true)
+    end)
+end
+
+function UtilityAlerts:RebuildAlerts(allowSound)
+    local nextList = {}
+    local nextById = {}
+
+    if not IsMasterEnabled() then
+        self.alerts = {}
+        self._alertById = {}
+        CancelTimerField(self, "_buffTimer")
+        CancelTimerField(self, "_craftTimer")
+        CancelTimerField(self, "_weaponTimer")
+        CancelTimerField(self, "_auraTimer")
+        CancelTimerField(self, "_bagTimer")
+        if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.Refresh then
+            ns.UtilityAlertsHUD:Refresh()
+        end
+        return
+    end
+
+    local s = GetSettings()
+    local nowMono = (GetTime and GetTime()) or 0
+    local nowWall = time()
+
+    -- 1. Low equipment durability
+    if s.utilityDurabilityAlertsEnabled ~= false and self._lowDurability then
+        local d = self._lowDurability
+        local isCrit = (d.pct <= 10)
+        nextList[#nextList + 1] = {
+            id = "durability:" .. tostring(d.pct <= 10 and "crit" or "low"),
+            kind = "DURABILITY",
+            title = isCrit and string.format(L["Gear almost broken (%d%%)"], d.pct) or string.format(L["Low durability (%d%%)"], d.pct),
+            subText = string.format("%s · %s", d.slotLabel or "", L["Visit a repair vendor soon"]),
+            icon = d.icon or "Interface\\Icons\\Trade_BlackSmithing",
+            color = isCrit and { 0.96, 0.24, 0.24 } or { 0.98, 0.62, 0.20 },
+            durPct = d.pct,
+            priorityRank = isCrit and PRIORITY_RANK.DURABILITY_CRITICAL or PRIORITY_RANK.DURABILITY_LOW,
+            sortTs = d.pct,
+        }
+    end
+
+    -- 2. Expiring personal buffs (Cozy Sleeping Bag + Well Fed)
+    if s.utilityBuffAlertsEnabled ~= false then
+        for pKey, st in pairs(self._buffState) do
+            if type(st) == "table" and st.expirationTime and st.expirationTime > 0 then
+                local warnSec = st.warnSec or GetBuffWarnSeconds(5)
+                local rem = st.expirationTime - nowMono
+                local alertId = "buff:" .. tostring(pKey) .. ":" .. tostring(math.floor(st.expirationTime / 30))
+                if rem <= warnSec and rem > -600 and (not self._sessionDismissed[alertId]) then
+                    local hasItemNow = (not st.preset or not st.preset.requireItemInBags) or (GetBagItemCount(st.itemID) > 0)
+                    if hasItemNow then
+                        local stacksTxt = (st.applications and st.applications > 0) and (" (" .. tostring(st.applications) .. "x)") or ""
+                        local subTxt
+                        if rem > 0 then
+                            subTxt = string.format(L["Expires in %s · in your bag"], Compat.FormatDurationShort(math.ceil(rem)))
+                        else
+                            subTxt = L["Expired · ready in your bag"]
+                        end
+                        local itemCdRem = (not IsInCombatNow() and st.itemID) and GetSafeItemCooldownRemaining(st.itemID) or (st.itemCdRem or 0)
+                        if itemCdRem > 5 then
+                            subTxt = subTxt .. " · " .. string.format(L["CD %s"], Compat.FormatDurationShort(math.ceil(itemCdRem)))
+                        end
+                        nextList[#nextList + 1] = {
+                            id = alertId,
+                            kind = "BUFF_EXPIRING",
+                            title = (st.buffName or L["Well-Rested"]) .. stacksTxt,
+                            subText = subTxt,
+                            itemName = st.itemName,
+                            itemID = st.itemID,
+                            icon = st.icon or GetSafeItemIcon(st.itemID),
+                            color = (rem <= 60) and { 0.98, 0.36, 0.28 } or { 0.98, 0.72, 0.22 },
+                            expirationTime = st.expirationTime,
+                            itemCdRem = itemCdRem,
+                            priorityRank = PRIORITY_RANK.BUFF_EXPIRING,
+                            sortTs = st.expirationTime,
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    if s.utilityWellFedAlertsEnabled ~= false and self._wellFedState then
+        local wf = self._wellFedState
+        local rem = wf.expirationTime - nowMono
+        local alertId = "wellfed:" .. tostring(math.floor(wf.expirationTime / 30))
+        if rem <= (wf.warnSec or 300) and rem > -180 and (not self._sessionDismissed[alertId]) then
+            local subTxt = (rem > 0)
+                and string.format(L["Expires in %s · eat food to keep XP bonus"], Compat.FormatDurationShort(math.ceil(rem)))
+                or L["Expired · eat food to restore XP bonus"]
+            nextList[#nextList + 1] = {
+                id = alertId,
+                kind = "BUFF_EXPIRING",
+                isWellFed = true,
+                title = wf.buffName or L["Well Fed"],
+                subText = subTxt,
+                icon = wf.icon or "Interface\\Icons\\Spell_Misc_Food",
+                color = (rem <= 60) and { 0.98, 0.36, 0.28 } or { 0.98, 0.76, 0.28 },
+                expirationTime = wf.expirationTime,
+                priorityRank = PRIORITY_RANK.BUFF_EXPIRING,
+                sortTs = wf.expirationTime,
+            }
+        end
+    end
+
+    -- 3. Temporary weapon enchants (oils, sharpening/weightstones, poisons, imbues)
+    if s.utilityWeaponEnchantAlertsEnabled ~= false then
+        for _, slotKey in ipairs({ "mh", "oh" }) do
+            local we = self._weaponEnchantState[slotKey]
+            if type(we) == "table" and we.expirationTime then
+                local rem = we.expirationTime - nowMono
+                local alertId = "wenc:" .. slotKey .. ":" .. tostring(math.floor(we.expirationTime / 30))
+                if rem <= (we.warnSec or 300) and rem > -120 and (not self._sessionDismissed[alertId]) then
+                    local subTxt = (rem > 0)
+                        and string.format(L["Expires in %s · reapply oil, stone, or poison"], Compat.FormatDurationShort(math.ceil(rem)))
+                        or L["Expired · reapply weapon enhancement"]
+                    nextList[#nextList + 1] = {
+                        id = alertId,
+                        kind = "WEAPON_ENCHANT",
+                        title = string.format(L["Weapon Enchant (%s)"], we.slotLabel or ""),
+                        subText = subTxt,
+                        icon = we.icon or "Interface\\Icons\\INV_Stone_SharpeningStone_05",
+                        color = (rem <= 60) and { 0.98, 0.36, 0.28 } or { 0.66, 0.56, 0.98 },
+                        expirationTime = we.expirationTime,
+                        priorityRank = PRIORITY_RANK.WEAPON_ENCHANT,
+                        sortTs = we.expirationTime,
+                    }
+                end
+            end
+        end
+    end
+
+    -- 4. Almost-full / full normal bags
+    if s.utilityBagSpaceAlertsEnabled ~= false and self._lowBagSpace then
+        local bs = self._lowBagSpace
+        local bsId = "bagspace:" .. tostring(bs.free)
+        if not self._sessionDismissed[bsId] then
+            local isFull = (bs.free <= 0)
+            nextList[#nextList + 1] = {
+                id = bsId,
+                kind = "BAG_SPACE",
+                title = isFull and L["Bags full!"] or string.format(L["Bags almost full (%d free)"], bs.free),
+                subText = L["Specialty bags excluded · sell or bank items"],
+                icon = "Interface\\Icons\\INV_Misc_Bag_08",
+                color = isFull and { 0.96, 0.24, 0.24 } or { 0.98, 0.66, 0.24 },
+                priorityRank = PRIORITY_RANK.BAG_SPACE,
+                sortTs = bs.free,
+            }
+        end
+    end
+
+    -- 5. Ready (or soon-ready) profession & item crafting cooldowns
+    local craftAlerts, nextCraftWake = CollectCraftCooldownAlerts(nowWall, GetCraftEarlyWarnSeconds())
+    for _, item in ipairs(craftAlerts) do
+        if not self._sessionDismissed[item.id] then
+            nextList[#nextList + 1] = item
+        end
+    end
+    self:ScheduleNextCraftTimer(nextCraftWake)
+
+    -- 6. Forgotten quest-starting items in bags
+    if s.utilityQuestStarterAlertsEnabled ~= false then
+        for _, qStart in ipairs(self._questStarterItems or {}) do
+            local qsId = "qstart:" .. tostring(qStart.itemID) .. ":" .. tostring(qStart.questID)
+            if not self._sessionDismissed[qsId] then
+                local bagLbl = (qStart.bag == 0) and L["Backpack"] or string.format(L["Bag %d"], qStart.bag)
+                nextList[#nextList + 1] = {
+                    id = qsId,
+                    kind = "QUEST_STARTER",
+                    title = qStart.name or ("Item #" .. tostring(qStart.itemID)),
+                    subText = string.format("%s · %s, %s", L["Starts a quest"], bagLbl, string.format(L["Slot %d"], qStart.slot or 0)),
+                    itemID = qStart.itemID,
+                    questID = qStart.questID,
+                    bag = qStart.bag,
+                    slot = qStart.slot,
+                    icon = qStart.icon or GetSafeItemIcon(qStart.itemID),
+                    color = { 0.35, 0.78, 1.00 },
+                    priorityRank = PRIORITY_RANK.QUEST_STARTER,
+                    sortTs = qStart.itemID,
+                }
+            end
+        end
+    end
+
+    -- 7. Leftover / orphan quest items in bags
+    if s.utilityQuestItemAlertsEnabled ~= false then
+        for _, qItem in ipairs(self._orphanItems or {}) do
+            local qId = "qitem:" .. tostring(qItem.itemID) .. ":" .. tostring(qItem.questID)
+            if not self._sessionDismissed[qId] then
+                local statusLbl = (qItem.status == "completed") and L["Quest completed"] or L["Quest abandoned/failed"]
+                local bagLbl = (qItem.bag == 0) and L["Backpack"] or string.format(L["Bag %d"], qItem.bag)
+                nextList[#nextList + 1] = {
+                    id = qId,
+                    kind = "QUEST_ITEM",
+                    title = qItem.name or ("Item #" .. tostring(qItem.itemID)),
+                    subText = string.format("%s · %s, %s", statusLbl, bagLbl, string.format(L["Slot %d"], qItem.slot or 0)),
+                    itemID = qItem.itemID,
+                    questID = qItem.questID,
+                    bag = qItem.bag,
+                    slot = qItem.slot,
+                    icon = qItem.icon or GetSafeItemIcon(qItem.itemID),
+                    color = (qItem.status == "completed") and { 0.98, 0.56, 0.24 } or { 0.96, 0.42, 0.36 },
+                    priorityRank = PRIORITY_RANK.QUEST_ITEM,
+                    sortTs = qItem.itemID,
+                }
+            end
+        end
+    end
+
+    table.sort(nextList, function(a, b)
+        local ra, rb = (a.priorityRank or 99), (b.priorityRank or 99)
+        if ra ~= rb then return ra < rb end
+        local ta, tb = (a.sortTs or 0), (b.sortTs or 0)
+        if ta ~= tb then return ta < tb end
+        return tostring(a.id or "") < tostring(b.id or "")
+    end)
+
+    local hasNew = false
+    local newKind = nil
+    for _, item in ipairs(nextList) do
+        nextById[item.id] = item
+        if not self._lastKnownAlertIds[item.id] then
+            hasNew = true
+            newKind = newKind or item.kind
+        end
+    end
+    self._lastKnownAlertIds = {}
+    for _, item in ipairs(nextList) do
+        self._lastKnownAlertIds[item.id] = true
+    end
+
+    self.alerts = nextList
+    self._alertById = nextById
+
+    if allowSound and hasNew and newKind then
+        PlayUtilityChime(newKind)
+    end
+    if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.Refresh then
+        ns.UtilityAlertsHUD:Refresh()
+    end
+end
+
+function UtilityAlerts:GetAlerts()
+    return self.alerts or {}
+end
+
+function UtilityAlerts:GetReadyCraftCount()
+    local n = 0
+    for _, it in ipairs(self.alerts or {}) do
+        if it.kind == "CRAFT_CD" then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+function UtilityAlerts:DismissAlert(alertId)
+    if not alertId then return end
+    local item = self._alertById[alertId]
+    self._sessionDismissed[alertId] = true
+    if item and item.kind == "CRAFT_CD" and item.dedupKey then
+        local bucket = EnsureSavedBucket()
+        if bucket then
+            bucket.dismissedCraft[item.dedupKey] = time()
+        end
+    elseif item and item.kind == "DURABILITY" then
+        self._snoozedDurabilityPct = item.durPct or 25
+        self._lowDurability = nil
+    end
+    self:RebuildAlerts(false)
+end
+
+function UtilityAlerts:DismissAllCraftAlerts()
+    local bucket = EnsureSavedBucket()
+    local nowWall = time()
+    for _, item in ipairs(self.alerts or {}) do
+        if item.kind == "CRAFT_CD" then
+            self._sessionDismissed[item.id] = true
+            if bucket and item.dedupKey then
+                bucket.dismissedCraft[item.dedupKey] = nowWall
+            end
+        end
+    end
+    self:RebuildAlerts(false)
+end
+
+function UtilityAlerts:IgnoreQuestItem(itemID)
+    local id = Safe.Number(itemID)
+    if not id or id <= 0 then return false end
+    local bucket = EnsureSavedBucket()
+    if not bucket then return false end
+    bucket.ignoredQuestItems[id] = true
+    local keptOrphan = {}
+    for _, q in ipairs(self._orphanItems or {}) do
+        if q.itemID ~= id then keptOrphan[#keptOrphan + 1] = q end
+    end
+    self._orphanItems = keptOrphan
+    local keptStarter = {}
+    for _, q in ipairs(self._questStarterItems or {}) do
+        if q.itemID ~= id then keptStarter[#keptStarter + 1] = q end
+    end
+    self._questStarterItems = keptStarter
+    local itemName = GetSafeItemName(id)
+    local cfgLink = (ns.BuildSettingsLink and ns:BuildSettingsLink("radar", "utilityAlerts", L["Settings"])) or L["Settings"]
+    ns:Print("%s %s", string.format(L["%s ignored from quest-item alerts."], itemName), cfgLink)
+    self:RebuildAlerts(false)
+    return true
+end
+
+function UtilityAlerts:GetIgnoredQuestItemsCount()
+    local bucket = EnsureSavedBucket()
+    if not bucket then return 0 end
+    local n = 0
+    for _ in pairs(bucket.ignoredQuestItems) do
+        n = n + 1
+    end
+    return n
+end
+
+function UtilityAlerts:ResetIgnoredQuestItems()
+    local bucket = EnsureSavedBucket()
+    if not bucket then return end
+    bucket.ignoredQuestItems = {}
+    self._sessionDismissed = {}
+    self._starterCache = {}
+    if not IsInCombatNow() then
+        self:ScanOrphanQuestItems()
+    end
+    self:RebuildAlerts(false)
+end
+
+function UtilityAlerts:RefreshCraftCooldowns()
+    if not IsMasterEnabled() then return end
+    self:ScanItemCraftCooldowns()
+    self:RebuildAlerts(true)
+end
+
+function UtilityAlerts:RefreshNow(allowSound)
+    if not IsMasterEnabled() then
+        self:RebuildAlerts(false)
+        return
+    end
+    self:ScanDurability()
+    if not IsInCombatNow() then
+        self:ScanItemCraftCooldowns()
+        self:ScanBuffPresets()
+        self:ScanWeaponEnchants()
+        self:ScanBagSpace()
+        self:ScanOrphanQuestItems()
+    end
+    self:RebuildAlerts(allowSound == true)
+end
+
+function UtilityAlerts:Init()
+    if self.initialized then return end
+    self.initialized = true
+    EnsureSavedBucket()
+    PruneDismissedCraft()
+
+    ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
+        self:ScheduleBagScan(2.5)
+    end)
+
+    ns.RegisterEvent(self, "UNIT_AURA", function(_, _, unit)
+        if unit ~= "player" then return end
+        if not IsMasterEnabled() or IsInCombatNow() then return end
+        self:ScheduleAuraScan(0.35)
+    end)
+
+    ns.RegisterEvent(self, "BAG_UPDATE_COOLDOWN", function()
+        if not IsMasterEnabled() or IsInCombatNow() then return end
+        local s = GetSettings()
+        if s.utilityCraftAlertsEnabled == false and s.utilityBuffAlertsEnabled == false then
+            return
+        end
+        self:ScheduleBagScan(BAG_SCAN_DEBOUNCE_SEC)
+    end)
+
+    ns.RegisterEvent(self, "UNIT_INVENTORY_CHANGED", function(_, _, unit)
+        if unit ~= "player" then return end
+        if not IsMasterEnabled() or IsInCombatNow() then return end
+        self:ScanWeaponEnchants()
+        self:ScanDurability()
+        self:RebuildAlerts(true)
+    end)
+
+    ns.RegisterEvent(self, "UPDATE_INVENTORY_DURABILITY", function()
+        if not IsMasterEnabled() then return end
+        self:ScanDurability()
+        self:RebuildAlerts(true)
+    end)
+
+    ns.RegisterEvent(self, "BAG_UPDATE_DELAYED", function()
+        if not IsMasterEnabled() then return end
+        self:ScheduleBagScan(BAG_SCAN_DEBOUNCE_SEC)
+    end)
+
+    ns.RegisterEvent(self, "QUEST_TURNED_IN", function(_, _, questID)
+        local qid = Safe.Number(questID)
+        if qid and qid > 0 then
+            self._recentlyTurnedIn[qid] = (GetTime and GetTime()) or 0
+        end
+        self:ScheduleBagScan(2.5)
+    end)
+
+    ns.RegisterEvent(self, "QUEST_REMOVED", function(_, _, questID)
+        local qid = Safe.Number(questID)
+        if qid and qid > 0 then
+            self._recentlyRemoved[qid] = (GetTime and GetTime()) or 0
+        end
+        self:ScheduleBagScan(2.5)
+    end)
+
+    ns.RegisterEvent(self, "QUEST_LOG_UPDATE", function()
+        if not IsMasterEnabled() then return end
+        self:ScheduleBagScan(BAG_SCAN_DEBOUNCE_SEC)
+    end)
+
+    ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
+        if not IsMasterEnabled() then return end
+        self:ScanDurability()
+        self:ScanItemCraftCooldowns()
+        self:ScanBuffPresets()
+        self:ScanWeaponEnchants()
+        self:ScanBagSpace()
+        self:ScanOrphanQuestItems()
+        self:RebuildAlerts(false)
+    end)
+
+    if ns.On then
+        ns:On("ALTS_UPDATED", function()
+            if IsMasterEnabled() then
+                self:RebuildAlerts(true)
+            end
+        end)
+        ns:On("SETTINGS_UPDATED", function()
+            if not IsMasterEnabled() then
+                self._wasMasterDisabled = true
+                self:RebuildAlerts(false)
+            elseif self._wasMasterDisabled then
+                self._wasMasterDisabled = nil
+                self:RefreshNow(false)
+            end
+        end)
+    end
+
+    if C_Timer and C_Timer.After then
+        C_Timer.After(4.0, function()
+            if UtilityAlerts._lastLoginCraftReadyCheckDone then return end
+            UtilityAlerts._lastLoginCraftReadyCheckDone = true
+            UtilityAlerts:RefreshNow(true)
+        end)
+    end
+end
+
+ns.UtilityAlerts = UtilityAlerts
+table.insert(ns.modules, UtilityAlerts)

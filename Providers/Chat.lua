@@ -2736,7 +2736,10 @@ do
             s = s:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
         end
         if s:find("||", 1, true) then
-            s = s:gsub("||.-||", "[" .. (L["Spoiler"] or "Spoiler") .. "]")
+            local _, dblCount = s:gsub("||", "")
+            if dblCount == 2 then
+                s = s:gsub("||[^|\r\n]+||", "[" .. (L["Spoiler"] or "Spoiler") .. "]")
+            end
         end
         s = s:gsub("|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_(%d):[^|]*|t", "{rt%1}")
         s = s:gsub("|H[^|]+|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:]+:", ""):gsub("|[rR]", ""):gsub("|T[^|]*|t", ""):gsub("|A[^|]*|a", "")
@@ -2807,12 +2810,16 @@ do
             rawPlain = rawPlain:gsub("|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_(%d):[^|]*|t", "{rt%1}")
         end
         rawPlain = rawPlain
-            :gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1")
-            :gsub("|H.-|h(.-)|h", "%1")
+            :gsub("|cn[%a%d_]+:", "")
             :gsub("|c%x%x%x%x%x%x%x%x", "")
+            :gsub("|H.-|h(.-)|h", "%1")
             :gsub("|r", "")
             :gsub("|T.-|t", "")
             :gsub("|A.-|a", "")
+            :gsub("|H[%a%d_]+:[^|]*|h", "")
+            :gsub("|H[%a%d_]+:[^|]*$", "")
+            :gsub("|T[^|]*$", "")
+            :gsub("|A[^|]*$", "")
         if preserveRaidTokens then
             return rawPlain:gsub("^%s+", ""):gsub("%s+$", "")
         end
@@ -2827,17 +2834,26 @@ do
             s = s:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
         end
         if s:find("||", 1, true) then
-            s = s:gsub("||.-||", "[" .. (L["Spoiler"] or "Spoiler") .. "]")
+            local _, dblCount = s:gsub("||", "")
+            if dblCount == 2 then
+                s = s:gsub("||[^|\r\n]+||", "[" .. (L["Spoiler"] or "Spoiler") .. "]")
+            end
         end
         s = s
             :gsub("|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_(%d):[^|]*|t", "{rt%1}")
-            :gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1")
+            :gsub("|cn[%a%d_]+:", "")
+            :gsub("|c%x%x%x%x%x%x%x%x", "")
             :gsub("|H.-|h(.-)|h", "%1")
             :gsub("|[Ww]", "")
             :gsub("|T.-|t", "")
             :gsub("|A.-|a", "")
-            :gsub("|c%x%x%x%x%x%x%x%x", "")
             :gsub("|r", "")
+            :gsub("|H[%a%d_]+:[^|]*|h", "")
+            :gsub("|H[%a%d_]+:[^|]*$", "")
+            :gsub("|T[^|]*$", "")
+            :gsub("|A[^|]*$", "")
+            :gsub("|cn[%a%d_]*$", "")
+            :gsub("|c%x+$", "")
             :gsub("[%c]+", " ")
             :gsub("%s+", " ")
             :gsub("^%s+", "")
@@ -10400,7 +10416,7 @@ local function AppendMessage(thread, senderName, text, incoming, classFile, skip
                 end
             end
             if sCfg and sCfg.addonMsgToast == true then
-                local readableText = tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1"):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+                local readableText = tostring(text or ""):gsub("|cn[%a%d_]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|r", "")
                 local cleanPreview = Compat.CleanPayloadField(readableText, 120)
                 local sourceTag
                 if notifyKind == "ALLIANCE" then
@@ -14924,7 +14940,12 @@ function Chat:SavePersonalNote(rawText, opts)
         local cutPos = 520
         local scanPos = 1
         while scanPos <= #text do
-            local lStart = text:find("|c%x%x%x%x%x%x%x%x|H", scanPos) or text:find("|H", scanPos, true)
+            local sCn = text:find("|cn[%a%d_]+:|H", scanPos)
+            local sHex = text:find("|c%x%x%x%x%x%x%x%x|H", scanPos)
+            local sRaw = text:find("|H", scanPos, true)
+            local lStart = sCn
+            if sHex and ((not lStart) or sHex < lStart) then lStart = sHex end
+            if sRaw and ((not lStart) or sRaw < lStart) then lStart = sRaw end
             if not lStart then break end
             local _, rEnd = text:find("|h|r", lStart, true)
             if not rEnd then
@@ -14942,7 +14963,7 @@ function Chat:SavePersonalNote(rawText, opts)
         if cutPos > 0 then
             text = (Compat.TruncateUtf8 and Compat.TruncateUtf8(text:sub(1, cutPos), cutPos)) or text:sub(1, cutPos)
         else
-            text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|H[^|]*|h(.-)|h", "%1"):gsub("|r", "")
+            text = text:gsub("|cn[%a%d_]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|H[^|]*|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|r", "")
             text = (Compat.TruncateUtf8 and Compat.TruncateUtf8(text, 320)) or text:sub(1, 320)
         end
     end
@@ -15077,11 +15098,12 @@ function Chat:BuildThreadCopyText(threadKey, includePairHeaders)
                 end
                 rawTxt = rawTxt
                     :gsub("|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_(%d):[^|]*|t", "{rt%1}")
-                    :gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1")
-                    :gsub("|H.-|h(.-)|h", "%1")
+                    :gsub("|cn[%a%d_]+:", "")
                     :gsub("|c%x%x%x%x%x%x%x%x", "")
+                    :gsub("|H.-|h(.-)|h", "%1")
                     :gsub("|r", "")
                     :gsub("|T.-|t", "")
+                    :gsub("|A.-|a", "")
                 if entry.replyToSender and entry.replyToSnippet then
                     rawTxt = "> " .. tostring(entry.replyToSender) .. ": \"" .. tostring(entry.replyToSnippet) .. "\" — " .. rawTxt
                 end
@@ -17959,7 +17981,12 @@ end
 function Chat:StripRichFormattingForOfficial(rawText)
     if type(rawText) ~= "string" or rawText == "" then return rawText end
     local function CleanSeg(seg)
-        seg = seg:gsub("||([^|\r\n]+)||", "%1")
+        if seg:find("||", 1, true) then
+            local _, dblCount = seg:gsub("||", "")
+            if dblCount == 2 then
+                seg = seg:gsub("||([^|\r\n]+)||", "%1")
+            end
+        end
         seg = seg:gsub("`([^`\r\n]+)`", "%1")
         seg = seg:gsub("%*%*([^%*\r\n]+)%*%*", "%1")
         seg = seg:gsub("%*([^%*\r\n]+)%*", "%1")
@@ -17981,26 +18008,38 @@ function Chat:FormatRichDisplayText(rawText, threadKey, msgIdx, entry)
     local safeKey = tostring(threadKey or "g"):gsub("[^%w_:%.%-]", "_")
     local idxPart = tostring(msgIdx or (entry and entry.ts) or 0)
     local spCounter = 0
+    local tKeyStr = tostring(threadKey or "")
+    local eKind = (type(entry) == "table" and entry.kind) or nil
+    local allowSpoilers = not (
+        tKeyStr == "ch:general" or tKeyStr == "ch:world" or tKeyStr == "ch:loot"
+        or tKeyStr == "ch:sc" or tKeyStr == "ch:addons" or tKeyStr == "mentions:radar"
+        or tKeyStr:sub(1, 4) == "pub:"
+        or eKind == "GENERAL" or eKind == "PUB_CHANNEL" or eKind == "WORLD"
+        or eKind == "LOOT_LOG" or eKind == "SC_LOG" or eKind == "ADDONS" or eKind == "MENTIONS"
+    )
     local function StyleSegment(seg)
-        if seg:find("||", 1, true) then
-            seg = seg:gsub("||([^|\r\n]+)||", function(inner)
-                spCounter = spCounter + 1
-                local spId = safeKey .. "_" .. idxPart .. "_" .. tostring(spCounter)
-                Chat._spoilerTexts = Chat._spoilerTexts or {}
-                Chat._spoilerOrder = Chat._spoilerOrder or {}
-                if Chat._spoilerTexts[spId] == nil then
-                    Chat._spoilerOrder[#Chat._spoilerOrder + 1] = spId
-                    if #Chat._spoilerOrder > 180 then
-                        local oldId = table.remove(Chat._spoilerOrder, 1)
-                        if oldId then Chat._spoilerTexts[oldId] = nil end
+        if allowSpoilers and seg:find("||", 1, true) then
+            local _, dblCount = seg:gsub("||", "")
+            if dblCount == 2 then
+                seg = seg:gsub("||([^|\r\n]+)||", function(inner)
+                    spCounter = spCounter + 1
+                    local spId = safeKey .. "_" .. idxPart .. "_" .. tostring(spCounter)
+                    Chat._spoilerTexts = Chat._spoilerTexts or {}
+                    Chat._spoilerOrder = Chat._spoilerOrder or {}
+                    if Chat._spoilerTexts[spId] == nil then
+                        Chat._spoilerOrder[#Chat._spoilerOrder + 1] = spId
+                        if #Chat._spoilerOrder > 180 then
+                            local oldId = table.remove(Chat._spoilerOrder, 1)
+                            if oldId then Chat._spoilerTexts[oldId] = nil end
+                        end
                     end
-                end
-                Chat._spoilerTexts[spId] = inner
-                if Chat._revealedSpoilers and Chat._revealedSpoilers[spId] then
-                    return "|Haddon:SCentral:spoiler:" .. spId .. "|h|cffd2a8ff[" .. inner .. "]|r|h"
-                end
-                return "|Haddon:SCentral:spoiler:" .. spId .. "|h|cff8b949e[" .. (L["Spoiler — click to reveal"] or "Spoiler — click to reveal") .. "]|r|h"
-            end)
+                    Chat._spoilerTexts[spId] = inner
+                    if Chat._revealedSpoilers and Chat._revealedSpoilers[spId] then
+                        return "|Haddon:SCentral:spoiler:" .. spId .. "|h|cffd2a8ff[" .. inner .. "]|r|h"
+                    end
+                    return "|Haddon:SCentral:spoiler:" .. spId .. "|h|cff8b949e[" .. (L["Spoiler — click to reveal"] or "Spoiler — click to reveal") .. "]|r|h"
+                end)
+            end
         end
         if seg:find("`", 1, true) then
             seg = seg:gsub("`([^`\r\n]+)`", "|cff79c0ff[%1]|r")
@@ -20210,11 +20249,15 @@ function Chat:OpenOfficialChatForThread(threadKey, optionalDraft, isHardwareEven
         Chat._ext.TagOfficialCombatDraftContext(threadKey, clean)
         return true, "prefilled"
     elseif threadKey == "ch:general" then
-        local gTarget = self.GetGeneralTargetInfo and self:GetGeneralTargetInfo() or nil
-        if gTarget and gTarget.slash then
-            prefix = gTarget.slash .. clean
+        if clean ~= "" and clean:sub(1, 1) == "/" then
+            prefix = clean
         else
-            prefix = STATIC_CHANNEL_ORDER[threadKey].slash .. clean
+            local gTarget = self.GetGeneralTargetInfo and self:GetGeneralTargetInfo() or nil
+            if gTarget and gTarget.slash then
+                prefix = gTarget.slash .. clean
+            else
+                prefix = STATIC_CHANNEL_ORDER[threadKey].slash .. clean
+            end
         end
     elseif STATIC_CHANNEL_ORDER[threadKey] then
         if not IsInAllowedOfficialChannel(t.kind) and (t.kind == "GUILD" or t.kind == "OFFICER" or t.kind == "PARTY" or t.kind == "RAID" or t.kind == "INSTANCE_CHAT") then
@@ -20224,7 +20267,7 @@ function Chat:OpenOfficialChatForThread(threadKey, optionalDraft, isHardwareEven
             self:NotifyChatInlineFeedback(L["You are not currently in that channel."])
             return false, "not_in_channel"
         end
-        prefix = STATIC_CHANNEL_ORDER[threadKey].slash .. clean
+        prefix = (clean ~= "" and clean:sub(1, 1) == "/") and clean or (STATIC_CHANNEL_ORDER[threadKey].slash .. clean)
     elseif t.kind == "PUB_CHANNEL" and t.channelId then
         local liveInfo = self:GetOfficialChannelInfo(t.channelId)
         if not liveInfo then
@@ -22899,8 +22942,52 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         end
     end
 
-    if slashKey == "/WHO" and ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) then
-        self:NotifyChatInlineFeedback(L["/who paused during combat to prevent UI taint."])
+    local isWhoSlash = (slashKey == "/WHO" or slashLow == "/quem" or slashLow == "/quien")
+    if isWhoSlash then
+        if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+            self:NotifyChatInlineFeedback(L["/who paused during combat to prevent UI taint."])
+            return false, "slash_blocked"
+        end
+        if ns.Watchlist and ns.Watchlist.RunManualSlashWho then
+            local okWho, whoReason, whoRem = ns.Watchlist:RunManualSlashWho(trimmedRest)
+            if okWho then
+                return true, "slash_executed"
+            end
+            if whoReason == "busy" then
+                self:NotifyChatInlineFeedback(L["Another /who check is already in progress; wait a moment."])
+            elseif whoReason == "cooldown" and whoRem then
+                self:NotifyChatInlineFeedback(L["/who cooldown active (%ds remaining)."]:format(whoRem))
+            elseif whoReason == "invalid" then
+                self:NotifyChatInlineFeedback(L["Type a valid character name (at least 2 letters)."])
+            elseif whoReason == "combat" then
+                self:NotifyChatInlineFeedback(L["/who paused during combat to prevent UI taint."])
+            elseif whoReason == "unavailable" then
+                local directWhoFn = (_G.hash_SlashCmdList and type(_G.hash_SlashCmdList["/WHO"]) == "function" and _G.hash_SlashCmdList["/WHO"])
+                    or (_G.SlashCmdList and type(_G.SlashCmdList["WHO"]) == "function" and _G.SlashCmdList["WHO"])
+                    or nil
+                if directWhoFn then
+                    local eb = (_G.ChatEdit_GetLastActiveWindow and _G.ChatEdit_GetLastActiveWindow())
+                        or (_G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.editBox)
+                        or nil
+                    if pcall(directWhoFn, trimmedRest, eb) then
+                        return true, "slash_executed"
+                    end
+                end
+            end
+            return false, "slash_blocked"
+        end
+        local directWhoFn = (_G.hash_SlashCmdList and type(_G.hash_SlashCmdList["/WHO"]) == "function" and _G.hash_SlashCmdList["/WHO"])
+            or (_G.SlashCmdList and type(_G.SlashCmdList["WHO"]) == "function" and _G.SlashCmdList["WHO"])
+            or nil
+        if directWhoFn then
+            local eb = (_G.ChatEdit_GetLastActiveWindow and _G.ChatEdit_GetLastActiveWindow())
+                or (_G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.editBox)
+                or nil
+            if pcall(directWhoFn, trimmedRest, eb) then
+                return true, "slash_executed"
+            end
+        end
+        self:NotifyChatInlineFeedback(L["Type a valid character name (at least 2 letters)."])
         return false, "slash_blocked"
     end
 
@@ -22959,6 +23046,12 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
     end
 
     local slashFn = (_G.hash_SlashCmdList and type(_G.hash_SlashCmdList[slashKey]) == "function") and _G.hash_SlashCmdList[slashKey] or nil
+    if not slashFn and type(_G.SlashCmdList) == "table" then
+        local directKey = cmdToken:upper()
+        if type(_G.SlashCmdList[directKey]) == "function" then
+            slashFn = _G.SlashCmdList[directKey]
+        end
+    end
     if not slashFn and type(_G.SlashCmdList) == "table" then
         for name, fn in pairs(_G.SlashCmdList) do
             if type(fn) == "function" and type(name) == "string" then
@@ -25879,6 +25972,7 @@ end
 
 local function RecordFilteredMessage(filterType, reasonText, senderDisp, lookupKey, channelLbl, rawText)
     Chat.filteredChatCount = (Chat.filteredChatCount or 0) + 1
+    local cleanRaw = (Chat._ext and Chat._ext.FormatCompactPreviewText) and Chat._ext.FormatCompactPreviewText(tostring(rawText or "")) or tostring(rawText or "")
     local entry = {
         id = tostring(time()) .. ":" .. tostring(Chat.filteredChatCount),
         ts = time(),
@@ -25887,7 +25981,7 @@ local function RecordFilteredMessage(filterType, reasonText, senderDisp, lookupK
         sender = senderDisp or "?",
         lookupKey = lookupKey,
         channel = channelLbl or L["Chat"],
-        text = (Compat and Compat.TruncateUtf8 and Compat.TruncateUtf8(tostring(rawText or ""), 220)) or tostring(rawText or ""):sub(1, 220),
+        text = (Compat and Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanRaw, 220)) or cleanRaw:sub(1, 220),
     }
     table.insert(Chat.filteredChatLog, 1, entry)
     while #Chat.filteredChatLog > MAX_FILTERED_LOG do
@@ -28989,7 +29083,7 @@ function Chat:LaunchCooperativeCatchupSend(addonChan, threadKey, reqId, sinceTs)
     local delay = isLeader and (0.15 + math.random() * 0.25) or (0.65 + math.random() * 1.15)
     local snapshot = {}
     for i, m in ipairs(missed) do
-        local plain = tostring(m.text):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        local plain = tostring(m.text):gsub("|cn[%a%d_]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|r", "")
         snapshot[i] = {
             ts = math.floor(tonumber(m.ts) or time()),
             cls = self:CleanTildeField(m.classFile or "", 16),
@@ -29116,7 +29210,7 @@ function Chat:HasSimilarGroupMessage(thread, msgTs, senderDisp, msgText)
         if type(m) == "table" and not m.isStatusNotice then
             local mts = tonumber(m.ts) or 0
             if math.abs(mts - msgTs) <= 6 then
-                local existingText = tostring(m.text or ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+                local existingText = tostring(m.text or ""):gsub("|cn[%a%d_]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|r", "")
                 local normText = Compat and Compat.LowerUtf8 and Compat.LowerUtf8(existingText) or existingText:lower()
                 local normSender = Compat and Compat.LowerUtf8 and Compat.LowerUtf8(tostring(m.sender or "")) or tostring(m.sender or ""):lower()
                 if normText == wantText and (normSender == wantSender or wantSender == "" or normSender == "") then

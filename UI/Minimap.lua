@@ -594,12 +594,14 @@ local function BuildRecentNotificationsSubmenu(root)
                 rawSnip = L["[Hidden in Streamer Mode]"]
             else
                 rawSnip = tostring(it.text or "")
-                    :gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1")
+                    :gsub("|cn[%a%d_]+:", "")
+                    :gsub("|c%x%x%x%x%x%x%x%x", "")
                     :gsub("|H.-|h(.-)|h", "%1")
                     :gsub("|T.-|t", "")
                     :gsub("|A.-|a", "")
-                    :gsub("|c%x%x%x%x%x%x%x%x", "")
                     :gsub("|r", "")
+                    :gsub("|H[%a%d_]+:[^|]*|h", "")
+                    :gsub("|H[%a%d_]+:[^|]*$", "")
                     :gsub("[\r\n|]+", " ")
                     :gsub("%s+", " ")
                     :match("^%s*(.-)%s*$") or ""
@@ -2930,6 +2932,17 @@ local function SetOfficialSurfaceFrameHidden(fr, hidden, allowMouseToggle, kind,
                 if curMouse == nil or curMouse ~= false then
                     pcall(fr.EnableMouse, fr, false)
                 end
+                if fr.SetHyperlinksEnabled then
+                    local okH, curH = true, nil
+                    if fr.GetHyperlinksEnabled then
+                        okH, curH = pcall(fr.GetHyperlinksEnabled, fr)
+                    end
+                    local recH = origMap[fr]
+                    if recH and recH.hyperlinks == nil then
+                        recH.hyperlinks = (okH and curH ~= nil) and (curH == true or curH == 1) or true
+                    end
+                    pcall(fr.SetHyperlinksEnabled, fr, false)
+                end
                 if fr.EnableMouseWheel then
                     MinimapBtn._origWheelByFrame = MinimapBtn._origWheelByFrame or setmetatable({}, { __mode = "k" })
                     if MinimapBtn._origWheelByFrame[fr] == nil then
@@ -3054,6 +3067,9 @@ local function SetOfficialSurfaceFrameHidden(fr, hidden, allowMouseToggle, kind,
                     pcall(fr.EnableMouse, fr, orig.mouse)
                 end
             end
+            if fr.SetHyperlinksEnabled and orig.hyperlinks ~= nil then
+                pcall(fr.SetHyperlinksEnabled, fr, orig.hyperlinks == true)
+            end
             if fr.EnableMouseWheel then
                 local wantWheel = orig.wheel
                 if MinimapBtn._origWheelByFrame and MinimapBtn._origWheelByFrame[fr] ~= nil then
@@ -3116,12 +3132,20 @@ function MinimapBtn:_CaptureOfficialSurfaceBaseline(fr)
             bIpa = (rawI == true or rawI == 1)
         end
     end
+    local bHl = nil
+    if fr.GetHyperlinksEnabled then
+        local okH, rawH = pcall(fr.GetHyperlinksEnabled, fr)
+        if okH and rawH ~= nil then
+            bHl = (rawH == true or rawH == 1)
+        end
+    end
     local rec = {
         alpha = bAlpha,
         mouse = bMouse,
         wheel = bWheel,
         shown = bShown,
         ignoreParentAlpha = bIpa,
+        hyperlinks = bHl,
     }
     origMap[fr] = rec
     return rec
@@ -3337,13 +3361,37 @@ function MinimapBtn:ApplyExclusiveChatMode()
                             local txtTrim = (Compat and Compat.Trim and Compat.Trim(txt)) or txt:match("^%s*(.-)%s*$") or ""
                             local preEscTrim = (Compat and Compat.Trim and Compat.Trim(selfEb._scPreEscText or "")) or (selfEb._scPreEscText or ""):match("^%s*(.-)%s*$") or ""
                             local isEscDeactivate = (selfEb._scPreEscAt ~= nil) and ((nowT - selfEb._scPreEscAt) < 0.25) and (preEscTrim ~= "")
-                            local dKey = selfEb._scDraftThreadKey
-                                or (QuickReply.ResolveDraftKeyForBlizzardEditBox and QuickReply:ResolveDraftKeyForBlizzardEditBox(selfEb))
+                            local dKey = nil
+                            if QuickReply.ResolveDraftKeyForBlizzardEditBox then
+                                dKey = QuickReply:ResolveDraftKeyForBlizzardEditBox(selfEb)
+                            else
+                                dKey = selfEb._scDraftThreadKey
+                            end
+                            local cTypeNow = (selfEb.GetChatType and ns.Safe and ns.Safe.String(selfEb:GetChatType()))
+                                or (selfEb.GetAttribute and ns.Safe and ns.Safe.String(selfEb:GetAttribute("chatType")))
                                 or nil
                             if dKey then
+                                local prevLiveKey = selfEb._scLastLiveDraftKey
+                                if prevLiveKey and prevLiveKey ~= dKey then
+                                    selfEb._scHadLiveDraftInSession = nil
+                                    selfEb._scLastLiveDraftBody = nil
+                                end
+                                selfEb._scDraftThreadKey = dKey
                                 selfEb._scLastLiveDraftKey = dKey
-                                if txtTrim == "" then
-                                    if (not isEscDeactivate) and selfEb._scHadLiveDraftInSession == true and (isUserInput == true or (nowT - (selfEb._scLastUserEraseAt or 0)) < 0.45) then
+                                local draftTxt = txt
+                                local draftTrim = txtTrim
+                                if cTypeNow == "WHISPER" and dKey:sub(1, 2) == "w:" and QuickReply.RecombineSplitForeverWhisper then
+                                    local tNow = (selfEb.GetTellTarget and ns.Safe and ns.Safe.String(selfEb:GetTellTarget()))
+                                        or (selfEb.GetAttribute and ns.Safe and ns.Safe.String(selfEb:GetAttribute("tellTarget")))
+                                        or nil
+                                    if tNow and tNow ~= "" then
+                                        local _, strippedBody = QuickReply:RecombineSplitForeverWhisper(tNow, txt)
+                                        draftTxt = strippedBody or ""
+                                        draftTrim = (Compat and Compat.Trim and Compat.Trim(draftTxt)) or draftTxt:match("^%s*(.-)%s*$") or ""
+                                    end
+                                end
+                                if draftTrim == "" then
+                                    if txtTrim == "" and (not isEscDeactivate) and selfEb._scHadLiveDraftInSession == true and (isUserInput == true or (nowT - (selfEb._scLastUserEraseAt or 0)) < 0.45) then
                                         selfEb._scLastLiveDraftBody = ""
                                         ns.Chat:SetQuickReplyDraft(dKey, "")
                                         if selfEb._scDockedSkin then
@@ -3351,7 +3399,7 @@ function MinimapBtn:ApplyExclusiveChatMode()
                                         end
                                         QuickReply._refreshChipsOnDraftChange = true
                                     end
-                                elseif txt:sub(1, 1) == "/" then
+                                elseif draftTxt:sub(1, 1) == "/" then
                                     if selfEb._scHadLiveDraftInSession == true and (isUserInput == true or (nowT - (selfEb._scLastUserEraseAt or 0)) < 0.45) then
                                         selfEb._scLastLiveDraftBody = ""
                                         ns.Chat:SetQuickReplyDraft(dKey, "")
@@ -3362,9 +3410,14 @@ function MinimapBtn:ApplyExclusiveChatMode()
                                     end
                                 else
                                     selfEb._scHadLiveDraftInSession = true
-                                    selfEb._scLastLiveDraftBody = txt
-                                    ns.Chat:SetQuickReplyDraft(dKey, txt)
+                                    selfEb._scLastLiveDraftBody = draftTxt
+                                    ns.Chat:SetQuickReplyDraft(dKey, draftTxt)
                                 end
+                            elseif cTypeNow == "WHISPER" or cTypeNow == "BN_WHISPER" then
+                                selfEb._scDraftThreadKey = nil
+                                selfEb._scLastLiveDraftKey = nil
+                                selfEb._scLastLiveDraftBody = nil
+                                selfEb._scHadLiveDraftInSession = nil
                             end
                         end
                     end
@@ -3485,11 +3538,25 @@ function MinimapBtn:ApplyExclusiveChatMode()
                             if not allowDock then
                                 return
                             end
-                            if (not selfEb._scDraftThreadKey or selfEb._scDraftThreadKey == "") and QuickReply.ResolveDraftKeyForBlizzardEditBox then
-                                selfEb._scDraftThreadKey = QuickReply:ResolveDraftKeyForBlizzardEditBox(selfEb)
+                            if QuickReply.ResolveDraftKeyForBlizzardEditBox then
+                                local rKey = QuickReply:ResolveDraftKeyForBlizzardEditBox(selfEb)
+                                if rKey then
+                                    selfEb._scDraftThreadKey = rKey
+                                    selfEb._scLastLiveDraftKey = rKey
+                                elseif cType == "WHISPER" or cType == "BN_WHISPER" then
+                                    selfEb._scDraftThreadKey = nil
+                                    selfEb._scLastLiveDraftKey = nil
+                                    selfEb._scLastLiveDraftBody = nil
+                                    selfEb._scHadLiveDraftInSession = nil
+                                end
                             end
                             local liveCurTxt = (selfEb.GetText and ns.Safe and ns.Safe.String(selfEb:GetText())) or ""
-                            if liveCurTxt ~= "" and liveCurTxt:sub(1, 1) ~= "/" then
+                            if cType == "WHISPER" and selfEb._scDraftThreadKey and selfEb._scDraftThreadKey:sub(1, 2) == "w:" and tellTgt and tellTgt ~= "" and QuickReply.RecombineSplitForeverWhisper then
+                                local _, strippedLive = QuickReply:RecombineSplitForeverWhisper(tellTgt, liveCurTxt)
+                                liveCurTxt = strippedLive or ""
+                            end
+                            local liveCurTrim = (Compat and Compat.Trim and Compat.Trim(liveCurTxt)) or liveCurTxt:match("^%s*(.-)%s*$") or ""
+                            if liveCurTrim ~= "" and liveCurTxt:sub(1, 1) ~= "/" then
                                 selfEb._scLastLiveDraftBody = liveCurTxt
                                 selfEb._scHadLiveDraftInSession = true
                             end
@@ -3537,7 +3604,7 @@ function MinimapBtn:ApplyExclusiveChatMode()
                     local erasedBeforeBlur = hadLiveDraft and (not escapedWithText) and (liveCurTrim == "")
                         and (recentUserErase or selfEb._scLastLiveDraftBody == "")
                     local savedBody = (not submittedRecently) and (not erasedBeforeBlur) and selfEb._scLastLiveDraftBody or nil
-                    local savedKey = selfEb._scDraftThreadKey or selfEb._scLastLiveDraftKey
+                    local savedKey = selfEb._scLastLiveDraftKey or selfEb._scDraftThreadKey
                     local baseSavedKey = (savedKey and ns.Chat and ns.Chat.GetDraftBaseThreadKey)
                         and ns.Chat:GetDraftBaseThreadKey(savedKey)
                         or savedKey
@@ -3956,7 +4023,7 @@ function MinimapBtn:_BuildChatDesignPreview(preview, styleId)
 
         local rIcons = preview:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         rIcons:SetPoint("TOPRIGHT", -7, -6)
-        rIcons:SetText("|cff4cd964+|r |cffcccccc...|r |cffffd24d?|r")
+        rIcons:SetText("|cffdbd0a4+  ...  ?  ×|r")
 
         local seamR = preview:CreateTexture(nil, "BORDER")
         seamR:SetPoint("TOPLEFT", tGen, "BOTTOMRIGHT", 0, 0)
@@ -5032,13 +5099,15 @@ local function MpCleanPreviewText(rawText)
         for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
             s = s:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
         end
-        s = s:gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1")
+        s = s:gsub("|cn[%a%d_]+:", "")
+            :gsub("|c%x%x%x%x%x%x%x%x", "")
             :gsub("|H.-|h(.-)|h", "%1")
             :gsub("|[Ww]", "")
             :gsub("|T.-|t", "")
             :gsub("|A.-|a", "")
-            :gsub("|c%x%x%x%x%x%x%x%x", "")
             :gsub("|r", "")
+            :gsub("|H[%a%d_]+:[^|]*|h", "")
+            :gsub("|H[%a%d_]+:[^|]*$", "")
             :gsub("[%c]+", " ")
             :gsub("%s+", " ")
             :match("^%s*(.-)%s*$") or ""
@@ -8340,8 +8409,16 @@ function QuickReply:ResolveLiveBlizzardEditBoxThreadKey(eb)
             or (eb.GetAttribute and ns.Safe and ns.Safe.String(eb:GetAttribute("tellTarget")))
             or nil
         if tellTgt and tellTgt ~= "" then
-            local lk = (Compat and Compat.ParseCharacterFields and select(1, Compat.ParseCharacterFields(tellTgt)))
-                or tellTgt:lower()
+            local useTgt = tellTgt
+            if self.RecombineSplitForeverWhisper then
+                local liveEbTxt = (eb.GetText and ns.Safe and ns.Safe.String(eb:GetText())) or ""
+                local recTgt = self:RecombineSplitForeverWhisper(tellTgt, liveEbTxt)
+                if type(recTgt) == "string" and recTgt ~= "" then
+                    useTgt = recTgt
+                end
+            end
+            local lk = (Compat and Compat.ParseCharacterFields and select(1, Compat.ParseCharacterFields(useTgt)))
+                or useTgt:lower()
             if lk and lk ~= "" then
                 return "w:" .. lk
             end
@@ -8385,6 +8462,42 @@ function QuickReply:ResolveDraftKeyForBlizzardEditBox(eb)
         if (eb._scDraftThreadKey == "ch:general" or eb._scDraftThreadKey:sub(1, 11) == "ch:general:") then
             if liveSubKey then
                 return liveSubKey
+            end
+            if cType == "PARTY" then
+                return "ch:party"
+            elseif cType == "RAID" then
+                return "ch:raid"
+            elseif cType == "INSTANCE_CHAT" then
+                return "ch:instance"
+            elseif cType == "GUILD" then
+                return "ch:guild"
+            elseif cType == "OFFICER" then
+                return "ch:officer"
+            elseif cType == "WHISPER" then
+                local tellTgt = (eb.GetTellTarget and ns.Safe and ns.Safe.String(eb:GetTellTarget()))
+                    or (eb.GetAttribute and ns.Safe and ns.Safe.String(eb:GetAttribute("tellTarget")))
+                    or nil
+                if tellTgt and tellTgt ~= "" then
+                    local useTgt = tellTgt
+                    if self.RecombineSplitForeverWhisper then
+                        local liveEbTxt = (eb.GetText and ns.Safe and ns.Safe.String(eb:GetText())) or ""
+                        local recTgt = self:RecombineSplitForeverWhisper(tellTgt, liveEbTxt)
+                        if type(recTgt) == "string" and recTgt ~= "" then
+                            useTgt = recTgt
+                        end
+                    end
+                    local lk = (Compat and Compat.ParseCharacterFields and select(1, Compat.ParseCharacterFields(useTgt)))
+                        or useTgt:lower()
+                    if lk and lk ~= "" then
+                        return "w:" .. lk
+                    end
+                end
+                return nil
+            elseif cType == "BN_WHISPER" then
+                if type(self.activeKey) == "string" and self.activeKey:sub(1, 3) == "bn:" then
+                    return self.activeKey
+                end
+                return nil
             end
             if eb._scDraftThreadKey == "ch:general" then
                 return (ns.Chat and ns.Chat.GetGeneralSubDraftKey) and ns.Chat:GetGeneralSubDraftKey() or "ch:general:say"
@@ -8705,8 +8818,9 @@ local function SyncDockedOfficialSkinColors(eb, forcedFocus)
                 local mc = (p and p.textMuted) or QuickReply._DEF_MUTED
                 local genDraft = (ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft("ch:general")) or ""
                 if genDraft ~= "" then
-                    local trunc = QuickReply.TruncateUtf8 and QuickReply:TruncateUtf8(genDraft, 38) or genDraft
-                    skin._restingPlaceholder:SetText(L["Draft"] .. ": " .. trunc)
+                    local trunc = QuickReply.FormatDraftPreview and QuickReply:FormatDraftPreview(genDraft, 38)
+                        or (QuickReply.TruncateUtf8 and QuickReply:TruncateUtf8(genDraft, 38) or genDraft)
+                    skin._restingPlaceholder:SetText((trunc ~= "") and (L["Draft"] .. ": " .. trunc) or L["Draft"])
                     skin._restingPlaceholder:SetTextColor(1.0, 0.82, 0.30, 0.90)
                 else
                     local phTxt = (QuickReply.BuildInputPlaceholder and QuickReply:BuildInputPlaceholder(QuickReply._GENERAL_TONE_THREAD, L["General"], gTarget))
@@ -9859,6 +9973,7 @@ function QuickReply:ActivateDockedOfficialInput(draftText, exactRawOpenLine)
         or "SAY"
     local wantChanId = (gTarget and gTarget.channelId) and tonumber(gTarget.channelId) or nil
     local cleanDraft = ""
+    local draftIsSlash = false
     local openStr
     if isExactSlashOpen then
         openStr = exactRawOpenLine
@@ -9866,6 +9981,7 @@ function QuickReply:ActivateDockedOfficialInput(draftText, exactRawOpenLine)
         local prefix = (gTarget and gTarget.slash) or "/s "
         cleanDraft = (type(draftText) == "string" and draftText ~= "") and draftText
             or ((ns.Chat and ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft("ch:general")) or "")
+        draftIsSlash = (type(cleanDraft) == "string" and cleanDraft:sub(1, 1) == "/")
         local curEb = _G.ChatFrame1EditBox
         local curEbTxt = (curEb and curEb.GetText and ns.Safe and ns.Safe.String and ns.Safe.String(curEb:GetText())) or ""
         local curEbTrim = (Compat and Compat.Trim and Compat.Trim(curEbTxt)) or curEbTxt:match("^%s*(.-)%s*$") or ""
@@ -9889,7 +10005,7 @@ function QuickReply:ActivateDockedOfficialInput(draftText, exactRawOpenLine)
             and (curTell == nil or curTell == "")
             and (wantType ~= "CHANNEL" or tonumber(curChan) == wantChanId)
             and (curHdr ~= "")
-        openStr = alreadyMatched and "" or (prefix .. cleanDraft)
+        openStr = alreadyMatched and "" or (draftIsSlash and cleanDraft or (prefix .. cleanDraft))
     end
     self._activatingOfficialInput = true
     self._suppressBlizzSlashRedirectUntil = (GetTime and GetTime() or 0) + 0.15
@@ -9921,14 +10037,14 @@ function QuickReply:ActivateDockedOfficialInput(draftText, exactRawOpenLine)
     local activeEb = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
         or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
         or _G.ChatFrame1EditBox
-    if activeEb and openStr ~= "/" then
+    if activeEb and openStr ~= "/" and (not draftIsSlash) then
         if type(activeEb.ParseText) == "function" then
             pcall(activeEb.ParseText, activeEb, 0)
         elseif _G.ChatEdit_ParseText then
             pcall(_G.ChatEdit_ParseText, activeEb, 0)
         end
     end
-    if activeEb and (not isExactSlashOpen) then
+    if activeEb and (not isExactSlashOpen) and (not draftIsSlash) then
         self:EnforceOfficialEditBoxTarget(activeEb, wantType, wantChanId, cleanDraft)
     end
     self._activatingOfficialInput = false
@@ -9996,6 +10112,38 @@ function QuickReply:TruncateUtf8(raw, maxBytes)
         cut = cut - 1
     end
     return s:sub(1, cut) .. "."
+end
+
+function QuickReply:FormatDraftPreview(raw, maxBytes)
+    local s = tostring(raw or "")
+    if s == "" then
+        return ""
+    end
+    if ns.Chat and ns.Chat.FormatCompactPreview then
+        s = ns.Chat:FormatCompactPreview(s)
+    else
+        s = s:gsub("|cn[%a%d_]+:", "")
+            :gsub("|c%x%x%x%x%x%x%x%x", "")
+            :gsub("|H.-|h(.-)|h", "%1")
+            :gsub("|[Ww]", "")
+            :gsub("|T.-|t", "")
+            :gsub("|A.-|a", "")
+            :gsub("|r", "")
+            :gsub("|H[%a%d_]+:[^|]*|h", "")
+            :gsub("|H[%a%d_]+:[^|]*$", "")
+            :gsub("|T[^|]*$", "")
+            :gsub("|A[^|]*$", "")
+            :gsub("|cn[%a%d_]*$", "")
+            :gsub("|c%x+$", "")
+            :gsub("[%c]+", " ")
+            :gsub("%s+", " ")
+            :gsub("^%s+", "")
+            :gsub("%s+$", "")
+    end
+    if s == "" then
+        return ""
+    end
+    return self:TruncateUtf8(s, maxBytes or 38)
 end
 
 function QuickReply:IsViewingThread(threadKey)
@@ -10379,9 +10527,16 @@ function QuickReply:SaveCurrentDraft()
     if self.IsOfficialOnlyThread and self:IsOfficialOnlyThread() then
         local eb1 = self._activeDockedSkinEb or _G.ChatFrame1EditBox
         if eb1 and ((eb1.HasFocus and eb1:HasFocus() == true) or eb1._scDockedToQr == true) then
+            local cTypeNow = (eb1.GetChatType and ns.Safe and ns.Safe.String(eb1:GetChatType()))
+                or (eb1.GetAttribute and ns.Safe and ns.Safe.String(eb1:GetAttribute("chatType")))
+                or nil
+            local isWhisperType = (cTypeNow == "WHISPER" or cTypeNow == "BN_WHISPER")
             local saveKey = (self.ResolveDraftKeyForBlizzardEditBox and self:ResolveDraftKeyForBlizzardEditBox(eb1))
-                or ((ns.Chat and ns.Chat.GetGeneralSubDraftKey) and ns.Chat:GetGeneralSubDraftKey())
-                or self.activeKey
+                or ((not isWhisperType) and ((ns.Chat and ns.Chat.GetGeneralSubDraftKey) and ns.Chat:GetGeneralSubDraftKey() or self.activeKey))
+                or nil
+            if not saveKey then
+                return
+            end
             local nowT = (GetTime and GetTime()) or 0
             if (eb1._scSubmittedAt ~= nil) and ((nowT - eb1._scSubmittedAt) < 0.6) then
                 ns.Chat:SetQuickReplyDraft(saveKey, "")
@@ -10389,10 +10544,22 @@ function QuickReply:SaveCurrentDraft()
             end
             local ebTxt = (eb1.GetText and ns.Safe and ns.Safe.String(eb1:GetText())) or ""
             local ebTrim = (Compat and Compat.Trim and Compat.Trim(ebTxt)) or ebTxt:match("^%s*(.-)%s*$") or ""
-            if ebTrim == "" then
-                if (eb1.HasFocus and eb1:HasFocus() == true)
+            local ebDraftTxt = ebTxt
+            local ebDraftTrim = ebTrim
+            if cTypeNow == "WHISPER" and saveKey:sub(1, 2) == "w:" and self.RecombineSplitForeverWhisper then
+                local tNow = (eb1.GetTellTarget and ns.Safe and ns.Safe.String(eb1:GetTellTarget()))
+                    or (eb1.GetAttribute and ns.Safe and ns.Safe.String(eb1:GetAttribute("tellTarget")))
+                    or nil
+                if tNow and tNow ~= "" then
+                    local _, strippedBody = self:RecombineSplitForeverWhisper(tNow, ebTxt)
+                    ebDraftTxt = strippedBody or ""
+                    ebDraftTrim = (Compat and Compat.Trim and Compat.Trim(ebDraftTxt)) or ebDraftTxt:match("^%s*(.-)%s*$") or ""
+                end
+            end
+            if ebDraftTrim == "" then
+                if (ebTrim == "") and ((eb1.HasFocus and eb1:HasFocus() == true)
                     or eb1._scHadLiveDraftInSession == true
-                    or (type(eb1._scLastLiveDraftBody) == "string" and eb1._scLastLiveDraftBody ~= "")
+                    or (type(eb1._scLastLiveDraftBody) == "string" and eb1._scLastLiveDraftBody ~= ""))
                 then
                     eb1._scLastLiveDraftBody = ""
                     eb1._scHadLiveDraftInSession = nil
@@ -10402,9 +10569,9 @@ function QuickReply:SaveCurrentDraft()
                     end
                     self._refreshChipsOnDraftChange = true
                 end
-            elseif ebTxt:sub(1, 1) ~= "/" then
-                eb1._scLastLiveDraftBody = ebTxt
-                ns.Chat:SetQuickReplyDraft(saveKey, ebTxt)
+            elseif ebDraftTxt:sub(1, 1) ~= "/" then
+                eb1._scLastLiveDraftBody = ebDraftTxt
+                ns.Chat:SetQuickReplyDraft(saveKey, ebDraftTxt)
             end
         end
         return
@@ -10433,12 +10600,29 @@ function QuickReply:FlushAllLiveDrafts()
             local nowT = (GetTime and GetTime()) or 0
             local justSubmitted = (eb1._scSubmittedAt ~= nil) and ((nowT - eb1._scSubmittedAt) < 0.6)
             if not justSubmitted then
+                local cTypeNow = (eb1.GetChatType and ns.Safe and ns.Safe.String(eb1:GetChatType()))
+                    or (eb1.GetAttribute and ns.Safe and ns.Safe.String(eb1:GetAttribute("chatType")))
+                    or nil
+                local isWhisperType = (cTypeNow == "WHISPER" or cTypeNow == "BN_WHISPER")
                 local dKey = (self.ResolveDraftKeyForBlizzardEditBox and self:ResolveDraftKeyForBlizzardEditBox(eb1))
-                    or eb1._scDraftThreadKey
-                    or eb1._scLastLiveDraftKey
+                    or ((not isWhisperType) and (eb1._scDraftThreadKey or eb1._scLastLiveDraftKey))
                     or nil
                 if dKey and dKey ~= "" then
-                    ns.Chat:SetQuickReplyDraft(dKey, ebTxt)
+                    local ebDraftTxt = ebTxt
+                    local ebDraftTrim = ebTrim
+                    if cTypeNow == "WHISPER" and dKey:sub(1, 2) == "w:" and self.RecombineSplitForeverWhisper then
+                        local tNow = (eb1.GetTellTarget and ns.Safe and ns.Safe.String(eb1:GetTellTarget()))
+                            or (eb1.GetAttribute and ns.Safe and ns.Safe.String(eb1:GetAttribute("tellTarget")))
+                            or nil
+                        if tNow and tNow ~= "" then
+                            local _, strippedBody = self:RecombineSplitForeverWhisper(tNow, ebTxt)
+                            ebDraftTxt = strippedBody or ""
+                            ebDraftTrim = (Compat and Compat.Trim and Compat.Trim(ebDraftTxt)) or ebDraftTxt:match("^%s*(.-)%s*$") or ""
+                        end
+                    end
+                    if ebDraftTrim ~= "" and ebDraftTxt:sub(1, 1) ~= "/" then
+                        ns.Chat:SetQuickReplyDraft(dKey, ebDraftTxt)
+                    end
                 end
             end
         end
@@ -10554,6 +10738,7 @@ function QuickReply:EnsureOfficialChatScrim(f)
         scrim:SetTexture(MP_WHITE8X8)
         scrim:Hide()
         f._officialChatScrim = scrim
+        f._officialScrimTopY = -25
         local eL = f:CreateTexture(nil, "BACKGROUND", nil, -5)
         eL:SetWidth(1)
         eL:SetPoint("TOPLEFT", scrim, "TOPLEFT", 0, 0)
@@ -10671,19 +10856,27 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
     if isOfficialLayout then
         local scrim = self:EnsureOfficialChatScrim(f)
         if scrim then
+            local whispShownScrim = (f.whisperBar and f.whisperBar:IsShown()) == true
+            local wantScrimTop = whispShownScrim and -50 or -25
+            if f._officialScrimTopY ~= wantScrimTop then
+                f._officialScrimTopY = wantScrimTop
+                scrim:ClearAllPoints()
+                scrim:SetPoint("TOPLEFT", f, "TOPLEFT", 2, wantScrimTop)
+                scrim:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -2, 2)
+            end
             scrim:SetVertexColor(0.03, 0.035, 0.045, curBgA)
             scrim:Show()
-            local edgeA = (targetAct or hoveredWin or ownFocused) and math.min(0.34, math.max(0.14, curBgA * 0.65)) or (0.12 * math.min(1.0, curBgA * 1.4))
+            local edgeA = (targetAct or hoveredWin or ownFocused) and math.min(0.36, math.max(0.16, curBgA * 0.68)) or (0.14 * math.min(1.0, curBgA * 1.4))
             if f._offScrimEdgeL then
-                f._offScrimEdgeL:SetVertexColor(0.46, 0.39, 0.24, edgeA)
+                f._offScrimEdgeL:SetVertexColor(0.50, 0.41, 0.24, edgeA)
                 f._offScrimEdgeL:Show()
             end
             if f._offScrimEdgeR then
-                f._offScrimEdgeR:SetVertexColor(0.46, 0.39, 0.24, edgeA)
+                f._offScrimEdgeR:SetVertexColor(0.50, 0.41, 0.24, edgeA)
                 f._offScrimEdgeR:Show()
             end
             if f._offScrimEdgeB then
-                f._offScrimEdgeB:SetVertexColor(0.46, 0.39, 0.24, edgeA)
+                f._offScrimEdgeB:SetVertexColor(0.50, 0.41, 0.24, edgeA)
                 f._offScrimEdgeB:Show()
             end
         end
@@ -10863,17 +11056,59 @@ function QuickReply:ApplySurfaceOpacity(bgAlpha, forceRefresh)
             f.stickyHeader.bgTex:SetVertexColor(sBg[1], sBg[2], sBg[3], 0.58 * curBgA)
         end
     end
-    local seamA = isOfficialLayout and ((targetAct or hoveredWin) and 0.65 or math.max(0.32, curBgA * 0.90)) or 0.85
+    local seamA = isOfficialLayout and ((targetAct or hoveredWin) and 0.68 or math.max(0.38, curBgA * 0.96)) or 0.85
+    local whispShownNow = (f.whisperBar and f.whisperBar:IsShown()) == true
+    local whispActNow = (f._activeOfficialWhisperBtn and f._activeOfficialWhisperBtn:IsShown()) == true
+    local topSeamA = (isOfficialLayout and whispShownNow and whispActNow) and (seamA * 0.52) or seamA
     if f.headerBottomRule and f.headerBottomRule.SetAlpha then
-        f.headerBottomRule:SetAlpha(seamA)
+        f.headerBottomRule:SetAlpha(topSeamA)
         if f.headerBottomRuleRight and f.headerBottomRuleRight.SetAlpha then
-            f.headerBottomRuleRight:SetAlpha(seamA)
+            f.headerBottomRuleRight:SetAlpha(topSeamA)
         end
     end
     if f.whisperBarRule and f.whisperBarRule.SetAlpha then
         f.whisperBarRule:SetAlpha(seamA)
         if f.whisperBarRuleRight and f.whisperBarRuleRight.SetAlpha then
             f.whisperBarRuleRight:SetAlpha(seamA)
+        end
+    end
+    if isOfficialLayout then
+        local tabRimKey = (targetAct or hoveredWin) and 0.52 or math.max(0.32, curBgA * 0.82)
+        if type(f.whisperChips) == "table" then
+            for i = 1, #f.whisperChips do
+                local cBtn = f.whisperChips[i]
+                local sk = cBtn and cBtn:IsShown() and cBtn._offTabArt or nil
+                if sk and sk._rimR and sk.rimLeft then
+                    local isSelW = (cBtn._threadKey ~= nil and cBtn._threadKey == self.activeKey)
+                    local mul = isSelW and seamA or tabRimKey
+                    local topA = (sk._rimTopBaseA or 0.68) * mul
+                    local corA = (sk._rimCornerBaseA or 0.58) * mul
+                    local sidA = (sk._rimSideBaseA or 0.56) * mul
+                    sk.rimTop:SetColorTexture(sk._rimR, sk._rimG, sk._rimB, topA)
+                    sk.cTL1:SetColorTexture(sk._rimR, sk._rimG, sk._rimB, corA)
+                    sk.cTR1:SetColorTexture(sk._rimR, sk._rimG, sk._rimB, corA)
+                    sk.rimLeft:SetColorTexture(sk._rimR, sk._rimG, sk._rimB, sidA)
+                    sk.rimRight:SetColorTexture(sk._rimR, sk._rimG, sk._rimB, sidA)
+                end
+            end
+        end
+        if type(f.chips) == "table" then
+            for i = 1, #f.chips do
+                local cBtn = f.chips[i]
+                local sk = cBtn and cBtn:IsShown() and cBtn._offTabArt or nil
+                if sk and sk._rimR and sk.rimLeft then
+                    local isSelC = (cBtn._threadKey ~= nil and cBtn._threadKey == self.activeKey)
+                    local mul = isSelC and seamA or tabRimKey
+                    local topA = (sk._rimTopBaseA or 0.60) * mul
+                    local corA = (sk._rimCornerBaseA or 0.51) * mul
+                    local sidA = (sk._rimSideBaseA or 0.49) * mul
+                    sk.rimTop:SetColorTexture(sk._rimR, sk._rimG, sk._rimB, topA)
+                    sk.cTL1:SetColorTexture(sk._rimR, sk._rimG, sk._rimB, corA)
+                    sk.cTR1:SetColorTexture(sk._rimR, sk._rimG, sk._rimB, corA)
+                    sk.rimLeft:SetColorTexture(sk._rimR, sk._rimG, sk._rimB, sidA)
+                    sk.rimRight:SetColorTexture(sk._rimR, sk._rimG, sk._rimB, sidA)
+                end
+            end
         end
     end
     if type(f._scResizeGrips) == "table" then
@@ -12386,8 +12621,8 @@ function QuickReply:ApplySmartZOrder(focusOverride)
             strata = liveEbStrata
         end
         local liveEbLevel = eb.GetFrameLevel and eb:GetFrameLevel() or nil
-        if liveEbLevel and liveEbLevel > 10 then
-            baseLevel = math.min(baseLevel, liveEbLevel - 10)
+        if liveEbLevel and liveEbLevel > 14 then
+            baseLevel = math.min(baseLevel, liveEbLevel - 14)
             combatCapEbLevel = liveEbLevel
         end
     end
@@ -12423,10 +12658,36 @@ function QuickReply:ApplySmartZOrder(focusOverride)
             end
         end
     end
-    local hdrLvl = combatCapEbLevel and math.max(1, math.min(baseLevel + 1, combatCapEbLevel - 4)) or (baseLevel + 1)
-    local infoBarLvl = combatCapEbLevel and math.max(1, math.min(baseLevel + 2, combatCapEbLevel - 4)) or (baseLevel + 2)
-    local chipsBarLvl = combatCapEbLevel and math.max(1, math.min(baseLevel + 4, combatCapEbLevel - 3)) or (baseLevel + 4)
-    local tabBtnLvl = combatCapEbLevel and math.max(1, math.min(baseLevel + 6, combatCapEbLevel - 2)) or (baseLevel + 6)
+    -- Keep message stream strictly BELOW tab strips and header buttons so clipped hyperlinks can never intercept tab clicks.
+    local msgBgLvl = combatCapEbLevel and math.max(1, math.min(baseLevel + 1, combatCapEbLevel - 11)) or (baseLevel + 1)
+    local msgFrameLvl = combatCapEbLevel and math.max(2, math.min(baseLevel + 2, combatCapEbLevel - 10)) or (baseLevel + 2)
+    local msgChromeLvl = combatCapEbLevel and math.max(3, math.min(baseLevel + 5, combatCapEbLevel - 7)) or (baseLevel + 5)
+    local hdrLvl = combatCapEbLevel and math.max(4, math.min(baseLevel + 6, combatCapEbLevel - 6)) or (baseLevel + 6)
+    local infoBarLvl = hdrLvl
+    local chipsBarLvl = combatCapEbLevel and math.max(5, math.min(baseLevel + 7, combatCapEbLevel - 5)) or (baseLevel + 7)
+    local tabBtnLvl = combatCapEbLevel and math.max(6, math.min(baseLevel + 9, combatCapEbLevel - 3)) or (baseLevel + 9)
+    local tabCloseLvl = combatCapEbLevel and math.max(7, math.min(baseLevel + 11, combatCapEbLevel - 2)) or (baseLevel + 11)
+    if f.msgBg and f.msgBg.SetFrameLevel then
+        f.msgBg:SetFrameLevel(msgBgLvl)
+    end
+    if f.msgFrame and f.msgFrame.SetFrameLevel then
+        f.msgFrame:SetFrameLevel(msgFrameLvl)
+    end
+    if f.stickyHeader and f.stickyHeader.SetFrameLevel then
+        f.stickyHeader:SetFrameLevel(msgChromeLvl)
+    end
+    if f.btnScrollBottom and f.btnScrollBottom.SetFrameLevel then
+        f.btnScrollBottom:SetFrameLevel(msgChromeLvl)
+    end
+    if f.msgScrollTrack and f.msgScrollTrack.SetFrameLevel then
+        f.msgScrollTrack:SetFrameLevel(msgChromeLvl)
+    end
+    if f.msgScrollUpBtn and f.msgScrollUpBtn.SetFrameLevel then
+        f.msgScrollUpBtn:SetFrameLevel(msgChromeLvl)
+    end
+    if f.msgScrollDownBtn and f.msgScrollDownBtn.SetFrameLevel then
+        f.msgScrollDownBtn:SetFrameLevel(msgChromeLvl)
+    end
     if f.header and f.header.SetFrameLevel then
         f.header:SetFrameLevel(hdrLvl)
     end
@@ -12449,6 +12710,9 @@ function QuickReply:ApplySmartZOrder(focusOverride)
                     cBtn:SetFrameLevel(tabBtnLvl)
                     if ns.Theme and ns.Theme.SyncButtonLayers then
                         ns.Theme:SyncButtonLayers(cBtn)
+                    end
+                    if cBtn._tabCloseBtn and cBtn._tabCloseBtn.SetFrameLevel then
+                        cBtn._tabCloseBtn:SetFrameLevel(tabCloseLvl)
                     end
                 end
             end
@@ -14275,13 +14539,35 @@ function QuickReply:UpdateWindowMenuButton()
         return
     end
     f.btnWindowMenu._scWmSig = sig
+    local wantYOff = isOfficial and 2 or 0
+    if f.btnWindowMenu._scLabelYOff ~= wantYOff then
+        f.btnWindowMenu._scLabelYOff = wantYOff
+        f.btnWindowMenu._scTextOffsetSig = nil
+    end
     local isHighlight = isOfficial and clActive or (locked or clActive)
+    if isOfficial and ns.Theme.SetGhostAppearance then
+        ns.Theme:SetGhostAppearance(f.btnWindowMenu, {
+            sig = "O_WMENU",
+            bg = { 0, 0, 0, 0 },
+            hovBg = { 0.22, 0.19, 0.12, 0.30 },
+            br = { 0, 0, 0, 0 },
+            hovBr = { 0.60, 0.48, 0.26, 0.46 },
+            text = { 0.86, 0.79, 0.62 },
+            hovText = { 1.0, 0.94, 0.72 },
+        })
+    elseif (not isOfficial) and ns.Theme.SetGhostAppearance then
+        ns.Theme:SetGhostAppearance(f.btnWindowMenu, nil)
+    end
     ns.Theme:SetButtonActive(f.btnWindowMenu, isHighlight, isOfficial and "ghost" or "default")
     local lblTxt = (mode == "full_locked" and "|cfff59e0b...|r")
         or (mode == "pos_locked" and "|cff60a5fa...|r")
         or (clActive and "|cffff9f40...|r")
         or "..."
     ns.Theme:SetButtonText(f.btnWindowMenu, lblTxt)
+    if f.btnWindowMenu.label and f.btnWindowMenu._textLayer then
+        f.btnWindowMenu.label:ClearAllPoints()
+        f.btnWindowMenu.label:SetPoint("CENTER", f.btnWindowMenu._textLayer, "CENTER", 0, wantYOff)
+    end
 end
 
 function QuickReply:UpdateAutoCloseButton()
@@ -15523,7 +15809,7 @@ function QuickReply:PopulateHistoryMenu(root)
             local unreadStr = (tonumber(entry.unread) or 0) > 0 and (" |cff4ade80[" .. tostring(entry.unread) .. "]|r") or ""
             local snipRaw = (ns.Chat and ns.Chat.FormatCompactPreview)
                 and ns.Chat:FormatCompactPreview(entry.preview or "")
-                or tostring(entry.preview or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("[%c]+", " ")
+                or tostring(entry.preview or ""):gsub("|cn[%a%d_]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|r", ""):gsub("[%c]+", " ")
             local snip = QuickReply:TruncateUtf8(snipRaw, 28)
             if streamerOn and (entry.kind == "WHISPER" or entry.kind == "BN_WHISPER" or entry.kind == "ROOM") then
                 snip = ""
@@ -15900,6 +16186,34 @@ function QuickReply:RedirectExternalWhisperToAddon(cType, rawTarget, rawInitialT
     self._dockedOfficialFallbackHint = false
     self._allowTempOfficialEditUntil = nil
     if eb then
+        local movedKey1 = eb._scLastLiveDraftKey
+        local movedKey2 = eb._scDraftThreadKey
+        if cleanInit ~= "" and (movedKey1 or movedKey2) and ns.Chat and ns.Chat.SetQuickReplyDraft then
+            local cTrim = (Compat and Compat.Trim and Compat.Trim(cleanInit)) or cleanInit:match("^%s*(.-)%s*$") or ""
+            local clearedAny = false
+            local function ClearIfMatches(mk)
+                if not (mk and mk ~= "" and cTrim ~= "") then return end
+                local savedDraft = ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(mk) or nil
+                local sTrim = (type(savedDraft) == "string" and Compat and Compat.Trim and Compat.Trim(savedDraft))
+                    or (type(savedDraft) == "string" and savedDraft:match("^%s*(.-)%s*$")) or ""
+                if sTrim == cTrim then
+                    ns.Chat:SetQuickReplyDraft(mk, "")
+                    clearedAny = true
+                end
+            end
+            ClearIfMatches(movedKey1)
+            if movedKey2 and movedKey2 ~= movedKey1 then
+                ClearIfMatches(movedKey2)
+            end
+            if clearedAny then
+                if eb._scDockedSkin then
+                    eb._scDockedSkin._scSkinGenDraft = nil
+                end
+                self._refreshChipsOnDraftChange = true
+            end
+            eb._scLastLiveDraftBody = nil
+            eb._scHadLiveDraftInSession = nil
+        end
         if eb.SetText then
             pcall(eb.SetText, eb, "")
         end
@@ -15966,6 +16280,36 @@ function QuickReply:RedirectBlizzardEditBoxToThread(editBox, targetKey, restText
     end
 
     local savedRest = (type(restText) == "string" and restText ~= "" and restText:sub(1, 1) ~= "/") and restText or ""
+    if savedRest ~= "" then
+        local movedKey1 = editBox._scLastLiveDraftKey
+        local movedKey2 = editBox._scDraftThreadKey
+        if (movedKey1 or movedKey2) and ns.Chat and ns.Chat.SetQuickReplyDraft then
+            local rTrim = (Compat and Compat.Trim and Compat.Trim(savedRest)) or savedRest:match("^%s*(.-)%s*$") or ""
+            local clearedAny = false
+            local function ClearIfMatches(mk)
+                if not (mk and mk ~= "" and rTrim ~= "") then return end
+                local savedDraft = ns.Chat.GetQuickReplyDraft and ns.Chat:GetQuickReplyDraft(mk) or nil
+                local sTrim = (type(savedDraft) == "string" and Compat and Compat.Trim and Compat.Trim(savedDraft))
+                    or (type(savedDraft) == "string" and savedDraft:match("^%s*(.-)%s*$")) or ""
+                if sTrim == rTrim then
+                    ns.Chat:SetQuickReplyDraft(mk, "")
+                    clearedAny = true
+                end
+            end
+            ClearIfMatches(movedKey1)
+            if movedKey2 and movedKey2 ~= movedKey1 then
+                ClearIfMatches(movedKey2)
+            end
+            if clearedAny then
+                if editBox._scDockedSkin then
+                    editBox._scDockedSkin._scSkinGenDraft = nil
+                end
+                self._refreshChipsOnDraftChange = true
+            end
+        end
+        editBox._scLastLiveDraftBody = nil
+        editBox._scHadLiveDraftInSession = nil
+    end
     local function FinishRedirect()
         if editBox then
             editBox._scRedirecting = nil
@@ -16463,10 +16807,13 @@ function QuickReply:UpdateWhispersButton()
         ns.Theme:SetButtonText(btn, "")
         btn._whispIco:ClearAllPoints()
         btn._whispIco:SetPoint("CENTER", btn, "CENTER", 0, 0)
+        if btn._whispIco.SetDesaturated then
+            btn._whispIco:SetDesaturated(isOfficial)
+        end
         if isDropShown then
-            btn._whispIco:SetVertexColor(1.0, 0.90, 0.45, 1.0)
+            btn._whispIco:SetVertexColor(1.0, 0.92, 0.52, 1.0)
         elseif isOfficial then
-            btn._whispIco:SetVertexColor(0.86, 0.80, 0.62, 0.92)
+            btn._whispIco:SetVertexColor(0.88, 0.80, 0.62, 0.95)
         else
             btn._whispIco:SetVertexColor(0.92, 0.84, 0.68, 0.96)
         end
@@ -16892,7 +17239,10 @@ function QuickReply:ApplyWhispersDropdownVisuals(pop, p)
                         if isCur then
                             local lum = cr and ((0.299 * cr) + (0.587 * cg) + (0.114 * cb)) or 0
                             local dScale = (lum > 0.60) and (0.60 / lum) or 1.0
-                            row.bg:SetColorTexture(cr and (cr * 0.22 * dScale) or 0.22, cg and (cg * 0.22 * dScale) or 0.18, cb and (cb * 0.22 * dScale) or 0.10, 0.34)
+                            local rMix = cr and (0.04 + cr * 0.12 * dScale) or 0.14
+                            local gMix = cg and (0.045 + cg * 0.12 * dScale) or 0.12
+                            local bMix = cb and (0.055 + cb * 0.12 * dScale) or 0.08
+                            row.bg:SetColorTexture(rMix, gMix, bMix, 0.42)
                             if row._accentBar then
                                 row._accentBar:SetVertexColor(cr or 0.92, cg or 0.74, cb or 0.32, 0.92)
                                 row._accentBar:Show()
@@ -16971,12 +17321,17 @@ function QuickReply:ToggleWhispersDropdown(anchorBtn)
                 rawClean = ns.Chat:FormatCompactPreview(entry.preview or "")
             else
                 rawClean = tostring(entry.preview or "")
-                    :gsub("|c%x%x%x%x%x%x%x%x|H.-|h(.-)|h|r", "%1")
-                    :gsub("|H.-|h(.-)|h", "%1")
+                    :gsub("|cn[%a%d_]+:", "")
                     :gsub("|c%x%x%x%x%x%x%x%x", "")
+                    :gsub("|H.-|h(.-)|h", "%1")
                     :gsub("|r", "")
                     :gsub("|T.-|t", "")
                     :gsub("|A.-|a", "")
+                    :gsub("|H[%a%d_]+:[^|]*$", "")
+                    :gsub("|T[^|]*$", "")
+                    :gsub("|A[^|]*$", "")
+                    :gsub("|cn[%a%d_]*$", "")
+                    :gsub("|c%x+$", "")
                     :gsub("[%c]+", " ")
                     :gsub("%s+", " ")
                     :match("^%s*(.-)%s*$") or ""
@@ -17315,29 +17670,32 @@ end
 function QuickReply:RefreshOfficialTabFillForScrim(btn, scrimAlpha)
     local skin = btn and btn._offTabArt
     if not (skin and skin.fill) then return end
-    local bgA = math.max(0.10, math.min(1.0, tonumber(scrimAlpha) or (self._surfaceBgAlpha or 0.35)))
+    local bgA = math.max(0.06, math.min(1.0, tonumber(scrimAlpha) or (self._surfaceBgAlpha or 0.35)))
     if skin._isSelNow then
-        local topA = math.min(1.0, math.max(0.46, bgA + 0.20))
+        local topA = math.min(1.0, math.max(bgA + 0.10, bgA * 1.25))
         local cr, cg, cb = skin._classR, skin._classG, skin._classB
         if cr then
             local lum = (0.299 * cr) + (0.587 * cg) + (0.114 * cb)
             local dScale = (lum > 0.60) and (0.60 / lum) or 1.0
+            local tR = 0.035 + cr * 0.11 * dScale
+            local tG = 0.038 + cg * 0.11 * dScale
+            local tB = 0.046 + cb * 0.11 * dScale
             if ns.Theme and ns.Theme.ApplySafeGradient then
-                ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", cr * 0.14 * dScale, cg * 0.14 * dScale, cb * 0.14 * dScale, math.min(1.0, bgA + 0.12), cr * 0.26 * dScale, cg * 0.26 * dScale, cb * 0.26 * dScale, topA)
+                ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", 0.03, 0.035, 0.045, bgA, tR, tG, tB, topA)
             else
-                skin.fill:SetColorTexture(cr * 0.22 * dScale, cg * 0.22 * dScale, cb * 0.22 * dScale, topA)
+                skin.fill:SetColorTexture(tR, tG, tB, topA)
             end
             if skin.fillTop then
-                skin.fillTop:SetColorTexture(cr * 0.32 * dScale, cg * 0.32 * dScale, cb * 0.32 * dScale, math.min(1.0, topA + 0.08))
+                skin.fillTop:SetColorTexture(tR, tG, tB, topA)
             end
         else
             if ns.Theme and ns.Theme.ApplySafeGradient then
-                ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", 0.03, 0.035, 0.045, bgA, 0.18, 0.145, 0.075, topA)
+                ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", 0.03, 0.035, 0.045, bgA, 0.125, 0.105, 0.065, topA)
             else
-                skin.fill:SetColorTexture(0.03, 0.035, 0.045, topA)
+                skin.fill:SetColorTexture(0.03, 0.035, 0.045, bgA)
             end
             if skin.fillTop then
-                skin.fillTop:SetColorTexture(0.18, 0.145, 0.075, topA)
+                skin.fillTop:SetColorTexture(0.125, 0.105, 0.065, topA)
             end
         end
     end
@@ -17359,9 +17717,16 @@ function QuickReply:SyncOfficialTopSeam(f, activeChanBtn, activeWhisperBtn)
         rRule:SetVertexColor(0.58, 0.46, 0.24, 1.0)
         f.headerBottomRuleRight = rRule
     end
-    f.headerBottomRule:SetColorTexture(0.58, 0.46, 0.24, 1.0)
-    f.headerBottomRuleRight:SetColorTexture(0.58, 0.46, 0.24, 1.0)
     local whispShown = (f.whisperBar and f.whisperBar:IsShown()) == true
+    local scrimTopY = whispShown and -50 or -25
+    if f._officialChatScrim and f._officialScrimTopY ~= scrimTopY then
+        f._officialScrimTopY = scrimTopY
+        f._officialChatScrim:ClearAllPoints()
+        f._officialChatScrim:SetPoint("TOPLEFT", f, "TOPLEFT", 2, scrimTopY)
+        f._officialChatScrim:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -2, 2)
+    end
+    f.headerBottomRule:SetColorTexture(0.60, 0.48, 0.25, 1.0)
+    f.headerBottomRuleRight:SetColorTexture(0.60, 0.48, 0.25, 1.0)
     if activeChanBtn and activeChanBtn:IsShown() then
         f.headerBottomRule:ClearAllPoints()
         f.headerBottomRule:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -25)
@@ -17383,30 +17748,33 @@ function QuickReply:SyncOfficialTopSeam(f, activeChanBtn, activeWhisperBtn)
             local wr = f:CreateTexture(nil, "OVERLAY", nil, 2)
             wr:SetHeight(1)
             wr:SetTexture(MP_WHITE8X8)
-            wr:SetVertexColor(0.58, 0.46, 0.24, 1.0)
+            wr:SetVertexColor(0.60, 0.48, 0.25, 1.0)
             f.whisperBarRuleRight = wr
         end
-        local cr, cg, cb = 0.58, 0.46, 0.24
+        local sr, sg, sb = 0.60, 0.48, 0.25
         if activeWhisperBtn and activeWhisperBtn._offTabArt and activeWhisperBtn._offTabArt._classR then
-            cr = activeWhisperBtn._offTabArt._classR
-            cg = activeWhisperBtn._offTabArt._classG
-            cb = activeWhisperBtn._offTabArt._classB
+            local cr = activeWhisperBtn._offTabArt._classR
+            local cg = activeWhisperBtn._offTabArt._classG
+            local cb = activeWhisperBtn._offTabArt._classB
+            sr = (0.60 * 0.72) + (cr * 0.28)
+            sg = (0.48 * 0.72) + (cg * 0.28)
+            sb = (0.25 * 0.72) + (cb * 0.28)
         end
-        f.whisperBarRule:SetColorTexture(cr, cg, cb, 0.85)
-        f.whisperBarRuleRight:SetColorTexture(cr, cg, cb, 0.85)
+        f.whisperBarRule:SetColorTexture(sr, sg, sb, 1.0)
+        f.whisperBarRuleRight:SetColorTexture(sr, sg, sb, 1.0)
         if activeWhisperBtn and activeWhisperBtn:IsShown() then
             f.whisperBarRule:ClearAllPoints()
-            f.whisperBarRule:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -49)
+            f.whisperBarRule:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -50)
             f.whisperBarRule:SetPoint("TOPRIGHT", activeWhisperBtn, "BOTTOMLEFT", 0, 0)
             f.whisperBarRule:Show()
             f.whisperBarRuleRight:ClearAllPoints()
             f.whisperBarRuleRight:SetPoint("TOPLEFT", activeWhisperBtn, "BOTTOMRIGHT", 0, 0)
-            f.whisperBarRuleRight:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -49)
+            f.whisperBarRuleRight:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -50)
             f.whisperBarRuleRight:Show()
         else
             f.whisperBarRule:ClearAllPoints()
-            f.whisperBarRule:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -49)
-            f.whisperBarRule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -49)
+            f.whisperBarRule:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -50)
+            f.whisperBarRule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -50)
             f.whisperBarRule:Show()
             f.whisperBarRuleRight:Hide()
         end
@@ -17423,6 +17791,7 @@ function QuickReply:SyncOfficialChipArt(btn, isSel, hasUnread, hasDraft, cr, cg,
         skin = {
             fill = btn:CreateTexture(nil, "BACKGROUND", nil, 1),
             fillTop = btn:CreateTexture(nil, "BACKGROUND", nil, 1),
+            accentTop = btn:CreateTexture(nil, "ARTWORK", nil, 3),
             rimLeft = btn:CreateTexture(nil, "ARTWORK", nil, 2),
             rimRight = btn:CreateTexture(nil, "ARTWORK", nil, 2),
             rimTop = btn:CreateTexture(nil, "ARTWORK", nil, 2),
@@ -17435,6 +17804,11 @@ function QuickReply:SyncOfficialChipArt(btn, isSel, hasUnread, hasDraft, cr, cg,
         skin.fillTop:SetHeight(1)
         skin.fillTop:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -1)
         skin.fillTop:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -2, -1)
+
+        skin.accentTop:SetHeight(2)
+        skin.accentTop:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -1)
+        skin.accentTop:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -2, -1)
+        skin.accentTop:Hide()
 
         skin.rimLeft:SetWidth(1)
         skin.rimLeft:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, -2)
@@ -17454,7 +17828,7 @@ function QuickReply:SyncOfficialChipArt(btn, isSel, hasUnread, hasDraft, cr, cg,
         skin.hl:SetBlendMode("ADD")
         skin.hl:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
         skin.hl:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
-        skin.hl:SetColorTexture(1.0, 0.86, 0.40, 0.14)
+        skin.hl:SetColorTexture(1.0, 0.86, 0.40, 0.12)
         btn._offTabArt = skin
     end
     skin._isSelNow = isSel and true or false
@@ -17462,70 +17836,109 @@ function QuickReply:SyncOfficialChipArt(btn, isSel, hasUnread, hasDraft, cr, cg,
     local bgA = (self._surfaceBgAlpha ~= nil) and self._surfaceBgAlpha or 0.35
     local opKey = math.floor(bgA * 100 + 0.5)
     local clsKey = cr and (math.floor(cr * 100 + 0.5) .. "," .. math.floor(cg * 100 + 0.5) .. "," .. math.floor(cb * 100 + 0.5)) or "N"
-    local stateSig = (isSel and "S:" or "I:") .. (hasUnread and "U:" or "N:") .. (hasDraft and "D:" or "C:") .. tostring(opKey) .. ":" .. clsKey
+    local stateSig = (isSel and "S2:" or "I2:") .. (hasUnread and "U:" or "N:") .. (hasDraft and "D:" or "C:") .. tostring(opKey) .. ":" .. clsKey
     if skin._stateSig ~= stateSig then
         skin._stateSig = stateSig
         local rr, rg, rb, ra
         if isSel then
             self:RefreshOfficialTabFillForScrim(btn, bgA)
             if cr then
-                rr, rg, rb, ra = cr, cg, cb, 0.96
+                rr = (0.60 * 0.72) + (cr * 0.28)
+                rg = (0.48 * 0.72) + (cg * 0.28)
+                rb = (0.25 * 0.72) + (cb * 0.28)
+                ra = 1.0
+                if skin.accentTop then
+                    skin.accentTop:SetHeight(2)
+                    skin.accentTop:SetColorTexture(cr, cg, cb, 0.94)
+                    skin.accentTop:Show()
+                end
             else
-                rr, rg, rb, ra = 0.92, 0.74, 0.32, 0.92
+                rr, rg, rb, ra = 0.60, 0.48, 0.25, 1.0
+                if skin.accentTop then
+                    skin.accentTop:SetHeight(2)
+                    skin.accentTop:SetColorTexture(0.95, 0.78, 0.28, 0.94)
+                    skin.accentTop:Show()
+                end
             end
         elseif hasUnread then
             if cr then
                 local lum = (0.299 * cr) + (0.587 * cg) + (0.114 * cb)
                 local dScale = (lum > 0.60) and (0.60 / lum) or 1.0
+                local tR = 0.04 + cr * 0.14 * dScale
+                local tG = 0.05 + cg * 0.14 * dScale
+                local tB = 0.055 + cb * 0.14 * dScale
                 if ns.Theme and ns.Theme.ApplySafeGradient then
-                    ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", cr * 0.14 * dScale, cg * 0.14 * dScale, cb * 0.14 * dScale, 0.28, cr * 0.26 * dScale, cg * 0.26 * dScale, cb * 0.26 * dScale, 0.44)
+                    ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", 0.03, 0.04, 0.045, 0.26, tR, tG, tB, 0.40)
                 else
-                    skin.fill:SetColorTexture(cr * 0.22 * dScale, cg * 0.22 * dScale, cb * 0.22 * dScale, 0.36)
+                    skin.fill:SetColorTexture(tR, tG, tB, 0.34)
                 end
-                skin.fillTop:SetColorTexture(cr * 0.32 * dScale, cg * 0.32 * dScale, cb * 0.32 * dScale, 0.46)
-                rr, rg, rb, ra = cr, cg, cb, 0.92
+                skin.fillTop:SetColorTexture(tR, tG, tB, 0.42)
+                rr = (0.56 * 0.55) + (cr * 0.45)
+                rg = (0.50 * 0.55) + (cg * 0.45)
+                rb = (0.28 * 0.55) + (cb * 0.45)
+                ra = 0.94
+                if skin.accentTop then
+                    skin.accentTop:SetHeight(2)
+                    skin.accentTop:SetColorTexture(cr, cg, cb, 0.88)
+                    skin.accentTop:Show()
+                end
             else
                 if ns.Theme and ns.Theme.ApplySafeGradient then
-                    ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", 0.06, 0.12, 0.08, 0.24, 0.10, 0.20, 0.12, 0.36)
+                    ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", 0.05, 0.11, 0.07, 0.24, 0.09, 0.18, 0.11, 0.36)
                 else
-                    skin.fill:SetColorTexture(0.08, 0.16, 0.10, 0.30)
+                    skin.fill:SetColorTexture(0.07, 0.15, 0.09, 0.30)
                 end
-                skin.fillTop:SetColorTexture(0.10, 0.20, 0.12, 0.36)
-                rr, rg, rb, ra = 0.48, 0.88, 0.54, 0.72
+                skin.fillTop:SetColorTexture(0.09, 0.18, 0.11, 0.36)
+                rr, rg, rb, ra = 0.46, 0.84, 0.52, 0.84
+                if skin.accentTop then
+                    skin.accentTop:SetHeight(2)
+                    skin.accentTop:SetColorTexture(0.36, 0.88, 0.50, 0.90)
+                    skin.accentTop:Show()
+                end
             end
         else
             if cr then
-                local lum = (0.299 * cr) + (0.587 * cg) + (0.114 * cb)
-                local dScale = (lum > 0.60) and (0.60 / lum) or 1.0
                 if ns.Theme and ns.Theme.ApplySafeGradient then
-                    ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", cr * 0.09 * dScale, cg * 0.09 * dScale, cb * 0.09 * dScale, 0.16, cr * 0.18 * dScale, cg * 0.18 * dScale, cb * 0.18 * dScale, 0.26)
+                    ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", 0.03, 0.035, 0.045, 0.16, 0.055, 0.055, 0.065, 0.24)
                 else
-                    skin.fill:SetColorTexture(cr * 0.14 * dScale, cg * 0.14 * dScale, cb * 0.14 * dScale, 0.22)
+                    skin.fill:SetColorTexture(0.04, 0.045, 0.055, 0.20)
                 end
-                skin.fillTop:SetColorTexture(cr * 0.22 * dScale, cg * 0.22 * dScale, cb * 0.22 * dScale, 0.28)
-                rr, rg, rb, ra = cr, cg, cb, 0.64
+                skin.fillTop:SetColorTexture(0.055, 0.055, 0.065, 0.26)
+                rr, rg, rb, ra = 0.52, 0.42, 0.24, 0.68
+                if skin.accentTop then
+                    skin.accentTop:SetHeight(1)
+                    skin.accentTop:SetColorTexture(cr, cg, cb, 0.58)
+                    skin.accentTop:Show()
+                end
             else
                 if ns.Theme and ns.Theme.ApplySafeGradient then
-                    ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", 0.03, 0.035, 0.045, 0.12, 0.05, 0.055, 0.065, 0.18)
+                    ns.Theme:ApplySafeGradient(skin.fill, "VERTICAL", 0.03, 0.035, 0.045, 0.14, 0.055, 0.055, 0.065, 0.22)
                 else
-                    skin.fill:SetColorTexture(0.04, 0.045, 0.055, 0.16)
+                    skin.fill:SetColorTexture(0.04, 0.045, 0.055, 0.18)
                 end
-                skin.fillTop:SetColorTexture(0.05, 0.055, 0.065, 0.18)
-                rr, rg, rb, ra = 0.48, 0.40, 0.24, 0.42
+                skin.fillTop:SetColorTexture(0.055, 0.055, 0.065, 0.22)
+                rr, rg, rb, ra = 0.48, 0.40, 0.24, 0.60
+                if skin.accentTop then
+                    skin.accentTop:Hide()
+                end
             end
         end
         if cr then
-            skin.hl:SetColorTexture(cr, cg, cb, 0.18)
+            skin.hl:SetColorTexture(cr, cg, cb, 0.12)
         else
-            skin.hl:SetColorTexture(1.0, 0.86, 0.40, 0.14)
+            skin.hl:SetColorTexture(1.0, 0.86, 0.40, 0.12)
         end
         skin.fill:Show()
         skin.fillTop:Show()
-        skin.rimTop:SetColorTexture(rr, rg, rb, ra)
-        skin.cTL1:SetColorTexture(rr, rg, rb, ra * 0.85)
-        skin.cTR1:SetColorTexture(rr, rg, rb, ra * 0.85)
-        skin.rimLeft:SetColorTexture(rr, rg, rb, ra * (isSel and 0.84 or 0.72))
-        skin.rimRight:SetColorTexture(rr, rg, rb, ra * (isSel and 0.84 or 0.72))
+        skin._rimR, skin._rimG, skin._rimB = rr, rg, rb
+        skin._rimTopBaseA = ra
+        skin._rimCornerBaseA = ra * 0.85
+        skin._rimSideBaseA = ra * (isSel and 1.0 or 0.82)
+        skin.rimTop:SetColorTexture(rr, rg, rb, skin._rimTopBaseA)
+        skin.cTL1:SetColorTexture(rr, rg, rb, skin._rimCornerBaseA)
+        skin.cTR1:SetColorTexture(rr, rg, rb, skin._rimCornerBaseA)
+        skin.rimLeft:SetColorTexture(rr, rg, rb, skin._rimSideBaseA)
+        skin.rimRight:SetColorTexture(rr, rg, rb, skin._rimSideBaseA)
         skin.rimTop:Show()
         skin.cTL1:Show()
         skin.cTR1:Show()
@@ -17541,7 +17954,9 @@ function QuickReply:HideOfficialChipArt(btn)
     skin._stateSig = nil
     skin._isSelNow = false
     skin._classR, skin._classG, skin._classB = nil, nil, nil
-    for _, k in ipairs({ "fill", "fillTop", "rimLeft", "rimRight", "rimTop", "cTL1", "cTR1", "hl" }) do
+    skin._rimR, skin._rimG, skin._rimB = nil, nil, nil
+    skin._rimTopBaseA, skin._rimCornerBaseA, skin._rimSideBaseA = nil, nil, nil
+    for _, k in ipairs({ "fill", "fillTop", "accentTop", "rimLeft", "rimRight", "rimTop", "cTL1", "cTR1", "hl" }) do
         if skin[k] and skin[k].Hide then skin[k]:Hide() end
     end
 end
@@ -17599,6 +18014,63 @@ function QuickReply:EnsureChipButton(idx, targetFrame, stripKind)
     centerIco:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     centerIco:Hide()
     cBtn._centerIco = centerIco
+    if isWhisp then
+        local presDot = cBtn:CreateTexture(nil, "OVERLAY", nil, 4)
+        presDot:SetSize(7, 7)
+        presDot:SetPoint("LEFT", cBtn, "LEFT", 7, 0)
+        presDot:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\dot")
+        presDot:Hide()
+        cBtn._presDot = presDot
+
+        local tabCloseBtn = CreateFrame("Button", nil, cBtn)
+        tabCloseBtn:SetSize(14, 14)
+        tabCloseBtn:SetPoint("RIGHT", cBtn, "RIGHT", -3, 0)
+        tabCloseBtn:SetFrameLevel((cBtn:GetFrameLevel() or 6) + 4)
+        if tabCloseBtn.SetHitRectInsets then
+            tabCloseBtn:SetHitRectInsets(-1, -2, -3, -3)
+        end
+        local closeFs = tabCloseBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        closeFs:SetPoint("CENTER", tabCloseBtn, "CENTER", 0, 0)
+        closeFs:SetText("×")
+        closeFs:SetTextColor(0.84, 0.78, 0.66, 1.0)
+        if closeFs.SetShadowColor then closeFs:SetShadowColor(0, 0, 0, 0.95) end
+        if closeFs.SetShadowOffset then closeFs:SetShadowOffset(1, -1) end
+        tabCloseBtn._fs = closeFs
+        tabCloseBtn:SetAlpha(0.0)
+        tabCloseBtn:SetScript("OnClick", function(selfX)
+            local tk = cBtn._threadKey
+            if not tk then return end
+            if tk ~= QuickReply.activeKey and (selfX:GetAlpha() or 0) < 0.25 then
+                QuickReply._manualTabSwitchKey = tk
+                QuickReply:SaveCurrentDraft()
+                QuickReply:SelectThread(tk, false)
+                return
+            end
+            QuickReply:RequestCloseTab(tk, cBtn._fullChipTitle)
+        end)
+        tabCloseBtn:SetScript("OnEnter", function(selfX)
+            QuickReply:WakeOnUpdate()
+            selfX._hovered = true
+            selfX:SetAlpha(1.0)
+            if selfX._fs then selfX._fs:SetTextColor(1.0, 0.48, 0.44, 1.0) end
+            if GameTooltip then
+                GameTooltip:SetOwner(selfX, "ANCHOR_TOP")
+                GameTooltip:SetText(L["Close Tab"], 1.0, 0.85, 0.25)
+                GameTooltip:Show()
+            end
+        end)
+        tabCloseBtn:SetScript("OnLeave", function(selfX)
+            selfX._hovered = false
+            if selfX._fs then selfX._fs:SetTextColor(0.84, 0.78, 0.66, 1.0) end
+            if GameTooltip and GameTooltip:IsOwned(selfX) then GameTooltip:Hide() end
+            local isSelNow = (cBtn._threadKey ~= nil and cBtn._threadKey == QuickReply.activeKey)
+            local overTab = (cBtn.IsMouseOver and cBtn:IsMouseOver()) == true
+            selfX:SetAlpha(isSelNow and 0.56 or (overTab and 0.72 or 0.0))
+            QuickReply:WakeOnUpdate()
+        end)
+        self:BindTabStripWheel(tabCloseBtn, "whispers")
+        cBtn._tabCloseBtn = tabCloseBtn
+    end
     self:BindTabStripWheel(cBtn, cBtn._stripKind)
     cBtn:Hide()
     cBtn:SetScript("OnClick", function(selfBtn, mouseBtn)
@@ -17636,6 +18108,10 @@ function QuickReply:EnsureChipButton(idx, targetFrame, stripKind)
     end)
     cBtn:SetScript("OnEnter", function(selfBtn)
         QuickReply:WakeOnUpdate()
+        if selfBtn._tabCloseBtn then
+            local isSelNow = (selfBtn._threadKey ~= nil and selfBtn._threadKey == QuickReply.activeKey)
+            selfBtn._tabCloseBtn:SetAlpha(isSelNow and 0.92 or 0.72)
+        end
         local ftip = _G.FriendsTooltip
         if ftip and ftip.IsShown and ftip.Hide and QuickReply._SafeBool(ftip, "IsShown") == true then
             pcall(ftip.Hide, ftip)
@@ -17657,7 +18133,12 @@ function QuickReply:EnsureChipButton(idx, targetFrame, stripKind)
             if type(genDrafts) == "table" and #genDrafts > 0 then
                 for gi = 1, math.min(#genDrafts, 4) do
                     local gd = genDrafts[gi]
-                    GameTooltip:AddLine(L["Saved draft"] .. " (" .. tostring(gd.label) .. "): \"" .. QuickReply:TruncateUtf8(gd.text, 28) .. "\"", 1.0, 0.84, 0.30, true)
+                    local gdPrev = QuickReply:FormatDraftPreview(gd.text, 28)
+                    if gdPrev ~= "" then
+                        GameTooltip:AddLine(L["Saved draft"] .. " (" .. tostring(gd.label) .. "): \"" .. gdPrev .. "\"", 1.0, 0.84, 0.30, true)
+                    else
+                        GameTooltip:AddLine(L["Saved draft"] .. " (" .. tostring(gd.label) .. ")", 1.0, 0.84, 0.30, true)
+                    end
                 end
             end
             GameTooltip:AddLine(L["Always fixed first tab: Say, Yell, Emotes, World, Loot & Public Channels (/1, /2, /3...) · Right-click to choose send channel or filter which notifications appear."], 0.65, 0.72, 0.82, true)
@@ -17687,20 +18168,33 @@ function QuickReply:EnsureChipButton(idx, targetFrame, stripKind)
             elseif selfBtn._chipHasDraft then
                 local draftPrev = (ns.Chat and ns.Chat.GetQuickReplyDraft and selfBtn._threadKey) and ns.Chat:GetQuickReplyDraft(selfBtn._threadKey) or nil
                 if type(draftPrev) == "string" and draftPrev ~= "" then
-                    GameTooltip:AddLine(L["Saved draft"] .. ": \"" .. QuickReply:TruncateUtf8(draftPrev, 32) .. "\"", 1.0, 0.84, 0.30, true)
+                    local dp = QuickReply:FormatDraftPreview(draftPrev, 32)
+                    if dp ~= "" then
+                        GameTooltip:AddLine(L["Saved draft"] .. ": \"" .. dp .. "\"", 1.0, 0.84, 0.30, true)
+                    else
+                        GameTooltip:AddLine(L["Draft saved"], 1.0, 0.84, 0.30)
+                    end
                 else
                     GameTooltip:AddLine(L["Draft saved"], 1.0, 0.84, 0.30)
                 end
             elseif selfBtn._chipPinned then
                 GameTooltip:AddLine(L["Pinned in Quick Reply"], 1.0, 0.84, 0.30)
             end
-            GameTooltip:AddLine(L["Right-click: Silence, pin or close tab · Middle-click: Clear unread/draft"], 0.65, 0.72, 0.82, true)
+            if isWhisp then
+                GameTooltip:AddLine(L["Click × to close tab · Right-click: Silence, pin or close · Middle-click: Clear unread/draft"], 0.65, 0.72, 0.82, true)
+            else
+                GameTooltip:AddLine(L["Right-click: Silence, pin or close tab · Middle-click: Clear unread/draft"], 0.65, 0.72, 0.82, true)
+            end
         end
         GameTooltip:Show()
     end)
     cBtn:SetScript("OnLeave", function(selfBtn)
         if GameTooltip and GameTooltip:IsOwned(selfBtn) then
             GameTooltip:Hide()
+        end
+        if selfBtn._tabCloseBtn and not selfBtn._tabCloseBtn._hovered then
+            local isSelNow = (selfBtn._threadKey ~= nil and selfBtn._threadKey == QuickReply.activeKey)
+            selfBtn._tabCloseBtn:SetAlpha(isSelNow and 0.56 or 0.0)
         end
         QuickReply:WakeOnUpdate()
     end)
@@ -17774,7 +18268,7 @@ function QuickReply:SyncVisualStyleLayout(f, force)
     end
     if f.msgScrollThumb and f.msgScrollThumb._tex then
         if isOfficial then
-            f.msgScrollThumb._tex:SetVertexColor(0.66, 0.54, 0.30, 0.62)
+            f.msgScrollThumb._tex:SetVertexColor(0.68, 0.56, 0.32, 0.68)
         else
             f.msgScrollThumb._tex:SetVertexColor(0.85, 0.72, 0.35, 0.65)
         end
@@ -17795,8 +18289,8 @@ function QuickReply:SyncVisualStyleLayout(f, force)
         if f.whisperBar then
             f.whisperBar:ClearAllPoints()
             if isOfficial then
-                f.whisperBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -27)
-                f.whisperBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -27)
+                f.whisperBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -28)
+                f.whisperBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -28)
             else
                 f.whisperBar:SetPoint("TOPLEFT", f.chipsBar, "BOTTOMLEFT", 0, -2)
                 f.whisperBar:SetPoint("TOPRIGHT", f.chipsBar, "BOTTOMRIGHT", 0, -2)
@@ -17823,6 +18317,9 @@ function QuickReply:SyncVisualStyleLayout(f, force)
                                 cb:SetFrameLevel(cbLvl + 2)
                                 if ns.Theme.SyncButtonLayers then
                                     ns.Theme:SyncButtonLayers(cb)
+                                end
+                                if cb._tabCloseBtn and cb._tabCloseBtn.SetFrameLevel then
+                                    cb._tabCloseBtn:SetFrameLevel(cbLvl + 6)
                                 end
                             end
                         end
@@ -17864,7 +18361,7 @@ function QuickReply:SyncVisualStyleLayout(f, force)
             if f.header._scGradBg then f.header._scGradBg:Hide() end
             if f.header._scCardSheen then f.header._scCardSheen:Hide() end
             if f.headerBottomRule then
-                f.headerBottomRule:SetColorTexture(0.58, 0.46, 0.24, 1.0)
+                f.headerBottomRule:SetColorTexture(0.60, 0.48, 0.25, 1.0)
             end
         else
             ns.Theme:ApplyBackdrop(f.header, "header", p)
@@ -17906,6 +18403,52 @@ function QuickReply:SyncVisualStyleLayout(f, force)
             end
             if sqKey == "btnHelp" then
                 btn._scNoLiteBox = isOfficial
+            elseif sqKey == "btnClose" then
+                if isOfficial and ns.Theme.SetGhostAppearance then
+                    btn._scLabelYOff = 1
+                    btn._scTextOffsetSig = nil
+                    if btn.label and btn.label.SetFontObject then btn.label:SetFontObject("GameFontNormal") end
+                    ns.Theme:SetGhostAppearance(btn, {
+                        sig = "O_CLOSE",
+                        bg = { 0, 0, 0, 0 },
+                        hovBg = { 0.55, 0.16, 0.14, 0.30 },
+                        br = { 0, 0, 0, 0 },
+                        hovBr = { 0.85, 0.34, 0.30, 0.52 },
+                        text = { 0.86, 0.79, 0.62 },
+                        hovText = { 1.0, 0.56, 0.52 },
+                    })
+                    ns.Theme:SetButtonText(btn, "×")
+                else
+                    btn._scLabelYOff = 0
+                    btn._scTextOffsetSig = nil
+                    if btn.label and btn.label.SetFontObject then btn.label:SetFontObject("GameFontHighlightSmall") end
+                    if ns.Theme.SetGhostAppearance then ns.Theme:SetGhostAppearance(btn, nil) end
+                    ns.Theme:SetButtonText(btn, "X")
+                end
+            elseif sqKey == "btnNewChat" then
+                if isOfficial and ns.Theme.SetGhostAppearance then
+                    ns.Theme:SetGhostAppearance(btn, {
+                        sig = "O_NEWCHAT",
+                        bg = { 0, 0, 0, 0 },
+                        hovBg = { 0.20, 0.24, 0.16, 0.30 },
+                        br = { 0, 0, 0, 0 },
+                        hovBr = { 0.52, 0.78, 0.44, 0.48 },
+                        text = { 0.88, 0.80, 0.62 },
+                        hovText = { 0.56, 0.94, 0.62 },
+                    })
+                    if btn._scIconOpts then btn._scIconOpts.color = { 0.88, 0.80, 0.62 } end
+                    if btn.ico then
+                        if btn.ico.SetDesaturated then btn.ico:SetDesaturated(true) end
+                        btn.ico:SetVertexColor(0.88, 0.80, 0.62, 0.95)
+                    end
+                else
+                    if ns.Theme.SetGhostAppearance then ns.Theme:SetGhostAppearance(btn, nil) end
+                    if btn._scIconOpts then btn._scIconOpts.color = { 0.45, 0.95, 0.55 } end
+                    if btn.ico then
+                        if btn.ico.SetDesaturated then btn.ico:SetDesaturated(false) end
+                        btn.ico:SetVertexColor(0.45, 0.95, 0.55, 1.0)
+                    end
+                end
             end
             ns.Theme:StyleButton(btn, (sqKey == "btnMentionCfg" and not isOfficial) and "primary" or btnVariant)
         end
@@ -17947,7 +18490,30 @@ function QuickReply:SyncVisualStyleLayout(f, force)
         f.btnCheckWho:SetHeight(pillH)
     end
     if f.btnInlineQuickReplies then
+        if isOfficial and ns.Theme.SetGhostAppearance then
+            ns.Theme:SetGhostAppearance(f.btnInlineQuickReplies, {
+                sig = "O_INLINE_QR",
+                bg = { 0, 0, 0, 0 },
+                hovBg = { 0.22, 0.19, 0.12, 0.30 },
+                br = { 0, 0, 0, 0 },
+                hovBr = { 0.60, 0.48, 0.26, 0.44 },
+                text = { 0.88, 0.80, 0.62 },
+                hovText = { 1.0, 0.94, 0.72 },
+            })
+        elseif (not isOfficial) and ns.Theme.SetGhostAppearance then
+            ns.Theme:SetGhostAppearance(f.btnInlineQuickReplies, nil)
+        end
         ns.Theme:StyleButton(f.btnInlineQuickReplies, btnVariant)
+        if f.btnInlineQuickReplies.ico then
+            if f.btnInlineQuickReplies.ico.SetDesaturated then
+                f.btnInlineQuickReplies.ico:SetDesaturated(isOfficial)
+            end
+            if isOfficial then
+                f.btnInlineQuickReplies.ico:SetVertexColor(0.88, 0.80, 0.62, 0.92)
+            else
+                f.btnInlineQuickReplies.ico:SetVertexColor(0.88, 0.82, 0.62, 1.0)
+            end
+        end
     end
     for _, navBtn in ipairs({ f.chipsPrevBtn, f.chipsNextBtn, f.btnChannelsOverflow, f.whispPrevBtn, f.whispNextBtn, f.btnWhispersOverflow }) do
         if navBtn then
@@ -17976,8 +18542,8 @@ function QuickReply:SyncVisualStyleLayout(f, force)
     if f.msgSearchBar then
         f.msgSearchBar:ClearAllPoints()
         if isOfficial then
-            f.msgSearchBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -29)
-            f.msgSearchBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -29)
+            f.msgSearchBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -52)
+            f.msgSearchBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -52)
         elseif f.chipsBar then
             f.msgSearchBar:SetPoint("TOPLEFT", f.chipsBar, "BOTTOMLEFT", 0, -3)
             f.msgSearchBar:SetPoint("TOPRIGHT", f.chipsBar, "BOTTOMRIGHT", 0, -3)
@@ -17996,6 +18562,9 @@ function QuickReply:SyncVisualStyleLayout(f, force)
     self._lastSurfaceBgAlpha = nil
     self:SyncStructuralBandHeights(f)
     self:UpdateMsgBgAnchors(f)
+    if self.ApplySmartZOrder then
+        self:ApplySmartZOrder()
+    end
     self:ApplySurfaceOpacity(self._surfaceBgAlpha or (isOfficial and 0.35 or 1.0), true)
 end
 
@@ -18072,6 +18641,7 @@ function QuickReply:ApplyTheme()
     self:UpdateDockButton()
     self:ApplyCombatLogTheme()
     if f.btnHelp and ns.Theme then
+        f.btnHelp._scNoLiteBox = isOfficialStyle
         if f.btnHelp.RefreshTheme then
             f.btnHelp:RefreshTheme()
         else
@@ -18080,6 +18650,27 @@ function QuickReply:ApplyTheme()
     end
     if f.btnMentionCfg then
         ns.Theme:StyleButton(f.btnMentionCfg, isOfficialStyle and "ghost" or "primary")
+    end
+    if isOfficialStyle and ns.Theme.SetGhostAppearance then
+        f.btnClose._scLabelYOff = 1
+        f.btnClose._scTextOffsetSig = nil
+        if f.btnClose.label and f.btnClose.label.SetFontObject then f.btnClose.label:SetFontObject("GameFontNormal") end
+        ns.Theme:SetGhostAppearance(f.btnClose, {
+            sig = "O_CLOSE",
+            bg = { 0, 0, 0, 0 },
+            hovBg = { 0.55, 0.16, 0.14, 0.30 },
+            br = { 0, 0, 0, 0 },
+            hovBr = { 0.85, 0.34, 0.30, 0.52 },
+            text = { 0.86, 0.79, 0.62 },
+            hovText = { 1.0, 0.56, 0.52 },
+        })
+        ns.Theme:SetButtonText(f.btnClose, "×")
+    else
+        f.btnClose._scLabelYOff = 0
+        f.btnClose._scTextOffsetSig = nil
+        if f.btnClose.label and f.btnClose.label.SetFontObject then f.btnClose.label:SetFontObject("GameFontHighlightSmall") end
+        if ns.Theme.SetGhostAppearance then ns.Theme:SetGhostAppearance(f.btnClose, nil) end
+        ns.Theme:SetButtonText(f.btnClose, "X")
     end
     ns.Theme:StyleButton(f.btnClose, isOfficialStyle and "ghost" or "default")
     if f.btnScrollBottom then
@@ -18091,10 +18682,46 @@ function QuickReply:ApplyTheme()
         ns.Theme:StyleButton(f.btnAllQuickReplies, "default")
     end
     if f.btnInlineQuickReplies then
+        if isOfficialStyle and ns.Theme.SetGhostAppearance then
+            ns.Theme:SetGhostAppearance(f.btnInlineQuickReplies, {
+                sig = "O_INLINE_QR",
+                bg = { 0, 0, 0, 0 },
+                hovBg = { 0.22, 0.19, 0.12, 0.30 },
+                br = { 0, 0, 0, 0 },
+                hovBr = { 0.60, 0.48, 0.26, 0.44 },
+                text = { 0.88, 0.80, 0.62 },
+                hovText = { 1.0, 0.94, 0.72 },
+            })
+        elseif (not isOfficialStyle) and ns.Theme.SetGhostAppearance then
+            ns.Theme:SetGhostAppearance(f.btnInlineQuickReplies, nil)
+        end
         ns.Theme:StyleButton(f.btnInlineQuickReplies, isOfficialStyle and "ghost" or "default")
+        if f.btnInlineQuickReplies.ico then
+            if f.btnInlineQuickReplies.ico.SetDesaturated then
+                f.btnInlineQuickReplies.ico:SetDesaturated(isOfficialStyle)
+            end
+            if isOfficialStyle then
+                f.btnInlineQuickReplies.ico:SetVertexColor(0.88, 0.80, 0.62, 0.92)
+            else
+                f.btnInlineQuickReplies.ico:SetVertexColor(0.88, 0.82, 0.62, 1.0)
+            end
+        end
     end
     if f.btnNewChat then
         ns.Theme:StyleButton(f.btnNewChat, isOfficialStyle and "ghost" or "default")
+        if f.btnNewChat._scIconOpts then
+            f.btnNewChat._scIconOpts.color = isOfficialStyle and { 0.88, 0.80, 0.62 } or { 0.45, 0.95, 0.55 }
+        end
+        if f.btnNewChat.ico then
+            if f.btnNewChat.ico.SetDesaturated then
+                f.btnNewChat.ico:SetDesaturated(isOfficialStyle)
+            end
+            if isOfficialStyle then
+                f.btnNewChat.ico:SetVertexColor(0.88, 0.80, 0.62, 0.95)
+            else
+                f.btnNewChat.ico:SetVertexColor(0.45, 0.95, 0.55, 1.0)
+            end
+        end
     end
     if f.btnAskChromie then
         ns.Theme:StyleButton(f.btnAskChromie, "default")
@@ -18194,6 +18821,9 @@ function QuickReply:ApplyTheme()
     end
     self:InvalidateFocusVisuals()
     self:UpdateFocusVisuals()
+    if self.ApplySmartZOrder then
+        self:ApplySmartZOrder()
+    end
     if styleChangedNow and self.ApplyCombatFadeStep then
         self._lastOpaqueActivityAt = (GetTime and GetTime()) or 0
         if self.ResetIdleWakeTimer then self:ResetIdleWakeTimer() end
@@ -18220,7 +18850,7 @@ local QUICK_REPLY_TUTORIAL_STEPS = {
         titleKey = "Ready Tabs, Filters & Channels",
         target = "tabs",
         badgesKey = "TOUR_TABS_BADGES",
-        captionKey = "Channel tabs sit along the top row (General, Guild, Raid, World, Loot — and Party automatically whenever you join a group)! Open whispers appear cleanly on their own row below with first names and class colors, mouse-wheel scrolling on any tab, and a compact '+N' jump menu when overflowing. Right-click any tab or click 'Say:' in the box to switch channels and filters.",
+        captionKey = "Channel tabs sit along the top row (General, Guild, Raid, World, Loot — and Party automatically whenever you join a group)! Open whispers appear cleanly on their own row below with presence dots, class-accent trims, a quick '×' close button, mouse-wheel scrolling, and a compact '+N' jump menu when overflowing. Right-click any tab or click 'Say:' in the box to switch channels and filters.",
     },
     {
         titleKey = "Replies, Actions & Formatting",
@@ -18247,7 +18877,7 @@ local QUICK_REPLY_DETAIL_STEPS = {
         titleKey = "Top Tabs, Whispers & New Chat (+)",
         tagKey = "Tabs",
         target = "detail_top_controls",
-        captionKey = "Channels stay fixed along the top row (Party appears while in a group, Guild in a guild, Raid in a raid). Open whispers get their own dedicated row right below using first names and class colors — scroll the mouse wheel over any tab or click '+N' to jump directly. The compact balloon icon opens recent Whispers and '+' starts a 1-on-1 chat.",
+        captionKey = "Channels stay fixed along the top row (Party appears while in a group, Guild in a guild, Raid in a raid). Open whispers sit on their own matching row below with presence dots, class-accent trims, and a 1-click '×' close button — scroll the mouse wheel over any tab or click '+N' to jump directly. The balloon icon opens recent Whispers and '+' starts a 1-on-1 chat.",
     },
     {
         titleKey = "Window Menu (...) & Lock Icon",
@@ -21493,30 +22123,36 @@ function QuickReply:UpdateMsgBgAnchors(f)
     local ctxShown = isOff and (f.offCtxBar and f.offCtxBar:IsShown()) == true
     f.msgBg:ClearAllPoints()
     if isOff then
-        local topY = 27
+        local topY = 25
         if whispShown then
             if f.whisperBar then
                 f.whisperBar:ClearAllPoints()
-                f.whisperBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -topY)
-                f.whisperBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -topY)
+                f.whisperBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -28)
+                f.whisperBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -28)
             end
-            topY = topY + 24
+            topY = 50
+        end
+        if f._officialChatScrim and f._officialScrimTopY ~= -topY then
+            f._officialScrimTopY = -topY
+            f._officialChatScrim:ClearAllPoints()
+            f._officialChatScrim:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -topY)
+            f._officialChatScrim:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -2, 2)
         end
         if ctxShown then
             if f.offCtxBar then
                 f.offCtxBar:ClearAllPoints()
-                f.offCtxBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -topY)
-                f.offCtxBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -topY)
+                f.offCtxBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -(topY + 3))
+                f.offCtxBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -(topY + 3))
             end
-            topY = topY + 22
+            topY = topY + 23
         end
         if searchOpen and f.msgSearchBar then
             f.msgSearchBar:ClearAllPoints()
-            f.msgSearchBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -topY)
-            f.msgSearchBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -topY)
+            f.msgSearchBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -(topY + 3))
+            f.msgSearchBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -(topY + 3))
             topY = topY + 27
         end
-        f.msgBg:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -(topY + 2))
+        f.msgBg:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -(topY + 1))
     else
         local lowestRef = f.chipsBar
         if whispShown and f.whisperBar then
@@ -21698,8 +22334,8 @@ function QuickReply:SyncStickySectionHeader(f, palette)
         frame._scStickyStyleSig = stickySig
         frame.msgFrame:ClearAllPoints()
         if isOffSticky then
-            frame.msgFrame:SetPoint("TOPLEFT", frame.msgBg, "TOPLEFT", 2, wantShow and -22 or -2)
-            frame.msgFrame:SetPoint("BOTTOMRIGHT", frame.msgBg, "BOTTOMRIGHT", -18, 2)
+            frame.msgFrame:SetPoint("TOPLEFT", frame.msgBg, "TOPLEFT", 6, wantShow and -24 or -8)
+            frame.msgFrame:SetPoint("BOTTOMRIGHT", frame.msgBg, "BOTTOMRIGHT", -18, 5)
         else
             frame.msgFrame:SetPoint("TOPLEFT", frame.msgBg, "TOPLEFT", 8, wantShow and -26 or -6)
             frame.msgFrame:SetPoint("BOTTOMRIGHT", frame.msgBg, "BOTTOMRIGHT", -12, 6)
@@ -22532,7 +23168,7 @@ function QuickReply:LayoutHeaderBar(f, pendingList)
                 end
             end
             f._offHdrLeftmostBtn = prevR
-            f._offHdrRightReservedW = rightUsed + 4
+            f._offHdrRightReservedW = rightUsed + 2
             if f.chipsBar and f._scOffChipsRightW ~= f._offHdrRightReservedW then
                 f._scOffChipsRightW = f._offHdrRightReservedW
                 f.chipsBar:ClearAllPoints()
@@ -23395,6 +24031,26 @@ function QuickReply:BuildMsgViewportExtras(f, Theme)
             QuickReply:SyncStickySectionHeader(f)
         end
     end
+    thumb:SetScript("OnEnter", function()
+        if QuickReply:IsOfficialMinimalLayout() then
+            thumbTex:SetVertexColor(0.94, 0.78, 0.38, 0.92)
+        else
+            thumbTex:SetVertexColor(1.0, 0.85, 0.42, 0.92)
+        end
+    end)
+    thumb:SetScript("OnLeave", function()
+        if thumb._dragging then return end
+        if QuickReply:IsOfficialMinimalLayout() then
+            thumbTex:SetVertexColor(0.68, 0.56, 0.32, 0.68)
+        else
+            local tc = QuickReply._activeToneRgb
+            if tc then
+                thumbTex:SetVertexColor(tc[1], tc[2], tc[3], 0.72)
+            else
+                thumbTex:SetVertexColor(0.85, 0.72, 0.35, 0.65)
+            end
+        end
+    end)
     thumb:SetScript("OnMouseDown", function(_, mouseBtn)
         if mouseBtn ~= "LeftButton" then return end
         local _, curY = GetCursorPosition()
@@ -23519,12 +24175,12 @@ local function BuildQuickReplyFrameUnsafe(self, f)
     header:EnableMouse(true)
     f.header = header
 
-    local headerBottomRule = header:CreateTexture(nil, "OVERLAY", nil, 2)
+    local headerBottomRule = f:CreateTexture(nil, "OVERLAY", nil, 2)
     headerBottomRule:SetHeight(1)
-    headerBottomRule:SetPoint("BOTTOMLEFT", header, "BOTTOMLEFT", 0, 0)
-    headerBottomRule:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", 0, 0)
+    headerBottomRule:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -25)
+    headerBottomRule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -25)
     headerBottomRule:SetTexture(MP_WHITE8X8)
-    headerBottomRule:SetVertexColor(0.45, 0.52, 0.62, 0.28)
+    headerBottomRule:SetVertexColor(0.60, 0.48, 0.25, 0.85)
     headerBottomRule:Hide()
     f.headerBottomRule = headerBottomRule
 
@@ -23592,7 +24248,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
     local btnHelp = Theme:CreateHelpButton(
         header,
         L["Quick Reply Guide"],
-        L["Chat Designs & Transparency: Official WoW Minimalist mirrors Blizzard's translucent glass scrim (35% active -> Blizzard chat opacity after 5s idle) while keeping text crystal clear. Inline Modern and Speech Bubbles stay clearly visible (100% active) and fade uniformly to 50% after 15s idle. Customize anytime via '...' -> Visibility & Transparency or Settings."] .. "\n\n" .. L["Dual-Row Tabs & Minimalist Tools: Channels stay on the top row (Party appears automatically when in a group), while open whispers sit on their own class-colored row right below with first-name labels, wheel scrolling, and a compact '+N' jump menu. The balloon icon opens recent Whispers, '+' opens new chats, and contextual actions (Lv.?, World/Loot filters, Pins) sit separately so tabs never jump."] .. "\n\n" .. L["Smart Focus & Message Superpowers: Never steals movement keys on login — press ENTER or click below to type, keeping drafts across /reload and logout. Double-click any line or bubble to quote reply, right-click for reactions/actions, use '/' or '@' autocomplete, and click the speech-bubble button inside the typing bar for 1-click Quick Replies."],
+        L["Chat Designs & Transparency: Official WoW Minimalist mirrors Blizzard's translucent glass scrim (35% active -> Blizzard chat opacity after 5s idle) while keeping text crystal clear. Inline Modern and Speech Bubbles stay clearly visible (100% active) and fade uniformly to 50% after 15s idle. Customize anytime via '...' -> Visibility & Transparency or Settings."] .. "\n\n" .. L["Dual-Row Tabs & Minimalist Tools: Channels stay on the top row (Party appears automatically when in a group), while open whispers sit on a matching row below with presence dots, class-accent trims, a 1-click '×' close button, wheel scrolling, and a compact '+N' jump menu. The balloon icon opens recent Whispers, '+' opens new chats, and contextual actions (Lv.?, World/Loot filters, Pins) sit separately so tabs never jump."] .. "\n\n" .. L["Smart Focus & Message Superpowers: Never steals movement keys on login — press ENTER or click below to type, keeping drafts across /reload and logout. Double-click any line or bubble to quote reply, right-click for reactions/actions, use '/' or '@' autocomplete, and click the speech-bubble button inside the typing bar for 1-click Quick Replies."],
         L["Click '?' anytime to launch Chromie's Quick Reply tour and optionally click 'Explore more window parts >' to inspect every control individually."],
         20
     )
@@ -23846,7 +24502,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
     local chipsBar = CreateFrame("Frame", nil, f)
     chipsBar:SetPoint("TOPLEFT", infoBar, "BOTTOMLEFT", 0, -2)
     chipsBar:SetPoint("TOPRIGHT", infoBar, "BOTTOMRIGHT", 0, -2)
-    chipsBar:SetHeight(20)
+    chipsBar:SetHeight(22)
     chipsBar:Hide()
     f.chipsBar = chipsBar
     f.chips = {}
@@ -23942,15 +24598,15 @@ local function BuildQuickReplyFrameUnsafe(self, f)
 
     -- Row 2: Dedicated whisper tabs bar (shown only when >= 1 whisper conversation is open)
     local whisperBar = CreateFrame("Frame", nil, f)
-    whisperBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -27)
-    whisperBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -27)
+    whisperBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -28)
+    whisperBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -28)
     whisperBar:SetHeight(22)
     whisperBar:Hide()
     f.whisperBar = whisperBar
     local whisperBarRule = f:CreateTexture(nil, "OVERLAY", nil, 2)
     whisperBarRule:SetHeight(1)
     whisperBarRule:SetTexture(MP_WHITE8X8)
-    whisperBarRule:SetVertexColor(0.58, 0.46, 0.24, 0.85)
+    whisperBarRule:SetVertexColor(0.60, 0.48, 0.25, 0.85)
     whisperBarRule:Hide()
     f.whisperBarRule = whisperBarRule
     f.whisperChips = {}
@@ -24025,8 +24681,8 @@ local function BuildQuickReplyFrameUnsafe(self, f)
 
     -- Decoupled contextual bar for Official mode (Lv.?, World/Loot filter, Pinned, Keywords) so tab rows never shrink.
     local offCtxBar = CreateFrame("Frame", nil, f)
-    offCtxBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -27)
-    offCtxBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -27)
+    offCtxBar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -52)
+    offCtxBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -52)
     offCtxBar:SetHeight(20)
     offCtxBar:Hide()
     f.offCtxBar = offCtxBar
@@ -24274,7 +24930,7 @@ local function BuildQuickReplyFrameUnsafe(self, f)
     f.inputWrap = inputWrap
 
     local inputPrefixFs = inputWrap:CreateFontString(nil, "OVERLAY", (Theme and Theme.GetFontObject) and Theme:GetFontObject("body") or "GameFontHighlightSmall")
-    inputPrefixFs:SetPoint("LEFT", inputWrap, "LEFT", 10, 0)
+    inputPrefixFs:SetPoint("LEFT", inputWrap, "LEFT", 8, 0)
     inputPrefixFs:SetJustifyH("LEFT")
     inputPrefixFs:SetWordWrap(false)
     inputPrefixFs:SetText("")
@@ -25917,6 +26573,8 @@ function QuickReply:_LayoutSingleTabStrip(f, stripKind, barFrame, poolKey, items
     local padW = isOffGlobal and 10 or 10
     local minChipW = isOffGlobal and 36 or 36
 
+    local palForSig = ns.Theme and ns.Theme.GetPalette and ns.Theme:GetPalette() or nil
+    local palKeyForSig = (palForSig and palForSig.key) or "dark"
     local widthsKey = isWhisp and "_whispWidthsScratch" or "_chanWidthsScratch"
     local widths = f[widthsKey]
     if not widths then
@@ -25954,7 +26612,8 @@ function QuickReply:_LayoutSingleTabStrip(f, stripKind, barFrame, poolKey, items
             local itemMuted = item.muted == true
             local pres = (isWhisp and ns.Chat and ns.Chat.GetThreadPresenceStatus) and ns.Chat:GetThreadPresenceStatus(item.key) or nil
             local presSig = pres and (tostring(pres.status) .. ":" .. tostring(pres.checking)) or ""
-            local dotPrefix = (pres and pres.dotTex) and ("|T" .. pres.dotTex .. ":9:9:0:-1|t ") or ""
+            local usePresDotTex = isWhisp and (btn._presDot ~= nil) and (pres ~= nil) and (pres.color ~= nil)
+            local dotPrefix = ((not usePresDotTex) and pres and pres.dotTex) and ("|T" .. pres.dotTex .. ":9:9:0:-1|t ") or ""
             local isIconOnly = (item.isIconOnly == true) or (item.key == "ch:sc")
             local iconTex = isIconOnly and (item.iconTex or "Interface\\AddOns\\SocialCentral\\Media\\icon") or ""
             local cr, cg, cb, tr, tg, tb = QuickReply:ResolveThreadClassColor(item)
@@ -25985,6 +26644,27 @@ function QuickReply:_LayoutSingleTabStrip(f, stripKind, barFrame, poolKey, items
             btn._chipIsIconOnly = isIconOnly
             btn._chipIconTex = iconTex
             btn._chipClsSig = clsSig
+            if btn._presDot then
+                if usePresDotTex then
+                    local pc = pres.color
+                    btn._presDot:SetVertexColor(pc[1], pc[2], pc[3], isSelChip and 1.0 or 0.88)
+                    btn._presDot:Show()
+                else
+                    btn._presDot:Hide()
+                end
+            end
+            if btn._tabCloseBtn then
+                btn._tabCloseBtn:Show()
+                local overTab = (btn.IsMouseOver and btn:IsMouseOver()) == true
+                local overX = (btn._tabCloseBtn._hovered == true)
+                if overX then
+                    btn._tabCloseBtn:SetAlpha(1.0)
+                elseif isSelChip then
+                    btn._tabCloseBtn:SetAlpha(overTab and 0.92 or 0.56)
+                else
+                    btn._tabCloseBtn:SetAlpha(overTab and 0.72 or 0.0)
+                end
+            end
             if pres and pres.label then
                 local srcTxt = pres.sourceLabel and (" · " .. pres.sourceLabel) or ""
                 btn._chipPresStatusText = string.format(L["Status: %s"], pres.label) .. srcTxt
@@ -26020,7 +26700,7 @@ function QuickReply:_LayoutSingleTabStrip(f, stripKind, barFrame, poolKey, items
             local cToneSpec = cToneKey and ns.Theme.GetChatToneSpec and ns.Theme.GetChatToneSpec(cToneKey)
             local cAcc = (cToneSpec and cToneSpec.accent) or QuickReply._DEF_MUTED
             local hasTabUnr = (itemUnread > 0 and not itemMuted)
-            local tabStyleSig = (isOffGlobal and "O3:" or "D3:") .. (isSelChip and "1:" or "0:") .. (hasTabUnr and "U" or "N") .. (itemDraft and ":D:" or ":C:") .. clsSig
+            local tabStyleSig = (isOffGlobal and "O4:" or ("D4:" .. palKeyForSig .. ":")) .. (isSelChip and "1:" or "0:") .. (hasTabUnr and "U" or "N") .. (itemDraft and ":D:" or ":C:") .. clsSig
 
             if isOffGlobal then
                 if btn._classWash then btn._classWash:Hide() end
@@ -26052,8 +26732,8 @@ function QuickReply:_LayoutSingleTabStrip(f, stripKind, barFrame, poolKey, items
                                 hovBg = { 0, 0, 0, 0 },
                                 br = { 0, 0, 0, 0 },
                                 hovBr = { 0, 0, 0, 0 },
-                                text = { 1.0, 0.86, 0.08 },
-                                hovText = { 1.0, 0.96, 0.55 },
+                                text = { 1.0, 0.88, 0.30 },
+                                hovText = { 1.0, 0.96, 0.62 },
                             })
                         elseif hasTabUnr then
                             ns.Theme:SetGhostAppearance(btn, {
@@ -26072,7 +26752,7 @@ function QuickReply:_LayoutSingleTabStrip(f, stripKind, barFrame, poolKey, items
                                 hovBg = { 0, 0, 0, 0 },
                                 br = { 0, 0, 0, 0 },
                                 hovBr = { 0, 0, 0, 0 },
-                                text = { 0.78, 0.72, 0.48 },
+                                text = { 0.76, 0.71, 0.56 },
                                 hovText = { 1.0, 0.94, 0.68 },
                             })
                         end
@@ -26088,21 +26768,32 @@ function QuickReply:_LayoutSingleTabStrip(f, stripKind, barFrame, poolKey, items
                     if cr then
                         local lum = (0.299 * cr) + (0.587 * cg) + (0.114 * cb)
                         local dScale = (lum > 0.60) and (0.60 / lum) or 1.0
+                        local pal = ns.Theme.GetPalette and ns.Theme:GetPalette() or nil
+                        local bBase = (pal and pal.btnBg) or { 0.09, 0.10, 0.12 }
+                        local brBase = (pal and pal.surfaceBorder) or { 0.36, 0.34, 0.28 }
+                        local clsMix = isSelChip and 0.12 or (hasTabUnr and 0.09 or 0.04)
+                        local bgR = bBase[1] * (1 - clsMix) + cr * dScale * clsMix
+                        local bgG = bBase[2] * (1 - clsMix) + cg * dScale * clsMix
+                        local bgB = bBase[3] * (1 - clsMix) + cb * dScale * clsMix
+                        local brMix = isSelChip and 0.42 or (hasTabUnr and 0.36 or 0.18)
+                        local brR = brBase[1] * (1 - brMix) + cr * brMix
+                        local brG = brBase[2] * (1 - brMix) + cg * brMix
+                        local brB = brBase[3] * (1 - brMix) + cb * brMix
                         btn._scActive = false
-                        local bgA = isSelChip and 0.34 or (hasTabUnr and 0.24 or 0.16)
-                        local hovA = isSelChip and 0.42 or 0.30
-                        local brA = isSelChip and 0.96 or (hasTabUnr and 0.86 or 0.56)
+                        local bgA = isSelChip and 0.96 or (hasTabUnr and 0.92 or 0.84)
+                        local hovA = isSelChip and 1.0 or 0.94
+                        local brA = isSelChip and 0.95 or (hasTabUnr and 0.88 or 0.62)
                         local hovR = math.min(1.0, tr + 0.14)
                         local hovG = math.min(1.0, tg + 0.14)
                         local hovB = math.min(1.0, tb + 0.14)
                         if btn._classWash then btn._classWash:Hide() end
                         if ns.Theme.SetGhostAppearance then
                             ns.Theme:SetGhostAppearance(btn, {
-                                sig = "MOD_CLS_" .. (isSelChip and "S_" or (hasTabUnr and "U_" or "I_")) .. clsSig,
-                                bg = { cr * 0.30 * dScale, cg * 0.30 * dScale, cb * 0.30 * dScale, bgA },
-                                hovBg = { cr * 0.40 * dScale, cg * 0.40 * dScale, cb * 0.40 * dScale, hovA },
-                                br = { cr, cg, cb, brA },
-                                hovBr = { cr, cg, cb, math.min(1.0, brA + 0.12) },
+                                sig = "MOD_CLS2_" .. (isSelChip and "S_" or (hasTabUnr and "U_" or "I_")) .. clsSig,
+                                bg = { bgR, bgG, bgB, bgA },
+                                hovBg = { math.min(1.0, bgR + 0.06), math.min(1.0, bgG + 0.06), math.min(1.0, bgB + 0.06), hovA },
+                                br = { brR, brG, brB, brA },
+                                hovBr = { math.min(1.0, brR + 0.14), math.min(1.0, brG + 0.14), math.min(1.0, brB + 0.14), math.min(1.0, brA + 0.12) },
                                 text = { tr, tg, tb },
                                 hovText = { hovR, hovG, hovB },
                             })
@@ -26129,8 +26820,8 @@ function QuickReply:_LayoutSingleTabStrip(f, stripKind, barFrame, poolKey, items
                         btn._scToneRuleUnread = hasTabUnr
                         btn._scToneRuleOff = isOffGlobal
                         btn._scToneClsSig = clsSig
-                        btn._toneRule:SetHeight(isSelChip and 3 or 2)
-                        local ruleA = isSelChip and 1.0 or (hasTabUnr and 0.85 or (cr and 0.65 or 0.45))
+                        btn._toneRule:SetHeight(isSelChip and 2 or 1)
+                        local ruleA = isSelChip and 0.96 or (hasTabUnr and 0.85 or (cr and 0.56 or 0.40))
                         if cr then
                             btn._toneRule:SetVertexColor(cr, cg, cb, ruleA)
                         else
@@ -26141,11 +26832,38 @@ function QuickReply:_LayoutSingleTabStrip(f, stripKind, barFrame, poolKey, items
             end
             local chipFontRev = (ns.Theme and ns.Theme._fontScaleRev) or 0
             if isIconOnly then
+                btn._scCustomLabelLayout = false
                 btn._scLastChipCapW = chipCapW
                 btn._scLastChipFontRev = chipFontRev
                 btn._scAutoFitW = 24
                 btn:SetWidth(24)
+            elseif isWhisp and btn._tabCloseBtn then
+                btn._scCustomLabelLayout = true
+                if needTextUpdate or btn._scLastChipCapW ~= chipCapW or btn._scLastChipFontRev ~= chipFontRev or not btn._scAutoFitW then
+                    btn._scLastChipCapW = chipCapW
+                    btn._scLastChipFontRev = chipFontRev
+                    local leftPadW = usePresDotTex and 18 or 8
+                    local rightPadW = 19
+                    local labelCapW = math.max(30, math.min(126, chipCapW + 18))
+                    if btn.label then
+                        local prevW = btn.label:GetWidth()
+                        btn.label:SetWidth(0)
+                        local measured = (ns.Theme and ns.Theme.MeasureTextWidth) and ns.Theme:MeasureTextWidth(btn) or (btn.label:GetStringWidth() or 32)
+                        if prevW and prevW > 0 then btn.label:SetWidth(prevW) end
+                        local rawFitW = math.floor(math.max(66, math.min(labelCapW, (measured or 32) + leftPadW + rightPadW)) + 0.5)
+                        btn._scAutoFitW = rawFitW
+                        btn:SetWidth(rawFitW)
+                        local tLayer = btn._textLayer or btn
+                        btn.label:ClearAllPoints()
+                        btn.label:SetPoint("LEFT", tLayer, "LEFT", leftPadW, 0)
+                        btn.label:SetPoint("RIGHT", tLayer, "RIGHT", -rightPadW, 0)
+                        btn.label:SetJustifyH("LEFT")
+                        btn.label:SetWordWrap(false)
+                        if btn.label.SetMaxLines then btn.label:SetMaxLines(1) end
+                    end
+                end
             elseif needTextUpdate or btn._scLastChipCapW ~= chipCapW or btn._scLastChipFontRev ~= chipFontRev or not btn._scAutoFitW then
+                btn._scCustomLabelLayout = false
                 btn._scLastChipCapW = chipCapW
                 btn._scLastChipFontRev = chipFontRev
                 ns.Theme:AutoFitButton(btn, minChipW, padW, chipCapW)
@@ -26170,6 +26888,10 @@ function QuickReply:_LayoutSingleTabStrip(f, stripKind, barFrame, poolKey, items
         if oldBtn and oldBtn:IsShown() then
             oldBtn:Hide()
             oldBtn._scLastChipX = nil
+            if oldBtn._tabCloseBtn then
+                oldBtn._tabCloseBtn._hovered = false
+                oldBtn._tabCloseBtn:SetAlpha(0.0)
+            end
         end
     end
 
@@ -26294,7 +27016,13 @@ function QuickReply:_LayoutSingleTabStrip(f, stripKind, barFrame, poolKey, items
                 local bw = widths[i] or 54
                 if i == firstVis and i == lastVis and bw > stripAvail then
                     btn._scLastChipCapW = stripAvail
-                    ns.Theme:AutoFitButton(btn, minChipW, padW, stripAvail)
+                    if isWhisp and btn._tabCloseBtn then
+                        local clampedW = math.floor(math.max(58, stripAvail) + 0.5)
+                        btn._scAutoFitW = clampedW
+                        btn:SetWidth(clampedW)
+                    else
+                        ns.Theme:AutoFitButton(btn, minChipW, padW, stripAvail)
+                    end
                 end
                 if btn._scLastChipX ~= cx or not btn:IsShown() then
                     btn._scLastChipX = cx
@@ -26311,6 +27039,10 @@ function QuickReply:_LayoutSingleTabStrip(f, stripKind, barFrame, poolKey, items
                     btn:Hide()
                 end
                 btn._scLastChipX = nil
+                if btn._tabCloseBtn then
+                    btn._tabCloseBtn._hovered = false
+                    btn._tabCloseBtn:SetAlpha(0.0)
+                end
             end
         end
     end
@@ -26458,7 +27190,7 @@ local function LayoutQuickReplyChipsBar(f, pending)
     local isOffGlobal = QuickReply:IsOfficialMinimalLayout()
     local hdrRightW = isOffGlobal and (f._offHdrRightReservedW or 86) or 0
     local whispBtnW = (f.btnWhispers and math.floor((f.btnWhispers._scAutoFitW or f.btnWhispers:GetWidth() or 22) + 0.5)) or 0
-    local chanAvailW = math.max(64, math.floor((f:GetWidth() or 444) - 12 - hdrRightW) - whispBtnW - 4)
+    local chanAvailW = math.max(64, math.floor((f:GetWidth() or 444) - 12 - hdrRightW) - whispBtnW - 2)
 
     local actChanBtn = QuickReply:_LayoutSingleTabStrip(
         f, "channels", f.chipsBar, "chips", chanItems, chanAvailW,
@@ -26656,7 +27388,11 @@ function QuickReply:Refresh()
             f.btnScrollBottom:SetBackdropBorderColor(tc[1], tc[2], tc[3], 0.85)
         end
         if f.msgScrollThumb and f.msgScrollThumb._tex then
-            f.msgScrollThumb._tex:SetVertexColor(tc[1], tc[2], tc[3], 0.72)
+            if self:IsOfficialMinimalLayout() then
+                f.msgScrollThumb._tex:SetVertexColor(0.68, 0.56, 0.32, 0.68)
+            else
+                f.msgScrollThumb._tex:SetVertexColor(tc[1], tc[2], tc[3], 0.72)
+            end
         end
         if f.msgTopGlow then
             if ns.Theme and ns.Theme.ApplySafeGradient then
@@ -26972,13 +27708,20 @@ function QuickReply:Refresh()
     if isCurMuted then
         subParts[#subParts + 1] = "|cfff59e0b[" .. L["Muted"] .. "]|r"
     end
-    local rawNote = (meta and meta.nickname and meta.nickname ~= "" and meta.nickname)
+    local isAvoidHdr = (meta and meta.flag == "AVOID") == true
+    local avoidNoteHdr = (isAvoidHdr and type(meta.note) == "string" and meta.note ~= "") and meta.note or nil
+    local rawNote = avoidNoteHdr
+        or (meta and meta.nickname and meta.nickname ~= "" and meta.nickname)
         or (meta and meta.note and meta.note ~= "" and meta.note)
         or (wl and wl.note and wl.note ~= "" and wl.note)
         or nil
     if rawNote then
         noteShown = self:TruncateUtf8(rawNote, 28)
-        subParts[#subParts + 1] = "|cffffd24d" .. noteShown .. "|r"
+        if avoidNoteHdr then
+            subParts[#subParts + 1] = "|cffff9b42" .. noteShown .. "|r"
+        else
+            subParts[#subParts + 1] = "|cffffd24d" .. noteShown .. "|r"
+        end
     end
     local typingQr = (ns.Chat and ns.Chat.GetThreadTypingLabel) and ns.Chat:GetThreadTypingLabel(self.activeKey) or nil
     if typingQr and typingQr ~= "" then
@@ -27239,7 +27982,7 @@ function QuickReply:Refresh()
             if pfx ~= "" then
                 f.inputBox:SetPoint("LEFT", f.inputPrefixFs, "RIGHT", 4, 0)
             else
-                f.inputBox:SetPoint("LEFT", f.inputWrap, "LEFT", 10, 0)
+                f.inputBox:SetPoint("LEFT", f.inputWrap, "LEFT", 8, 0)
             end
             f.inputBox:SetPoint("RIGHT", f.inputWrap, "RIGHT", -3, 0)
             if f.inputBox.placeholder then

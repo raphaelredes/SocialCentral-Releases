@@ -3743,17 +3743,23 @@ local function OpenRowMenu(row, item, tabOverride)
                         UI:QueueRefresh(false)
                     end
                 end)
-                local avoidLabel = (curMeta and curMeta.flag == "AVOID") and ("|cffff4d4d[x]|r " .. L["Flag: Avoid"]) or L["Flag: Avoid"]
-                root:CreateButton(avoidLabel, function()
-                    if ns.SocialPanels and ns.SocialPanels.ConfirmToggleOrRemoveAvoid then
-                        ns.SocialPanels:ConfirmToggleOrRemoveAvoid(charKey, targetName, function()
-                            UI:QueueRefresh(false)
-                        end)
-                    elseif ns.Store and ns.Store.SetSocialFlag then
-                        ns.Store:SetSocialFlag(charKey, "AVOID")
+                if ns.SocialPanels and ns.SocialPanels.AppendAvoidMenuItems then
+                    ns.SocialPanels:AppendAvoidMenuItems(root, charKey, targetName, function()
                         UI:QueueRefresh(false)
-                    end
-                end)
+                    end)
+                else
+                    local avoidLabel = (curMeta and curMeta.flag == "AVOID") and ("|cffff4d4d[x]|r " .. L["Flag: Avoid"]) or L["Flag: Avoid"]
+                    root:CreateButton(avoidLabel, function()
+                        if ns.SocialPanels and ns.SocialPanels.ConfirmToggleOrRemoveAvoid then
+                            ns.SocialPanels:ConfirmToggleOrRemoveAvoid(charKey, targetName, function()
+                                UI:QueueRefresh(false)
+                            end)
+                        elseif ns.Store and ns.Store.SetSocialFlag then
+                            ns.Store:SetSocialFlag(charKey, "AVOID")
+                            UI:QueueRefresh(false)
+                        end
+                    end)
+                end
                 local isAcctIgn = ns.Store and ns.Store.IsAccountIgnored and ns.Store:IsAccountIgnored(charKey)
                 local ignLabel = isAcctIgn and ("|cffff4d4d[x]|r " .. L["Edit Account Ignore..."]) or L["Account Ignore..."]
                 root:CreateButton(ignLabel, function()
@@ -4901,7 +4907,7 @@ function UI._EnsureSocialDetailBox(row)
         toggle = true,
         activeColor = { 0.98, 0.28, 0.28 },
         title = L["Flag: Avoid"],
-        desc = L["Click to toggle Avoid flag or remove from Avoid List."],
+        desc = L["Click to flag this player as Avoid (opens a quick reason box at your cursor) or remove from Avoid List."],
     })
     btnAvoid:SetScript("OnClick", function()
         local pItem = box._parentItem
@@ -5676,6 +5682,13 @@ local function UpdateListRow(row, item, idx, palette)
                 or ((meta.note and meta.note ~= "") and meta.note or L["Flag: Avoid"])
             local dTxt = (bInfo and bInfo.shortDateText and bInfo.shortDateText ~= "") and (" · " .. bInfo.shortDateText) or ""
             local notePart = "|cffff9b42" .. noteStr .. "|r" .. dTxt
+            socialSub = (baseSub ~= "") and (notePart .. " · " .. baseSub) or notePart
+        elseif meta and meta.flag == "AVOID" and meta.note and meta.note ~= "" then
+            local baseSub = FormatSocialSubline(item)
+            local shortNote = (Compat and Compat.TruncateUtf8 and #meta.note > 64)
+                and (Compat.TruncateUtf8(meta.note, 61) .. "...")
+                or meta.note
+            local notePart = "|cffff9b42" .. L["Reason:"] .. " " .. shortNote .. "|r"
             socialSub = (baseSub ~= "") and (notePart .. " · " .. baseSub) or notePart
         else
             socialSub = FormatSocialSubline(item)

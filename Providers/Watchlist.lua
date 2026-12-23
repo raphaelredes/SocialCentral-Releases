@@ -1899,6 +1899,29 @@ function Watchlist:GetNameSuggestions(queryText, maxResults)
     return out
 end
 
+local function FormatWhoSummaryLine(disp, level, area, guild)
+    local parts = { disp or "?" }
+    if level and level > 0 then
+        parts[#parts + 1] = L["Lv."] .. tostring(level)
+    end
+    if area and area ~= "" then
+        parts[#parts + 1] = area
+    end
+    if guild and guild ~= "" then
+        parts[#parts + 1] = "<" .. guild .. ">"
+    end
+    return table.concat(parts, " · ")
+end
+
+local function ShowManualWhoInlineNotice(msg)
+    if not msg or msg == "" then return end
+    if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.ShowInlineNotice then
+        ns.QuickReply:ShowInlineNotice(msg)
+    elseif ns.SocialPanels and ns.SocialPanels.ShowChatInlineNotice then
+        ns.SocialPanels:ShowChatInlineNotice(msg)
+    end
+end
+
 function Watchlist:ApplyWhoResults(matches, totalCount)
     local pending = self.pending
     if not pending then return end
@@ -2220,22 +2243,35 @@ function Watchlist:ApplyWhoResults(matches, totalCount)
         if (not matchedTarget) and (not matchedStranger) and ns.Chat and ns.Chat.RecordInlineWhoMiss then
             ns.Chat:RecordInlineWhoMiss(pending.displayName)
         end
-    elseif (not isBatchQuery) and (not targetEntry) and (not pending.silent) then
-        if matchedStranger and matchedStranger.parsed and matchedStranger.parsed.displayName then
-            local sp = matchedStranger.parsed.displayName
-            local sLvl = (matchedStranger.level and matchedStranger.level > 0) and (L["Lv."] .. tostring(matchedStranger.level)) or nil
-            local sArea = (matchedStranger.area and matchedStranger.area ~= "") and matchedStranger.area or nil
-            local sGuild = (matchedStranger.guild and matchedStranger.guild ~= "") and ("<" .. matchedStranger.guild .. ">") or nil
-            local parts = { sp }
-            if sLvl then parts[#parts + 1] = sLvl end
-            if sArea then parts[#parts + 1] = sArea end
-            if sGuild then parts[#parts + 1] = sGuild end
-            local summaryMsg = table.concat(parts, " · ")
-            ns:Print("%s", summaryMsg)
-            if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.ShowInlineNotice then
-                ns.QuickReply:ShowInlineNotice(summaryMsg)
+    elseif pending.manualSlashQuery == true and (not pending.silent) then
+        local totalNum = (totalCount and totalCount > #matches) and totalCount or #matches
+        if #matches == 0 then
+            local missMsg = string.format(L["No /who result found for %s (offline or in another layer)."], pending.displayName or "?")
+            ns:Print("%s", missMsg)
+            ShowManualWhoInlineNotice(missMsg)
+        else
+            local hdr = string.format("/who (%s): %d/%d", tostring(pending.displayName or ""), #matches, totalNum)
+            ns:Print("%s", hdr)
+            local limit = math.min(#matches, 10)
+            for idx = 1, limit do
+                local m = matches[idx]
+                local mp = m and m.parsed
+                if mp and mp.displayName then
+                    ns:Print("  %s", FormatWhoSummaryLine(mp.displayName, m.level, m.area, m.guild))
+                end
             end
-        elseif not matchedTarget then
+            ShowManualWhoInlineNotice(hdr)
+        end
+    elseif (not isBatchQuery) and (not pending.silent) and (pending.manualSlash == true or not targetEntry) then
+        if matchedStranger and matchedStranger.parsed and matchedStranger.parsed.displayName then
+            local summaryMsg = FormatWhoSummaryLine(matchedStranger.parsed.displayName, matchedStranger.level, matchedStranger.area, matchedStranger.guild)
+            ns:Print("%s", summaryMsg)
+            ShowManualWhoInlineNotice(summaryMsg)
+        elseif targetEntry and matchedTarget then
+            local summaryMsg = FormatWhoSummaryLine(targetEntry.activeAltName or targetEntry.displayName, targetEntry.activeAltLevel or targetEntry.level, targetEntry.area, targetEntry.guild)
+            ns:Print("%s", summaryMsg)
+            ShowManualWhoInlineNotice(summaryMsg)
+        elseif (not matchedTarget) then
             local missMsg = string.format(L["No /who result found for %s (offline or in another layer)."], pending.displayName or "?")
             ns:Print("%s", missMsg)
             if ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.ShowInlineNotice then
@@ -2251,6 +2287,8 @@ function Watchlist:ApplyWhoResults(matches, totalCount)
                     }
                 end
                 ns.QuickReply:ShowInlineNotice(missMsg, noticeOpts)
+            else
+                ShowManualWhoInlineNotice(missMsg)
             end
         end
     end
@@ -2354,6 +2392,8 @@ local function DispatchHardwareWho(self, targetId, probedAltKey, queryDisplay, f
         token = token,
         silent = silent == true,
         inlineChatOnly = (type(opts) == "table" and opts.inlineChatOnly == true) or false,
+        manualSlash = (type(opts) == "table" and opts.manualSlash == true) or false,
+        manualSlashQuery = (type(opts) == "table" and opts.manualSlashQuery == true) or false,
         batchIds = (type(opts) == "table" and opts.batchIds) or nil,
         batchScopeGlobal = (type(opts) == "table" and opts.batchScopeGlobal == true) or false,
         batchType = (type(opts) == "table" and opts.batchType) or nil,
@@ -2532,6 +2572,47 @@ function Watchlist:CheckCharacter(rawName, silent, opts)
         charOpts = { forceWho = true }
     end
     return DispatchHardwareWho(self, lookupKey or disp:lower(), lookupKey, disp, parsed and parsed.surname or nil, parsed and parsed.firstName or nil, effectiveSilent, nil, charOpts)
+end
+
+-- Must ONLY be called directly inside an explicit user hardware event (/who, /quem, /quien).
+function Watchlist:RunManualSlashWho(rawArgs)
+    local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    if inCombat then
+        ns:Print(L["/who paused during combat to prevent UI taint."])
+        return false, "combat"
+    end
+    local q = (Compat and Compat.Trim and Compat.Trim(rawArgs)) or tostring(rawArgs or ""):match("^%s*(.-)%s*$") or ""
+    if q == "" then
+        local fn = (_G.hash_SlashCmdList and type(_G.hash_SlashCmdList["/WHO"]) == "function" and _G.hash_SlashCmdList["/WHO"])
+            or (_G.SlashCmdList and type(_G.SlashCmdList["WHO"]) == "function" and _G.SlashCmdList["WHO"])
+            or nil
+        if fn then
+            local eb = (_G.ChatEdit_GetLastActiveWindow and _G.ChatEdit_GetLastActiveWindow())
+                or (_G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.editBox)
+                or nil
+            if pcall(fn, "", eb) then
+                return true, "slash_executed"
+            end
+        end
+        return false, "unavailable"
+    end
+    local isFilterQuery = (q:find('"', 1, true) ~= nil)
+        or (q:find("%d") ~= nil)
+        or (q:match("^[nNgGzZcCrR]%-") ~= nil)
+        or (q:match("%s[nNgGzZcCrR]%-") ~= nil)
+    if isFilterQuery then
+        return DispatchHardwareWho(self, "__manual_who__", nil, q, nil, nil, false, nil, {
+            whoQueryOverride = q,
+            manualSlash = true,
+            manualSlashQuery = true,
+            forceWho = true,
+        })
+    end
+    return self:CheckCharacter(q, false, {
+        inlineChatOnly = false,
+        forceWho = true,
+        manualSlash = true,
+    })
 end
 
 -- Expected Information Gain (VOI) priority for /who checks (unknown & active favorites first, O(M) single pass).
@@ -3240,16 +3321,20 @@ local function RegisterUnitContextMenus()
             end)
         end
 
-        local avoidLabel = (curMeta and curMeta.flag == "AVOID") and ("|cffff4d4d[x]|r " .. L["Flag: Avoid"]) or L["Flag: Avoid"]
-        rootDescription:CreateButton(avoidLabel, function()
-            if curMeta and curMeta.flag == "AVOID" and ns.SocialPanels and ns.SocialPanels.OpenAddAvoidModal then
-                ns.SocialPanels:OpenAddAvoidModal(parsed.displayName, parsed.lookupKey or parsed.displayName)
-            elseif ns.SocialPanels and ns.SocialPanels.ConfirmToggleOrRemoveAvoid then
-                ns.SocialPanels:ConfirmToggleOrRemoveAvoid(parsed.lookupKey or parsed.displayName, parsed.displayName)
-            elseif Store and Store.SetSocialFlag then
-                Store:SetSocialFlag(parsed.displayName, "AVOID")
-            end
-        end)
+        if ns.SocialPanels and ns.SocialPanels.AppendAvoidMenuItems then
+            ns.SocialPanels:AppendAvoidMenuItems(rootDescription, parsed.lookupKey or parsed.displayName, parsed.displayName)
+        else
+            local avoidLabel = (curMeta and curMeta.flag == "AVOID") and ("|cffff4d4d[x]|r " .. L["Flag: Avoid"]) or L["Flag: Avoid"]
+            rootDescription:CreateButton(avoidLabel, function()
+                if curMeta and curMeta.flag == "AVOID" and ns.SocialPanels and ns.SocialPanels.OpenAddAvoidModal then
+                    ns.SocialPanels:OpenAddAvoidModal(parsed.displayName, parsed.lookupKey or parsed.displayName)
+                elseif ns.SocialPanels and ns.SocialPanels.ConfirmToggleOrRemoveAvoid then
+                    ns.SocialPanels:ConfirmToggleOrRemoveAvoid(parsed.lookupKey or parsed.displayName, parsed.displayName)
+                elseif Store and Store.SetSocialFlag then
+                    Store:SetSocialFlag(parsed.displayName, "AVOID")
+                end
+            end)
+        end
 
         local isAcctIgn = Store and Store.IsAccountIgnored and Store:IsAccountIgnored(parsed.lookupKey or parsed.displayName)
         if blockInfo then

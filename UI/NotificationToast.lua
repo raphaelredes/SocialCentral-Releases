@@ -1260,7 +1260,16 @@ function Toast:EnsureFrame(index)
             Toast:DismissItem(item)
             return
         elseif item and item.actionKind == "ADD_AVOID" and item.avoidCandidateKey then
-            if ns.Group and ns.Group.AddLeaverToAvoidList then
+            if ns.SocialPanels and ns.SocialPanels.OpenAvoidReasonPopup then
+                local candKey = item.avoidCandidateKey
+                ns.SocialPanels:OpenAvoidReasonPopup(candKey, item.avoidCandidateName or item.sender, {
+                    defaultNote = item.avoidNote,
+                    onDone = function()
+                        Toast:DismissItem(item)
+                    end,
+                })
+                return
+            elseif ns.Group and ns.Group.AddLeaverToAvoidList then
                 ns.Group:AddLeaverToAvoidList(item.avoidCandidateKey)
             elseif ns.Store and ns.Store.FlagPlayerAvoid then
                 ns.Store:FlagPlayerAvoid(item.avoidCandidateKey, item.avoidNote, item.avoidCandidateName or item.sender)
@@ -1865,7 +1874,8 @@ function Toast:LayoutStack()
         self.activeIndex = 1
     end
 
-    local hudRef = (_G.SocialCentralSpotterFrame and _G.SocialCentralSpotterFrame.IsShown and _G.SocialCentralSpotterFrame:IsShown() and _G.SocialCentralSpotterFrame)
+    local hudRef = (_G.SocialCentralUtilityAlertsFrame and _G.SocialCentralUtilityAlertsFrame.IsShown and _G.SocialCentralUtilityAlertsFrame:IsShown() and _G.SocialCentralUtilityAlertsFrame)
+        or (_G.SocialCentralSpotterFrame and _G.SocialCentralSpotterFrame.IsShown and _G.SocialCentralSpotterFrame:IsShown() and _G.SocialCentralSpotterFrame)
         or (_G.SocialCentralSpotterCombatArrow and _G.SocialCentralSpotterCombatArrow.IsShown and _G.SocialCentralSpotterCombatArrow:IsShown() and _G.SocialCentralSpotterCombatArrow)
         or nil
     local isDragging = self.anchorFrame and self.anchorFrame._scDragging == true

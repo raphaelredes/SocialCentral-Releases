@@ -1347,16 +1347,27 @@ local function SyncHelpButtonVisual(btn, pal, hovered)
         if btn._scNoLiteBox then
             if btn._scHelpLiteBg then btn._scHelpLiteBg:Hide() end
             if btn._scHelpLiteBorder then btn._scHelpLiteBorder:Hide() end
-            if btn.ico then
-                if isHov then
-                    btn.ico:SetVertexColor(1.0, 1.0, 1.0, 1)
-                else
-                    btn.ico:SetVertexColor(0.94, 0.90, 0.80, 1)
-                end
+            if btn.ico then btn.ico:Hide() end
+            if not btn._scHelpTextGlyph then
+                local layer = btn._textLayer or btn
+                local qFs = layer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+                qFs:SetPoint("CENTER", layer, "CENTER", 0, 0)
+                qFs:SetText("?")
+                if qFs.SetShadowColor then qFs:SetShadowColor(0, 0, 0, 0.95) end
+                if qFs.SetShadowOffset then qFs:SetShadowOffset(1, -1) end
+                btn._scHelpTextGlyph = qFs
             end
+            if isHov then
+                btn._scHelpTextGlyph:SetTextColor(1.0, 0.96, 0.72, 1.0)
+            else
+                btn._scHelpTextGlyph:SetTextColor(0.92, 0.82, 0.48, 0.96)
+            end
+            btn._scHelpTextGlyph:Show()
             btn._scThemeKey = p and p.key or "dark"
             return
         end
+        if btn._scHelpTextGlyph then btn._scHelpTextGlyph:Hide() end
+        if btn.ico then btn.ico:Show() end
         if not btn._scHelpLiteBorder then
             local lbr = btn:CreateTexture(nil, "BACKGROUND", nil, -3)
             lbr:SetAllPoints(btn)
@@ -1981,12 +1992,13 @@ function Theme:SetBackdropSurfaceOpacity(frame, bgAlpha, borderAlpha, force)
 end
 
 local function SyncBlizzTextOffset(btn, xOff, yOff)
-    if not btn or not btn.label then
+    if not btn or not btn.label or btn._scCustomLabelLayout then
         return
     end
     local w = btn._scAutoFitW or (btn:GetWidth() or 0)
     local isCenterBtn = (btn._scCenterLabel == true) or (w > 0 and w <= 28)
     local variant = btn._scVariant or "default"
+    local effYOff = (yOff or 0) + (btn._scLabelYOff or 0)
     local padX
     if w < 26 then
         padX = 1
@@ -2000,7 +2012,7 @@ local function SyncBlizzTextOffset(btn, xOff, yOff)
     local parent = btn._textLayer or btn
     local leftPad = btn._scLeftPad or padX
     local rightPad = btn._scIsDropdown and (padX + 14) or padX
-    local sig = (isCenterBtn and "C:" or "L:") .. padX .. ":" .. leftPad .. ":" .. rightPad .. ":" .. (xOff or 0) .. ":" .. (yOff or 0)
+    local sig = (isCenterBtn and "C:" or "L:") .. padX .. ":" .. leftPad .. ":" .. rightPad .. ":" .. (xOff or 0) .. ":" .. effYOff
     if btn._scTextOffsetSig == sig and btn._scTextOffsetParent == parent then
         return
     end
@@ -2008,10 +2020,10 @@ local function SyncBlizzTextOffset(btn, xOff, yOff)
     btn._scTextOffsetParent = parent
     btn.label:ClearAllPoints()
     if isCenterBtn then
-        btn.label:SetPoint("CENTER", parent, "CENTER", xOff or 0, yOff or 0)
+        btn.label:SetPoint("CENTER", parent, "CENTER", xOff or 0, effYOff)
     else
-        btn.label:SetPoint("LEFT", parent, "LEFT", leftPad + (xOff or 0), yOff or 0)
-        btn.label:SetPoint("RIGHT", parent, "RIGHT", -rightPad + (xOff or 0), yOff or 0)
+        btn.label:SetPoint("LEFT", parent, "LEFT", leftPad + (xOff or 0), effYOff)
+        btn.label:SetPoint("RIGHT", parent, "RIGHT", -rightPad + (xOff or 0), effYOff)
     end
     if not btn._scLabelFmtInit then
         btn._scLabelFmtInit = true
@@ -4212,9 +4224,12 @@ function Theme:InstallEditBoxLinkHook()
         end
         local inserted = text
         if box._scInsertLinkMode ~= "full" then
-            inserted = text:gsub("|c%x%x%x%x%x%x%x%x", "")
+            inserted = text:gsub("|cn[%a%d_]+:", "")
+                :gsub("|c%x%x%x%x%x%x%x%x", "")
                 :gsub("|r", "")
                 :gsub("|H[^|]+|h%[?([^%]]*)%]?|h", "%1")
+                :gsub("|T.-|t", "")
+                :gsub("|A.-|a", "")
                 :gsub("^%s+", "")
                 :gsub("%s+$", "")
         elseif box.GetText and box.GetCursorPosition then
@@ -14158,7 +14173,33 @@ do
             vp._totalHeight = y
         end
 
+        local function IsCursorInsideViewport(frame)
+            if not (frame and GetCursorPosition and frame.GetLeft and frame.GetRight and frame.GetBottom and frame.GetTop) then
+                return true
+            end
+            if frame.IsVisible and not frame:IsVisible() then
+                return false
+            end
+            local cx, cy = GetCursorPosition()
+            local scale = (frame.GetEffectiveScale and frame:GetEffectiveScale()) or 1
+            if not (cx and cy and scale and scale > 0) then
+                return true
+            end
+            cx = cx / scale
+            cy = cy / scale
+            local left, right, bottom, top = frame:GetLeft(), frame:GetRight(), frame:GetBottom(), frame:GetTop()
+            if not (left and right and bottom and top) then
+                return true
+            end
+            return (cx >= left and cx <= right and cy >= bottom and cy <= top)
+        end
+
         local function ForwardHyperlinkEnter(sourceObj, link, text, region, left, bottom, width, height)
+            if not IsCursorInsideViewport(vp) then
+                sourceObj._scHoveredHyperlink = nil
+                vp._scHoveredHyperlink = nil
+                return
+            end
             sourceObj._scHoveredHyperlink = link
             vp._scHoveredHyperlink = link
             NotifyInteract()
@@ -14178,6 +14219,9 @@ do
         end
 
         local function ForwardHyperlinkClick(sourceObj, link, text, button, region, left, bottom, width, height)
+            if not IsCursorInsideViewport(vp) then
+                return
+            end
             NotifyInteract()
             local fn = vp:GetScript("OnHyperlinkClick")
             if fn then
@@ -14304,6 +14348,9 @@ do
             lf:SetScript("OnHyperlinkLeave", ForwardHyperlinkLeave)
             lf:SetScript("OnHyperlinkClick", ForwardHyperlinkClick)
             lf:HookScript("OnEnter", function(selfLine)
+                if not IsCursorInsideViewport(vp) then
+                    return
+                end
                 block._isHovering = true
                 ApplyDarkTurnBlockFade(block, block._item, vp._backdropAlpha, vp._contentAlpha, vp._palette, true, vp._streamStyle)
                 SyncDarkHoverTimePill(vp, block, selfLine, true, vp._palette)
@@ -14320,6 +14367,9 @@ do
                 end
             end)
             lf:HookScript("OnMouseUp", function(selfLine, btn)
+                if not IsCursorInsideViewport(vp) then
+                    return
+                end
                 if btn == "RightButton"
                     and selfLine._scHoveredHyperlink == nil
                     and selfLine.IsMouseOver and selfLine:IsMouseOver()
@@ -15868,7 +15918,7 @@ function Theme:ShouldEnterAcceptSlashAutocomplete(editBox)
     if p._navigated == true then
         return true
     end
-    if p._isMentionMode == true then
+    if p._isMentionMode == true or p._isPlayerArgMode == true then
         return false
     end
     return p._exactMatch ~= true
@@ -16004,6 +16054,7 @@ function Theme:UpdateSlashAutocomplete(editBox, threadKey, opts)
     p._modeTitle = modeTitle
     p._exactMatch = (exactMatch == true)
     p._isMentionMode = isMentionMode
+    p._isPlayerArgMode = (not isMentionMode) and (type(items[1]) == "table" and items[1].isPlayerTarget == true) or false
 
     if (not wasShown) or prevQuery ~= rawTxt then
         p._selectedIdx = 1
@@ -16736,6 +16787,7 @@ function Theme:HideAllOverlaysForDisable()
         "SocialCentralHistoryModal",
         "SocialCentralSpotterFrame",
         "SocialCentralSpotterCombatArrow",
+        "SocialCentralUtilityAlertsFrame",
         "SocialCentralQuickBarFrame",
         "SocialCentralQuickBarCustomizeModal",
         "SocialCentralSkillComboBar",
@@ -16772,6 +16824,7 @@ function Theme:HideAllOverlaysForDisable()
         "SocialCentralMetaModal",
         "SocialCentralAccountIgnoreModal",
         "SocialCentralAddAvoidModal",
+        "SocialCentralAvoidReasonPopup",
         "SocialCentralBNetPickerModal",
         "SocialCentralChatFolderModal",
         "SocialCentralChecklistModal",

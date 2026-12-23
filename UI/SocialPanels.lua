@@ -319,6 +319,9 @@ function SocialPanels:OpenSocialMetaModal(displayName, rawKey, contextItem)
         btnFlagAvoid:SetScript("OnClick", function()
             m._pendingFlag = (m._pendingFlag == "AVOID") and "" or "AVOID"
             SyncActionButtons()
+            if m._pendingFlag == "AVOID" and noteIn and noteIn:IsShown() and (noteIn:GetText() or "") == "" and noteIn.SetFocus then
+                noteIn:SetFocus()
+            end
         end)
 
         local btnSave = Theme:CreateButton(m, 92, 24, L["Save"], "primary")
@@ -1736,7 +1739,360 @@ function SocialPanels:ConfirmRemoveAccountIgnore(lookupKey, displayName, onDone)
     end
 end
 
-function SocialPanels:ConfirmToggleOrRemoveAvoid(lookupKey, displayName, onDone)
+function SocialPanels:OpenAvoidReasonPopup(lookupKey, displayName, opts)
+    opts = type(opts) == "table" and opts or {}
+    local rawKey = lookupKey or displayName
+    if type(rawKey) ~= "string" or rawKey == "" then return false end
+    local disp = (type(displayName) == "string" and displayName ~= "") and displayName or rawKey
+    if Compat and Compat.IsPlaceholderUnitName and (Compat.IsPlaceholderUnitName(rawKey) or Compat.IsPlaceholderUnitName(disp)) then
+        return false
+    end
+    if rawKey:find("#", 1, true) or rawKey:find("|K", 1, true) or rawKey:find("@", 1, true)
+        or disp:find("#", 1, true) or disp:find("|K", 1, true) or disp:find("@", 1, true)
+    then
+        ns:Print("%s", L["Use a character name (BattleTags are never stored)."])
+        return false
+    end
+    if Compat and Compat.IsMe and Compat.IsMe(disp) then
+        return false
+    end
+
+    local m = self._avoidReasonPopup
+    if not m then
+        m = CreateFrame("Frame", "SocialCentralAvoidReasonPopup", UIParent, "BackdropTemplate")
+        m:Hide()
+        m:SetSize(356, 152)
+        m:EnableMouse(true)
+        Theme:PrepareTopOverlayModal(m, 865)
+        Theme:MakeMovable(m, { key = "popup_avoid_reason", skipAutoRestore = true })
+        table.insert(UISpecialFrames, "SocialCentralAvoidReasonPopup")
+
+        local ico = m:CreateTexture(nil, "OVERLAY")
+        ico:SetSize(16, 16)
+        ico:SetPoint("TOPLEFT", 14, -13)
+        ico:SetTexture("Interface\\RAIDFRAME\\ReadyCheck-NotReady")
+        m.icon = ico
+
+        local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        title:SetPoint("LEFT", ico, "RIGHT", 6, 0)
+        title:SetPoint("RIGHT", m, "RIGHT", -60, 0)
+        title:SetJustifyH("LEFT")
+        title:SetWordWrap(false)
+        m.title = title
+
+        local topClose = Theme:CreateCloseButton(m, {
+            size = 20,
+            onClick = function()
+                if m.noteIn then m.noteIn:ClearFocus() end
+                m:Hide()
+            end,
+        })
+        topClose:SetPoint("TOPRIGHT", -8, -8)
+        m.topClose = topClose
+
+        m.helpBtn = AddHelp(
+            m, topClose,
+            L["Help: Avoid Reason"],
+            L["Quickly add a short reason why you are avoiding this player so future tooltips, menus, warnings, and lists remind you immediately."],
+            L["Type a brief reason and press Enter or click Avoid/Save (leave blank to flag without a note). Press Esc or Cancel to close without changing anything."],
+            "RIGHT", "LEFT", -6, 0
+        )
+
+        local btnPreset = Theme:CreateButton(m, 80, 18, L["Left early"], "default")
+        Theme:AutoFitButton(btnPreset, 66, 10, 114)
+        btnPreset:SetPoint("TOPRIGHT", -14, -35)
+        btnPreset:SetScript("OnClick", function()
+            if m.noteIn then
+                m.noteIn:SetText(L["Left dungeon/raid before completion"])
+                if m.noteIn.SetCursorPosition then m.noteIn:SetCursorPosition(#(m.noteIn:GetText() or "")) end
+                m.noteIn:SetFocus()
+            end
+        end)
+        m.btnPreset = btnPreset
+
+        local promptLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        promptLbl:SetPoint("TOPLEFT", 14, -38)
+        promptLbl:SetPoint("RIGHT", btnPreset, "LEFT", -6, 0)
+        promptLbl:SetJustifyH("LEFT")
+        promptLbl:SetWordWrap(false)
+        m.promptLbl = promptLbl
+
+        local dateInfoFs = m:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        dateInfoFs:SetPoint("TOPLEFT", 14, -55)
+        dateInfoFs:SetPoint("RIGHT", m, "RIGHT", -14, 0)
+        dateInfoFs:SetJustifyH("LEFT")
+        dateInfoFs:SetWordWrap(false)
+        dateInfoFs:Hide()
+        m.dateInfoFs = dateInfoFs
+
+        local noteIn = Theme:CreateEditBox(m, {
+            height = 24,
+            maxLetters = 140,
+            clearButton = true,
+            placeholder = L["e.g. left on boss, ninja loot, toxic..."],
+        })
+        noteIn:SetPoint("TOPLEFT", 14, -58)
+        noteIn:SetPoint("RIGHT", m, "RIGHT", -14, 0)
+        m.noteIn = noteIn
+
+        local footerSep = m:CreateTexture(nil, "ARTWORK")
+        footerSep:SetHeight(1)
+        footerSep:SetPoint("BOTTOMLEFT", m, "BOTTOMLEFT", 14, 44)
+        footerSep:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -14, 44)
+        footerSep:SetColorTexture(0.55, 0.45, 0.25, 0.35)
+        m.footerSep = footerSep
+
+        local btnMore = Theme:CreateButton(m, 92, 22, L["More options..."], "default")
+        Theme:AutoFitButton(btnMore, 82, 12, 136)
+        btnMore:SetPoint("BOTTOMLEFT", 14, 12)
+        btnMore:SetScript("OnClick", function()
+            local tKey = m._targetKey
+            local tDisp = m._targetDisp
+            if m.noteIn then m.noteIn:ClearFocus() end
+            m:Hide()
+            if SocialPanels.OpenAddAvoidModal and (tDisp or tKey) then
+                SocialPanels:OpenAddAvoidModal(tDisp or tKey, tKey or tDisp)
+            end
+        end)
+        m.btnMore = btnMore
+
+        local btnConfirm = Theme:CreateButton(m, 82, 22, L["Avoid"], "danger")
+        Theme:AutoFitButton(btnConfirm, 72, 14, 126)
+        btnConfirm:SetPoint("BOTTOMRIGHT", -14, 12)
+        m.btnConfirm = btnConfirm
+
+        local btnCancel = Theme:CreateButton(m, 78, 22, L["Cancel"], "default")
+        Theme:AutoFitButton(btnCancel, 68, 12, 112)
+        btnCancel:SetPoint("RIGHT", btnConfirm, "LEFT", -6, 0)
+        btnCancel:SetScript("OnClick", function()
+            if m.noteIn then m.noteIn:ClearFocus() end
+            m:Hide()
+        end)
+        m.btnCancel = btnCancel
+
+        local function SubmitAvoidReason()
+            local tKey = m._targetKey
+            local tDisp = m._targetDisp or tKey
+            if not (tKey and Store) then
+                m:Hide()
+                return
+            end
+            local rawNote = (m.noteIn and m.noteIn:GetText()) or ""
+            local cleanNote = (Compat and Compat.CleanInput and Compat.CleanInput(rawNote))
+                or rawNote:match("^%s*(.-)%s*$")
+                or ""
+            if m._isEditExisting then
+                if Store.SetSocialMeta then
+                    Store:SetSocialMeta(tKey, { flag = "AVOID", note = cleanNote, displayName = tDisp })
+                end
+                local existingIgn, existingIgnKey = nil, nil
+                if Store.GetAccountIgnore then
+                    existingIgn, existingIgnKey = Store:GetAccountIgnore(tKey)
+                end
+                if existingIgn and Store.SetAccountIgnore then
+                    Store:SetAccountIgnore(existingIgnKey or tKey, {
+                        name = tDisp,
+                        reason = existingIgn.reason or "OTHER",
+                        note = cleanNote,
+                        hideChat = existingIgn.hideChat,
+                    })
+                end
+                if cleanNote ~= "" then
+                    ns:Print("|cffff4d4d[!] %s|r (%s)", L["Avoid reason updated for %s."]:format(tDisp), cleanNote)
+                else
+                    ns:Print("|cffff4d4d[!] %s|r", L["Avoid reason updated for %s."]:format(tDisp))
+                end
+            else
+                if Store.FlagPlayerAvoid then
+                    Store:FlagPlayerAvoid(tKey, (cleanNote ~= "") and cleanNote or nil, tDisp)
+                elseif Store.SetSocialMeta then
+                    Store:SetSocialMeta(tKey, { flag = "AVOID", note = (cleanNote ~= "") and cleanNote or nil, displayName = tDisp })
+                end
+                if cleanNote ~= "" then
+                    ns:Print("|cffff4d4d[!] %s|r (%s)", L["%s added to your Avoid list."]:format(tDisp), cleanNote)
+                else
+                    ns:Print("|cffff4d4d[!] %s|r", L["%s added to your Avoid list."]:format(tDisp))
+                end
+            end
+            if m.noteIn then m.noteIn:ClearFocus() end
+            local cb = m._onDone
+            m._onDone = nil
+            m:Hide()
+            if ns.Emit then
+                ns:Emit("SOCIAL_UPDATED")
+                ns:Emit("GROUP_UPDATED")
+                ns:Emit("LFG_BROWSE_STATE_CHANGED")
+            end
+            if type(cb) == "function" then
+                cb(true)
+            end
+        end
+
+        btnConfirm:SetScript("OnClick", SubmitAvoidReason)
+        noteIn:SetScript("OnEnterPressed", SubmitAvoidReason)
+        noteIn:SetScript("OnEscapePressed", function(selfBox)
+            selfBox:ClearFocus()
+            m:Hide()
+        end)
+        m:HookScript("OnHide", function()
+            m._onDone = nil
+            m._targetKey = nil
+            m._targetDisp = nil
+        end)
+
+        self._avoidReasonPopup = m
+        SocialPanels:TrackModal(m)
+    end
+
+    local curMeta = (Store and Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(rawKey))
+        or (Store and Store.GetSocialMeta and Store:GetSocialMeta(rawKey))
+        or nil
+    local isExisting = (opts.editExisting == true) or (curMeta and curMeta.flag == "AVOID") == true
+    m._targetKey = rawKey
+    m._targetDisp = disp
+    m._isEditExisting = isExisting
+    m._onDone = opts.onDone
+
+    Theme:PrepareTopOverlayModal(m, 865)
+    local pal = Theme:GetPalette()
+    Theme:ApplyBackdrop(m, "window", pal)
+    if m.title then
+        local gc = (pal and (pal.textGold or pal.accent)) or { 1.0, 0.85, 0.30 }
+        local dirEnt = (ns.Social and ns.Social.GetDirectoryEntry) and ns.Social:GetDirectoryEntry(rawKey) or nil
+        local clsFile = opts.classFile or (curMeta and curMeta.classFile) or (dirEnt and dirEnt.classFile) or nil
+        local hex = (clsFile and Compat and Compat.ClassHex and Compat.ClassHex(clsFile)) or "|cffffffff"
+        m.title:SetText(string.format(L["Avoid: %s"], hex .. disp .. "|r"))
+        m.title:SetTextColor(gc[1], gc[2], gc[3])
+    end
+    if m.footerSep and pal then
+        local rc = pal.surfaceBorder or pal.windowBorder or { 0.55, 0.45, 0.25 }
+        m.footerSep:SetColorTexture(rc[1], rc[2], rc[3], 0.38)
+    end
+    Theme:StyleButton(m.topClose, "default")
+    Theme:StyleButton(m.btnPreset, "default")
+    Theme:StyleButton(m.btnMore, "default")
+    Theme:StyleButton(m.btnCancel, "default")
+    Theme:StyleButton(m.btnConfirm, isExisting and "primary" or "danger")
+    if Theme.StyleEditBox and m.noteIn then Theme:StyleEditBox(m.noteIn) end
+    if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
+
+    if isExisting then
+        m.promptLbl:SetText(L["Update the avoid reason (optional):"])
+        Theme:SetButtonText(m.btnConfirm, L["Save"])
+        Theme:AutoFitButton(m.btnConfirm, 72, 14, 126)
+        local blkInfo = Store and Store.GetBlockDetails and Store:GetBlockDetails(rawKey, L, disp) or nil
+        local dateTxt = blkInfo and blkInfo.dateWithRelText or ""
+        if dateTxt ~= "" then
+            m.dateInfoFs:SetText("|cffff9b9b" .. L["Blocked on:"] .. "|r " .. dateTxt)
+            m.dateInfoFs:Show()
+            m.noteIn:ClearAllPoints()
+            m.noteIn:SetPoint("TOPLEFT", 14, -74)
+            m.noteIn:SetPoint("RIGHT", m, "RIGHT", -14, 0)
+            m:SetHeight(168)
+        else
+            m.dateInfoFs:Hide()
+            m.noteIn:ClearAllPoints()
+            m.noteIn:SetPoint("TOPLEFT", 14, -58)
+            m.noteIn:SetPoint("RIGHT", m, "RIGHT", -14, 0)
+            m:SetHeight(152)
+        end
+    else
+        m.promptLbl:SetText(L["Why avoid? (optional):"])
+        Theme:SetButtonText(m.btnConfirm, L["Avoid"])
+        Theme:AutoFitButton(m.btnConfirm, 72, 14, 126)
+        m.dateInfoFs:Hide()
+        m.noteIn:ClearAllPoints()
+        m.noteIn:SetPoint("TOPLEFT", 14, -58)
+        m.noteIn:SetPoint("RIGHT", m, "RIGHT", -14, 0)
+        m:SetHeight(152)
+    end
+    m.btnCancel:ClearAllPoints()
+    m.btnCancel:SetPoint("RIGHT", m.btnConfirm, "LEFT", -6, 0)
+    local wMore = (m.btnMore and m.btnMore:GetWidth()) or 92
+    local wCancel = (m.btnCancel and m.btnCancel:GetWidth()) or 78
+    local wConfirm = (m.btnConfirm and m.btnConfirm:GetWidth()) or 82
+    m:SetWidth(math.max(368, math.ceil(wMore + wCancel + wConfirm + 54)))
+
+    local existingIgnOpen = (Store and Store.GetAccountIgnore and Store:GetAccountIgnore(rawKey)) or nil
+    local prefill = (type(opts.defaultNote) == "string" and opts.defaultNote ~= "") and opts.defaultNote
+        or (isExisting and existingIgnOpen and type(existingIgnOpen.note) == "string" and existingIgnOpen.note ~= "" and existingIgnOpen.note)
+        or (isExisting and curMeta and type(curMeta.note) == "string" and curMeta.note)
+        or ""
+    m.noteIn:SetText(prefill)
+
+    -- Anchor right where the mouse cursor is, clamped cleanly inside screen bounds.
+    local uiScale = (UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()) or 1
+    if uiScale <= 0 then uiScale = 1 end
+    local screenW = (UIParent and UIParent.GetWidth and UIParent:GetWidth()) or 1280
+    local screenH = (UIParent and UIParent.GetHeight and UIParent:GetHeight()) or 720
+    local pw = m:GetWidth() or 356
+    local ph = m:GetHeight() or 152
+    local cx, cy = screenW * 0.5, screenH * 0.5
+    if GetCursorPosition then
+        local rx, ry = GetCursorPosition()
+        if rx and ry then
+            cx = rx / uiScale
+            cy = ry / uiScale
+        end
+    end
+    local pad = 12
+    local left = cx - 22
+    local top = cy + 16
+    if left < pad then left = pad end
+    if (left + pw) > (screenW - pad) then left = math.max(pad, screenW - pw - pad) end
+    if top > (screenH - pad) then top = screenH - pad end
+    if (top - ph) < pad then top = math.min(screenH - pad, ph + pad) end
+    m:ClearAllPoints()
+    m:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", math.floor(left + 0.5), math.floor(top + 0.5))
+
+    Theme:SyncSubtreeLayers(m, 8)
+    m:Show()
+    if m.Raise then m:Raise() end
+    if m.noteIn then
+        if m.noteIn.SetFocus then pcall(m.noteIn.SetFocus, m.noteIn) end
+        if prefill ~= "" and m.noteIn.HighlightText then
+            pcall(m.noteIn.HighlightText, m.noteIn)
+        elseif m.noteIn.SetCursorPosition then
+            pcall(m.noteIn.SetCursorPosition, m.noteIn, #prefill)
+        end
+    end
+    return true
+end
+
+function SocialPanels:AppendAvoidMenuItems(root, lookupKey, displayName, onDone, opts)
+    if not (root and Store) then return end
+    local lk = lookupKey or displayName
+    if not lk or lk == "" then return end
+    local disp = displayName or lk
+    local curMeta = (Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(lk))
+        or (Store.GetSocialMeta and Store:GetSocialMeta(lk))
+        or nil
+    local isAvoid = (curMeta and curMeta.flag == "AVOID") == true
+    if isAvoid then
+        local blkMenu = Store.GetBlockDetails and Store:GetBlockDetails(lk, L, disp) or nil
+        local rawNote = (blkMenu and type(blkMenu.noteText) == "string" and blkMenu.noteText ~= "" and blkMenu.noteText)
+            or (curMeta and type(curMeta.note) == "string" and curMeta.note ~= "" and curMeta.note)
+            or nil
+        if rawNote then
+            local shortNote = (Compat and Compat.TruncateUtf8 and #rawNote > 52)
+                and (Compat.TruncateUtf8(rawNote, 49) .. "...")
+                or rawNote
+            root:CreateTitle("|cffff9b9b" .. L["Reason:"] .. " " .. shortNote .. "|r")
+        end
+        root:CreateButton("|cffff4d4d[x]|r " .. L["Flag: Avoid"], function()
+            SocialPanels:ConfirmToggleOrRemoveAvoid(lk, disp, onDone, opts)
+        end)
+        root:CreateButton(L["Edit avoid reason..."], function()
+            SocialPanels:OpenAvoidReasonPopup(lk, disp, { editExisting = true, onDone = onDone })
+        end)
+    else
+        root:CreateButton(L["Flag: Avoid"], function()
+            SocialPanels:ConfirmToggleOrRemoveAvoid(lk, disp, onDone, opts)
+        end)
+    end
+end
+
+function SocialPanels:ConfirmToggleOrRemoveAvoid(lookupKey, displayName, onDone, opts)
     if not Store then return end
     local key = lookupKey or displayName
     if not key or key == "" then return end
@@ -1766,6 +2122,11 @@ function SocialPanels:ConfirmToggleOrRemoveAvoid(lookupKey, displayName, onDone)
         else
             DoRemoveAvoid()
         end
+    elseif SocialPanels.OpenAvoidReasonPopup then
+        SocialPanels:OpenAvoidReasonPopup(key, disp, {
+            onDone = onDone,
+            defaultNote = opts and opts.defaultNote or nil,
+        })
     elseif Store.SetSocialFlag then
         Store:SetSocialFlag(key, "AVOID")
         ns:Print("|cffff4d4d[!] %s|r", L["%s added to your Avoid list."]:format(disp))
@@ -1922,10 +2283,7 @@ function SocialPanels:PopulatePlayerQuickMenu(root, opts)
                 if type(onDone) == "function" then onDone() end
             end)
         end
-        local avoidLbl = (curMeta and curMeta.flag == "AVOID") and ("|cffff4d4d[x]|r " .. L["Flag: Avoid"]) or L["Flag: Avoid"]
-        root:CreateButton(avoidLbl, function()
-            SocialPanels:ConfirmToggleOrRemoveAvoid(lk, disp, onDone)
-        end)
+        SocialPanels:AppendAvoidMenuItems(root, lk, disp, onDone)
     end
 
     if opts.includeIgnore ~= false and Store then
@@ -3131,6 +3489,13 @@ local function OpenDungeonRunContextMenu(anchor, panel, rec)
                         SocialPanels:ConfirmToggleOrRemoveAvoid(mKey, mName, function()
                             if panel and panel.Refresh then panel:Refresh(false) end
                         end)
+                    elseif SocialPanels.OpenAvoidReasonPopup then
+                        SocialPanels:OpenAvoidReasonPopup(mKey, mName, {
+                            defaultNote = leaverNote,
+                            onDone = function()
+                                if panel and panel.Refresh then panel:Refresh(false) end
+                            end,
+                        })
                     elseif Store.FlagPlayerAvoid then
                         Store:FlagPlayerAvoid(mKey, leaverNote, mName)
                         ns:Emit("SOCIAL_UPDATED")
@@ -3184,18 +3549,13 @@ local function OpenDungeonRunContextMenu(anchor, panel, rec)
                             ns:Emit("SOCIAL_UPDATED")
                             if panel and panel.Refresh then panel:Refresh(false) end
                         end)
-                        mSub:CreateButton((isA and "|cffff4d4d[x]|r " or "") .. L["Flag: Avoid"], function()
-                            if not isA and mm.lv and Store.FlagPlayerAvoid then
-                                local lNote = (rec.bt and rec.bt > 0)
-                                    and (((rec.bt == 1) and L["Left %s early (%d/%d boss)"] or L["Left %s early (%d/%d bosses)"]):format(rec.z or L["Instance"], mm.lvBoss or rec.bk or 0, rec.bt))
-                                    or ((((mm.lvBoss or rec.bk or 0) == 1) and L["Left %s early (%d boss)"] or L["Left %s early (%d bosses)"]):format(rec.z or L["Instance"], mm.lvBoss or rec.bk or 0))
-                                Store:FlagPlayerAvoid(mm.k or mm.n, lNote, mm.n)
-                            else
-                                Store:SetSocialFlag(mm.k or mm.n, "AVOID")
-                            end
-                            ns:Emit("SOCIAL_UPDATED")
+                        SocialPanels:AppendAvoidMenuItems(mSub, mm.k or mm.n, mm.n, function()
                             if panel and panel.Refresh then panel:Refresh(false) end
-                        end)
+                        end, {
+                            defaultNote = (not isA and mm.lv) and ((rec.bt and rec.bt > 0)
+                                and (((rec.bt == 1) and L["Left %s early (%d/%d boss)"] or L["Left %s early (%d/%d bosses)"]):format(rec.z or L["Instance"], mm.lvBoss or rec.bk or 0, rec.bt))
+                                or ((((mm.lvBoss or rec.bk or 0) == 1) and L["Left %s early (%d boss)"] or L["Left %s early (%d bosses)"]):format(rec.z or L["Instance"], mm.lvBoss or rec.bk or 0))) or nil,
+                        })
                     end
                     mSub:CreateButton(L["Copy Name"], function()
                         if ns.UI and ns.UI.OpenCopyModal then
@@ -5122,11 +5482,10 @@ function SocialPanels:CreateGroupPanel(parent)
         row.btnQuickAvoid:SetPoint("RIGHT", row.btnPrimary, "LEFT", -4, 0)
         row.btnQuickAvoid:SetScript("OnClick", function()
             local it = row._item
-            if not (it and Store and Store.SetSocialFlag) then return end
+            if not (it and Store) then return end
             local rKey = it.lookupKey or it.displayName
             if not rKey or rKey == "" then return end
-            local curMeta = (Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(rKey)) or (Store.GetSocialMeta and Store:GetSocialMeta(rKey))
-            if curMeta and curMeta.flag == "AVOID" and SocialPanels.ConfirmToggleOrRemoveAvoid then
+            if SocialPanels.ConfirmToggleOrRemoveAvoid then
                 SocialPanels:ConfirmToggleOrRemoveAvoid(rKey, it.displayName or rKey, function()
                     ns:Emit("SOCIAL_UPDATED")
                     ns:Emit("LFG_BROWSE_STATE_CHANGED")
@@ -5134,10 +5493,12 @@ function SocialPanels:CreateGroupPanel(parent)
                 end)
                 return
             end
-            Store:SetSocialFlag(rKey, "AVOID")
-            ns:Emit("SOCIAL_UPDATED")
-            ns:Emit("LFG_BROWSE_STATE_CHANGED")
-            panel:Refresh(false)
+            if Store.SetSocialFlag then
+                Store:SetSocialFlag(rKey, "AVOID")
+                ns:Emit("SOCIAL_UPDATED")
+                ns:Emit("LFG_BROWSE_STATE_CHANGED")
+                panel:Refresh(false)
+            end
         end)
         row.btnQuickAvoid:Hide()
 
@@ -5206,6 +5567,40 @@ function SocialPanels:CreateGroupPanel(parent)
                 OpenGroupMemberMenu(self, panel, self._item)
             end
         end)
+        row:SetScript("OnEnter", function(self)
+            local it = self._item
+            if not (it and GameTooltip) then return end
+            local rKey = it.lookupKey or it.displayName
+            local hex = Compat.ClassHex(it.classFile)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:ClearLines()
+            GameTooltip:AddLine(hex .. tostring(it.displayName or "?") .. "|r", 1, 1, 1)
+            local m = rKey and Store and ((Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(rKey)) or (Store.GetSocialMeta and Store:GetSocialMeta(rKey))) or nil
+            local bInfo = rKey and Store and Store.GetBlockDetails and Store:GetBlockDetails(rKey, L, it.displayName) or nil
+            if m and m.flag == "GOOD" then
+                GameTooltip:AddLine(L["Good Partner (+)"], 0.35, 0.92, 0.50)
+            elseif bInfo and bInfo.isAccountIgnored then
+                GameTooltip:AddLine("|cffff4d4d[!] " .. L["ACCOUNT IGNORED"] .. "|r", 1.0, 0.35, 0.35)
+            elseif m and m.flag == "AVOID" then
+                GameTooltip:AddLine("|cffff4d4d[!] " .. L["FLAGGED: AVOID (SocialCentral)"] .. "|r", 1.0, 0.35, 0.35)
+            end
+            if bInfo then
+                if bInfo.reasonAndNote and bInfo.reasonAndNote ~= "" then
+                    GameTooltip:AddLine(L["Reason:"] .. " " .. bInfo.reasonAndNote, 1.0, 0.82, 0.56, true)
+                end
+                if bInfo.dateWithRelText and bInfo.dateWithRelText ~= "" then
+                    GameTooltip:AddLine(L["Blocked on:"] .. " " .. bInfo.dateWithRelText, 0.90, 0.74, 0.74, true)
+                end
+            elseif m and m.note and m.note ~= "" then
+                GameTooltip:AddLine(m.note, 0.85, 0.88, 0.92, true)
+            end
+            GameTooltip:Show()
+        end)
+        row:SetScript("OnLeave", function(self)
+            if GameTooltip and GameTooltip:IsOwned(self) then
+                GameTooltip:Hide()
+            end
+        end)
 
         function row:RefreshTheme()
             Theme:StyleButton(self.btnPrimary, "default")
@@ -5271,7 +5666,11 @@ function SocialPanels:CreateGroupPanel(parent)
             table.insert(subParts, L["%d runs"]:format(item.runs))
         end
         if meta and meta.folder then table.insert(subParts, "[" .. meta.folder .. "]") end
-        if meta and meta.note then table.insert(subParts, meta.note) end
+        if meta and meta.flag == "AVOID" and meta.note and meta.note ~= "" then
+            table.insert(subParts, "|cffff9b42" .. L["Reason:"] .. " " .. meta.note .. "|r")
+        elseif meta and meta.note and meta.note ~= "" then
+            table.insert(subParts, meta.note)
+        end
         if item.lastSeen then
             table.insert(subParts, Compat.FormatRelativeTime(item.lastSeen, L))
         end
@@ -10617,7 +11016,7 @@ function SocialPanels:CreateChatPanel(parent)
                 elseif ns.Chat and ns.Chat.FormatCompactPreview then
                     prevShown = ns.Chat:FormatCompactPreview(it.preview)
                 else
-                    prevShown = tostring(it.preview):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
+                    prevShown = tostring(it.preview):gsub("|cn[%a%d_]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|r", ""):gsub("|T.-|t", ""):gsub("|A.-|a", "")
                 end
                 GameTooltip:AddLine(prevShown, 0.84, 0.88, 0.94, true)
             end
@@ -10838,7 +11237,12 @@ function SocialPanels:CreateChatPanel(parent)
                 or L["Match:"]
             subStr = "|cff8ab4f8" .. mTag .. "|r " .. item._searchPreview
         elseif draftTxt and draftTxt ~= "" and not isSel then
-            subStr = "|cffff9b3d[" .. L["Draft"] .. "]|r " .. draftTxt
+            local cleanDraft = (ns.Chat and ns.Chat.FormatCompactPreview and ns.Chat:FormatCompactPreview(draftTxt)) or draftTxt
+            if cleanDraft ~= "" then
+                subStr = "|cffff9b3d[" .. L["Draft"] .. "]|r " .. cleanDraft
+            else
+                subStr = "|cffff9b3d[" .. L["Draft"] .. "]|r"
+            end
         else
             subStr = (item.preview ~= "" and item.preview) or (Compat.FormatRelativeTime(item.lastAt, L))
         end

@@ -378,6 +378,95 @@ local function EnsureRecoveryButton()
     return btn
 end
 
+local function IsKtTutorialShown(flagKey)
+    if ns.IsAccountTutorialShown and ns:IsAccountTutorialShown(flagKey) then
+        return true
+    end
+    return (ns.db and ns.db.settings and ns.db.settings[flagKey] == true) == true
+end
+
+local function MarkKtTutorialShown(flagKey)
+    if not flagKey then return end
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown(flagKey, true)
+    elseif ns.db and ns.db.settings then
+        ns.db.settings[flagKey] = true
+    end
+end
+
+local function MaybeShowKeepTrackingBtnChromie(btn)
+    local themeRef = ns.Theme
+    if not (btn and themeRef and themeRef.QueueNpcIntervention) then return end
+    if themeRef.IsTutorialsDismissedAll and themeRef:IsTutorialsDismissedAll() then return end
+    if IsKtTutorialShown("keepTrackingBtnTutorialShown") then return end
+    local spec = {
+        key = "keep_tracking_btn_intro",
+        tutorialKey = "keepTrackingBtnTutorialShown",
+        title = L["Chromie — Keep Tracking Button"],
+        doneLabel = L["Got it, don't show again"],
+        defaultTarget = function() return KeepTracking.recoveryBtn end,
+        isAnchorVisible = function() return (KeepTracking.recoveryBtn and KeepTracking.recoveryBtn:IsShown()) == true end,
+        isStillValid = function()
+            return (not IsKtTutorialShown("keepTrackingBtnTutorialShown"))
+                and (KeepTracking.recoveryBtn and KeepTracking.recoveryBtn:IsShown()) == true
+                and not (themeRef.IsTutorialsDismissedAll and themeRef:IsTutorialsDismissedAll())
+        end,
+        steps = {
+            {
+                title = L["Chromie — Keep Tracking Button"],
+                text = L["Your chosen tracking dropped and appears here as a 1-click button. Left-click to turn it back on, right-click to stop keeping it, or drag to move it anywhere."],
+                target = function() return KeepTracking.recoveryBtn end,
+            },
+        },
+        onClose = function()
+            MarkKtTutorialShown("keepTrackingBtnTutorialShown")
+        end,
+    }
+    if themeRef:QueueNpcIntervention(spec) then
+        MarkKtTutorialShown("keepTrackingBtnTutorialShown")
+    end
+end
+
+local function MaybeShowKeepTrackingPickerChromie(win)
+    local themeRef = ns.Theme
+    if not (win and themeRef and themeRef.QueueNpcIntervention) then return end
+    if themeRef.IsTutorialsDismissedAll and themeRef:IsTutorialsDismissedAll() then return end
+    if IsKtTutorialShown("keepTrackingPickerTutorialShown") then return end
+    local spec = {
+        key = "keep_tracking_picker_intro",
+        tutorialKey = "keepTrackingPickerTutorialShown",
+        title = L["Help: Keep Tracking"],
+        doneLabel = L["Got it, don't show again"],
+        defaultTarget = function() return win end,
+        isAnchorVisible = function() return (KeepTracking.picker and KeepTracking.picker:IsShown()) == true end,
+        isStillValid = function()
+            return (not IsKtTutorialShown("keepTrackingPickerTutorialShown"))
+                and (KeepTracking.picker and KeepTracking.picker:IsShown()) == true
+                and not (themeRef.IsTutorialsDismissedAll and themeRef:IsTutorialsDismissedAll())
+        end,
+        steps = {
+            {
+                title = L["Help: Keep Tracking"],
+                tag = "1/2 · " .. L["Tracking Spells"],
+                text = L["Pick which tracking spell this character wants kept alive (Find Herbs, Minerals, Fish, Hunter tracks...) — death, portals, and loading screens won't make you forget it again!"],
+                target = function() return (KeepTracking.picker and KeepTracking.picker._listHolder) or KeepTracking.picker end,
+            },
+            {
+                title = L["Help: Keep Tracking"],
+                tag = "2/2 · " .. L["Re-apply Mode"],
+                text = L["Choose automatic restoration after death/zoning or use a handy 1-click reminder button whenever your chosen track drops."],
+                target = function() return (KeepTracking.picker and KeepTracking.picker._optionsBar) or KeepTracking.picker end,
+            },
+        },
+        onClose = function()
+            MarkKtTutorialShown("keepTrackingPickerTutorialShown")
+        end,
+    }
+    if themeRef:QueueNpcIntervention(spec) then
+        MarkKtTutorialShown("keepTrackingPickerTutorialShown")
+    end
+end
+
 local function ShowRecoveryButton(entry, spellID)
     if IsInCombatNow() then
         return
@@ -394,6 +483,7 @@ local function ShowRecoveryButton(entry, spellID)
     btn.icon:SetTexture((entry and entry.texture) or ICON_QUESTION)
     ApplyRecoveryButtonTheme(btn)
     btn:Show()
+    MaybeShowKeepTrackingBtnChromie(btn)
     if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(btn) then
         ShowRecoveryTooltip(btn)
     end
@@ -962,11 +1052,13 @@ function KeepTracking:OpenPicker()
         win:Show()
         self:RefreshPicker()
         if win.Raise then win:Raise() end
+        MaybeShowKeepTrackingPickerChromie(win)
         return win
     end
     local win = EnsurePickerWindow()
     win:Show()
     self:RefreshPicker()
+    MaybeShowKeepTrackingPickerChromie(win)
     return win
 end
 

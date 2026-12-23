@@ -5565,6 +5565,318 @@ local function BuildKeepTrackingSettingsSection(rd, anchorTo, deps, NotifySettin
     return ktBtnRow
 end
 
+local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySettingChanged, refs)
+    local utilHeader = AddSectionHeader(
+        rd, L["Utility Alerts Pill (Crafts, Quest Items, Buffs & Gear)"], anchorTo, -14,
+        L["Help: Utility Alerts Pill"],
+        L["Shows a compact Radar-style pill for ready crafting cooldowns, expiring buffs (Cozy Sleeping Bag & Well Fed), temporary weapon enchants, low gear durability, almost-full bags, quest starters, and leftover quest items."],
+        L["Left-click the pill to expand quick actions (Use item out of combat, Open Alts, or Ignore quest item). Right-click to dismiss, mute a category, reset position, or open Settings. Hover restores opacity, scroll wheel switches alerts, and X snoozes the current alert."]
+    )
+    if refs then
+        refs.sectionTargets = refs.sectionTargets or {}
+        refs.sectionTargets.utilityAlerts = utilHeader
+    end
+
+    local function RefreshUtilityAlerts()
+        if ns.UtilityAlerts and ns.UtilityAlerts.RefreshNow then
+            ns.UtilityAlerts:RefreshNow(false)
+        elseif ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.Refresh then
+            ns.UtilityAlertsHUD:Refresh()
+        end
+    end
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "utility craft cooldown arcanite legionite mooncloth salt shaker camp tent quest item starter abandoned completed bag durability repair well fed sleeping bag well rested weapon enchant oil poison stone buff")
+    local utilMasterCb = CreateCheckbox(
+        rd, L["Enable Utility Alerts pill"], utilHeader, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityAlertsEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityAlertsEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Enable Utility Alerts"],
+        L["Master switch for the compact Radar-style pill that warns about crafting cooldowns, expiring buffs, temporary weapon enchants, low durability, almost-full bags, quest starters, and leftover quest items."],
+        L["Turn off to hide the pill and pause its scans completely without deleting your saved cooldowns or ignored item list."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "craft cooldown profession alts arcanite legionite mooncloth salt shaker snowmaster camp tent")
+    local utilCraftCb = CreateCheckbox(
+        rd, L["Alert when profession / item crafting cooldowns are ready"], utilMasterCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityCraftAlertsEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityCraftAlertsEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Crafting Cooldown Alerts"],
+        L["Watches crafting cooldowns recorded from opened profession windows (and bag tools such as Salt Shaker, Snowmaster 9000, and Camp Tent below level 60) and alerts you once they are ready."],
+        L["Open each profession window once after crafting so the exact finish time is saved; clicking the pill opens My Alts (C)."]
+    )
+
+    local utilScopeLbl = CreateFieldLabel(
+        rd, L["Crafting cooldown character scope:"], utilCraftCb, -6,
+        L["Help: Crafting Cooldown Scope"],
+        L["Choose whether ready crafting cooldown alerts monitor only your current character, same-world/faction alts, or all same-faction alts."],
+        L["Same world & faction matches your default My Alts filter."]
+    )
+    local utilScopeRow = CreateChoiceRow(
+        rd, utilScopeLbl, -4,
+        {
+            { value = "pool", label = L["Same world & faction"], width = 160 },
+            { value = "char", label = L["Current character"], width = 140 },
+            { value = "all", label = L["All same-faction alts"], width = 158 },
+        },
+        function()
+            local sc = ns.db and ns.db.settings and ns.db.settings.utilityCraftScope
+            return (sc == "char" or sc == "all") and sc or "pool"
+        end,
+        function(val)
+            if ns.db and ns.db.settings then
+                ns.db.settings.utilityCraftScope = val
+                RefreshUtilityAlerts()
+                NotifySettingChanged()
+            end
+        end
+    )
+
+    local utilEarlyLbl = CreateFieldLabel(
+        rd, L["Early warning before craft cooldown finishes (0 = when ready):"], utilScopeRow, -6,
+        L["Help: Craft Early Warning"],
+        L["Optionally warns minutes before a long crafting cooldown finishes so you can gather reagents or swap alts ahead of time."],
+        L["Set 0 to alert only once ready, or raise up to 120 minutes for advance notice."]
+    )
+    local utilEarlyStep = CreateStepperRow(
+        rd, utilEarlyLbl, -4, 0, 120, "m",
+        function()
+            local v = ns.db and ns.db.settings and tonumber(ns.db.settings.utilityCraftEarlyWarnMin)
+            return (v and v >= 0) and math.min(120, math.floor(v + 0.5)) or 0
+        end,
+        function(val)
+            if ns.db and ns.db.settings then
+                ns.db.settings.utilityCraftEarlyWarnMin = math.max(0, math.min(120, math.floor(tonumber(val) or 0)))
+                RefreshUtilityAlerts()
+                NotifySettingChanged()
+            end
+        end,
+        15
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "quest item bag leftover abandoned completed mochila missao")
+    local utilQuestCb = CreateCheckbox(
+        rd, L["Alert on leftover quest items in bags (out of combat)"], utilEarlyStep, -8,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityQuestItemAlertsEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityQuestItemAlertsEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Leftover Quest Items"],
+        L["Checks your bags out of combat for quest items tied to completed or abandoned/failed quests, skipping quest-starter items and items without a clear quest link."],
+        L["Never deletes items automatically. Expand the pill to see the bag and slot or click Ignore Item to silence reusable items forever."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "quest starter item bag inicia missao comienza mision")
+    local utilStarterCb = CreateCheckbox(
+        rd, L["Alert on forgotten quest-starting items in bags"], utilQuestCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityQuestStarterAlertsEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityQuestStarterAlertsEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Forgotten Quest Starters"],
+        L["Alerts you out of combat when your bags contain an item that begins a quest you have not accepted yet, clearly separated from leftover quest items."],
+        L["Open your bags at the shown slot to accept the quest, or click Ignore Item to silence it."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "cozy sleeping bag well rested saco dormir cama xp buff")
+    local utilBuffCb = CreateCheckbox(
+        rd, L["Alert before Cozy Sleeping Bag buff expires (if in bags)"], utilStarterCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityBuffAlertsEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityBuffAlertsEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Expiring Buff Alerts"],
+        L["Tracks personal utility buffs such as Well-Rested from Cozy Sleeping Bag and warns before they expire only when the item is in your bags."],
+        L["Schedules a single exact wakeup out of combat so alerts still arrive during combat; the Use button unlocks automatically after combat ends."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "well fed food bem alimentado bien alimentado comida xp buff")
+    local utilWellFedCb = CreateCheckbox(
+        rd, L["Alert before Well Fed XP buff expires"], utilBuffCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityWellFedAlertsEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityWellFedAlertsEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Well Fed Buff Alerts"],
+        L["Warns before your Well Fed (+5% bonus XP) food buff runs out so you can eat again without losing momentum."],
+        L["Uses the same warning minutes setting below."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "weapon enchant oil poison sharpening stone weightstone imbue arma oleo veneno pedra")
+    local utilWeaponEncCb = CreateCheckbox(
+        rd, L["Alert before temporary weapon enchants expire"], utilWellFedCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityWeaponEnchantAlertsEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityWeaponEnchantAlertsEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Weapon Enchant Alerts"],
+        L["Warns before temporary Main Hand or Off Hand enhancements (oils, sharpening or weightstones, poisons, and imbues) expire."],
+        L["Uses the same warning minutes setting below."]
+    )
+
+    local utilBuffMinLbl = CreateFieldLabel(
+        rd, L["Minutes before buff / weapon enchant expires to alert:"], utilWeaponEncCb, -6,
+        L["Help: Buff Warning Minutes"],
+        L["Sets how many minutes before expiration the pill appears for Cozy Sleeping Bag, Well Fed, and temporary weapon enchants (default 5 minutes)."],
+        L["Adjust between 1 and 15 minutes using the - and + buttons."]
+    )
+    local utilBuffMinStep = CreateStepperRow(
+        rd, utilBuffMinLbl, -4, 1, 15, "m",
+        function()
+            local v = ns.db and ns.db.settings and tonumber(ns.db.settings.utilityBuffWarnMin)
+            return (v and v >= 1) and math.min(15, math.floor(v + 0.5)) or 5
+        end,
+        function(val)
+            if ns.db and ns.db.settings then
+                ns.db.settings.utilityBuffWarnMin = math.max(1, math.min(15, math.floor(tonumber(val) or 5)))
+                RefreshUtilityAlerts()
+                NotifySettingChanged()
+            end
+        end
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "durability repair broken gear equip durabilidade reparar broken")
+    local utilDurabilityCb = CreateCheckbox(
+        rd, L["Alert when equipped gear durability is low (25% / 10%)"], utilBuffMinStep, -8,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityDurabilityAlertsEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityDurabilityAlertsEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Low Durability Alerts"],
+        L["Alerts in amber at 25% or less and urgent red at 10% or less across your equipped gear so you can repair before pulling."],
+        L["Dismissing snoozes until durability drops another 10% (or hits critical 10%) and resets automatically once repaired to 80% or higher."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "bag space full mochila cheia bolsa llena slots free")
+    local utilBagSpaceCb = CreateCheckbox(
+        rd, L["Alert when normal bags are almost full (<= 2 slots)"], utilDurabilityCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityBagSpaceAlertsEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityBagSpaceAlertsEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Bag Space Alerts"],
+        L["Warns when your normal bags have 2 or fewer free slots left (specialty bags like quivers and soul bags are excluded)."],
+        L["Clears automatically once you free up at least 4 slots so the pill never flickers."]
+    )
+
+    local utilSoundCb = CreateCheckbox(
+        rd, L["Play subtle sound on new utility alert"], utilBagSpaceCb, -8,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityAlertsSound ~= false end,
+        function(checked)
+            ns.db.settings.utilityAlertsSound = checked
+            NotifySettingChanged()
+        end,
+        L["Help: Utility Alerts Sound"],
+        L["Plays a brief chime when a new utility alert appears (respects Focus Mode and anti-spam cooldown)."],
+        L["Turn off for silent visual-only pill alerts."]
+    )
+
+    local utilLockCb = CreateCheckbox(
+        rd, L["Lock Utility Alerts pill position"], utilSoundCb, -6,
+        function() return ns.db and ns.db.settings and ns.db.settings.utilityAlertsLockHUD == true end,
+        function(checked)
+            ns.db.settings.utilityAlertsLockHUD = checked
+            NotifySettingChanged()
+        end,
+        L["Help: Lock Utility Alerts Pill"],
+        L["Prevents accidentally dragging the Utility Alerts pill while clicking or hovering."],
+        L["Uncheck anytime to drag it to a new position, or use Reset Position below."]
+    )
+
+    local utilResetIgnoredBtn = ns.Theme:CreateButton(rd, 200, 22, L["Reset Ignored Quest Items"], "default")
+    ns.Theme:AutoFitButton(utilResetIgnoredBtn, 168, 16, 280)
+    utilResetIgnoredBtn:SetPoint("TOPLEFT", utilLockCb, "BOTTOMLEFT", 0, -8)
+    utilResetIgnoredBtn:SetScript("OnClick", function()
+        local function DoClearIgnored()
+            if ns.UtilityAlerts and ns.UtilityAlerts.ResetIgnoredQuestItems then
+                ns.UtilityAlerts:ResetIgnoredQuestItems()
+            end
+        end
+        if ns.UI and ns.UI.OpenConfirmModal then
+            ns.UI:OpenConfirmModal({
+                title = L["Reset Ignored Quest Items"],
+                message = L["Clear your ignored quest-item and quest-starter list so all items can alert again?"],
+                confirmText = L["Reset"],
+                confirmVariant = "danger",
+                onConfirm = DoClearIgnored,
+            })
+        else
+            DoClearIgnored()
+        end
+    end)
+    HelpBtn(
+        rd, utilResetIgnoredBtn,
+        L["Help: Reset Ignored Quest Items"],
+        L["Restores any quest items or quest starters you previously silenced with Ignore Item on the Utility Alerts pill."],
+        L["Click and confirm to clear the ignored list without deleting any items from your bags."]
+    )
+    Search.Register({
+        kind = "action",
+        title = L["Reset Ignored Quest Items"],
+        actionLabel = L["Reset Ignored Quest Items"],
+        widget = utilResetIgnoredBtn,
+        helpTitle = L["Help: Reset Ignored Quest Items"],
+        description = L["Restores any quest items or quest starters you previously silenced with Ignore Item on the Utility Alerts pill."],
+        howText = L["Click and confirm to clear the ignored list without deleting any items from your bags."],
+        onTrigger = function() utilResetIgnoredBtn:Click() end,
+    })
+
+    local utilResetPosBtn = ns.Theme:CreateButton(rd, 150, 22, L["Reset Position"], "default")
+    ns.Theme:AutoFitButton(utilResetPosBtn, 118, 14, 210)
+    utilResetPosBtn:SetPoint("LEFT", utilResetIgnoredBtn, "RIGHT", 28, 0)
+    utilResetPosBtn:SetScript("OnClick", function()
+        if ns.Theme and ns.Theme.ResetWindowPosition then
+            ns.Theme:ResetWindowPosition("utility_alerts")
+        end
+        if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.SyncAutoAnchor then
+            ns.UtilityAlertsHUD:SyncAutoAnchor()
+        end
+        if ns.NotificationToast and ns.NotificationToast.LayoutStack then
+            ns.NotificationToast:LayoutStack()
+        end
+    end)
+    HelpBtn(
+        rd, utilResetPosBtn,
+        L["Help: Reset Utility Pill Position"],
+        L["Moves the Utility Alerts pill back to its default position right beneath the Target Radar."],
+        L["Click to restore automatic stacking with Target Radar and Notification Toasts."]
+    )
+    Search.Register({
+        kind = "action",
+        title = L["Utility Alerts Pill"] .. " - " .. L["Reset Position"],
+        actionLabel = L["Reset Position"],
+        widget = utilResetPosBtn,
+        helpTitle = L["Help: Reset Utility Pill Position"],
+        description = L["Moves the Utility Alerts pill back to its default position right beneath the Target Radar."],
+        howText = L["Click to restore automatic stacking with Target Radar and Notification Toasts."],
+        onTrigger = function() utilResetPosBtn:Click() end,
+    })
+
+    AddDeps(deps.defaultBtns, utilResetIgnoredBtn, utilResetPosBtn)
+    return utilResetIgnoredBtn
+end
+
 local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBeforeJump, refs)
     local spotterHeader = AddSectionHeader(
         rd, L["Screen Clan Radar & Target Selection"], nil, -6,
@@ -5946,9 +6258,11 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         L["Drag the countdown bar to reposition it anywhere, click '?' for help, or click X to hide it for the current flight only (flight time recording continues automatically)."]
     )
 
+    local utilLastAnchor = BuildUtilityAlertsSettingsSection(rd, flightTimerBarCb, deps, NotifySettingChanged, refs)
+
     local resetRadarTabBtn = ns.Theme:CreateButton(rd, 190, 22, L["Restore Defaults (This Tab)"], "default")
     ns.Theme:AutoFitButton(resetRadarTabBtn, 160, 16, 276)
-    resetRadarTabBtn:SetPoint("TOPLEFT", flightTimerBarCb, "BOTTOMLEFT", 0, -12)
+    resetRadarTabBtn:SetPoint("TOPLEFT", utilLastAnchor, "BOTTOMLEFT", 0, -12)
     resetRadarTabBtn:SetScript("OnClick", function()
         local function DoReset()
             local s = ns.db and ns.db.settings
@@ -5984,6 +6298,27 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
                 s.keepTrackingAutoMode = true
                 s.keepTrackingAnnounce = true
                 s.keepTrackingButtonLock = false
+                s.utilityAlertsEnabled = true
+                s.utilityCraftAlertsEnabled = true
+                s.utilityCraftScope = "pool"
+                s.utilityCraftEarlyWarnMin = 0
+                s.utilityQuestItemAlertsEnabled = true
+                s.utilityQuestStarterAlertsEnabled = true
+                s.utilityBuffAlertsEnabled = true
+                s.utilityWellFedAlertsEnabled = true
+                s.utilityWeaponEnchantAlertsEnabled = true
+                s.utilityDurabilityAlertsEnabled = true
+                s.utilityBagSpaceAlertsEnabled = true
+                s.utilityBuffWarnMin = 5
+                s.utilityAlertsSound = true
+                s.utilityAlertsLockHUD = false
+                s.utilityAlertsFadeDelay = 5
+                if ns.Theme and ns.Theme.ResetWindowPosition then
+                    ns.Theme:ResetWindowPosition("utility_alerts", true)
+                end
+                if ns.UtilityAlerts and ns.UtilityAlerts.RefreshNow then
+                    ns.UtilityAlerts:RefreshNow(false)
+                end
                 if ns.Theme and ns.Theme.ResetWindowPosition then
                     ns.Theme:ResetWindowPosition("keep_tracking_btn", true)
                 end
@@ -6027,7 +6362,7 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         rd,
         resetRadarTabBtn,
         L["Help: Restore Radar Defaults"],
-        L["Resets every Target Radar, Keep Tracking, Collectibles Highlight, and Flight Times setting on this tab back to factory defaults."],
+        L["Resets every Target Radar, Keep Tracking, Collectibles Highlight, Flight Times, and Utility Alerts setting on this tab back to factory defaults."],
         L["Click and confirm to restore all Radar & Map settings without affecting your other tabs."]
     )
     Search.Register({
@@ -6036,7 +6371,7 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         actionLabel = L["Restore Defaults (This Tab)"],
         widget = resetRadarTabBtn,
         helpTitle = L["Help: Restore Radar Defaults"],
-        description = L["Resets every Target Radar, Keep Tracking, Collectibles Highlight, and Flight Times setting on this tab back to factory defaults."],
+        description = L["Resets every Target Radar, Keep Tracking, Collectibles Highlight, Flight Times, and Utility Alerts setting on this tab back to factory defaults."],
         howText = L["Click and confirm to restore all Radar & Map settings without affecting your other tabs."],
         onTrigger = function() resetRadarTabBtn:Click() end,
     })
@@ -9220,7 +9555,7 @@ local function BuildPanelUnsafe()
     local pageHeights = {
         overview = 1480,
         notifications = 3800,
-        radar = 1360,
+        radar = 1860,
         general = 4680,
     }
     local catTabs = {

@@ -2444,6 +2444,9 @@ function Alts:ScanTradeSkillCooldowns()
         table.remove(nextList)
     end
     rec.craftCooldowns = (#nextList > 0) and nextList or nil
+    if ns.UtilityAlerts and ns.UtilityAlerts.RefreshCraftCooldowns then
+        ns.UtilityAlerts:RefreshCraftCooldowns()
+    end
     if ns.UI and ns.UI.IsAltsVisible and ns.UI:IsAltsVisible() then
         ns:Emit("ALTS_UPDATED")
     end

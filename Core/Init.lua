@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.60"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.60" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.61"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.61" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -363,6 +363,21 @@ local DEFAULTS = {
         spotterReAlertCooldownMin = 5, -- minutes before re-showing/re-alerting a target after closing Target Radar HUD (1..30)
         spotterPromptAnswered = true, -- keep HUD clutter-free without unsolicited confirmation popups
         spotterLockHUD = false,     -- lock target HUD position against accidental dragging
+        utilityAlertsEnabled = true,       -- compact Radar-style pill for crafting CDs, leftover quest items & expiring buffs
+        utilityCraftAlertsEnabled = true,  -- alert when profession or item crafting cooldowns are ready
+        utilityCraftScope = "pool",        -- "pool" | "char" | "all"
+        utilityCraftEarlyWarnMin = 0,      -- minutes before craft cooldown finishes to alert (0 = ready only)
+        utilityQuestItemAlertsEnabled = true, -- alert out of combat about items from completed/abandoned quests
+        utilityQuestStarterAlertsEnabled = true, -- alert out of combat about bag items that start an unaccepted quest
+        utilityBuffAlertsEnabled = true,   -- alert before tracked personal buffs (e.g. Cozy Sleeping Bag) expire
+        utilityWellFedAlertsEnabled = true, -- alert before Well Fed (+5% XP) expires
+        utilityWeaponEnchantAlertsEnabled = true, -- alert before temporary weapon enchants expire
+        utilityDurabilityAlertsEnabled = true, -- alert when equipped gear durability is low (<= 25% / <= 10%)
+        utilityBagSpaceAlertsEnabled = true, -- alert when normal bags are almost full (<= 2 free slots)
+        utilityBuffWarnMin = 5,            -- minutes before buff expires to alert (default 5m)
+        utilityAlertsSound = true,         -- subtle chime on new utility alert (under anti-spam cooldown)
+        utilityAlertsLockHUD = false,      -- lock utility alerts pill position
+        utilityAlertsFadeDelay = 5,        -- seconds idle before utility alerts pill turns semi-transparent
         spotterNameplateArrow = true, -- show animated red arrow above focused/selected target nameplate when visible
         spotterNameplateBadges = true, -- show lightweight stance tags above visible tracked player nameplates
         spotterNameplateTargetHighlight = true, -- highlight selected target overhead name & info cleanly above nameplate
@@ -483,6 +498,7 @@ local DEFAULTS = {
         height = 520,
     },
     windowPositions = {},            -- legacy fallback [windowKey] = { dx, dy }
+    utilityAlerts = { dismissedCraft = {}, ignoredQuestItems = {} }, -- utility pill dedup & whitelisted quest items
     windowPositionsByRes = {},       -- [resKey] = { [windowKey] = { anchor, dx, dy, width, height } } per-resolution saved positions & sizes
     accountTutorials = {},           -- [tutorialKey] = true account-wide one-time tutorial completion flags (never repeated on alts)
     accountIgnores = {},             -- [lookupKey] = { name, reason, note, addedAt, expiresAt, hideChat } unlimited account-wide ignores (zero BattleTag/Real ID)
@@ -1393,6 +1409,16 @@ local ACCOUNT_TUTORIAL_KEYS = {
     "skillComboIntroAck",
     "talentGuideIntroAck",
     "guideAskTipDismissed",
+    "utilityAlertsTutorialShown",
+    "utilityBuffTutorialShown",
+    "utilityWeaponEnchantTutorialShown",
+    "utilityCraftTutorialShown",
+    "utilityQuestItemTutorialShown",
+    "utilityQuestStarterTutorialShown",
+    "utilityDurabilityTutorialShown",
+    "utilityBagSpaceTutorialShown",
+    "keepTrackingBtnTutorialShown",
+    "keepTrackingPickerTutorialShown",
 }
 
 local function SyncAccountWideTutorialFlags()
@@ -2731,7 +2757,20 @@ if EventRegistry and EventRegistry.RegisterCallback then
                 local cleanTarget = rawPayload:gsub("%%(%x%x)", function(hex)
                     return string.char(tonumber(hex, 16) or 32)
                 end)
-                if ns.Group and ns.Group.AddLeaverToAvoidList then
+                if ns.SocialPanels and ns.SocialPanels.OpenAvoidReasonPopup then
+                    local lkLower = (ns.Compat and ns.Compat.ParseCharacterFields and select(1, ns.Compat.ParseCharacterFields(cleanTarget))) or cleanTarget:lower()
+                    local detail = (ns.Group and ns.Group._earlyLeaverDetails and ns.Group._earlyLeaverDetails[lkLower]) or nil
+                    local dispName = (detail and detail.name) or cleanTarget
+                    local defNote = (detail and detail.note) or L["Left dungeon/raid before completion"]
+                    ns.SocialPanels:OpenAvoidReasonPopup(lkLower, dispName, {
+                        defaultNote = defNote,
+                        onDone = function()
+                            if ns.NotificationToast and ns.NotificationToast.DismissById then
+                                ns.NotificationToast:DismissById("leaver:" .. lkLower)
+                            end
+                        end,
+                    })
+                elseif ns.Group and ns.Group.AddLeaverToAvoidList then
                     ns.Group:AddLeaverToAvoidList(cleanTarget)
                 elseif ns.Store and ns.Store.FlagPlayerAvoid then
                     ns.Store:FlagPlayerAvoid(cleanTarget, L["Left dungeon/raid before completion"])

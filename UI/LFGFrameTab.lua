@@ -6270,10 +6270,15 @@ local function OpenLfgRowContextMenu(anchor, item)
                 if Store and Store.SetSocialFlag then
                     local curMeta = Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(lkOrName)
                     local goodLbl = (curMeta and curMeta.flag == "GOOD") and ("|cff3fb950[x]|r " .. L["Good Partner (+)"]) or L["Good Partner (+)"]
-                    local avoidLbl = (curMeta and curMeta.flag == "AVOID") and ("|cffff4d4d[x]|r " .. L["Flag: Avoid"]) or L["Flag: Avoid"]
                     root:CreateButton(goodLbl, function()
                         Store:SetSocialFlag(lkOrName, "GOOD")
                     end)
+                end
+                if ns.SocialPanels and ns.SocialPanels.AppendAvoidMenuItems then
+                    ns.SocialPanels:AppendAvoidMenuItems(root, lkOrName, targetName)
+                elseif Store and Store.SetSocialFlag then
+                    local curMeta = Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(lkOrName)
+                    local avoidLbl = (curMeta and curMeta.flag == "AVOID") and ("|cffff4d4d[x]|r " .. L["Flag: Avoid"]) or L["Flag: Avoid"]
                     root:CreateButton(avoidLbl, function()
                         Store:SetSocialFlag(lkOrName, "AVOID")
                     end)
@@ -6650,6 +6655,17 @@ local function AppendLfgMembersTooltip(tooltip, it)
     end
     if it.hasAvoidSignup and it.avoidSignupNames and it.avoidSignupNames ~= "" then
         tooltip:AddLine(L["Avoid in group"] .. ": " .. it.avoidSignupNames, 1.0, 0.35, 0.35, true)
+        if Store and Store.GetResolvedSocialMeta then
+            for nm in tostring(it.avoidSignupNames):gmatch("[^,]+") do
+                local trimmed = nm:match("^%s*(.-)%s*$")
+                if trimmed and trimmed ~= "" then
+                    local am = Store:GetResolvedSocialMeta(trimmed)
+                    if am and am.flag == "AVOID" and type(am.note) == "string" and am.note ~= "" then
+                        tooltip:AddLine("  " .. trimmed .. " — " .. L["Reason:"] .. " " .. am.note, 1.0, 0.72, 0.46, true)
+                    end
+                end
+            end
+        end
     end
     if it.enemyGuildNames and it.enemyGuildNames ~= "" then
         tooltip:AddLine(L["Enemy guild in group"] .. ": " .. it.enemyGuildNames, 1.0, 0.32, 0.32, true)
@@ -7106,6 +7122,27 @@ local function CreateLfgRow(parent)
         if #tags > 0 then
             GameTooltip:AddLine(table.concat(tags, " · "), 1.0, 0.82, 0.25, true)
         end
+        if tipMeta and tipMeta.flag == "AVOID" then
+            local blkTip = Store and Store.GetBlockDetails and Store:GetBlockDetails(it.lookupKey or it.displayName, L, it.displayName) or nil
+            local avReason = (blkTip and blkTip.reasonAndNote and blkTip.reasonAndNote ~= "") and blkTip.reasonAndNote
+                or ((tipMeta.note and tipMeta.note ~= "") and tipMeta.note or nil)
+            if avReason then
+                GameTooltip:AddLine("|cffff4d4d[!] " .. L["AVOID"] .. "|r — " .. L["Reason:"] .. " " .. avReason, 1.0, 0.78, 0.50, true)
+            end
+            if blkTip and blkTip.dateWithRelText and blkTip.dateWithRelText ~= "" then
+                GameTooltip:AddLine(L["Blocked on:"] .. " " .. blkTip.dateWithRelText, 0.90, 0.74, 0.74, true)
+            end
+        elseif it.hasAvoidSignup and it.avoidSignupNames and it.avoidSignupNames ~= "" and Store and Store.GetResolvedSocialMeta then
+            for nm in tostring(it.avoidSignupNames):gmatch("[^,]+") do
+                local trimmed = nm:match("^%s*(.-)%s*$")
+                if trimmed and trimmed ~= "" then
+                    local am = Store:GetResolvedSocialMeta(trimmed)
+                    if am and am.flag == "AVOID" and type(am.note) == "string" and am.note ~= "" then
+                        GameTooltip:AddLine("|cffff4d4d[!] " .. trimmed .. "|r — " .. L["Reason:"] .. " " .. am.note, 1.0, 0.78, 0.50, true)
+                    end
+                end
+            end
+        end
         if it.activityAllNames and it.activityAllNames ~= "" and it.activityAllNames ~= it.activity then
             GameTooltip:AddLine(it.activityAllNames, 0.35, 0.90, 0.55, true)
         elseif it.activity and it.activity ~= "" then
@@ -7213,6 +7250,17 @@ local function BuildLfgRowBadgeSpecs(item, sMeta)
     if (sMeta and sMeta.flag == "AVOID") or item._isAvoidFlag or item.hasAvoidSignup then
         local avDesc = (item.avoidSignupNames and item.avoidSignupNames ~= "") and item.avoidSignupNames
             or (item.displayName or "")
+        local avNote = (sMeta and sMeta.flag == "AVOID" and type(sMeta.note) == "string" and sMeta.note ~= "") and sMeta.note or nil
+        if (not avNote) and item.avoidSignupNames and item.avoidSignupNames ~= "" and Store and Store.GetResolvedSocialMeta then
+            local firstAv = item.avoidSignupNames:match("^%s*([^,]+)")
+            local fm = firstAv and Store:GetResolvedSocialMeta(firstAv:match("^%s*(.-)%s*$")) or nil
+            if fm and fm.flag == "AVOID" and type(fm.note) == "string" and fm.note ~= "" then
+                avNote = fm.note
+            end
+        end
+        if avNote then
+            avDesc = (avDesc ~= "" and (avDesc .. " — ") or "") .. L["Reason:"] .. " " .. avNote
+        end
         cnt = PushBadgeSpec(cnt, nil, "Interface\\TARGETINGFRAME\\UI-TargetingFrame-Skull", TC_FULL, TINT_AVOID, L["Avoid Warning"], avDesc, TINT_AVOID_TIP)
     end
     if item.isEnemyGuild then
@@ -11861,6 +11909,13 @@ function LFGFrameTab:EnsureNativeBridgeBar()
                     or (a.isClan and " |cffffd24d[" .. L["Guild"] .. "]|r")
                     or (a.isAllied and " |cff3fb950[" .. L["Ally"] .. "]|r")
                     or (a.isGood and " |cff3fb950[+]|r") or ""
+                if a.isAvoid and Store and Store.GetResolvedSocialMeta then
+                    local am = Store:GetResolvedSocialMeta(a.lookupKey or a.displayName)
+                    if am and am.flag == "AVOID" and type(am.note) == "string" and am.note ~= "" then
+                        local sn = (Compat and Compat.TruncateUtf8 and #am.note > 44) and (Compat.TruncateUtf8(am.note, 41) .. "...") or am.note
+                        badge = badge .. " |cffff9b42(" .. sn .. ")|r"
+                    end
+                end
                 GameTooltip:AddLine("  " .. hex .. tostring(a.displayName or "?") .. "|r|cff9aa6b8" .. lvlTxt .. roleTxt .. "|r" .. badge, 0.92, 0.94, 0.98)
             end
         end

@@ -1675,6 +1675,9 @@ function SpotterHUD:BuildFrame()
             if Theme and Theme.SyncVerticalAutoAnchor then
                 Theme:SyncVerticalAutoAnchor(win, "spotter")
             end
+            if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.SyncAutoAnchor then
+                ns.UtilityAlertsHUD:SyncAutoAnchor()
+            end
             if ns.NotificationToast and ns.NotificationToast.LayoutStack then
                 ns.NotificationToast:LayoutStack()
             end
@@ -1682,6 +1685,9 @@ function SpotterHUD:BuildFrame()
         onReset = function(win)
             win:ClearAllPoints()
             win:SetPoint("TOP", UIParent, "TOP", 0, -64)
+            if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.SyncAutoAnchor then
+                ns.UtilityAlertsHUD:SyncAutoAnchor()
+            end
             if ns.NotificationToast and ns.NotificationToast.LayoutStack then
                 ns.NotificationToast:LayoutStack()
             end
@@ -1702,12 +1708,18 @@ function SpotterHUD:BuildFrame()
         SpotterHUD._fadedHiddenInCombat = nil
         ApplySpotterHudAlpha(SpotterHUD, 1.0)
         SpotterHUD:NoteHudActivity(false)
+        if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.SyncAutoAnchor then
+            ns.UtilityAlertsHUD:SyncAutoAnchor()
+        end
     end)
 
     f:HookScript("OnHide", function()
         CancelSpotterFadeWakeTimer(SpotterHUD)
         AttachSpotterFadeOnUpdate(SpotterHUD, false)
         SpotterHUD._hudFadePhase = "opaque"
+        if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.SyncAutoAnchor then
+            ns.UtilityAlertsHUD:SyncAutoAnchor()
+        end
         SpotterHUD._hudFadeTarget = 1.0
         SpotterHUD._hudFadeAlpha = 1.0
         SpotterHUD._fadedHiddenInCombat = nil

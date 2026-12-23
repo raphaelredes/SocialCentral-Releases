@@ -500,7 +500,7 @@ end
 function Compat.CleanInput(text)
     text = Safe.String(text)
     if not text then return nil end
-    local cleaned = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", ""):gsub("|[Ww]", "")
+    local cleaned = text:gsub("|cn[%a%d_]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", ""):gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|[Ww]", "")
     cleaned = cleaned:gsub("[%c|]", " "):gsub("^%s*(.-)%s*$", "%1"):gsub("%s+", " ")
     if cleaned == "" then return nil end
     return cleaned
