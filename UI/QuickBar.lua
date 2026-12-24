@@ -795,6 +795,7 @@ local function PopulateBarControlsMenu(menuRoot)
             ns.Theme:NotifyElementHiddenByChromie({
                 key = "hidden_quickbar",
                 title = L["Quick Access Bar"],
+                silentRepeatNotice = true,
                 howText = L["To bring the Quick Access Bar back anytime, right-click the SocialCentral Minimap button -> Quick Access Bar -> Show Quick Access Bar, or turn it back on in Settings -> Summary & Windows."],
                 settingsTab = "overview",
                 settingsSection = "quickbar",
@@ -1036,6 +1037,9 @@ local function PopulateActionSpecificMenu(root, act)
         root:CreateCheckbox(L["Enable SocialCentral Group Loot Roll window"], function()
             return IsSettingOn("lootRollHelperEnabled", false)
         end, function()
+            if ns.SetAccountTutorialShown then
+                ns:SetAccountTutorialShown("lootRollPromptAnswered", true)
+            end
             if ns.db and ns.db.settings then ns.db.settings.lootRollPromptAnswered = true end
             if SocialCentralDB and SocialCentralDB.settings then SocialCentralDB.settings.lootRollPromptAnswered = true end
             ToggleSimpleSetting("lootRollHelperEnabled", false, "LOOT_ROLL_UPDATED")
@@ -1086,6 +1090,9 @@ local function PopulateActionSpecificMenu(root, act)
         root:CreateCheckbox(L["Enable Group Loot & Key Item Tracker (Who Has What)"], function()
             return IsSettingOn("lootTrackerEnabled", false)
         end, function()
+            if ns.SetAccountTutorialShown then
+                ns:SetAccountTutorialShown("lootTrackerPromptAnswered", true)
+            end
             local s = GetSettingsTable()
             if s then s.lootTrackerPromptAnswered = true end
             if SocialCentralDB and SocialCentralDB.settings then
@@ -1144,6 +1151,9 @@ local function PopulateActionSpecificMenu(root, act)
         root:CreateCheckbox(L["Minimap Message Previews"], function()
             return IsSettingOn("msgPreviewEnabled", true)
         end, function()
+            if ns.SetAccountTutorialShown then
+                ns:SetAccountTutorialShown("msgPreviewPromptAnswered", true)
+            end
             local s = GetSettingsTable()
             if s then s.msgPreviewPromptAnswered = true end
             ToggleSimpleSetting("msgPreviewEnabled", true)
@@ -2418,6 +2428,7 @@ function QuickBar:ShowIntroTutorial(force)
         defaultTarget = function()
             return (QuickBar.frame and QuickBar.frame:IsShown()) and QuickBar.frame or nil
         end,
+        onDisplay = (not force) and MarkAcked or nil,
         onAcknowledge = MarkAcked,
         onComplete = MarkAcked,
         onClose = MarkAcked,

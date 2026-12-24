@@ -610,6 +610,7 @@ local function OpenToggleBtnContextMenu(anchorBtn)
                 ns.Theme:NotifyElementHiddenByChromie({
                     key = "hidden_gather_highlight",
                     title = L["Collectibles Highlight"],
+                    silentRepeatNotice = true,
                     howText = L["To re-enable Collectibles Highlight and its floating button anytime, open Settings -> Radar & Map -> Collectibles Highlight (or toggle it from the Quick Access Bar)."],
                     settingsTab = "radar",
                     settingsSection = "gather",
@@ -1040,7 +1041,7 @@ local function EnsurePromptFrame()
         hitInset = -2,
         onClick = function()
             if ns.GatherHighlight and ns.GatherHighlight.DismissPrompt then
-                ns.GatherHighlight:DismissPrompt(false)
+                ns.GatherHighlight:DismissPrompt(true)
             end
             m:Hide()
         end,
@@ -1264,6 +1265,7 @@ function GatherUI:ShowGatherTutorial(force)
                 ns.db.settings.gatherHighlightEnabled = false
             end
         end,
+        onDisplay = (not force) and MarkAcked or nil,
         onAcknowledge = MarkAcked,
         onComplete = MarkAcked,
         onClose = MarkAcked,
@@ -1756,7 +1758,9 @@ function GatherUI:Init()
         local addonOff = (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
             or (Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("gather"))
         if GatherUI.promptFrame and GatherUI.promptFrame:IsShown()
-            and (addonOff or IsTutorialsDismissedAll() or (sCfg and (sCfg.gatherHighlightEnabled == true or sCfg.gatherHighlightPromptAnswered == true)))
+            and (addonOff or IsTutorialsDismissedAll()
+                or (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("gatherHighlightPromptAnswered"))
+                or (sCfg and (sCfg.gatherHighlightEnabled == true or sCfg.gatherHighlightPromptAnswered == true)))
         then
             GatherUI.promptFrame:Hide()
         end

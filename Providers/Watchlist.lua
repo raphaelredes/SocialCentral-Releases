@@ -3516,6 +3516,7 @@ local function EnsureOfficialPopupAlertBanner()
                     ns.Theme:NotifyElementHiddenByChromie({
                         key = "hidden_social_popup_alerts",
                         title = L["Social Warning Banner"],
+                        silentRepeatNotice = true,
                         howText = L["To re-enable SocialCentral warning banners on invite and trade windows anytime, open Settings -> General & Tools -> Social (or type /sc)."],
                         settingsTab = "general",
                         settingsSection = "social",

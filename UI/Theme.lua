@@ -8154,6 +8154,9 @@ local function EnsureNpcGuidePopup()
                             valid = false
                         end
                     end
+                    if qSpec and (not (qSpec.manual == true)) and qSpec.tutorialKey and ns.IsAccountTutorialShown and ns:IsAccountTutorialShown(qSpec.tutorialKey) then
+                        valid = false
+                    end
                     if not valid or not qSpec then
                         table.remove(q, idx)
                     else
@@ -8642,6 +8645,9 @@ function Theme:ShowNpcGuide(spec, opts)
     m:Show()
     m.RenderCurrentStep()
     if m.Raise then m:Raise() end
+    if (not (opts and opts.fromCombatResume)) and type(spec.onDisplay) == "function" then
+        pcall(spec.onDisplay)
+    end
     return m
 end
 
@@ -8694,6 +8700,11 @@ function Theme:PromptWindowTutorial(spec)
                 text = askBody .. "\n|cff5c4a35" .. L["Click [?] anytime for help."] .. "|r",
             },
         },
+        onDisplay = function()
+            if ns.SetAccountTutorialShown then
+                ns:SetAccountTutorialShown(spec.tutorialKey, true)
+            end
+        end,
         onSkip = function()
             if ns.SetAccountTutorialShown then
                 ns:SetAccountTutorialShown(spec.tutorialKey, true)
@@ -8774,12 +8785,40 @@ function Theme:NotifyElementHiddenByChromie(opts)
     if self.IsTutorialsDismissedAll and self:IsTutorialsDismissedAll() then
         return false
     end
-    if self.IsChromieAddonEnabled and not self:IsChromieAddonEnabled() then
-        return false
-    end
-    local key = opts.key or ("hidden_tip_" .. tostring(opts.title or "panel"))
+    local key = tostring(opts.key or ("hidden_tip_" .. tostring(opts.title or "panel")))
     local elemTitle = opts.title or "SocialCentral"
     local stepTitle = string.format(L["%s Hidden"], elemTitle)
+    local function PrintMinimalHiddenNotice()
+        if opts.silentRepeatNotice == true or not ns.Print then
+            return
+        end
+        local link = (opts.settingsTab and ns.BuildSettingsLink) and ns:BuildSettingsLink(opts.settingsTab, opts.settingsSection) or nil
+        if link then
+            ns:Print("%s — %s", stepTitle, link)
+        else
+            ns:Print("%s", stepTitle)
+        end
+    end
+    if self.IsChromieAddonEnabled and not self:IsChromieAddonEnabled() then
+        PrintMinimalHiddenNotice()
+        return true
+    end
+    local acctTut = (type(SocialCentralDB) == "table") and SocialCentralDB.accountTutorials or nil
+    local hiddenTips = (type(acctTut) == "table" and type(acctTut.hiddenTips) == "table") and acctTut.hiddenTips or nil
+    local function MarkHiddenTipShown()
+        if type(SocialCentralDB) ~= "table" then return end
+        if type(SocialCentralDB.accountTutorials) ~= "table" then
+            SocialCentralDB.accountTutorials = {}
+        end
+        if type(SocialCentralDB.accountTutorials.hiddenTips) ~= "table" then
+            SocialCentralDB.accountTutorials.hiddenTips = {}
+        end
+        SocialCentralDB.accountTutorials.hiddenTips[key] = true
+    end
+    if hiddenTips and hiddenTips[key] == true then
+        PrintMinimalHiddenNotice()
+        return true
+    end
     local targetRef = opts.target
     if targetRef == nil then
         targetRef = function()
@@ -8795,6 +8834,8 @@ function Theme:NotifyElementHiddenByChromie(opts)
         title = string.format(L["Chromie — %s"], elemTitle),
         doneLabel = L["Got it!"],
         defaultTarget = targetRef,
+        onDisplay = MarkHiddenTipShown,
+        onClose = MarkHiddenTipShown,
         isStillValid = function()
             if Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then
                 return false
@@ -8820,6 +8861,7 @@ function Theme:NotifyElementHiddenByChromie(opts)
         spec.skipLabel = L["Restore Now"]
         spec.showSkipOnLast = true
         spec.onSkip = function()
+            MarkHiddenTipShown()
             pcall(opts.onReenable)
         end
     end
@@ -8829,6 +8871,7 @@ function Theme:NotifyElementHiddenByChromie(opts)
         spec.midActionLabel = L["Open Settings"]
         spec.midActionVariant = "default"
         spec.onMidAction = function()
+            MarkHiddenTipShown()
             if ns.Settings and ns.Settings.Open then
                 ns.Settings:Open(stTab, stSec)
             end
@@ -8847,7 +8890,9 @@ function Theme:NotifyElementHiddenByChromie(opts)
                 return
             end
         end
-        Theme:QueueNpcIntervention(spec)
+        if Theme:QueueNpcIntervention(spec) then
+            MarkHiddenTipShown()
+        end
     end
     if C_Timer and C_Timer.After then
         C_Timer.After(0.06, DispatchTip)
@@ -9603,7 +9648,7 @@ function Theme:RunFirstLoadOnboarding()
         self:ShowWelcomeSetupMenu(true)
         return
     end
-    if ns.db and ns.db.settings and not ns.db.settings.themeChosen then
+    if not ((ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("themeChosen")) or (ns.db and ns.db.settings and ns.db.settings.themeChosen == true)) then
         self:ShowThemeWelcomePicker()
     end
 end
@@ -9636,7 +9681,7 @@ local function ContinueOnboardingAfterWelcome(fromFirstLoad)
         end
         return
     end
-    if ns.db and ns.db.settings and not ns.db.settings.themeChosen then
+    if not ((ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("themeChosen")) or (ns.db and ns.db.settings and ns.db.settings.themeChosen == true)) then
         Theme:ShowThemeWelcomePicker()
         return
     end
@@ -9679,6 +9724,9 @@ local function ApplyWelcomeSelections(draftMap)
     s.chatUiMode = wantAddonChat and "addon" or "official"
     s.embedOfficialChat = pick("chat_official", true)
     s.msgPreviewEnabled = pick("msg_preview", true)
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("msgPreviewPromptAnswered", true)
+    end
     s.msgPreviewPromptAnswered = true
     s.chatAntiSpamEnabled = pick("chat_antispam", false)
 
@@ -9697,6 +9745,9 @@ local function ApplyWelcomeSelections(draftMap)
         ns.LootRoll:SetEnabledFromPrompt(lootOn, s.lootRollHideOfficial ~= false)
     else
         s.lootRollHelperEnabled = lootOn
+        if ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown("lootRollPromptAnswered", true)
+        end
         s.lootRollPromptAnswered = true
     end
     if ns.LootRollUI and ns.LootRollUI.SyncResultsButton then
@@ -9717,6 +9768,9 @@ local function ApplyWelcomeSelections(draftMap)
         ns.GatherHighlight:SetEnabled(gatherOn, true)
     else
         s.gatherHighlightEnabled = gatherOn
+        if ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown("gatherHighlightPromptAnswered", true)
+        end
         s.gatherHighlightPromptAnswered = true
     end
     if ns.GatherHighlightUI and ns.GatherHighlightUI.SyncToggleButton then
@@ -10177,7 +10231,14 @@ function Theme:ShowThemeWelcomePicker()
         m.helpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
 
         local function FinishChoice(chosenKey)
-            local wasFirstRun = (ns.db and ns.db.settings and ns.db.settings.themeChosen ~= true)
+            if m._finishingChoice then
+                return
+            end
+            m._finishingChoice = true
+            local wasFirstRun = not ((ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("themeChosen")) or (ns.db and ns.db.settings and ns.db.settings.themeChosen == true))
+            if ns.SetAccountTutorialShown then
+                ns:SetAccountTutorialShown("themeChosen", true)
+            end
             if ns.db and ns.db.settings then
                 if chosenKey then
                     ns.db.settings.theme = chosenKey
@@ -10188,6 +10249,7 @@ function Theme:ShowThemeWelcomePicker()
             end
             Theme:NotifyChanged()
             m:Hide()
+            m._finishingChoice = false
             local settingsOpen = (_G.SettingsPanel and _G.SettingsPanel.IsShown and _G.SettingsPanel:IsShown())
                 or (_G.InterfaceOptionsFrame and _G.InterfaceOptionsFrame.IsShown and _G.InterfaceOptionsFrame:IsShown())
             if wasFirstRun and not settingsOpen and ns.UI and ns.UI.Show then
@@ -10216,6 +10278,11 @@ function Theme:ShowThemeWelcomePicker()
 
         closeBtn:SetScript("OnClick", function()
             FinishChoice(nil)
+        end)
+        m:HookScript("OnHide", function()
+            if not m._finishingChoice and (not ns.Compat or not ns.Compat.IsAddonEnabled or ns.Compat.IsAddonEnabled()) then
+                FinishChoice(nil)
+            end
         end)
 
         m.title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -17031,6 +17098,8 @@ function Theme:HideAllOverlaysForDisable()
         "SocialCentralSpotterFrame",
         "SocialCentralSpotterCombatArrow",
         "SocialCentralUtilityAlertsFrame",
+        "SocialCentralBackpackQuestBadge",
+        "SocialCentralBagHintChip",
         "SocialCentralQuickBarFrame",
         "SocialCentralQuickBarCustomizeModal",
         "SocialCentralSkillComboBar",

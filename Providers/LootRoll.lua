@@ -4888,7 +4888,7 @@ function LootRoll:SyncEventRegistration()
     local s = ns.db and ns.db.settings
     local rollOn = (not addonOff) and (not modMissing) and (s ~= nil and s.lootRollHelperEnabled == true)
     local tipsOff = (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll()) == true
-    local needsPrompt = (not addonOff) and (not modMissing) and (not tipsOff) and ((not s) or (s.lootRollPromptAnswered ~= true))
+    local needsPrompt = (not addonOff) and (not modMissing) and (not tipsOff) and (not self:HasAnsweredPrompt())
     local chatRollOn = (not addonOff) and (not modMissing) and ((not s) or (s.lootRollTrackChatRolls ~= false))
     local activeLoot = rollOn or needsPrompt
 

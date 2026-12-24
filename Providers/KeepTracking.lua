@@ -451,6 +451,9 @@ local function MaybeShowKeepTrackingBtnChromie(btn)
                 target = function() return KeepTracking.recoveryBtn end,
             },
         },
+        onDisplay = function()
+            MarkKtTutorialShown("keepTrackingBtnTutorialShown")
+        end,
         onSkip = function()
             MarkKtTutorialShown("keepTrackingBtnTutorialShown")
             DisableKeepTrackingWithNotice()
@@ -497,6 +500,9 @@ local function MaybeShowKeepTrackingPickerChromie(win)
                 target = function() return (KeepTracking.picker and KeepTracking.picker._optionsBar) or KeepTracking.picker end,
             },
         },
+        onDisplay = function()
+            MarkKtTutorialShown("keepTrackingPickerTutorialShown")
+        end,
         onSkip = function()
             MarkKtTutorialShown("keepTrackingPickerTutorialShown")
             DisableKeepTrackingWithNotice()

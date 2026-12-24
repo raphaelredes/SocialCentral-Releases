@@ -6092,7 +6092,7 @@ local function OpenNewDirectChatModal(opts)
     if not newChatModal then
         local m = CreateFrame("Frame", "SocialCentralNewChatModal", UIParent, "BackdropTemplate")
         m:Hide()
-        m:SetSize(446, 342)
+        m:SetSize(468, 376)
         m:SetPoint("CENTER")
         Theme:PrepareTopOverlayModal(m, 855)
         if m.SetClipsChildren then m:SetClipsChildren(false) end
@@ -6124,8 +6124,8 @@ local function OpenNewDirectChatModal(opts)
             m,
             topCloseBtn,
             L["Help: New 1-on-1 Chat"],
-            L["Starts a 1-on-1 conversation with any Battle.net friend, WoW friend, guildmate, target, or typed character name."],
-            L["Click anyone in the online list to open chat immediately, click '+ Target' to fill your current target, or type a name and click 'Start'."],
+            L["Starts a 1-on-1 conversation with any same-realm/same-faction player — including SocialCentral [SC] users who are not friends, guildmates, or nearby on the map — plus Battle.net friends."],
+            L["Switch to '[SC] Users' to browse confirmed addon players, click '+ Target' to fill your target, or type any character name and click 'Start' to open chat and auto-check [SC]. Note: Blizzard blocks hidden global broadcast channels and cross-faction open-world chat with strangers (use Battle.net for opposite-faction friends)."],
             "RIGHT",
             "LEFT",
             -6,
@@ -6137,7 +6137,7 @@ local function OpenNewDirectChatModal(opts)
         lbl:SetPoint("TOPRIGHT", -16, -42)
         lbl:SetJustifyH("LEFT")
         lbl:SetWordWrap(false)
-        lbl:SetText(L["Type a name to filter online friends, Battle.net, or guildmates — or click a player below:"])
+        lbl:SetText(L["Filter contacts or [SC] users — or type any character name on your realm/faction:"])
 
         local targetBtn = Theme:CreateButton(m, 84, 24, L["+ Target"], "default")
         Theme:AutoFitButton(targetBtn, 72, 12, 118)
@@ -6204,8 +6204,55 @@ local function OpenNewDirectChatModal(opts)
             end
         end)
 
+        local filtRow = CreateFrame("Frame", nil, m)
+        filtRow:SetHeight(22)
+        filtRow:SetPoint("TOPLEFT", m, "TOPLEFT", 16, -92)
+        filtRow:SetPoint("TOPRIGHT", m, "TOPRIGHT", -16, -92)
+        m._filterMode = "all"
+
+        local btnFiltAll = Theme:CreateButton(filtRow, 66, 20, L["All"], "primary")
+        btnFiltAll:SetPoint("LEFT", filtRow, "LEFT", 0, 0)
+        local btnFiltSocial = Theme:CreateButton(filtRow, 118, 20, L["Friends & Guild"], "default")
+        btnFiltSocial:SetPoint("LEFT", btnFiltAll, "RIGHT", 6, 0)
+        local btnFiltSc = Theme:CreateButton(filtRow, 138, 20, L["[SC] Users"], "default")
+        btnFiltSc:SetPoint("LEFT", btnFiltSocial, "RIGHT", 6, 0)
+        m.btnFiltAll = btnFiltAll
+        m.btnFiltSocial = btnFiltSocial
+        m.btnFiltSc = btnFiltSc
+
+        local function SyncModalFilterButtons()
+            local scCnt = #(m._allScPeers or {})
+            Theme:SetButtonText(btnFiltSc, scCnt > 0 and (L["[SC] Users"] .. " (" .. tostring(scCnt) .. ")") or L["[SC] Users"])
+            Theme:AutoFitButton(btnFiltAll, 56, 14, 96)
+            Theme:AutoFitButton(btnFiltSocial, 98, 14, 165)
+            Theme:AutoFitButton(btnFiltSc, 102, 14, 178)
+            Theme:StyleButton(btnFiltAll, (m._filterMode == "all") and "primary" or "default")
+            Theme:StyleButton(btnFiltSocial, (m._filterMode == "social") and "primary" or "default")
+            Theme:StyleButton(btnFiltSc, (m._filterMode == "sc") and "primary" or "default")
+            Theme:SetButtonActive(btnFiltAll, m._filterMode == "all", (m._filterMode == "all") and "primary" or "default")
+            Theme:SetButtonActive(btnFiltSocial, m._filterMode == "social", (m._filterMode == "social") and "primary" or "default")
+            Theme:SetButtonActive(btnFiltSc, m._filterMode == "sc", (m._filterMode == "sc") and "primary" or "default")
+        end
+        m._syncFilterBtns = SyncModalFilterButtons
+
+        btnFiltAll:SetScript("OnClick", function()
+            m._filterMode = "all"
+            SyncModalFilterButtons()
+            if m._applyFilter then m._applyFilter() end
+        end)
+        btnFiltSocial:SetScript("OnClick", function()
+            m._filterMode = "social"
+            SyncModalFilterButtons()
+            if m._applyFilter then m._applyFilter() end
+        end)
+        btnFiltSc:SetScript("OnClick", function()
+            m._filterMode = "sc"
+            SyncModalFilterButtons()
+            if m._applyFilter then m._applyFilter() end
+        end)
+
         local listWrap = CreateFrame("Frame", nil, m, "BackdropTemplate")
-        listWrap:SetPoint("TOPLEFT", 16, -94)
+        listWrap:SetPoint("TOPLEFT", 16, -120)
         listWrap:SetPoint("BOTTOMRIGHT", -16, 46)
         m.listWrap = listWrap
 
@@ -6297,6 +6344,15 @@ local function OpenNewDirectChatModal(opts)
                 rightStr = (Compat.StatusIconMarkup and Compat.StatusIconMarkup("FRIEND", 14)) or ("|cff58a6ff" .. L["Friend"] .. "|r")
             elseif item.guild and item.guild ~= "" then
                 rightStr = "<" .. item.guild .. ">"
+            elseif item.isScPeer then
+                local verStr = (item.version and item.version ~= "" and item.version ~= "SC") and ("v" .. tostring(item.version)) or "SC"
+                if item.verifiedNow then
+                    rightStr = "|cff3fb950" .. L["Active now"] .. "|r · " .. verStr
+                elseif item.lastSeenAt and item.lastSeenAt > 0 and Compat.FormatRelativeTime then
+                    rightStr = Compat.FormatRelativeTime(item.lastSeenAt, L) .. " · " .. verStr
+                else
+                    rightStr = verStr
+                end
             end
             r.tag:SetText(rightStr)
             r.tag:SetTextColor(pal.textMuted[1], pal.textMuted[2], pal.textMuted[3])
@@ -6304,23 +6360,29 @@ local function OpenNewDirectChatModal(opts)
         m.scroll.container:SetAllPoints()
 
         m._applyFilter = function()
-            local all = m._allOnline or {}
+            local mode = m._filterMode or "all"
+            local pool = (mode == "sc") and (m._allScPeers or {})
+                or ((mode == "social") and (m._allSocialOnly or {}) or (m._allOnline or {}))
+            local emptyMsg = (mode == "sc")
+                and L["No SocialCentral [SC] users discovered yet. Type any character name above to start a chat and check [SC]!"]
+                or L["No online friends found right now."]
             local raw = input:GetText() or ""
             local q = (Compat.Trim and Compat.Trim(raw) or raw):lower()
             if q == "" then
-                m.scroll:SetData(all, L["No online friends found right now."], true)
+                m.scroll:SetData(pool, emptyMsg, true)
                 return
             end
             local filtered = {}
-            for _, row in ipairs(all) do
+            for _, row in ipairs(pool) do
                 local dn = (row.displayName or ""):lower()
                 local bn = (row.bnetName or ""):lower()
                 local g = (row.guild or ""):lower()
-                if dn:find(q, 1, true) or (bn ~= "" and bn:find(q, 1, true)) or (g ~= "" and g:find(q, 1, true)) then
+                local v = (row.version or ""):lower()
+                if dn:find(q, 1, true) or (bn ~= "" and bn:find(q, 1, true)) or (g ~= "" and g:find(q, 1, true)) or (v ~= "" and v:find(q, 1, true)) then
                     filtered[#filtered + 1] = row
                 end
             end
-            m.scroll:SetData(filtered, L["No online friends found right now."], true)
+            m.scroll:SetData(filtered, emptyMsg, true)
         end
 
         input:HookScript("OnTextChanged", function()
@@ -6432,36 +6494,76 @@ local function OpenNewDirectChatModal(opts)
         input:SetScript("OnEscapePressed", function() input:ClearFocus(); m:Hide() end)
 
         newChatModal = m
-        SocialPanels:TrackModal(m)
+        SocialPanels:TrackModal(m, function()
+            if m._syncFilterBtns then
+                m._syncFilterBtns()
+            end
+        end)
     end
 
-    local onlineList = {}
+    local socialList = {}
+    local mergedList = {}
+    local seenByLk = {}
     local affByItem = {}
     local rawEntries = (ns.Social and ns.Social.GetDirectoryList and ns.Social:GetDirectoryList({ sourceFilter = "online", showOffline = false, sortBy = "smart" }))
         or (ns.Social and ns.Social:GetList("all"))
         or {}
     for _, item in ipairs(rawEntries) do
         if item and item.online and not item.isMe then
-            onlineList[#onlineList + 1] = item
+            socialList[#socialList + 1] = item
+            mergedList[#mergedList + 1] = item
+            local lkItem = item.lookupKey or (item.displayName and Compat.ParseCharacterFields and Compat.ParseCharacterFields(item.displayName))
+            if lkItem and lkItem ~= "" then
+                seenByLk[lkItem] = item
+            end
             affByItem[item] = (Store and Store.GetPlayerAffinityScore and item.hasCharacterName ~= false and Store:GetPlayerAffinityScore(item.lookupKey or item.displayName)) or 0
         end
     end
-    table.sort(onlineList, function(a, b)
-        local aWow = (a.bnetState == "wow_forever" or (a.sources and (a.sources.friend or a.sources.guild))) and 1 or 0
-        local bWow = (b.bnetState == "wow_forever" or (b.sources and (b.sources.friend or b.sources.guild))) and 1 or 0
-        if aWow ~= bWow then return aWow > bWow end
-        local aa, ab = affByItem[a] or 0, affByItem[b] or 0
-        if aa ~= ab then return aa > ab end
-        local aB = (a.sources and a.sources.bnet) and 1 or 0
-        local bB = (b.sources and b.sources.bnet) and 1 or 0
-        if aB ~= bB then return aB > bB end
-        local aF = (a.sources and a.sources.friend) and 1 or 0
-        local bF = (b.sources and b.sources.friend) and 1 or 0
-        if aF ~= bF then return aF > bF end
-        local na, nb = (a.displayName or ""):lower(), (b.displayName or ""):lower()
-        if na ~= nb then return na < nb end
-        return tostring(a.key or a.lookupKey or a.bnetAccountID or "") < tostring(b.key or b.lookupKey or b.bnetAccountID or "")
-    end)
+    local scPeersList = (ns.Chat and ns.Chat.GetKnownAddonPeersList) and ns.Chat:GetKnownAddonPeersList() or {}
+    for _, peer in ipairs(scPeersList) do
+        local ex = peer.lookupKey and seenByLk[peer.lookupKey]
+        if ex then
+            ex.isScPeer = true
+            ex.verifiedNow = (ex.verifiedNow == true) or (peer.verifiedNow == true)
+            if (not ex.version) or ex.version == "SC" then
+                ex.version = peer.version
+            end
+            if (peer.lastSeenAt or 0) > (ex.lastSeenAt or 0) then
+                ex.lastSeenAt = peer.lastSeenAt
+            end
+        else
+            mergedList[#mergedList + 1] = peer
+            if peer.lookupKey and peer.lookupKey ~= "" then
+                seenByLk[peer.lookupKey] = peer
+            end
+            affByItem[peer] = (Store and Store.GetPlayerAffinityScore and Store:GetPlayerAffinityScore(peer.lookupKey or peer.displayName)) or 0
+        end
+    end
+    local function SortChatCandidates(list)
+        table.sort(list, function(a, b)
+            local aWow = (a.bnetState == "wow_forever" or (a.sources and (a.sources.friend or a.sources.guild)) or a.verifiedNow == true) and 1 or 0
+            local bWow = (b.bnetState == "wow_forever" or (b.sources and (b.sources.friend or b.sources.guild)) or b.verifiedNow == true) and 1 or 0
+            if aWow ~= bWow then return aWow > bWow end
+            local aSc = (a.isScPeer and a.verifiedNow) and 1 or 0
+            local bSc = (b.isScPeer and b.verifiedNow) and 1 or 0
+            if aSc ~= bSc then return aSc > bSc end
+            local aa, ab = affByItem[a] or 0, affByItem[b] or 0
+            if aa ~= ab then return aa > ab end
+            local aB = (a.sources and a.sources.bnet) and 1 or 0
+            local bB = (b.sources and b.sources.bnet) and 1 or 0
+            if aB ~= bB then return aB > bB end
+            local aF = (a.sources and a.sources.friend) and 1 or 0
+            local bF = (b.sources and b.sources.friend) and 1 or 0
+            if aF ~= bF then return aF > bF end
+            local aTs, bTs = (a.lastSeenAt or 0), (b.lastSeenAt or 0)
+            if aTs ~= bTs then return aTs > bTs end
+            local na, nb = (a.displayName or ""):lower(), (b.displayName or ""):lower()
+            if na ~= nb then return na < nb end
+            return tostring(a.key or a.lookupKey or a.bnetAccountID or "") < tostring(b.key or b.lookupKey or b.bnetAccountID or "")
+        end)
+    end
+    SortChatCandidates(socialList)
+    SortChatCandidates(mergedList)
 
     Theme:PrepareTopOverlayModal(newChatModal, 855)
     Theme:ApplyBackdrop(newChatModal, "window")
@@ -6480,7 +6582,15 @@ local function OpenNewDirectChatModal(opts)
         newChatModal.scroll:RefreshTheme()
     end
     newChatModal._onOpenedCallback = (type(opts) == "table" and opts.onOpened) or nil
-    newChatModal._allOnline = onlineList
+    newChatModal._allOnline = mergedList
+    newChatModal._allSocialOnly = socialList
+    newChatModal._allScPeers = scPeersList
+    if type(opts) == "table" and (opts.filterMode == "all" or opts.filterMode == "social" or opts.filterMode == "sc") then
+        newChatModal._filterMode = opts.filterMode
+    end
+    if newChatModal._syncFilterBtns then
+        newChatModal._syncFilterBtns()
+    end
     newChatModal.input:SetText("")
     if newChatModal.SetError then newChatModal:SetError(nil) end
     newChatModal._applyFilter()
@@ -9938,7 +10048,7 @@ function SocialPanels:CreateChatPanel(parent)
         topBar,
         L["Help: Conversations & Private Rooms"],
         L["Collects whispers, Battle.net chats, group/guild tabs, and Addon Private Chat Rooms (SCentral1) in one view without storing BattleTags or Real IDs."],
-        L["Private Rooms send directly to invited friends via addon packets. Native WoW whispers/channels pre-fill Blizzard chat safely on Send/Enter."],
+        L["Private Rooms send directly to invited friends via addon packets. Click the green New Chat icon to browse Friends, Guildmates, and discovered SocialCentral [SC] users — or type any same-realm/same-faction character name to start chatting immediately."],
         "TOPRIGHT",
         "TOPRIGHT",
         -8,
@@ -10237,8 +10347,8 @@ function SocialPanels:CreateChatPanel(parent)
     Theme:ConfigureIconButton(btnNewChat, 24, 22, "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up", {
         size = 16,
         color = { 0.45, 0.95, 0.55 },
-        title = L["New 1-on-1 Chat"],
-        desc = L["Open a 1-on-1 conversation with a friend, guildmate, target, or character name."],
+        title = L["New 1-on-1 / [SC] Chat"],
+        desc = L["Talk with any friend, guildmate, target, discovered SocialCentral [SC] user, or typed character name on your realm/faction — even if not a friend, guildmate, or nearby."],
     })
     btnNewChat:SetScript("OnClick", OpenNewDirectChatModal)
 

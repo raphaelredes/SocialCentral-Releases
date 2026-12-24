@@ -13,6 +13,7 @@ local UtilityAlerts = {
     _weaponEnchantState = { mh = nil, oh = nil },
     _orphanItems = {},
     _questStarterItems = {},
+    _bagQuestHints = { list = {}, byItemID = {}, starterCount = 0, completedCount = 0, abandonedCount = 0, total = 0 },
     _lowDurability = nil,
     _lowBagSpace = nil,
     _cheapestJunk = nil,
@@ -21,8 +22,16 @@ local UtilityAlerts = {
     _lastInvFullAt = 0,
     _pendingInvFull = false,
     _starterCache = {},
+    _questCompletedCache = {},
+    _questCompletedCacheCount = 0,
+    _recentlyAccepted = {},
     _recentlyTurnedIn = {},
     _recentlyRemoved = {},
+    _pendingDetailItem = nil,
+    _questLogLoadedOnce = false,
+    _loginMono = 0,
+    _coldTipRetries = 0,
+    _coldTipTimer = nil,
     _sessionDismissed = {},
     _snoozedDurabilityPct = nil,
     _buffTimer = nil,
@@ -92,6 +101,9 @@ local MAX_DISMISSED_CRAFT_AGE = 14 * 86400
 local MIN_SOUND_COOLDOWN_SEC = 5.0
 local BAG_SCAN_DEBOUNCE_SEC = 2.0
 local RECENT_QUEST_GRACE_SEC = 10.0
+local RECENT_ACCEPT_GRACE_SEC = 15.0
+local QUEST_COMPLETED_CACHE_TTL = 60.0
+local MAX_ACCEPTED_ITEM_MAP = 80
 local MAX_PLAYER_LEVEL = 60
 
 local function IsInCombatNow()
@@ -115,6 +127,55 @@ local function EnsureSavedBucket()
         b.ignoredQuestItems = {}
     end
     return b
+end
+
+local function EnsureCharUtilityBucket()
+    if type(SocialCentralCharDB) ~= "table" then return nil end
+    if type(SocialCentralCharDB.utilityAlerts) ~= "table" then
+        SocialCentralCharDB.utilityAlerts = {}
+    end
+    local cb = SocialCentralCharDB.utilityAlerts
+    if type(cb.acceptedItemQuests) ~= "table" then
+        cb.acceptedItemQuests = {}
+    end
+    return cb
+end
+
+local function RecordAcceptedItemQuest(itemID, questID)
+    local iid = Safe.Number(itemID)
+    local qid = Safe.Number(questID)
+    if not iid or iid <= 0 or not qid or qid <= 0 then return end
+    local cb = EnsureCharUtilityBucket()
+    if not cb then return end
+    local map = cb.acceptedItemQuests
+    local count = 0
+    local victimKey = nil
+    for k in pairs(map) do
+        count = count + 1
+        if victimKey == nil and k ~= iid then
+            victimKey = k
+        end
+    end
+    if map[iid] == nil and count >= MAX_ACCEPTED_ITEM_MAP and victimKey ~= nil then
+        map[victimKey] = nil
+    end
+    map[iid] = qid
+end
+
+local function ClearAcceptedItemMappingsForQuest(questID)
+    local qid = Safe.Number(questID)
+    if not qid or qid <= 0 then return end
+    local cb = EnsureCharUtilityBucket()
+    if not (cb and type(cb.acceptedItemQuests) == "table") then return end
+    for iid, mapped in pairs(cb.acceptedItemQuests) do
+        if Safe.Number(mapped) == qid then
+            cb.acceptedItemQuests[iid] = nil
+            local nId = Safe.Number(iid)
+            if nId then
+                UtilityAlerts._starterCache[nId] = nil
+            end
+        end
+    end
 end
 
 local function PruneDismissedCraft()
@@ -392,10 +453,7 @@ end
 
 local function CheckItemStartsQuestOutOfCombat(bag, slot, itemID)
     if IsInCombatNow() then
-        return true -- fail closed during combat
-    end
-    if itemID and UtilityAlerts._starterCache[itemID] ~= nil then
-        return UtilityAlerts._starterCache[itemID]
+        return nil -- defer classification during combat
     end
     local startsQuest = false
     local tipLoaded = false
@@ -423,14 +481,66 @@ local function CheckItemStartsQuestOutOfCombat(bag, slot, itemID)
             end
         end
     end
-    if itemID and (tipLoaded or startsQuest) then
-        UtilityAlerts._starterCache[itemID] = startsQuest
+    if tipLoaded then
+        if itemID then
+            UtilityAlerts._starterCache[itemID] = startsQuest
+        end
+        return startsQuest
     end
-    return startsQuest
+    if itemID and UtilityAlerts._starterCache[itemID] ~= nil then
+        return UtilityAlerts._starterCache[itemID]
+    end
+    return nil
 end
 
-local function IsQuestActiveInLog(questID)
+local function BuildActiveQuestSet()
+    local set = {}
+    local numQuests = 0
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+        local okN, numEntries, qCount = pcall(C_QuestLog.GetNumQuestLogEntries)
+        if okN then
+            local cnt = Safe.Number(numEntries) or 0
+            numQuests = Safe.Number(qCount) or 0
+            for i = 1, cnt do
+                local okI, info = pcall(C_QuestLog.GetInfo, i)
+                if okI and type(info) == "table" and Safe.Bool(info.isHeader) ~= true then
+                    local qid = Safe.Number(info.questID)
+                    if qid and qid > 0 then
+                        set[qid] = true
+                    end
+                end
+            end
+        end
+    elseif _G.GetNumQuestLogEntries and _G.GetQuestLogTitle then
+        local okN, numEntries, qCount = pcall(_G.GetNumQuestLogEntries)
+        if okN then
+            local cnt = Safe.Number(numEntries) or 0
+            numQuests = Safe.Number(qCount) or 0
+            for i = 1, cnt do
+                local okT, _, _, _, rHdr, _, _, _, rQid = pcall(_G.GetQuestLogTitle, i)
+                if okT then
+                    local isHdr = (Safe.Bool(rHdr) == true) or (Safe.Number(rHdr) == 1)
+                    if not isHdr then
+                        local qid = Safe.Number(rQid)
+                        if qid and qid > 0 then
+                            set[qid] = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return set, numQuests
+end
+
+local function IsQuestActiveInLog(questID, activeQuestSet)
     if not questID or questID <= 0 then return false end
+    if UtilityAlerts._recentlyAccepted[questID] then
+        return true
+    end
+    if activeQuestSet and activeQuestSet[questID] then
+        return true
+    end
     if C_QuestLog and C_QuestLog.IsOnQuest then
         local ok, onQ = pcall(C_QuestLog.IsOnQuest, questID)
         if ok and Safe.Bool(onQ) == true then
@@ -444,16 +554,17 @@ local function IsQuestActiveInLog(questID)
             return true
         end
     end
-    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
-        local okN, numEntries = pcall(C_QuestLog.GetNumQuestLogEntries)
-        local cnt = okN and (Safe.Number(numEntries) or 0) or 0
-        for i = 1, cnt do
-            local okI, info = pcall(C_QuestLog.GetInfo, i)
-            if okI and type(info) == "table" and not info.isHeader then
-                if Safe.Number(info.questID) == questID then
-                    return true
-                end
-            end
+    if _G.GetQuestLogIndexByID then
+        local ok, idx = pcall(_G.GetQuestLogIndexByID, questID)
+        local n = ok and Safe.Number(idx) or nil
+        if n and n > 0 then
+            return true
+        end
+    end
+    if not activeQuestSet then
+        local builtSet = BuildActiveQuestSet()
+        if builtSet[questID] then
+            return true
         end
     end
     return false
@@ -464,15 +575,29 @@ local function IsQuestCompletedSafe(questID)
     if UtilityAlerts._recentlyTurnedIn[questID] then
         return true
     end
+    local nowMono = (GetTime and GetTime()) or 0
+    local cached = UtilityAlerts._questCompletedCache[questID]
+    if cached and (nowMono - cached.at) < QUEST_COMPLETED_CACHE_TTL then
+        return cached.val == true
+    end
+    local ok, done = false, nil
     if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
-        local ok, done = pcall(C_QuestLog.IsQuestFlaggedCompleted, questID)
-        if ok and Safe.Bool(done) == true then
-            return true
-        end
+        ok, done = pcall(C_QuestLog.IsQuestFlaggedCompleted, questID)
     elseif _G.IsQuestFlaggedCompleted then
-        local ok, done = pcall(_G.IsQuestFlaggedCompleted, questID)
-        if ok and Safe.Bool(done) == true then
-            return true
+        ok, done = pcall(_G.IsQuestFlaggedCompleted, questID)
+    end
+    if ok then
+        local b = Safe.Bool(done)
+        if b ~= nil then
+            if (UtilityAlerts._questCompletedCacheCount or 0) >= 120 then
+                UtilityAlerts._questCompletedCache = {}
+                UtilityAlerts._questCompletedCacheCount = 0
+            end
+            if not UtilityAlerts._questCompletedCache[questID] then
+                UtilityAlerts._questCompletedCacheCount = (UtilityAlerts._questCompletedCacheCount or 0) + 1
+            end
+            UtilityAlerts._questCompletedCache[questID] = { val = (b == true), at = nowMono }
+            return b == true
         end
     end
     return false
@@ -1076,8 +1201,15 @@ function UtilityAlerts:ScanOrphanQuestItems()
     end
     local bucket = EnsureSavedBucket()
     local ignored = bucket and bucket.ignoredQuestItems or {}
+    local charBucket = EnsureCharUtilityBucket()
+    local acceptedMap = charBucket and charBucket.acceptedItemQuests or {}
     local nowMono = (GetTime and GetTime()) or 0
 
+    for qid, ts in pairs(self._recentlyAccepted) do
+        if (nowMono - ts) > RECENT_ACCEPT_GRACE_SEC then
+            self._recentlyAccepted[qid] = nil
+        end
+    end
     for qid, ts in pairs(self._recentlyTurnedIn) do
         if (nowMono - ts) > 30 then
             self._recentlyTurnedIn[qid] = nil
@@ -1089,23 +1221,46 @@ function UtilityAlerts:ScanOrphanQuestItems()
         end
     end
 
+    local activeQuestSet, numActiveQuests = BuildActiveQuestSet()
+    if (numActiveQuests and numActiveQuests > 0) or (next(activeQuestSet) ~= nil) then
+        self._questLogLoadedOnce = true
+    end
+    local canPruneAcceptedMap = (self._questLogLoadedOnce == true) and ((nowMono - (self._loginMono or 0)) > 8.0)
+    local suppressedItemIds = {}
+    for rawIid, rawQid in pairs(acceptedMap) do
+        local iid = Safe.Number(rawIid)
+        local mappedQid = Safe.Number(rawQid)
+        if iid and mappedQid and mappedQid > 0 then
+            if IsQuestActiveInLog(mappedQid, activeQuestSet) then
+                suppressedItemIds[iid] = true
+            elseif IsQuestCompletedSafe(mappedQid) then
+                acceptedMap[rawIid] = nil
+                self._starterCache[iid] = nil
+            elseif canPruneAcceptedMap then
+                acceptedMap[rawIid] = nil
+                self._starterCache[iid] = nil
+            end
+        end
+    end
+
     local foundOrphan = {}
     local foundStarter = {}
     local seenItem = {}
+    local sawColdTooltip = false
     for bag = 0, 4 do
         local okN, numSlots = pcall(C_Container.GetContainerNumSlots, bag)
         local n = okN and (Safe.Number(numSlots) or 0) or 0
         for slot = 1, n do
             local okI, rawId = pcall(C_Container.GetContainerItemID, bag, slot)
             local itemID = okI and Safe.Number(rawId) or nil
-            if itemID and itemID > 0 and (not ignored[itemID]) and (not seenItem[itemID]) then
+            if itemID and itemID > 0 and (not ignored[itemID]) and (not suppressedItemIds[itemID]) and (not seenItem[itemID]) then
                 local okQ, qInfo = pcall(C_Container.GetContainerItemQuestInfo, bag, slot)
                 if okQ and type(qInfo) == "table" then
                     local questID = Safe.Number(qInfo.questID)
                     local isQuestItem = Safe.Bool(qInfo.isQuestItem) == true
                     local isActive = Safe.Bool(qInfo.isActive) == true
                     if questID and questID > 0 and not isActive then
-                        local onQuest = IsQuestActiveInLog(questID)
+                        local onQuest = IsQuestActiveInLog(questID, activeQuestSet)
                         if not onQuest then
                             local turnedInAt = self._recentlyTurnedIn[questID]
                             local removedAt = self._recentlyRemoved[questID]
@@ -1121,7 +1276,6 @@ function UtilityAlerts:ScanOrphanQuestItems()
                                     end
                                 end
                                 local isTradeGoods = (classID == 7)
-                                local isStarter = (not completed) and CheckItemStartsQuestOutOfCombat(bag, slot, itemID)
                                 if completed and wantOrphan then
                                     seenItem[itemID] = true
                                     foundOrphan[#foundOrphan + 1] = {
@@ -1133,27 +1287,32 @@ function UtilityAlerts:ScanOrphanQuestItems()
                                         icon = GetSafeItemIcon(itemID),
                                         status = "completed",
                                     }
-                                elseif isStarter and wantStarter then
-                                    seenItem[itemID] = true
-                                    foundStarter[#foundStarter + 1] = {
-                                        itemID = itemID,
-                                        questID = questID,
-                                        bag = bag,
-                                        slot = slot,
-                                        name = GetSafeItemName(itemID),
-                                        icon = GetSafeItemIcon(itemID),
-                                    }
-                                elseif (not completed) and (not isStarter) and (not isTradeGoods) and (isQuestItem or classID == 12) and wantOrphan then
-                                    seenItem[itemID] = true
-                                    foundOrphan[#foundOrphan + 1] = {
-                                        itemID = itemID,
-                                        questID = questID,
-                                        bag = bag,
-                                        slot = slot,
-                                        name = GetSafeItemName(itemID),
-                                        icon = GetSafeItemIcon(itemID),
-                                        status = "abandoned",
-                                    }
+                                elseif not completed then
+                                    local isStarter = CheckItemStartsQuestOutOfCombat(bag, slot, itemID)
+                                    if isStarter == nil then
+                                        sawColdTooltip = true
+                                    elseif isStarter == true and wantStarter then
+                                        seenItem[itemID] = true
+                                        foundStarter[#foundStarter + 1] = {
+                                            itemID = itemID,
+                                            questID = questID,
+                                            bag = bag,
+                                            slot = slot,
+                                            name = GetSafeItemName(itemID),
+                                            icon = GetSafeItemIcon(itemID),
+                                        }
+                                    elseif isStarter == false and (not isTradeGoods) and (isQuestItem or classID == 12) and wantOrphan then
+                                        seenItem[itemID] = true
+                                        foundOrphan[#foundOrphan + 1] = {
+                                            itemID = itemID,
+                                            questID = questID,
+                                            bag = bag,
+                                            slot = slot,
+                                            name = GetSafeItemName(itemID),
+                                            icon = GetSafeItemIcon(itemID),
+                                            status = "abandoned",
+                                        }
+                                    end
                                 end
                             end
                         end
@@ -1165,6 +1324,21 @@ function UtilityAlerts:ScanOrphanQuestItems()
 
     self._orphanItems = foundOrphan
     self._questStarterItems = foundStarter
+    if sawColdTooltip then
+        if (self._coldTipRetries or 0) < 2 and C_Timer and C_Timer.NewTimer then
+            self._coldTipRetries = (self._coldTipRetries or 0) + 1
+            CancelTimerField(self, "_coldTipTimer")
+            self._coldTipTimer = C_Timer.NewTimer(3.0, function()
+                UtilityAlerts._coldTipTimer = nil
+                if IsInCombatNow() or not IsMasterEnabled() then return end
+                UtilityAlerts:ScanOrphanQuestItems()
+                UtilityAlerts:RebuildAlerts(true)
+            end)
+        end
+    else
+        self._coldTipRetries = 0
+        CancelTimerField(self, "_coldTipTimer")
+    end
 end
 
 function UtilityAlerts:ScheduleBagScan(delaySec)
@@ -1212,13 +1386,18 @@ function UtilityAlerts:RebuildAlerts(allowSound)
     if not IsMasterEnabled() then
         self.alerts = {}
         self._alertById = {}
+        self._bagQuestHints = { list = {}, byItemID = {}, starterCount = 0, completedCount = 0, abandonedCount = 0, total = 0 }
         CancelTimerField(self, "_buffTimer")
         CancelTimerField(self, "_craftTimer")
         CancelTimerField(self, "_weaponTimer")
         CancelTimerField(self, "_auraTimer")
         CancelTimerField(self, "_bagTimer")
+        CancelTimerField(self, "_coldTipTimer")
         if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.Refresh then
             ns.UtilityAlertsHUD:Refresh()
+        end
+        if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshBagQuestHints then
+            ns.UtilityAlertsHUD:RefreshBagQuestHints()
         end
         return
     end
@@ -1379,8 +1558,59 @@ function UtilityAlerts:RebuildAlerts(allowSound)
     end
     self:ScheduleNextCraftTimer(nextCraftWake)
 
-    -- 6. Forgotten quest-starting items in bags
+    -- Build direct bag quest-hint snapshot (used by non-Chromie bag overlays & backpack badge).
+    local hintList = {}
+    local hintByItem = {}
+    local starterCnt, completedCnt, abandonedCnt = 0, 0, 0
+    local showInPill = (s.utilityBagQuestHintsShowInPill == true)
     if s.utilityQuestStarterAlertsEnabled ~= false then
+        for _, qStart in ipairs(self._questStarterItems or {}) do
+            local entry = {
+                itemID = qStart.itemID,
+                questID = qStart.questID,
+                bag = qStart.bag,
+                slot = qStart.slot,
+                name = qStart.name or ("Item #" .. tostring(qStart.itemID)),
+                icon = qStart.icon or GetSafeItemIcon(qStart.itemID),
+                status = "starter",
+            }
+            hintList[#hintList + 1] = entry
+            if qStart.itemID then hintByItem[qStart.itemID] = entry end
+            starterCnt = starterCnt + 1
+        end
+    end
+    if s.utilityQuestItemAlertsEnabled ~= false then
+        for _, qItem in ipairs(self._orphanItems or {}) do
+            local st = (qItem.status == "completed") and "completed" or "abandoned"
+            local entry = {
+                itemID = qItem.itemID,
+                questID = qItem.questID,
+                bag = qItem.bag,
+                slot = qItem.slot,
+                name = qItem.name or ("Item #" .. tostring(qItem.itemID)),
+                icon = qItem.icon or GetSafeItemIcon(qItem.itemID),
+                status = st,
+            }
+            hintList[#hintList + 1] = entry
+            if qItem.itemID then hintByItem[qItem.itemID] = entry end
+            if st == "completed" then
+                completedCnt = completedCnt + 1
+            else
+                abandonedCnt = abandonedCnt + 1
+            end
+        end
+    end
+    self._bagQuestHints = {
+        list = hintList,
+        byItemID = hintByItem,
+        starterCount = starterCnt,
+        completedCount = completedCnt,
+        abandonedCount = abandonedCnt,
+        total = #hintList,
+    }
+
+    -- 6. Forgotten quest-starting items in bags (pill mirror is optional; default is direct bag markers)
+    if showInPill and s.utilityQuestStarterAlertsEnabled ~= false then
         for _, qStart in ipairs(self._questStarterItems or {}) do
             local qsId = "qstart:" .. tostring(qStart.itemID) .. ":" .. tostring(qStart.questID)
             if not self._sessionDismissed[qsId] then
@@ -1403,8 +1633,8 @@ function UtilityAlerts:RebuildAlerts(allowSound)
         end
     end
 
-    -- 7. Leftover / orphan quest items in bags
-    if s.utilityQuestItemAlertsEnabled ~= false then
+    -- 7. Leftover / orphan quest items in bags (pill mirror is optional; default is direct bag markers)
+    if showInPill and s.utilityQuestItemAlertsEnabled ~= false then
         for _, qItem in ipairs(self._orphanItems or {}) do
             local qId = "qitem:" .. tostring(qItem.itemID) .. ":" .. tostring(qItem.questID)
             if not self._sessionDismissed[qId] then
@@ -1456,9 +1686,29 @@ function UtilityAlerts:RebuildAlerts(allowSound)
     if allowSound and hasNew and newKind then
         PlayUtilityChime(newKind)
     end
+    local hasQuestStarter = false
+    for _, item in ipairs(nextList) do
+        if item.kind == "QUEST_STARTER" then
+            hasQuestStarter = true
+            break
+        end
+    end
+    if (not hasQuestStarter) and ns.Theme and ns.Theme.DismissNpcGuideSilently then
+        ns.Theme:DismissNpcGuideSilently("utility_cat_QUEST_STARTER")
+    end
     if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.Refresh then
         ns.UtilityAlertsHUD:Refresh()
     end
+    if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshBagQuestHints then
+        ns.UtilityAlertsHUD:RefreshBagQuestHints()
+    end
+end
+
+function UtilityAlerts:GetBagQuestHints()
+    if type(self._bagQuestHints) ~= "table" then
+        self._bagQuestHints = { list = {}, byItemID = {}, starterCount = 0, completedCount = 0, abandonedCount = 0, total = 0 }
+    end
+    return self._bagQuestHints
 end
 
 function UtilityAlerts:GetAlerts()
@@ -1544,6 +1794,8 @@ function UtilityAlerts:ResetIgnoredQuestItems()
     bucket.ignoredQuestItems = {}
     self._sessionDismissed = {}
     self._starterCache = {}
+    self._questCompletedCache = {}
+    self._questCompletedCacheCount = 0
     if not IsInCombatNow() then
         self:ScanOrphanQuestItems()
     end
@@ -1576,9 +1828,16 @@ function UtilityAlerts:Init()
     if self.initialized then return end
     self.initialized = true
     EnsureSavedBucket()
+    EnsureCharUtilityBucket()
     PruneDismissedCraft()
+    self._loginMono = (GetTime and GetTime()) or 0
 
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
+        self._loginMono = (GetTime and GetTime()) or 0
+        self._pendingDetailItem = nil
+        self._coldTipRetries = 0
+        self._questCompletedCache = {}
+        self._questCompletedCacheCount = 0
         self:ScheduleBagScan(2.5)
     end)
 
@@ -1613,27 +1872,138 @@ function UtilityAlerts:Init()
 
     ns.RegisterEvent(self, "BAG_UPDATE_DELAYED", function()
         if not IsMasterEnabled() then return end
+        self._coldTipRetries = 0
         self:ScheduleBagScan(BAG_SCAN_DEBOUNCE_SEC)
     end)
 
+    ns.RegisterEvent(self, "QUEST_DETAIL", function(_, _, questStartItemID)
+        if not IsMasterEnabled() then return end
+        local s = GetSettings()
+        if s.utilityQuestStarterAlertsEnabled == false and s.utilityQuestItemAlertsEnabled == false then
+            return
+        end
+        local startId = Safe.Number(questStartItemID)
+        if startId and startId > 0 then
+            local dqId = nil
+            if _G.GetQuestID then
+                dqId = Safe.Number(Safe.Call(_G.GetQuestID))
+            end
+            self._pendingDetailItem = {
+                itemID = startId,
+                questID = (dqId and dqId > 0) and dqId or nil,
+                at = (GetTime and GetTime()) or 0,
+                closedAt = nil,
+            }
+        else
+            self._pendingDetailItem = nil
+        end
+    end)
+
+    ns.RegisterEvent(self, "QUEST_FINISHED", function()
+        if not IsMasterEnabled() then return end
+        if self._pendingDetailItem and not self._pendingDetailItem.closedAt then
+            self._pendingDetailItem.closedAt = (GetTime and GetTime()) or 0
+        end
+    end)
+
+    ns.RegisterEvent(self, "QUEST_ACCEPTED", function(_, _, arg1, arg2)
+        if not IsMasterEnabled() then return end
+        local s = GetSettings()
+        if s.utilityQuestStarterAlertsEnabled == false and s.utilityQuestItemAlertsEnabled == false then
+            return
+        end
+        local a1 = Safe.Number(arg1)
+        local a2 = Safe.Number(arg2)
+        local qid = (a2 and a2 > 0) and a2 or a1
+        local nowMono = (GetTime and GetTime()) or 0
+        local acceptedItemId = nil
+        local det = self._pendingDetailItem
+        if det and det.itemID and det.itemID > 0 then
+            local withinOpen = (not det.closedAt and (nowMono - (det.at or 0)) <= 900)
+                or (det.closedAt and (nowMono - det.closedAt) <= 3.0)
+            local qMatches = (not det.questID) or (qid and qid > 0 and det.questID == qid)
+            if withinOpen and qMatches then
+                acceptedItemId = det.itemID
+                self._pendingDetailItem = nil
+            elseif not withinOpen then
+                self._pendingDetailItem = nil
+            end
+        end
+        if qid and qid > 0 then
+            self._recentlyAccepted[qid] = nowMono
+            self._recentlyRemoved[qid] = nil
+            self._recentlyTurnedIn[qid] = nil
+            self._questCompletedCache[qid] = nil
+            if acceptedItemId then
+                RecordAcceptedItemQuest(acceptedItemId, qid)
+                self._starterCache[acceptedItemId] = nil
+            end
+        end
+        local changed = false
+        local keptStarter = {}
+        for _, q in ipairs(self._questStarterItems or {}) do
+            local matchQ = (qid and qid > 0 and q.questID == qid)
+            local matchI = (acceptedItemId and q.itemID == acceptedItemId)
+            if matchQ or matchI then
+                if q.itemID then self._starterCache[q.itemID] = nil end
+                changed = true
+            else
+                keptStarter[#keptStarter + 1] = q
+            end
+        end
+        self._questStarterItems = keptStarter
+        local keptOrphan = {}
+        for _, q in ipairs(self._orphanItems or {}) do
+            local matchQ = (qid and qid > 0 and q.questID == qid)
+            local matchI = (acceptedItemId and q.itemID == acceptedItemId)
+            if matchQ or matchI then
+                if q.itemID then self._starterCache[q.itemID] = nil end
+                changed = true
+            else
+                keptOrphan[#keptOrphan + 1] = q
+            end
+        end
+        self._orphanItems = keptOrphan
+        self._coldTipRetries = 0
+        if changed then
+            self:RebuildAlerts(false)
+        end
+        if not IsInCombatNow() then
+            self:ScheduleBagScan(1.0)
+        end
+    end)
+
     ns.RegisterEvent(self, "QUEST_TURNED_IN", function(_, _, questID)
+        if not IsMasterEnabled() then return end
         local qid = Safe.Number(questID)
         if qid and qid > 0 then
+            self._recentlyAccepted[qid] = nil
+            self._questCompletedCache[qid] = nil
+            ClearAcceptedItemMappingsForQuest(qid)
             self._recentlyTurnedIn[qid] = (GetTime and GetTime()) or 0
         end
+        self._pendingDetailItem = nil
+        self._coldTipRetries = 0
         self:ScheduleBagScan(2.5)
     end)
 
     ns.RegisterEvent(self, "QUEST_REMOVED", function(_, _, questID)
+        if not IsMasterEnabled() then return end
         local qid = Safe.Number(questID)
         if qid and qid > 0 then
+            self._recentlyAccepted[qid] = nil
+            self._questCompletedCache[qid] = nil
+            ClearAcceptedItemMappingsForQuest(qid)
             self._recentlyRemoved[qid] = (GetTime and GetTime()) or 0
         end
+        self._coldTipRetries = 0
         self:ScheduleBagScan(2.5)
     end)
 
     ns.RegisterEvent(self, "QUEST_LOG_UPDATE", function()
+        self._questLogLoadedOnce = true
         if not IsMasterEnabled() then return end
+        self._coldTipRetries = 0
         self:ScheduleBagScan(BAG_SCAN_DEBOUNCE_SEC)
     end)
 

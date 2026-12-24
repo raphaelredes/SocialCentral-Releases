@@ -975,7 +975,10 @@ function Gather:MaybePromptFromTracking(trackInfo)
     if not s or not trackInfo then
         return
     end
-    if s.gatherHighlightEnabled == true or s.gatherHighlightPromptAnswered == true then
+    if s.gatherHighlightEnabled == true
+        or (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("gatherHighlightPromptAnswered"))
+        or s.gatherHighlightPromptAnswered == true
+    then
         if ns.GatherHighlightUI and ns.GatherHighlightUI.MaybePromptGatherTutorial then
             ns.GatherHighlightUI:MaybePromptGatherTutorial()
         end
@@ -1005,6 +1008,9 @@ function Gather:SetEnabled(enabled, markAnswered)
     local on = (enabled == true)
     s.gatherHighlightEnabled = on
     if markAnswered == true then
+        if ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown("gatherHighlightPromptAnswered", true)
+        end
         s.gatherHighlightPromptAnswered = true
     end
     self:SyncUnitAndNodeEvents()
@@ -1015,6 +1021,9 @@ end
 
 function Gather:DismissPrompt(permanent)
     if permanent then
+        if ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown("gatherHighlightPromptAnswered", true)
+        end
         if ns.db and ns.db.settings then
             ns.db.settings.gatherHighlightPromptAnswered = true
         end
@@ -1312,7 +1321,9 @@ function Gather:SyncUnitAndNodeEvents()
     local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
     local tipsOff = (ns.Theme and ns.Theme.IsTutorialsDismissedAll and ns.Theme:IsTutorialsDismissedAll()) == true
     local enabled = addonOn and (s ~= nil and s.gatherHighlightEnabled == true)
-    local needPromptEvents = addonOn and (not tipsOff) and (not enabled) and (not self.sessionPromptSnoozed) and (not (s and s.gatherHighlightPromptAnswered == true))
+    local gatherPromptDone = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("gatherHighlightPromptAnswered"))
+        or (s and s.gatherHighlightPromptAnswered == true)
+    local needPromptEvents = addonOn and (not tipsOff) and (not enabled) and (not self.sessionPromptSnoozed) and (not gatherPromptDone)
 
     if self._evtFrame then
         if enabled then
@@ -1386,7 +1397,11 @@ function Gather:Init()
                 return
             end
             local sCfg = ns.db and ns.db.settings
-            if not sCfg or sCfg.gatherHighlightEnabled == true or sCfg.gatherHighlightPromptAnswered == true or Gather.sessionPromptSnoozed then
+            if not sCfg or sCfg.gatherHighlightEnabled == true
+                or (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("gatherHighlightPromptAnswered"))
+                or sCfg.gatherHighlightPromptAnswered == true
+                or Gather.sessionPromptSnoozed
+            then
                 Gather:SyncUnitAndNodeEvents()
                 return
             end
@@ -1425,7 +1440,9 @@ function Gather:Init()
                     Gather:UpdateCharacterProfessions()
                     local sNow = ns.db and ns.db.settings
                     local shouldScan = (sNow ~= nil and sNow.gatherHighlightEnabled == true)
-                        or ((not Gather.sessionPromptSnoozed) and not (sNow and sNow.gatherHighlightPromptAnswered == true))
+                        or ((not Gather.sessionPromptSnoozed)
+                            and not (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("gatherHighlightPromptAnswered"))
+                            and not (sNow and sNow.gatherHighlightPromptAnswered == true))
                     if shouldScan then
                         Gather:ScanProfessionTracking("any_active")
                         Gather:RefreshSoftInteractNode()
@@ -1444,7 +1461,10 @@ function Gather:Init()
             end
             local sNow = ns.db and ns.db.settings
             local active = (sNow ~= nil and sNow.gatherHighlightEnabled == true)
-            if active or ((not Gather.sessionPromptSnoozed) and not (sNow and sNow.gatherHighlightPromptAnswered == true)) then
+            if active or ((not Gather.sessionPromptSnoozed)
+                and not (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("gatherHighlightPromptAnswered"))
+                and not (sNow and sNow.gatherHighlightPromptAnswered == true))
+            then
                 Gather:ScanProfessionTracking("baseline")
             end
             if active then
@@ -1464,7 +1484,10 @@ function Gather:Init()
             end
             local sNow = ns.db and ns.db.settings
             local active = (sNow ~= nil and sNow.gatherHighlightEnabled == true)
-            if active or ((not Gather.sessionPromptSnoozed) and not (sNow and sNow.gatherHighlightPromptAnswered == true)) then
+            if active or ((not Gather.sessionPromptSnoozed)
+                and not (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("gatherHighlightPromptAnswered"))
+                and not (sNow and sNow.gatherHighlightPromptAnswered == true))
+            then
                 Gather:ScanProfessionTracking("new_only")
             end
             if active then

@@ -3143,10 +3143,52 @@ function SkillCombo:GetClassSuggestions()
     return ready, upcoming, classFile, className
 end
 
+function SkillCombo:IsSuggestionDismissed(suggestId)
+    if not suggestId then return false end
+    local sid = tostring(suggestId)
+    local db = GetCharRoot()
+    if db and type(db.skillComboDismissed) == "table" and db.skillComboDismissed[sid] == true then
+        return true
+    end
+    local acct = (type(SocialCentralDB) == "table") and SocialCentralDB.accountTutorials or nil
+    if type(acct) == "table" and type(acct.skillComboDismissed) == "table" and acct.skillComboDismissed[sid] == true then
+        return true
+    end
+    return false
+end
+
+function SkillCombo:HasSuggestionAutoShown(suggestId)
+    if not suggestId then return false end
+    local sid = tostring(suggestId)
+    local acct = (type(SocialCentralDB) == "table") and SocialCentralDB.accountTutorials or nil
+    return (type(acct) == "table" and type(acct.skillComboShown) == "table" and acct.skillComboShown[sid] == true) and true or false
+end
+
+function SkillCombo:MarkSuggestionAutoShown(suggestId)
+    if not suggestId or type(SocialCentralDB) ~= "table" then return end
+    if type(SocialCentralDB.accountTutorials) ~= "table" then
+        SocialCentralDB.accountTutorials = {}
+    end
+    if type(SocialCentralDB.accountTutorials.skillComboShown) ~= "table" then
+        SocialCentralDB.accountTutorials.skillComboShown = {}
+    end
+    SocialCentralDB.accountTutorials.skillComboShown[tostring(suggestId)] = true
+end
+
 function SkillCombo:DismissSuggestion(suggestId)
     if not suggestId then return end
+    local sid = tostring(suggestId)
     local db = GetCharRoot()
-    db.skillComboDismissed[tostring(suggestId)] = true
+    db.skillComboDismissed[sid] = true
+    if type(SocialCentralDB) == "table" then
+        if type(SocialCentralDB.accountTutorials) ~= "table" then
+            SocialCentralDB.accountTutorials = {}
+        end
+        if type(SocialCentralDB.accountTutorials.skillComboDismissed) ~= "table" then
+            SocialCentralDB.accountTutorials.skillComboDismissed = {}
+        end
+        SocialCentralDB.accountTutorials.skillComboDismissed[sid] = true
+    end
     ns:Emit("SKILL_COMBO_UPDATED")
 end
 
@@ -3476,7 +3518,12 @@ function SkillCombo:CheckForNewlyLearnedSuggestions()
     local dismissed = db.skillComboDismissed or {}
     local ready = self:GetClassSuggestions()
     for _, sug in ipairs(ready) do
-        if not sug.alreadySaved and not dismissed[sug.id] and sug.spellA and sug.spellB then
+        if not sug.alreadySaved
+            and not dismissed[sug.id]
+            and not self:IsSuggestionDismissed(sug.id)
+            and not self:HasSuggestionAutoShown(sug.id)
+            and sug.spellA and sug.spellB
+        then
             local nA = NormalizeSpellName(sug.spellA.name)
             local nB = NormalizeSpellName(sug.spellB.name)
             if newlyLearned[nA] or newlyLearned[nB] then

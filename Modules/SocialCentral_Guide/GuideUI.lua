@@ -161,9 +161,7 @@ local function BuildAskIntroSpec(win, manualMode)
         end,
     }
     if not manualMode then
-        spec.skipLabel = G.UiStr("welcomeSpotDisableFuture")
-        spec.showSkipOnLast = true
-        spec.onSkip = function()
+        local function MarkAskTipDone()
             if scNs and scNs.SetAccountTutorialShown then
                 scNs:SetAccountTutorialShown("guideAskTipDismissed", true)
             elseif scNs and scNs.db and scNs.db.settings then
@@ -171,6 +169,19 @@ local function BuildAskIntroSpec(win, manualMode)
             end
             if scNs and scNs.Settings and scNs.Settings.Refresh then
                 pcall(scNs.Settings.Refresh, scNs.Settings)
+            end
+        end
+        spec.skipLabel = G.UiStr("welcomeSpotDisableFuture")
+        spec.showSkipOnLast = true
+        spec.onDisplay = MarkAskTipDone
+        spec.onSkip = MarkAskTipDone
+        spec.onDismissAll = MarkAskTipDone
+        spec.onClose = MarkAskTipDone
+        local origComplete = spec.onComplete
+        spec.onComplete = function()
+            MarkAskTipDone()
+            if type(origComplete) == "function" then
+                pcall(origComplete)
             end
         end
     end

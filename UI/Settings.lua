@@ -5661,9 +5661,23 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
         15
     )
 
+    Search.SetPendingMeta(nil, nil, nil, nil, "bag quest marker overlay badge backpack mochila dica sinal")
+    local utilBagHintsCb = CreateCheckbox(
+        rd, L["Show quest-item hints directly on bags"], utilEarlyStep, -8,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityBagQuestHintsEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityBagQuestHintsEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Bag Quest-Item Hints"],
+        L["Marks quest-starting items and leftover/abandoned quest items right inside your bags (with a corner badge on your backpack when closed). Chromie explains this once per account on first appearance; afterwards only the minimalist bag markers show."],
+        L["Hover a marked item to read details, or click Hide above your open bag to silence one item, a category, or all hints."]
+    )
+
     Search.SetPendingMeta(nil, nil, nil, nil, "quest item bag leftover abandoned completed mochila missao")
     local utilQuestCb = CreateCheckbox(
-        rd, L["Alert on leftover quest items in bags (out of combat)"], utilEarlyStep, -8,
+        rd, L["Leftover / abandoned quest items in bags (bag marker)"], utilBagHintsCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.utilityQuestItemAlertsEnabled ~= false end,
         function(checked)
             ns.db.settings.utilityQuestItemAlertsEnabled = checked
@@ -5671,13 +5685,13 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
             NotifySettingChanged()
         end,
         L["Help: Leftover Quest Items"],
-        L["Checks your bags out of combat for quest items tied to completed or abandoned/failed quests, skipping quest-starter items and items without a clear quest link."],
-        L["Never deletes items automatically. Expand the pill to see the bag and slot or click Ignore Item to silence reusable items forever."]
+        L["Marks items on your bags tied to completed or abandoned/failed quests so you can spot extra items taking up bag space."],
+        L["Never deletes anything automatically. Review the item tooltip or click Hide above the bag to silence this item, a category, or all hints."]
     )
 
     Search.SetPendingMeta(nil, nil, nil, nil, "quest starter item bag inicia missao comienza mision")
     local utilStarterCb = CreateCheckbox(
-        rd, L["Alert on forgotten quest-starting items in bags"], utilQuestCb, -6,
+        rd, L["Quest-starting items in bags (bag marker)"], utilQuestCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.utilityQuestStarterAlertsEnabled ~= false end,
         function(checked)
             ns.db.settings.utilityQuestStarterAlertsEnabled = checked
@@ -5685,13 +5699,27 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
             NotifySettingChanged()
         end,
         L["Help: Forgotten Quest Starters"],
-        L["Alerts you out of combat when your bags contain an item that begins a quest you have not accepted yet, clearly separated from leftover quest items."],
-        L["Open your bags at the shown slot to accept the quest, or click Ignore Item to silence it."]
+        L["Marks items on your bags that begin a quest you have not accepted yet, with a cyan ! badge and pointer arrow."],
+        L["Click the item in your bags to accept its quest, or click Hide above the bag to silence this item or category. The marker vanishes as soon as you accept."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "utility pill mirror quest item starter pilula alerta")
+    local utilQuestPillCb = CreateCheckbox(
+        rd, L["Also show quest items on the Utility Alerts pill"], utilStarterCb, -6,
+        function() return ns.db and ns.db.settings and ns.db.settings.utilityBagQuestHintsShowInPill == true end,
+        function(checked)
+            ns.db.settings.utilityBagQuestHintsShowInPill = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Mirror Quest Hints on Pill"],
+        L["Off by default so quest items appear only as markers directly on your bags. Turn on if you also want them listed inside the floating Utility Alerts pill."],
+        L["Turn on only if you prefer seeing bag quest items in both places."]
     )
 
     Search.SetPendingMeta(nil, nil, nil, nil, "cozy sleeping bag well rested saco dormir cama xp buff")
     local utilBuffCb = CreateCheckbox(
-        rd, L["Alert before Cozy Sleeping Bag buff expires (if in bags)"], utilStarterCb, -6,
+        rd, L["Alert before Cozy Sleeping Bag buff expires (if in bags)"], utilQuestPillCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.utilityBuffAlertsEnabled ~= false end,
         function(checked)
             ns.db.settings.utilityBuffAlertsEnabled = checked
@@ -6145,6 +6173,9 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
             if ns.GatherHighlight and ns.GatherHighlight.SetEnabled then
                 ns.GatherHighlight:SetEnabled(checked, true)
             elseif ns.db and ns.db.settings then
+                if ns.SetAccountTutorialShown then
+                    ns:SetAccountTutorialShown("gatherHighlightPromptAnswered", true)
+                end
                 ns.db.settings.gatherHighlightEnabled = checked
                 ns.db.settings.gatherHighlightPromptAnswered = true
                 if SocialCentralDB and type(SocialCentralDB.settings) == "table" then
@@ -6319,7 +6350,6 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
                 s.gatherHighlightQuickButton = true
                 s.gatherHighlightQuickButtonLock = false
                 s.gatherHighlightSound = false
-                s.gatherHighlightPromptAnswered = false
                 s.flightMapTimesEnabled = true
                 s.flightTimerBarEnabled = true
                 s.keepTrackingEnabled = true
@@ -6332,6 +6362,8 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
                 s.utilityCraftEarlyWarnMin = 0
                 s.utilityQuestItemAlertsEnabled = true
                 s.utilityQuestStarterAlertsEnabled = true
+                s.utilityBagQuestHintsEnabled = true
+                s.utilityBagQuestHintsShowInPill = false
                 s.utilityBuffAlertsEnabled = true
                 s.utilityWellFedAlertsEnabled = true
                 s.utilityWeaponEnchantAlertsEnabled = true
@@ -8741,6 +8773,9 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     }, function()
         return ns.db and ns.db.settings.theme or "blizzard"
     end, function(val)
+        if ns.SetAccountTutorialShown then
+            ns:SetAccountTutorialShown("themeChosen", true)
+        end
         ns.db.settings.theme = val
         ns.db.settings.themeChosen = true
         if ns.Theme then ns.Theme:NotifyChanged() end
@@ -8879,7 +8914,7 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
     refs.sectionTargets.guides = tutorialPromptsCb
 
     local guideAskPromptCb = CreateCheckbox(
-        gn, L["Show Chromie question spotlight when opening Encyclopedia"], tutorialPromptsCb, -4,
+        gn, L["Show Chromie question spotlight on first Encyclopedia visit"], tutorialPromptsCb, -4,
         function()
             return not (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("guideAskTipDismissed"))
         end,
@@ -8892,7 +8927,7 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
             NotifySettingChanged()
         end,
         L["Help: Encyclopedia Open Spotlight"],
-        L["Whenever you open Chromie's Encyclopedia, Chromie highlights the question input bar so you know right away where to type questions or '/sc' commands."],
+        L["The first time your account opens Chromie's Encyclopedia, Chromie highlights the question input bar so you know right away where to type questions or '/sc' commands."],
         L["Uncheck here (or click 'Don't show on future visits' directly inside Chromie's bubble when opening the Encyclopedia) to turn this reminder off — you can still click '?' anytime!"]
     )
 
@@ -9585,7 +9620,7 @@ local function BuildPanelUnsafe()
     local pageHeights = {
         overview = 1480,
         notifications = 3800,
-        radar = 1860,
+        radar = 1960,
         general = 4680,
     }
     local catTabs = {

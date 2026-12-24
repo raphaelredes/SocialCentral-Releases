@@ -848,6 +848,9 @@ local function OpenContextMenu(anchor)
                             end
                         end
                         if opts and opts.previewPrompt then
+                            if ns.SetAccountTutorialShown then
+                                ns:SetAccountTutorialShown("msgPreviewPromptAnswered", true)
+                            end
                             s.msgPreviewPromptAnswered = true
                         end
                         if opts and opts.invalidateUnread and ns.Chat and ns.Chat.InvalidateUnreadCache then
@@ -868,6 +871,9 @@ local function OpenContextMenu(anchor)
                 end, function()
                     if ns.db and ns.db.settings then
                         ns.db.settings.msgPreviewEnabled = not (ns.db.settings.msgPreviewEnabled ~= false)
+                        if ns.SetAccountTutorialShown then
+                            ns:SetAccountTutorialShown("msgPreviewPromptAnswered", true)
+                        end
                         ns.db.settings.msgPreviewPromptAnswered = true
                         ns:Emit("SETTINGS_UPDATED")
                         if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
@@ -1070,6 +1076,9 @@ local function OpenContextMenu(anchor)
                             return ns.db and ns.db.settings and ns.db.settings.lootRollHelperEnabled == true
                         end, function()
                             local nextVal = not (ns.db and ns.db.settings and ns.db.settings.lootRollHelperEnabled == true)
+                            if ns.SetAccountTutorialShown then
+                                ns:SetAccountTutorialShown("lootRollPromptAnswered", true)
+                            end
                             if ns.db and ns.db.settings then
                                 ns.db.settings.lootRollPromptAnswered = true
                                 ns.db.settings.lootRollHelperEnabled = nextVal
@@ -5716,6 +5725,9 @@ end
 local function MpDisableCategory(category)
     local s = ns.db and ns.db.settings
     if not s then return end
+    if ns.SetAccountTutorialShown then
+        ns:SetAccountTutorialShown("msgPreviewPromptAnswered", true)
+    end
     s.msgPreviewPromptAnswered = true
     if category == "WHISPER" then
         s.msgPreviewWhispers = false

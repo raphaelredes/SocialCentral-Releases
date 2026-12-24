@@ -3575,6 +3575,7 @@ local function EnsureMailRecipientPicker()
                         ns.Theme:NotifyElementHiddenByChromie({
                             key = "hidden_mail_alts",
                             title = L["Official Mailbox (Alts)"],
+                            silentRepeatNotice = true,
                             howText = L["To show the 'Alts v' recipient selector above the Mail window again anytime, open Settings -> Summary & Windows (or type /sc)."],
                             settingsTab = "overview",
                             settingsSection = "windows",

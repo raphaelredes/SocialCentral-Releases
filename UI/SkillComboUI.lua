@@ -4103,6 +4103,9 @@ function SkillComboUI:ShowSuggestionWithChromie(payload)
     end
 
     local sug = payload.suggestion
+    if sug.id and ns.SkillCombo and ns.SkillCombo.IsSuggestionDismissed and ns.SkillCombo:IsSuggestionDismissed(sug.id) then
+        return
+    end
     if sug.id and _G.SocialCentralCharDB and type(_G.SocialCentralCharDB.skillComboDismissed) == "table" and _G.SocialCentralCharDB.skillComboDismissed[tostring(sug.id)] then
         return
     end
@@ -4115,10 +4118,16 @@ function SkillComboUI:ShowSuggestionWithChromie(payload)
             return
         end
     end
-    local _, className = ns.SkillCombo:GetPlayerClass()
-    local learnedTxt = payload.learnedName or (sug.spellB and sug.spellB.name) or "?"
     local nameA = (sug.spellA and sug.spellA.name) or "?"
     local nameB = (sug.spellB and sug.spellB.name) or "?"
+    if sug.id and ns.SkillCombo and ns.SkillCombo.HasSuggestionAutoShown and ns.SkillCombo:HasSuggestionAutoShown(sug.id) then
+        if ns.Print then
+            ns:Print(L["New combo available: %s + %s"], nameA, nameB)
+        end
+        return
+    end
+    local _, className = ns.SkillCombo:GetPlayerClass()
+    local learnedTxt = payload.learnedName or (sug.spellB and sug.spellB.name) or "?"
     local whyStr = L[sug.whyKey] or sug.whyKey or ""
     local foreverStr = L[sug.foreverNoteKey] or sug.foreverNoteKey or ""
 
@@ -4132,7 +4141,12 @@ function SkillComboUI:ShowSuggestionWithChromie(payload)
         GetModeDisplayName(sug.defaultMode)
     )
 
-    Theme:ShowNpcGuide({
+    local function MarkSugShown()
+        if sug.id and ns.SkillCombo and ns.SkillCombo.MarkSuggestionAutoShown then
+            ns.SkillCombo:MarkSuggestionAutoShown(sug.id)
+        end
+    end
+    local spec = {
         key = "skill_combo_suggest_" .. tostring(sug.id),
         title = string.format(L["Chromie — %s Advisor"], className or "SocialCentral"),
         skipLabel = L["Later"],
@@ -4143,7 +4157,20 @@ function SkillComboUI:ShowSuggestionWithChromie(payload)
         defaultTarget = function()
             return (SkillComboUI.comboBar and SkillComboUI.comboBar:IsShown()) and SkillComboUI.comboBar or nil
         end,
+        isStillValid = function()
+            if ns.SkillCombo and ns.SkillCombo.IsSuggestionDismissed and ns.SkillCombo:IsSuggestionDismissed(sug.id) then
+                return false
+            end
+            if ns.SkillCombo and ns.SkillCombo.HasSuggestionAutoShown and ns.SkillCombo:HasSuggestionAutoShown(sug.id) then
+                return false
+            end
+            return true
+        end,
+        onDisplay = MarkSugShown,
+        onSkip = MarkSugShown,
+        onClose = MarkSugShown,
         onAction = function()
+            MarkSugShown()
             if s then s.skillComboAutoSuggest = false end
             ns:Emit("SETTINGS_UPDATED")
             if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
@@ -4151,10 +4178,12 @@ function SkillComboUI:ShowSuggestionWithChromie(payload)
             ns:Print(L["Automatic Chromie skill combo suggestions disabled. Re-enable anytime in Settings -> General & Tools."])
         end,
         onMidAction = function()
+            MarkSugShown()
             ns.SkillCombo:DismissSuggestion(sug.id)
             if Theme.HideNpcGuide then Theme:HideNpcGuide() end
         end,
         onComplete = function()
+            MarkSugShown()
             SkillComboUI:LoadSuggestionIntoModal(sug)
         end,
         steps = {
@@ -4171,7 +4200,14 @@ function SkillComboUI:ShowSuggestionWithChromie(payload)
                 text = string.format(L["You can drag any saved combo straight onto Blizzard's official action bars, right-click it to bind a key, or hold %s and drag spells together anytime (out of combat)."], GetModifierLabel(s and s.skillComboModifier)),
             },
         },
-    })
+    }
+    if Theme.QueueNpcIntervention then
+        if Theme:QueueNpcIntervention(spec) then
+            MarkSugShown()
+        end
+    elseif Theme:ShowNpcGuide(spec) then
+        MarkSugShown()
+    end
 end
 
 function SkillComboUI:ShowClassGuideWithChromie(manual)
@@ -4246,6 +4282,7 @@ function SkillComboUI:ShowClassGuideWithChromie(manual)
             end
             return nil
         end,
+        onDisplay = (not isManual) and MarkIntroAcked or nil,
         onAcknowledge = MarkIntroAcked,
         onSkip = MarkIntroAcked,
         onDismissAll = MarkIntroAcked,

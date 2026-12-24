@@ -10936,6 +10936,7 @@ local function BuildEmbeddedHostQuickButton(parent, winKey)
                         Theme:NotifyElementHiddenByChromie({
                             key = "hidden_embed_" .. tostring(disabledKey),
                             title = L["Window Integration"],
+                            silentRepeatNotice = true,
                             howText = L["To show the SocialCentral side tab in this Blizzard window again anytime, open Settings -> Summary & Windows (or type /sc)."],
                             settingsTab = "overview",
                             settingsSection = "windows",
@@ -15464,7 +15465,7 @@ function UI._MaybePromptThemePicker()
     if Theme and Theme.IsWelcomeSetupPending and Theme:IsWelcomeSetupPending() then
         return
     end
-    if ns.db and ns.db.settings and not ns.db.settings.themeChosen then
+    if not ((ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("themeChosen")) or (ns.db and ns.db.settings and ns.db.settings.themeChosen == true)) then
         local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
         if not inCombat and Theme and Theme.ShowThemeWelcomePicker then
             Theme:ShowThemeWelcomePicker()
@@ -15479,7 +15480,7 @@ function UI._maybePromptTabTutorial(tabId)
     if Theme.IsFirstLoadOnboardingActive and Theme:IsFirstLoadOnboardingActive() then
         return
     end
-    if ns.db and ns.db.settings and not ns.db.settings.themeChosen then
+    if not ((ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("themeChosen")) or (ns.db and ns.db.settings and ns.db.settings.themeChosen == true)) then
         return
     end
     if (_G.SocialCentralWelcomeMenu and _G.SocialCentralWelcomeMenu:IsShown())

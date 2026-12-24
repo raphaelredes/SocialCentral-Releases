@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.62"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.62" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.63"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.63" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -369,6 +369,8 @@ local DEFAULTS = {
         utilityCraftEarlyWarnMin = 0,      -- minutes before craft cooldown finishes to alert (0 = ready only)
         utilityQuestItemAlertsEnabled = true, -- alert out of combat about items from completed/abandoned quests
         utilityQuestStarterAlertsEnabled = true, -- alert out of combat about bag items that start an unaccepted quest
+        utilityBagQuestHintsEnabled = true, -- master toggle for direct non-Chromie bag markers on quest starters & leftover items
+        utilityBagQuestHintsShowInPill = false, -- optional mirror to also list quest items inside the floating Utility Alerts pill
         utilityBuffAlertsEnabled = true,   -- alert before tracked personal buffs (e.g. Cozy Sleeping Bag) expire
         utilityWellFedAlertsEnabled = true, -- alert before Well Fed (+5% XP) expires
         utilityWeaponEnchantAlertsEnabled = true, -- alert before temporary weapon enchants expire
@@ -1410,6 +1412,7 @@ local ACCOUNT_TUTORIAL_KEYS = {
     "dungeonLogPromptShown",
     "skillComboIntroAck",
     "talentGuideIntroAck",
+    "talentGuideCelebrateShown",
     "guideAskTipDismissed",
     "utilityAlertsTutorialShown",
     "utilityBuffTutorialShown",
@@ -1417,6 +1420,7 @@ local ACCOUNT_TUTORIAL_KEYS = {
     "utilityCraftTutorialShown",
     "utilityQuestItemTutorialShown",
     "utilityQuestStarterTutorialShown",
+    "bagQuestHintsTutorialShown",
     "utilityDurabilityTutorialShown",
     "utilityBagSpaceTutorialShown",
     "keepTrackingBtnTutorialShown",
@@ -1535,6 +1539,11 @@ ns.RegisterEvent(boot, "ADDON_LOADED", function(_, _, loaded)
     end
     if type(SocialCentralCharDB.lootTrackerSession) ~= "table" then
         SocialCentralCharDB.lootTrackerSession = { startedAt = time(), zone = "", groupSig = "SOLO", items = {}, byKey = {} }
+    end
+    if type(SocialCentralCharDB.utilityAlerts) ~= "table" then
+        SocialCentralCharDB.utilityAlerts = { acceptedItemQuests = {} }
+    elseif type(SocialCentralCharDB.utilityAlerts.acceptedItemQuests) ~= "table" then
+        SocialCentralCharDB.utilityAlerts.acceptedItemQuests = {}
     end
     ApplyDefaults(SocialCentralDB, DEFAULTS)
     if SocialCentralDB.settings and SocialCentralDB.settings.spotterV2Migrated ~= true then

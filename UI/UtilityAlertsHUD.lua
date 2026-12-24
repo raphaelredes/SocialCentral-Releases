@@ -28,6 +28,20 @@ local ACTION_H = 44
 local MAX_NAV_NUMS = 5
 local HUD_TRANSPARENT_ALPHA = 0.35
 
+local BAG_ARROW_TEX = "Interface\\AddOns\\SocialCentral\\Media\\arrow"
+local BAG_CHECK_TEX = "Interface\\Buttons\\UI-CheckBox-Check"
+local BAG_CROSS_TEX = "Interface\\Buttons\\UI-GroupLoot-Pass-Up"
+local BAG_HINT_COLORS = {
+    starter = { 0.22, 0.78, 1.00 },
+    completed = { 0.98, 0.62, 0.18 },
+    abandoned = { 0.96, 0.34, 0.30 },
+}
+local _hookedBagFrames = setmetatable({}, { __mode = "k" })
+local _bagSlotOverlays = {}
+local _backpackBadge = nil
+local _bagHintChip = nil
+local _bagTooltipHooked = false
+
 local function ShouldHideInCombat()
     local s = ns.db and ns.db.settings
     return (not s) or s.utilityAlertsHideInCombat ~= false
@@ -418,6 +432,12 @@ function UtilityAlertsHUD:MaybeShowFirstTimeChromie(alertItem)
                     and not (Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
             end,
             steps = steps,
+            onDisplay = function()
+                MarkTutorialShown("utilityAlertsTutorialShown")
+                if firstCatFlag then
+                    MarkTutorialShown(firstCatFlag)
+                end
+            end,
             onSkip = function()
                 MarkTutorialShown("utilityAlertsTutorialShown")
                 if firstCatFlag then
@@ -453,6 +473,7 @@ function UtilityAlertsHUD:MaybeShowFirstTimeChromie(alertItem)
     local info = CATEGORY_TUTORIAL_INFO[alertItem.kind]
     if not info or IsTutorialShown(info.flag) then return end
     local catKey = info.flag
+    local catKind = alertItem.kind
     local catSettingKey = (alertItem.isWellFed and "utilityWellFedAlertsEnabled") or CATEGORY_SETTING_KEY[alertItem.kind]
     local catTitleKey = info.titleKey
     local isBagSpaceCat = (alertItem.kind == "BAG_SPACE")
@@ -467,9 +488,19 @@ function UtilityAlertsHUD:MaybeShowFirstTimeChromie(alertItem)
         defaultTarget = function() return selfObj.frame end,
         isAnchorVisible = function() return (selfObj.frame and selfObj.frame:IsShown()) == true end,
         isStillValid = function()
-            return (not IsTutorialShown(catKey))
-                and (selfObj.frame and selfObj.frame:IsShown()) == true
-                and not (Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+            if IsTutorialShown(catKey)
+                or not (selfObj.frame and selfObj.frame:IsShown())
+                or (Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+            then
+                return false
+            end
+            local curAlerts = ns.UtilityAlerts and ns.UtilityAlerts:GetAlerts() or {}
+            for _, it in ipairs(curAlerts) do
+                if it.kind == catKind then
+                    return true
+                end
+            end
+            return false
         end,
         steps = {
             {
@@ -478,6 +509,9 @@ function UtilityAlertsHUD:MaybeShowFirstTimeChromie(alertItem)
                 target = function() return selfObj.frame and selfObj.frame.pillBtn or selfObj.frame end,
             },
         },
+        onDisplay = function()
+            MarkTutorialShown(catKey)
+        end,
         onSkip = catSettingKey and function()
             MarkTutorialShown(catKey)
             MuteCategorySetting(catSettingKey, "Alert Type Muted")
@@ -685,6 +719,716 @@ function UtilityAlertsHUD:ApplyTheme()
     end
     if f.closeBtn and Theme.StyleButton then
         Theme:StyleButton(f.closeBtn, "default")
+    end
+end
+
+local function IsBagObjSafe(obj)
+    if obj == nil then return false end
+    if Safe.IsSecret(obj) then return false end
+    if Safe.MethodBool(obj, "IsForbidden") then return false end
+    return true
+end
+
+local function ShouldShowBagHints()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    if s and (s.utilityAlertsEnabled == false or s.utilityBagQuestHintsEnabled == false) then
+        return false
+    end
+    if s and s.utilityQuestStarterAlertsEnabled == false and s.utilityQuestItemAlertsEnabled == false then
+        return false
+    end
+    return true
+end
+
+local function NotifyBagHintChange(msgKey)
+    local cfgLink = (ns.BuildSettingsLink and ns:BuildSettingsLink("radar", "utilityAlerts", L["Settings"])) or L["Settings"]
+    if ns.Print then
+        ns:Print("%s %s", L[msgKey], cfgLink)
+    end
+end
+
+local function HideAllBagOverlays()
+    for i = 1, #_bagSlotOverlays do
+        local ov = _bagSlotOverlays[i]
+        if ov then
+            if ov._arrowAg and ov._arrowAg.Stop then pcall(ov._arrowAg.Stop, ov._arrowAg) end
+            ov:Hide()
+            ov:ClearAllPoints()
+        end
+    end
+    if _backpackBadge then
+        if _backpackBadge._pulseAg and _backpackBadge._pulseAg.Stop then
+            pcall(_backpackBadge._pulseAg.Stop, _backpackBadge._pulseAg)
+        end
+        _backpackBadge:Hide()
+    end
+    if _bagHintChip then
+        _bagHintChip:Hide()
+    end
+    if Theme and Theme.DismissNpcGuideSilently then
+        Theme:DismissNpcGuideSilently("bag_quest_hints_intro")
+    end
+end
+
+local function CollectBlizzardBagFrames()
+    local list = {}
+    local seen = {}
+    local function Add(fr)
+        if not IsBagObjSafe(fr) or seen[fr] then return end
+        seen[fr] = true
+        list[#list + 1] = fr
+    end
+    Add(_G.ContainerFrameCombinedBags)
+    local container = _G.ContainerFrameContainer
+    if IsBagObjSafe(container) and type(container.ContainerFrames) == "table" then
+        for _, fr in ipairs(container.ContainerFrames) do
+            Add(fr)
+        end
+    end
+    for i = 1, 6 do
+        Add(_G["ContainerFrame" .. tostring(i)])
+    end
+    return list
+end
+
+local function AcquireBagSlotOverlay(idx)
+    local ov = _bagSlotOverlays[idx]
+    if ov then return ov end
+
+    ov = CreateFrame("Frame", nil, UIParent)
+    ov:EnableMouse(false)
+    if ov.SetIgnoreParentAlpha then
+        ov:SetIgnoreParentAlpha(false)
+    end
+
+    local bTop = ov:CreateTexture(nil, "OVERLAY", nil, 4)
+    bTop:SetTexture("Interface\\Buttons\\WHITE8X8")
+    bTop:SetHeight(2)
+    bTop:SetPoint("TOPLEFT", ov, "TOPLEFT", 1, -1)
+    bTop:SetPoint("TOPRIGHT", ov, "TOPRIGHT", -1, -1)
+    ov.bTop = bTop
+
+    local bBot = ov:CreateTexture(nil, "OVERLAY", nil, 4)
+    bBot:SetTexture("Interface\\Buttons\\WHITE8X8")
+    bBot:SetHeight(2)
+    bBot:SetPoint("BOTTOMLEFT", ov, "BOTTOMLEFT", 1, 1)
+    bBot:SetPoint("BOTTOMRIGHT", ov, "BOTTOMRIGHT", -1, 1)
+    ov.bBot = bBot
+
+    local bLeft = ov:CreateTexture(nil, "OVERLAY", nil, 4)
+    bLeft:SetTexture("Interface\\Buttons\\WHITE8X8")
+    bLeft:SetWidth(2)
+    bLeft:SetPoint("TOPLEFT", ov, "TOPLEFT", 1, -1)
+    bLeft:SetPoint("BOTTOMLEFT", ov, "BOTTOMLEFT", 1, 1)
+    ov.bLeft = bLeft
+
+    local bRight = ov:CreateTexture(nil, "OVERLAY", nil, 4)
+    bRight:SetTexture("Interface\\Buttons\\WHITE8X8")
+    bRight:SetWidth(2)
+    bRight:SetPoint("TOPRIGHT", ov, "TOPRIGHT", -1, -1)
+    bRight:SetPoint("BOTTOMRIGHT", ov, "BOTTOMRIGHT", -1, 1)
+    ov.bRight = bRight
+
+    local badge = CreateFrame("Frame", nil, ov)
+    badge:EnableMouse(false)
+    badge:SetSize(14, 14)
+    badge:SetPoint("TOPLEFT", ov, "TOPLEFT", -1, 1)
+    local badgeRim = badge:CreateTexture(nil, "OVERLAY", nil, 5)
+    badgeRim:SetTexture("Interface\\Buttons\\WHITE8X8")
+    badgeRim:SetAllPoints(badge)
+    badge.rim = badgeRim
+    local badgeFill = badge:CreateTexture(nil, "OVERLAY", nil, 6)
+    badgeFill:SetTexture("Interface\\Buttons\\WHITE8X8")
+    badgeFill:SetPoint("TOPLEFT", badge, "TOPLEFT", 1, -1)
+    badgeFill:SetPoint("BOTTOMRIGHT", badge, "BOTTOMRIGHT", -1, 1)
+    badgeFill:SetVertexColor(0.06, 0.06, 0.08, 0.94)
+    local badgeTxt = badge:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    badgeTxt:SetPoint("CENTER", badge, "CENTER", 0.5, 0)
+    badgeTxt:SetText("!")
+    badge.txt = badgeTxt
+    local badgeIcon = badge:CreateTexture(nil, "OVERLAY", nil, 7)
+    badgeIcon:SetSize(12, 12)
+    badgeIcon:SetPoint("CENTER", badge, "CENTER", 0, 0)
+    badgeIcon:Hide()
+    badge.icon = badgeIcon
+    ov.badge = badge
+
+    local arrow = ov:CreateTexture(nil, "OVERLAY", nil, 7)
+    arrow:SetSize(10, 10)
+    arrow:SetPoint("BOTTOM", ov, "TOP", 0, -2)
+    arrow:SetTexture(BAG_ARROW_TEX)
+    arrow:SetDesaturated(true)
+    arrow:SetRotation(math.pi)
+    if arrow.CreateAnimationGroup then
+        local okAg, ag = pcall(arrow.CreateAnimationGroup, arrow)
+        if okAg and ag then
+            pcall(ag.SetLooping, ag, "BOUNCE")
+            local okT, tr = pcall(ag.CreateAnimation, ag, "Translation")
+            if okT and tr then
+                if tr.SetOffset then tr:SetOffset(0, 2) end
+                if tr.SetDuration then tr:SetDuration(0.65) end
+                if tr.SetSmoothing then tr:SetSmoothing("IN_OUT") end
+            end
+            ov._arrowAg = ag
+        end
+    end
+    ov.arrow = arrow
+
+    ov:Hide()
+    _bagSlotOverlays[idx] = ov
+    return ov
+end
+
+local function StyleBagSlotOverlay(ov, status)
+    local rgb = BAG_HINT_COLORS[status] or BAG_HINT_COLORS.completed
+    ov.bTop:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.95)
+    ov.bBot:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.95)
+    ov.bLeft:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.95)
+    ov.bRight:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.95)
+    ov.badge.rim:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0)
+    ov.arrow:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.98)
+    if status == "starter" then
+        ov.badge.icon:Hide()
+        ov.badge.txt:SetText("!")
+        ov.badge.txt:SetTextColor(rgb[1], rgb[2], rgb[3], 1.0)
+        ov.badge.txt:Show()
+    elseif status == "completed" then
+        ov.badge.txt:Hide()
+        ov.badge.icon:SetTexture(BAG_CHECK_TEX)
+        ov.badge.icon:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0)
+        ov.badge.icon:Show()
+    else
+        ov.badge.txt:Hide()
+        ov.badge.icon:SetTexture(BAG_CROSS_TEX)
+        ov.badge.icon:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0)
+        ov.badge.icon:Show()
+    end
+end
+
+local function EnsureBackpackBadge()
+    if _backpackBadge then return _backpackBadge end
+    local b = CreateFrame("Frame", "SocialCentralBackpackQuestBadge", UIParent)
+    b:EnableMouse(false)
+    b:SetSize(18, 16)
+    local rim = b:CreateTexture(nil, "OVERLAY", nil, 4)
+    rim:SetTexture("Interface\\Buttons\\WHITE8X8")
+    rim:SetAllPoints(b)
+    b.rim = rim
+    local fill = b:CreateTexture(nil, "OVERLAY", nil, 5)
+    fill:SetTexture("Interface\\Buttons\\WHITE8X8")
+    fill:SetPoint("TOPLEFT", b, "TOPLEFT", 1, -1)
+    fill:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -1, 1)
+    fill:SetVertexColor(0.06, 0.06, 0.08, 0.95)
+    local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fs:SetPoint("CENTER", b, "CENTER", 0.5, 0)
+    b.fs = fs
+    if b.CreateAnimationGroup then
+        local okAg, ag = pcall(b.CreateAnimationGroup, b)
+        if okAg and ag then
+            pcall(ag.SetLooping, ag, "BOUNCE")
+            local okA, a = pcall(ag.CreateAnimation, ag, "Alpha")
+            if okA and a then
+                if a.SetFromAlpha then a:SetFromAlpha(0.78) end
+                if a.SetToAlpha then a:SetToAlpha(1.0) end
+                if a.SetDuration then a:SetDuration(1.1) end
+                if a.SetSmoothing then a:SetSmoothing("IN_OUT") end
+            end
+            b._pulseAg = ag
+        end
+    end
+    b:Hide()
+    _backpackBadge = b
+    return b
+end
+
+local function OpenBagHintMenu(anchorBtn)
+    if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
+    local hints = (ns.UtilityAlerts and ns.UtilityAlerts.GetBagQuestHints) and ns.UtilityAlerts:GetBagQuestHints() or nil
+    local items = (hints and type(hints.list) == "table") and hints.list or {}
+    MenuUtil.CreateContextMenu(anchorBtn, function(_, root)
+        root:CreateTitle(L["Bag Quest Hints"])
+        local maxShow = (#items <= 12) and #items or 10
+        for i = 1, maxShow do
+            local it = items[i]
+            if it and it.itemID then
+                local stTag = (it.status == "starter") and L["Starts a quest"]
+                    or ((it.status == "completed") and L["Completed"] or L["Abandoned / failed"])
+                local hex = (it.status == "starter") and "|cff38c7ff"
+                    or ((it.status == "completed") and "|cfff99e2e" or "|cfff5574c")
+                local shortNm = (Compat and Compat.TruncateUtf8) and Compat.TruncateUtf8(it.name or "?", 24) or tostring(it.name or "?")
+                local lbl = string.format(L["Hide %s"], hex .. shortNm .. "|r") .. " |cff9da7b5(" .. stTag .. ")|r"
+                root:CreateButton(lbl, function()
+                    if ns.UtilityAlerts and ns.UtilityAlerts.IgnoreQuestItem then
+                        ns.UtilityAlerts:IgnoreQuestItem(it.itemID)
+                    end
+                end)
+            end
+        end
+        if #items > maxShow then
+            root:CreateButton(L["Manage all items in Settings..."], function()
+                ns:RunAfterCombat("open_cfg_utility", function()
+                    if ns.Settings and ns.Settings.Open then
+                        ns.Settings:Open("radar", "utilityAlerts")
+                    end
+                end, L["Will finish right after combat ends."])
+            end)
+        end
+        root:CreateDivider()
+        root:CreateCheckbox(
+            L["Show quest-starting item hints"],
+            function()
+                return not ns.db or not ns.db.settings or ns.db.settings.utilityQuestStarterAlertsEnabled ~= false
+            end,
+            function()
+                if ns.db and ns.db.settings then
+                    local nextVal = (ns.db.settings.utilityQuestStarterAlertsEnabled == false)
+                    ns.db.settings.utilityQuestStarterAlertsEnabled = nextVal
+                    if ns.UtilityAlerts and ns.UtilityAlerts.RefreshNow then
+                        ns.UtilityAlerts:RefreshNow(false)
+                    end
+                    if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                    if not nextVal then
+                        NotifyBagHintChange("Quest-starting bag hints hidden.")
+                    end
+                end
+            end
+        )
+        root:CreateCheckbox(
+            L["Show leftover quest item hints"],
+            function()
+                return not ns.db or not ns.db.settings or ns.db.settings.utilityQuestItemAlertsEnabled ~= false
+            end,
+            function()
+                if ns.db and ns.db.settings then
+                    local nextVal = (ns.db.settings.utilityQuestItemAlertsEnabled == false)
+                    ns.db.settings.utilityQuestItemAlertsEnabled = nextVal
+                    if ns.UtilityAlerts and ns.UtilityAlerts.RefreshNow then
+                        ns.UtilityAlerts:RefreshNow(false)
+                    end
+                    if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                    if not nextVal then
+                        NotifyBagHintChange("Leftover quest bag hints hidden.")
+                    end
+                end
+            end
+        )
+        root:CreateDivider()
+        root:CreateButton(L["Hide ALL bag quest hints"], function()
+            if ns.db and ns.db.settings then
+                ns.db.settings.utilityBagQuestHintsEnabled = false
+                if ns.UtilityAlerts and ns.UtilityAlerts.RefreshNow then
+                    ns.UtilityAlerts:RefreshNow(false)
+                end
+                if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                NotifyBagHintChange("Bag quest hints hidden.")
+            end
+        end)
+        local ignoredCnt = (ns.UtilityAlerts and ns.UtilityAlerts.GetIgnoredQuestItemsCount) and ns.UtilityAlerts:GetIgnoredQuestItemsCount() or 0
+        if ignoredCnt > 0 then
+            root:CreateButton(string.format(L["Restore hidden items (%d)"], ignoredCnt), function()
+                local function DoReset()
+                    if ns.UtilityAlerts and ns.UtilityAlerts.ResetIgnoredQuestItems then
+                        ns.UtilityAlerts:ResetIgnoredQuestItems()
+                    end
+                end
+                if ns.UI and ns.UI.OpenConfirmModal then
+                    ns.UI:OpenConfirmModal({
+                        title = L["Reset Ignored Quest Items"],
+                        message = L["Clear your ignored quest-item and quest-starter list so all items can alert again?"],
+                        confirmText = L["Reset"],
+                        confirmVariant = "danger",
+                        onConfirm = DoReset,
+                    })
+                else
+                    DoReset()
+                end
+            end)
+        end
+        root:CreateButton(L["Settings"], function()
+            ns:RunAfterCombat("open_cfg_utility", function()
+                if ns.Settings and ns.Settings.Open then
+                    ns.Settings:Open("radar", "utilityAlerts")
+                end
+            end, L["Will finish right after combat ends."])
+        end)
+    end)
+end
+
+local function ApplyBagHintChipTheme()
+    local chip = _bagHintChip
+    if not chip then return end
+    local p = Theme and Theme.GetPalette and Theme:GetPalette()
+    if Theme and Theme.ApplyBackdrop then
+        Theme:ApplyBackdrop(chip, "window", p)
+    end
+    if chip.hideBtn and Theme and Theme.StyleButton then
+        Theme:StyleButton(chip.hideBtn, "default")
+    end
+    if chip.helpBtn and chip.helpBtn.RefreshTheme then
+        chip.helpBtn:RefreshTheme()
+    end
+    if chip.countFs and p and p.text then
+        chip.countFs:SetTextColor(p.text[1], p.text[2], p.text[3])
+    end
+end
+
+local function EnsureBagHintChip()
+    if _bagHintChip then return _bagHintChip end
+    local chip = CreateFrame("Frame", "SocialCentralBagHintChip", UIParent, "BackdropTemplate")
+    chip:SetSize(160, 24)
+    chip:SetClampedToScreen(true)
+    chip:EnableMouse(true)
+
+    local countFs = chip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    countFs:SetPoint("LEFT", chip, "LEFT", 8, 0)
+    countFs:SetJustifyH("LEFT")
+    countFs:SetWordWrap(false)
+    chip.countFs = countFs
+
+    local helpBtn = nil
+    if Theme and Theme.CreateHelpButton then
+        helpBtn = Theme:CreateHelpButton(
+            chip,
+            L["Bag Quest Hints"],
+            L["Marks quest-starting items (!) and leftover/abandoned quest items directly on your bags (never auto-deletes)."],
+            L["Click Hide to silence one item, a category, or all bag hints. Re-enable anytime in Options -> Radar & Map."],
+            18,
+            { target = chip }
+        )
+        helpBtn:SetPoint("RIGHT", chip, "RIGHT", -5, 0)
+        chip.helpBtn = helpBtn
+    end
+
+    local hideBtn = Theme:CreateButton(chip, 58, 18, L["Hide"], "default")
+    hideBtn:SetPoint("RIGHT", helpBtn or chip, helpBtn and "LEFT" or "RIGHT", helpBtn and -4 or -5, 0)
+    hideBtn:SetScript("OnClick", function(selfBtn)
+        if GameTooltip then GameTooltip:Hide() end
+        OpenBagHintMenu(selfBtn)
+    end)
+    chip.hideBtn = hideBtn
+
+    chip:Hide()
+    _bagHintChip = chip
+    ApplyBagHintChipTheme()
+    return chip
+end
+
+local function EnsureBagFrameHooks()
+    local frames = CollectBlizzardBagFrames()
+    for _, fr in ipairs(frames) do
+        if not _hookedBagFrames[fr] then
+            _hookedBagFrames[fr] = true
+            if type(fr.UpdateItems) == "function" then
+                pcall(hooksecurefunc, fr, "UpdateItems", function()
+                    if UtilityAlertsHUD and UtilityAlertsHUD.RefreshBagQuestHints then
+                        UtilityAlertsHUD:RefreshBagQuestHints()
+                    end
+                end)
+            end
+            if fr.HookScript then
+                pcall(fr.HookScript, fr, "OnShow", function()
+                    if UtilityAlertsHUD and UtilityAlertsHUD.RefreshBagQuestHints then
+                        UtilityAlertsHUD:RefreshBagQuestHints()
+                    end
+                end)
+                pcall(fr.HookScript, fr, "OnHide", function()
+                    if UtilityAlertsHUD and UtilityAlertsHUD.RefreshBagQuestHints then
+                        UtilityAlertsHUD:RefreshBagQuestHints()
+                    end
+                end)
+            end
+        end
+    end
+end
+
+local function AppendBagQuestTooltip(tooltip, data, isLegacyHook)
+    if not tooltip or tooltip ~= _G.GameTooltip then return end
+    if not ShouldShowBagHints() then return end
+    if not (ns.UtilityAlerts and ns.UtilityAlerts.GetBagQuestHints) then return end
+    local hints = ns.UtilityAlerts:GetBagQuestHints()
+    if not hints or (hints.total or 0) <= 0 then return end
+    local itemID = nil
+    if type(data) == "table" and data.id then
+        itemID = Safe.Number(data.id)
+    end
+    if (not itemID) and tooltip.GetItem then
+        local okI, _, link = pcall(tooltip.GetItem, tooltip)
+        if okI then
+            local lnk = Safe.String(link)
+            if lnk then
+                itemID = tonumber(lnk:match("item:(%d+)"))
+            end
+        end
+    end
+    if not itemID or itemID <= 0 then return end
+    local entry = hints.byItemID and hints.byItemID[itemID]
+    if not entry then return end
+    if entry.status == "starter" then
+        tooltip:AddLine("|cff38c7ff[SocialCentral]|r " .. L["Starts a quest (not accepted yet)."], 0.65, 0.90, 1.0, true)
+    elseif entry.status == "completed" then
+        tooltip:AddLine("|cfff99e2e[SocialCentral]|r " .. L["Quest completed — leftover item (review before deleting)."], 1.0, 0.85, 0.55, true)
+    else
+        tooltip:AddLine("|cfff5574c[SocialCentral]|r " .. L["Quest abandoned or failed — review before deleting."], 1.0, 0.65, 0.62, true)
+    end
+    tooltip:AddLine(L["Use Hide above your bag to hide this item, a category, or all hints."], 0.66, 0.72, 0.80, true)
+    if isLegacyHook then
+        pcall(tooltip.Show, tooltip)
+    end
+end
+
+local function InstallBagQuestTooltipHook()
+    if _bagTooltipHooked then return end
+    _bagTooltipHooked = true
+    if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item then
+        pcall(TooltipDataProcessor.AddTooltipPostCall, Enum.TooltipDataType.Item, function(tooltip, data)
+            AppendBagQuestTooltip(tooltip, data, false)
+        end)
+    elseif GameTooltip and GameTooltip.HookScript and GameTooltip:HasScript("OnTooltipSetItem") then
+        GameTooltip:HookScript("OnTooltipSetItem", function(t)
+            AppendBagQuestTooltip(t, nil, true)
+        end)
+    end
+end
+
+local function MaybeShowBagQuestHintsChromie(chipFrame)
+    if IsTutorialShown("bagQuestHintsTutorialShown") then return end
+    if not (Theme and (Theme.QueueNpcIntervention or Theme.ShowNpcGuide)) then return end
+    if Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then return end
+    if not ShouldShowBagHints() then return end
+    if not (chipFrame and chipFrame:IsShown()) then return end
+
+    local spec = {
+        key = "bag_quest_hints_intro",
+        tutorialKey = "bagQuestHintsTutorialShown",
+        title = L["Chromie — Quest Hints on Your Bags"],
+        doneLabel = L["Got it, don't show again"],
+        skipLabel = L["Hide all bag hints"],
+        showSkipOnLast = true,
+        defaultTarget = function() return chipFrame end,
+        isAnchorVisible = function()
+            return ShouldShowBagHints() and (chipFrame and chipFrame:IsShown()) == true
+        end,
+        isStillValid = function()
+            if IsTutorialShown("bagQuestHintsTutorialShown")
+                or not ShouldShowBagHints()
+                or (Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+                or not (chipFrame and chipFrame:IsShown())
+            then
+                return false
+            end
+            local h = (ns.UtilityAlerts and ns.UtilityAlerts.GetBagQuestHints) and ns.UtilityAlerts:GetBagQuestHints() or nil
+            return (h and (h.total or 0) > 0) == true
+        end,
+        steps = {
+            {
+                title = L["Chromie — Quest Hints on Your Bags"],
+                text = L["Cyan (!) marks items that start a quest (vanishing right when you accept); amber/red marks leftover or abandoned quest items. This tip shows only once per account — afterwards you will only see the clean bag markers! Click Hide above your bag anytime to silence one item, a category, or all hints."],
+                target = function() return chipFrame end,
+            },
+        },
+        onDisplay = function()
+            MarkTutorialShown("bagQuestHintsTutorialShown")
+        end,
+        onSkip = function()
+            MarkTutorialShown("bagQuestHintsTutorialShown")
+            if ns.db and ns.db.settings then
+                ns.db.settings.utilityBagQuestHintsEnabled = false
+                if ns.UtilityAlerts and ns.UtilityAlerts.RefreshNow then
+                    ns.UtilityAlerts:RefreshNow(false)
+                end
+                if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
+                NotifyBagHintChange("Bag quest hints hidden.")
+            end
+        end,
+        onClose = function()
+            MarkTutorialShown("bagQuestHintsTutorialShown")
+        end,
+    }
+    if Theme.QueueNpcIntervention then
+        if Theme:QueueNpcIntervention(spec) then
+            MarkTutorialShown("bagQuestHintsTutorialShown")
+        end
+    elseif Theme:ShowNpcGuide(spec) then
+        MarkTutorialShown("bagQuestHintsTutorialShown")
+    end
+end
+
+function UtilityAlertsHUD:RefreshBagQuestHints()
+    if not ShouldShowBagHints() then
+        HideAllBagOverlays()
+        return
+    end
+    EnsureBagFrameHooks()
+    local hints = (ns.UtilityAlerts and ns.UtilityAlerts.GetBagQuestHints) and ns.UtilityAlerts:GetBagQuestHints() or nil
+    if not hints or (hints.total or 0) <= 0 then
+        HideAllBagOverlays()
+        return
+    end
+
+    -- 1. External corner badge on MainMenuBarBackpackButton
+    local bp = _G.MainMenuBarBackpackButton
+    if IsBagObjSafe(bp) and Safe.MethodBool(bp, "IsVisible") then
+        local b = EnsureBackpackBadge()
+        local rgb = (hints.starterCount > 0 and BAG_HINT_COLORS.starter)
+            or (hints.abandonedCount > 0 and BAG_HINT_COLORS.abandoned)
+            or BAG_HINT_COLORS.completed
+        b.rim:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0)
+        b.fs:SetTextColor(rgb[1], rgb[2], rgb[3], 1.0)
+        b.fs:SetText((hints.total > 9) and "9+" or tostring(hints.total))
+        local okS, st = pcall(bp.GetFrameStrata, bp)
+        local bpStrata = (okS and Safe.String(st)) or "MEDIUM"
+        local okL, lv = pcall(bp.GetFrameLevel, bp)
+        local bpLvl = math.min(9900, ((okL and Safe.Number(lv)) or 10) + 12)
+        if b._scStrata ~= bpStrata then
+            b._scStrata = bpStrata
+            b:SetFrameStrata(bpStrata)
+        end
+        if b._scLvl ~= bpLvl then
+            b._scLvl = bpLvl
+            b:SetFrameLevel(bpLvl)
+        end
+        b:ClearAllPoints()
+        b:SetPoint("TOPRIGHT", bp, "TOPRIGHT", 4, 4)
+        b:Show()
+        if b._pulseAg and b._pulseAg.IsPlaying and not b._pulseAg:IsPlaying() then
+            pcall(b._pulseAg.Play, b._pulseAg)
+        end
+    elseif _backpackBadge then
+        if _backpackBadge._pulseAg and _backpackBadge._pulseAg.Stop then
+            pcall(_backpackBadge._pulseAg.Stop, _backpackBadge._pulseAg)
+        end
+        _backpackBadge:Hide()
+    end
+
+    -- 2. Non-blocking slot overlays on open Blizzard bag frames (Combined & Split)
+    local usedIdx = 0
+    local topBagFrame = nil
+    local topBagTop = -1
+    local frames = CollectBlizzardBagFrames()
+    for _, fr in ipairs(frames) do
+        if Safe.MethodBool(fr, "IsVisible") then
+            local okT, fTop = pcall(fr.GetTop, fr)
+            local topVal = (okT and Safe.Number(fTop)) or 0
+            if (not topBagFrame) or topVal > topBagTop then
+                topBagFrame = fr
+                topBagTop = topVal
+            end
+            local btns = {}
+            if type(fr.EnumerateValidItems) == "function" then
+                local okE, iter, state, initVal = pcall(fr.EnumerateValidItems, fr)
+                if okE and type(iter) == "function" then
+                    for btn in iter, state, initVal do
+                        btns[#btns + 1] = btn
+                    end
+                end
+            else
+                local okNm, fName = pcall(fr.GetName, fr)
+                local nm = okNm and Safe.String(fName) or nil
+                if nm and nm ~= "" then
+                    for sIdx = 1, 36 do
+                        local bObj = _G[nm .. "Item" .. tostring(sIdx)]
+                        if bObj then btns[#btns + 1] = bObj end
+                    end
+                end
+            end
+            local okFid, fBagId = pcall(fr.GetID, fr)
+            local fallbackBagId = okFid and Safe.Number(fBagId) or nil
+            for _, btn in ipairs(btns) do
+                if IsBagObjSafe(btn) and Safe.MethodBool(btn, "IsVisible") then
+                    local bagID = nil
+                    if type(btn.GetBagID) == "function" then
+                        local okB, bVal = pcall(btn.GetBagID, btn)
+                        if okB then bagID = Safe.Number(bVal) end
+                    end
+                    if bagID == nil then bagID = fallbackBagId end
+                    local okSl, slVal = pcall(btn.GetID, btn)
+                    local slotID = okSl and Safe.Number(slVal) or nil
+                    if bagID and slotID and bagID >= 0 and bagID <= 4 and slotID >= 1 and C_Container and C_Container.GetContainerItemID then
+                        local okId, rawId = pcall(C_Container.GetContainerItemID, bagID, slotID)
+                        local itemID = okId and Safe.Number(rawId) or nil
+                        local entry = (itemID and hints.byItemID) and hints.byItemID[itemID] or nil
+                        if entry then
+                            usedIdx = usedIdx + 1
+                            local ov = AcquireBagSlotOverlay(usedIdx)
+                            StyleBagSlotOverlay(ov, entry.status)
+                            local okBs, bStrataRaw = pcall(btn.GetFrameStrata, btn)
+                            local bStrata = (okBs and Safe.String(bStrataRaw)) or "HIGH"
+                            local okBl, bLvlRaw = pcall(btn.GetFrameLevel, btn)
+                            local bLvl = math.min(9900, ((okBl and Safe.Number(bLvlRaw)) or 12) + 12)
+                            if ov._scStrata ~= bStrata then
+                                ov._scStrata = bStrata
+                                ov:SetFrameStrata(bStrata)
+                            end
+                            if ov._scLvl ~= bLvl then
+                                ov._scLvl = bLvl
+                                ov:SetFrameLevel(bLvl)
+                            end
+                            ov:ClearAllPoints()
+                            ov:SetAllPoints(btn)
+                            ov:Show()
+                            if ov._arrowAg and ov._arrowAg.IsPlaying and not ov._arrowAg:IsPlaying() then
+                                pcall(ov._arrowAg.Play, ov._arrowAg)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for i = usedIdx + 1, #_bagSlotOverlays do
+        local ov = _bagSlotOverlays[i]
+        if ov then
+            if ov._arrowAg and ov._arrowAg.Stop then pcall(ov._arrowAg.Stop, ov._arrowAg) end
+            ov:Hide()
+            ov:ClearAllPoints()
+        end
+    end
+
+    -- 3. Compact Hide/Help chip above the topmost open bag window
+    if topBagFrame then
+        local chip = EnsureBagHintChip()
+        local parts = {}
+        if hints.starterCount > 0 then
+            parts[#parts + 1] = "|cff38c7ff! " .. tostring(hints.starterCount) .. "|r"
+        end
+        local leftoverCnt = (hints.completedCount or 0) + (hints.abandonedCount or 0)
+        if leftoverCnt > 0 then
+            local hex = (hints.abandonedCount > 0) and "|cfff5574c" or "|cfff99e2e"
+            local tex = (hints.abandonedCount > 0) and BAG_CROSS_TEX or BAG_CHECK_TEX
+            parts[#parts + 1] = "|T" .. tex .. ":12:12:0:0|t " .. hex .. tostring(leftoverCnt) .. "|r"
+        end
+        chip.countFs:SetText(table.concat(parts, "  ·  "))
+        if Theme and Theme.AutoFitButton and chip.hideBtn then
+            Theme:AutoFitButton(chip.hideBtn, 52, 12, 92)
+        end
+        local textW = (chip.countFs.GetStringWidth and chip.countFs:GetStringWidth()) or 40
+        local btnW = (chip.hideBtn and chip.hideBtn.GetWidth and chip.hideBtn:GetWidth()) or 58
+        local helpW = chip.helpBtn and 22 or 0
+        chip:SetWidth(math.max(122, math.ceil(textW + btnW + helpW + 24)))
+        local okCs, cStrataRaw = pcall(topBagFrame.GetFrameStrata, topBagFrame)
+        local cStrata = (okCs and Safe.String(cStrataRaw)) or "HIGH"
+        local okCl, cLvlRaw = pcall(topBagFrame.GetFrameLevel, topBagFrame)
+        local cLvl = math.min(9900, ((okCl and Safe.Number(cLvlRaw)) or 15) + 20)
+        if chip._scStrata ~= cStrata then
+            chip._scStrata = cStrata
+            chip:SetFrameStrata(cStrata)
+        end
+        if chip._scLvl ~= cLvl then
+            chip._scLvl = cLvl
+            chip:SetFrameLevel(cLvl)
+        end
+        chip:ClearAllPoints()
+        chip:SetPoint("BOTTOMRIGHT", topBagFrame, "TOPRIGHT", 0, 3)
+        chip:Show()
+        MaybeShowBagQuestHintsChromie(chip)
+    elseif _bagHintChip then
+        _bagHintChip:Hide()
+        if Theme and Theme.DismissNpcGuideSilently then
+            Theme:DismissNpcGuideSilently("bag_quest_hints_intro")
+        end
     end
 end
 
@@ -1179,6 +1923,12 @@ function UtilityAlertsHUD:Refresh()
             end
         end
     end
+    if self.activeId ~= nil and resolvedIdx == nil then
+        self.drawerOpen = false
+        if IsInCombatNow() then
+            self._pendingBuild = true
+        end
+    end
     self.activeIndex = resolvedIdx or math.max(1, math.min(self.activeIndex or 1, #alerts))
     local item = alerts[self.activeIndex]
     self.activeId = item.id
@@ -1404,6 +2154,19 @@ function UtilityAlertsHUD:Init()
     if Theme and Theme.RegisterListener then
         Theme:RegisterListener(function()
             self:ApplyTheme()
+            ApplyBagHintChipTheme()
+        end)
+    end
+
+    InstallBagQuestTooltipHook()
+    EnsureBagFrameHooks()
+    ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
+        EnsureBagFrameHooks()
+        self:RefreshBagQuestHints()
+    end)
+    if ns.On then
+        ns:On("SETTINGS_UPDATED", function()
+            self:RefreshBagQuestHints()
         end)
     end
 end

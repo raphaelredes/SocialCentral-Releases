@@ -1912,6 +1912,103 @@ local function FormatAfkElapsedText(secRaw)
     return string.format("%02d:%02d", mins, secs)
 end
 
+local AFK_WATCH_ICON = "Interface\\Icons\\INV_Misc_PocketWatch_02"
+local AFK_DOT_TEX = "Interface\\AddOns\\SocialCentral\\Media\\dot"
+local AFK_WHISPER_KEYS = {
+    "I'll watch the timeline while you're gone.",
+    "No rush — time is literally on our side.",
+    "Your future self says to grab some water!",
+    "Even bronze dragons pause for a breather.",
+}
+local AFK_MOTE_SPECS = {
+    { x = 0.28, y = 0.22, sz = 3, dx = 10, dy = 24, dur = 4.6, delay = 0.0, r = 1.00, g = 0.84, b = 0.36, peak = 0.72 },
+    { x = 0.42, y = 0.16, sz = 2, dx = -6, dy = 20, dur = 5.4, delay = 0.9, r = 0.98, g = 0.68, b = 0.24, peak = 0.60 },
+    { x = 0.56, y = 0.26, sz = 3, dx = 8, dy = 22, dur = 4.2, delay = 1.7, r = 0.38, g = 0.88, b = 0.95, peak = 0.58 },
+    { x = 0.72, y = 0.18, sz = 2, dx = -9, dy = 26, dur = 5.8, delay = 0.5, r = 1.00, g = 0.82, b = 0.30, peak = 0.66 },
+    { x = 0.84, y = 0.28, sz = 3, dx = -5, dy = 20, dur = 4.9, delay = 2.2, r = 0.96, g = 0.64, b = 0.22, peak = 0.55 },
+    { x = 0.64, y = 0.34, sz = 2, dx = 11, dy = 18, dur = 3.9, delay = 2.8, r = 1.00, g = 0.88, b = 0.48, peak = 0.68 },
+    { x = 0.35, y = 0.38, sz = 2, dx = 7, dy = 17, dur = 5.1, delay = 1.3, r = 0.35, g = 0.84, b = 0.92, peak = 0.48 },
+    { x = 0.91, y = 0.20, sz = 2, dx = -8, dy = 24, dur = 6.0, delay = 3.1, r = 1.00, g = 0.78, b = 0.30, peak = 0.62 },
+}
+
+local function CreateAfkPulseAg(region, fromA, toA, durSec, startDelay)
+    if not (region and region.CreateAnimationGroup) then return nil end
+    local ag = region:CreateAnimationGroup()
+    ag:SetLooping("REPEAT")
+    local a1 = ag:CreateAnimation("Alpha")
+    a1:SetFromAlpha(fromA)
+    a1:SetToAlpha(toA)
+    a1:SetDuration(durSec)
+    a1:SetSmoothing("IN_OUT")
+    a1:SetOrder(1)
+    if startDelay and startDelay > 0 then
+        a1:SetStartDelay(startDelay)
+    end
+    local a2 = ag:CreateAnimation("Alpha")
+    a2:SetFromAlpha(toA)
+    a2:SetToAlpha(fromA)
+    a2:SetDuration(durSec)
+    a2:SetSmoothing("IN_OUT")
+    a2:SetOrder(2)
+    return ag
+end
+
+local function CreateAfkMoteAg(region, spec)
+    if not (region and region.CreateAnimationGroup) then return nil end
+    local ag = region:CreateAnimationGroup()
+    ag:SetLooping("REPEAT")
+    local move = ag:CreateAnimation("Translation")
+    move:SetOffset(spec.dx, spec.dy)
+    move:SetDuration(spec.dur)
+    move:SetSmoothing("IN_OUT")
+    move:SetOrder(1)
+    if spec.delay and spec.delay > 0 then
+        move:SetStartDelay(spec.delay)
+    end
+    local fadeIn = ag:CreateAnimation("Alpha")
+    fadeIn:SetFromAlpha(0.0)
+    fadeIn:SetToAlpha(spec.peak)
+    fadeIn:SetDuration(spec.dur * 0.40)
+    fadeIn:SetSmoothing("OUT")
+    fadeIn:SetOrder(1)
+    if spec.delay and spec.delay > 0 then
+        fadeIn:SetStartDelay(spec.delay)
+    end
+    local fadeOut = ag:CreateAnimation("Alpha")
+    fadeOut:SetFromAlpha(spec.peak)
+    fadeOut:SetToAlpha(0.0)
+    fadeOut:SetDuration(spec.dur * 0.60)
+    fadeOut:SetSmoothing("IN")
+    fadeOut:SetOrder(1)
+    fadeOut:SetStartDelay((spec.delay or 0) + (spec.dur * 0.40))
+    return ag
+end
+
+local function CreateAfkFiligreeCorner(parent, corner, color)
+    local h = parent:CreateTexture(nil, "OVERLAY", nil, 3)
+    local v = parent:CreateTexture(nil, "OVERLAY", nil, 3)
+    h:SetTexture(WHITE8X8)
+    v:SetTexture(WHITE8X8)
+    h:SetSize(12, 1)
+    v:SetSize(1, 12)
+    h:SetVertexColor(color[1], color[2], color[3], 0.72)
+    v:SetVertexColor(color[1], color[2], color[3], 0.72)
+    if corner == "TOPLEFT" then
+        h:SetPoint("TOPLEFT", parent, "TOPLEFT", 3, -3)
+        v:SetPoint("TOPLEFT", parent, "TOPLEFT", 3, -3)
+    elseif corner == "TOPRIGHT" then
+        h:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -3, -3)
+        v:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -3, -3)
+    elseif corner == "BOTTOMLEFT" then
+        h:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 3, 3)
+        v:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 3, 3)
+    else
+        h:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -3, 3)
+        v:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -3, 3)
+    end
+    return { h = h, v = v }
+end
+
 local function EnsureAfkBannerFrame()
     if WorldChatBubbles._afkBanner then
         return WorldChatBubbles._afkBanner
@@ -1922,60 +2019,179 @@ local function EnsureAfkBannerFrame()
     f:SetFrameStrata("MEDIUM")
     f:SetFrameLevel(45)
     f:SetClampedToScreen(true)
-    f:SetSize(296, 54)
-    f:SetPoint("CENTER", UIParent, "CENTER", 0, 128)
+    f:SetSize(386, 108)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 140)
+    f._gpuAnims = {}
 
+    -- 100% opaque obsidian-bronze base + subtle gradient atmosphere (Rule #12)
     local solidBg = f:CreateTexture(nil, "BACKGROUND", nil, -8)
     solidBg:SetAllPoints()
     solidBg:SetTexture(WHITE8X8)
+    solidBg:SetVertexColor(0.06, 0.05, 0.04, 1.0)
     f._solidOpaqueBg = solidBg
 
-    local topGlow = f:CreateTexture(nil, "ARTWORK", nil, 1)
-    topGlow:SetHeight(2.5)
-    topGlow:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -1)
-    topGlow:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -1)
-    topGlow:SetTexture(WHITE8X8)
-    topGlow:SetVertexColor(1.0, 0.74, 0.22, 0.95)
-    f.topGlow = topGlow
+    local gradBg = f:CreateTexture(nil, "BACKGROUND", nil, -7)
+    gradBg:SetPoint("TOPLEFT", 1, -1)
+    gradBg:SetPoint("BOTTOMRIGHT", -1, 1)
+    gradBg:SetTexture(WHITE8X8)
+    f._gradBg = gradBg
 
-    if topGlow.CreateAnimationGroup then
-        local ag = topGlow:CreateAnimationGroup()
-        ag:SetLooping("REPEAT")
-        local fadeDown = ag:CreateAnimation("Alpha")
-        fadeDown:SetFromAlpha(0.95)
-        fadeDown:SetToAlpha(0.45)
-        fadeDown:SetDuration(1.1)
-        fadeDown:SetOrder(1)
-        local fadeUp = ag:CreateAnimation("Alpha")
-        fadeUp:SetFromAlpha(0.45)
-        fadeUp:SetToAlpha(0.95)
-        fadeUp:SetDuration(1.1)
-        fadeUp:SetOrder(2)
-        f._pulseAnim = ag
+    local warmWash = f:CreateTexture(nil, "BACKGROUND", nil, -6)
+    warmWash:SetSize(152, 106)
+    warmWash:SetPoint("LEFT", f, "LEFT", -18, 0)
+    warmWash:SetTexture(TOAST_GLOW_TEX)
+    warmWash:SetBlendMode("ADD")
+    warmWash:SetVertexColor(0.98, 0.72, 0.22, 0.26)
+    f._warmWash = warmWash
+
+    local innerRim = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    innerRim:SetPoint("TOPLEFT", 4, -4)
+    innerRim:SetPoint("BOTTOMRIGHT", -4, 4)
+    innerRim:EnableMouse(false)
+    if innerRim.SetBackdrop then
+        innerRim:SetBackdrop({ edgeFile = WHITE8X8, edgeSize = 1 })
+        innerRim:SetBackdropBorderColor(0.88, 0.68, 0.26, 0.26)
+    end
+    f._innerRim = innerRim
+
+    -- Split radiant temporal hairline beam on top (center diamond + fading wings)
+    local topWingL = f:CreateTexture(nil, "OVERLAY", nil, 4)
+    topWingL:SetHeight(2)
+    topWingL:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -1)
+    topWingL:SetPoint("RIGHT", f, "TOP", -4, -2)
+    topWingL:SetTexture(WHITE8X8)
+    f._topWingL = topWingL
+
+    local topWingR = f:CreateTexture(nil, "OVERLAY", nil, 4)
+    topWingR:SetHeight(2)
+    topWingR:SetPoint("LEFT", f, "TOP", 4, -2)
+    topWingR:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -1)
+    topWingR:SetTexture(WHITE8X8)
+    f._topWingR = topWingR
+
+    local topDiamond = f:CreateTexture(nil, "OVERLAY", nil, 5)
+    topDiamond:SetSize(7, 7)
+    topDiamond:SetPoint("CENTER", f, "TOP", 0, -2)
+    topDiamond:SetTexture(WHITE8X8)
+    topDiamond:SetBlendMode("ADD")
+    topDiamond:SetRotation(math.pi * 0.25)
+    topDiamond:SetVertexColor(1.0, 0.90, 0.56, 0.95)
+    f._topDiamond = topDiamond
+
+    local topGlowAg = CreateAfkPulseAg(topDiamond, 0.55, 1.0, 1.8, 0)
+    if topGlowAg then f._gpuAnims[#f._gpuAnims + 1] = topGlowAg end
+    f._pulseAnim = topGlowAg
+
+    -- Soft bronze-to-teal bottom shimmer line
+    local botShimmer = f:CreateTexture(nil, "OVERLAY", nil, 3)
+    botShimmer:SetHeight(1)
+    botShimmer:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 16, 1)
+    botShimmer:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -16, 1)
+    botShimmer:SetTexture(WHITE8X8)
+    f._botShimmer = botShimmer
+
+    local botAg = CreateAfkPulseAg(botShimmer, 0.28, 0.80, 2.4, 0.9)
+    if botAg then f._gpuAnims[#f._gpuAnims + 1] = botAg end
+
+    -- Corner filigree ticks
+    local filCol = { 0.95, 0.76, 0.30 }
+    f._corners = {
+        CreateAfkFiligreeCorner(f, "TOPLEFT", filCol),
+        CreateAfkFiligreeCorner(f, "TOPRIGHT", filCol),
+        CreateAfkFiligreeCorner(f, "BOTTOMLEFT", filCol),
+        CreateAfkFiligreeCorner(f, "BOTTOMRIGHT", filCol),
+    }
+
+    -- 8 ultra-light drifting "Sands of Time" GPU motes (zero Lua OnUpdate)
+    f._motes = {}
+    for i = 1, #AFK_MOTE_SPECS do
+        local sp = AFK_MOTE_SPECS[i]
+        local mote = f:CreateTexture(nil, "ARTWORK", nil, 0)
+        mote:SetSize(sp.sz + 2, sp.sz + 2)
+        mote:SetTexture(AFK_DOT_TEX)
+        mote:SetBlendMode("ADD")
+        mote:SetVertexColor(sp.r, sp.g, sp.b, 1.0)
+        mote:SetAlpha(0.0)
+        mote._relX = sp.x
+        mote._relY = sp.y
+        mote:SetPoint("CENTER", f, "BOTTOMLEFT", math.floor(386 * sp.x), math.floor(108 * sp.y))
+        local mAg = CreateAfkMoteAg(mote, sp)
+        if mAg then f._gpuAnims[#f._gpuAnims + 1] = mAg end
+        f._motes[i] = mote
     end
 
-    local iconBox = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    iconBox:SetSize(28, 28)
-    iconBox:SetPoint("LEFT", f, "LEFT", 11, 0)
-    f.iconBox = iconBox
+    -- Left hero pedestal: breathing temporal aura + Chromie 3D medallion (fallback watch icon when Chromie disabled)
+    local halo = f:CreateTexture(nil, "ARTWORK", nil, 1)
+    halo:SetSize(108, 108)
+    halo:SetPoint("LEFT", f, "LEFT", -2, 0)
+    halo:SetTexture(TOAST_GLOW_TEX)
+    halo:SetBlendMode("ADD")
+    halo:SetVertexColor(1.0, 0.78, 0.28, 0.45)
+    f._heroHalo = halo
 
-    local iconAura = iconBox:CreateTexture(nil, "BACKGROUND", nil, 0)
-    iconAura:SetSize(38, 38)
-    iconAura:SetPoint("CENTER", iconBox, "CENTER", 0, 0)
-    iconAura:SetTexture("Interface\\AddOns\\SocialCentral\\Media\\toast-glow")
-    iconAura:SetVertexColor(1.0, 0.74, 0.22, 0.35)
-    f.iconAura = iconAura
+    if halo.CreateAnimationGroup then
+        local hAg = halo:CreateAnimationGroup()
+        hAg:SetLooping("REPEAT")
+        local hA1 = hAg:CreateAnimation("Alpha")
+        hA1:SetFromAlpha(0.26)
+        hA1:SetToAlpha(0.56)
+        hA1:SetDuration(2.2)
+        hA1:SetSmoothing("IN_OUT")
+        hA1:SetOrder(1)
+        local hA2 = hAg:CreateAnimation("Alpha")
+        hA2:SetFromAlpha(0.56)
+        hA2:SetToAlpha(0.26)
+        hA2:SetDuration(2.2)
+        hA2:SetSmoothing("IN_OUT")
+        hA2:SetOrder(2)
+        local hS1 = hAg:CreateAnimation("Scale")
+        if hS1.SetOrigin then pcall(hS1.SetOrigin, hS1, "CENTER", 0, 0) end
+        if hS1.SetScaleFrom then pcall(hS1.SetScaleFrom, hS1, 0.93, 0.93) elseif hS1.SetScale then pcall(hS1.SetScale, hS1, 1.07, 1.07) end
+        if hS1.SetScaleTo then pcall(hS1.SetScaleTo, hS1, 1.07, 1.07) end
+        hS1:SetDuration(2.2)
+        hS1:SetSmoothing("IN_OUT")
+        hS1:SetOrder(1)
+        local hS2 = hAg:CreateAnimation("Scale")
+        if hS2.SetOrigin then pcall(hS2.SetOrigin, hS2, "CENTER", 0, 0) end
+        if hS2.SetScaleFrom then pcall(hS2.SetScaleFrom, hS2, 1.07, 1.07) elseif hS2.SetScale then pcall(hS2.SetScale, hS2, 0.93, 0.93) end
+        if hS2.SetScaleTo then pcall(hS2.SetScaleTo, hS2, 0.93, 0.93) end
+        hS2:SetDuration(2.2)
+        hS2:SetSmoothing("IN_OUT")
+        hS2:SetOrder(2)
+        f._gpuAnims[#f._gpuAnims + 1] = hAg
+    end
 
-    local ico = iconBox:CreateTexture(nil, "OVERLAY", nil, 2)
-    ico:SetSize(20, 20)
-    ico:SetPoint("CENTER", iconBox, "CENTER", 0, 0)
-    ico:SetTexture(_G.FRIENDS_TEXTURE_AFK or "Interface\\FriendsFrame\\StatusIcon-Away")
-    f.ico = ico
+    if Theme and Theme.CreateChromiePortraitMedallion then
+        local port = Theme:CreateChromiePortraitMedallion(f, {
+            size = 78,
+            interactive = false,
+            showNamePill = false,
+        })
+        port:SetPoint("LEFT", f, "LEFT", 13, 0)
+        port:SetFrameLevel((f:GetFrameLevel() or 45) + 4)
+        f.chromiePort = port
+        halo:ClearAllPoints()
+        halo:SetPoint("CENTER", port, "CENTER", 0, 0)
+    else
+        local iconBox = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        iconBox:SetSize(64, 64)
+        iconBox:SetPoint("LEFT", f, "LEFT", 16, 0)
+        iconBox:EnableMouse(false)
+        local ico = iconBox:CreateTexture(nil, "OVERLAY", nil, 2)
+        ico:SetSize(48, 48)
+        ico:SetPoint("CENTER", iconBox, "CENTER", 0, 0)
+        ico:SetTexture(AFK_WATCH_ICON)
+        ico:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        f.iconBox = iconBox
+        f.ico = ico
+    end
 
-    local closeBtn = (Theme and Theme.CreateCloseButton and Theme:CreateCloseButton(f, { size = 20 }))
+    -- Top-right controls: [?] and [X]
+    local closeBtn = (Theme and Theme.CreateCloseButton and Theme:CreateCloseButton(f, { size = 18 }))
         or (Theme and Theme.CreateButton and Theme:CreateButton(f, 18, 18, "X", "default"))
         or CreateFrame("Button", nil, f)
-    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -7, -7)
+    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -9, -9)
+    closeBtn:SetFrameLevel((f:GetFrameLevel() or 45) + 12)
     closeBtn:SetScript("OnClick", function()
         WorldChatBubbles._afkDismissedSession = true
         WorldChatBubbles:HidePlayerAfkBanner()
@@ -1997,27 +2213,72 @@ local function EnsureAfkBannerFrame()
         local helpBtn = Theme:CreateHelpButton(
             f,
             L["Help: On-Screen AFK / LDT Banner"],
-            L["Displays a clear floating SocialCentral status banner above your character whenever you are marked Away (AFK / LDT), replacing repetitive system chat lines."],
+            L["Displays an atmospheric Bronze Dragonflight AFK card with Chromie's 3D portrait, drifting golden sands, a live stopwatch, your custom '/afk' note, and rotating time whispers (replaces repetitive chat lines with lightweight GPU animations)."],
             L["Drag anywhere to reposition (saved per resolution). Type '/afk reason' to display a custom note, move/type '/afk' to return, or click [X] to hide temporarily. Toggle anytime in Settings > Chat."],
-            18
+            16
         )
         helpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
+        helpBtn:SetFrameLevel((f:GetFrameLevel() or 45) + 12)
         f.helpBtn = helpBtn
     end
 
-    local titleFont = (Theme and Theme.GetFontObject and Theme:GetFontObject("header")) or "GameFontNormal"
-    local titleTxt = f:CreateFontString(nil, "OVERLAY", titleFont)
-    titleTxt:SetJustifyH("LEFT")
-    titleTxt:SetPoint("TOPLEFT", iconBox, "TOPRIGHT", 10, -1)
-    titleTxt:SetTextColor(1.0, 0.84, 0.34, 1.0)
-    f.titleTxt = titleTxt
+    local leftReserve = (f.chromiePort and 105) or 94
+    local watchIco = f:CreateTexture(nil, "OVERLAY", nil, 4)
+    watchIco:SetSize(13, 13)
+    watchIco:SetTexture(AFK_WATCH_ICON)
+    watchIco:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    watchIco:SetPoint("TOPLEFT", f, "TOPLEFT", leftReserve, -14)
+    f.watchIco = watchIco
 
-    local subFont = (Theme and Theme.GetFontObject and Theme:GetFontObject("small")) or "GameFontHighlightSmall"
-    local subTxt = f:CreateFontString(nil, "OVERLAY", subFont)
-    subTxt:SetJustifyH("LEFT")
-    subTxt:SetPoint("TOPLEFT", titleTxt, "BOTTOMLEFT", 0, -2)
-    subTxt:SetTextColor(0.86, 0.89, 0.94, 1.0)
-    f.subTxt = subTxt
+    local eyebrowFont = (Theme and Theme.GetFontObject and Theme:GetFontObject("small")) or "GameFontHighlightSmall"
+    local eyebrowTxt = f:CreateFontString(nil, "OVERLAY", eyebrowFont)
+    eyebrowTxt:SetJustifyH("LEFT")
+    eyebrowTxt:SetWordWrap(false)
+    eyebrowTxt:SetPoint("LEFT", watchIco, "RIGHT", 5, 0)
+    eyebrowTxt:SetPoint("RIGHT", f.helpBtn or f.closeBtn, "LEFT", -6, 0)
+    eyebrowTxt:SetTextColor(0.98, 0.80, 0.32, 1.0)
+    f.eyebrowTxt = eyebrowTxt
+
+    local titleFont = (Theme and Theme.GetFontObject and Theme:GetFontObject("header")) or "GameFontNormalLarge"
+    local timerTxt = f:CreateFontString(nil, "OVERLAY", titleFont)
+    timerTxt:SetJustifyH("LEFT")
+    timerTxt:SetWordWrap(false)
+    timerTxt:SetShadowColor(0, 0, 0, 0.92)
+    timerTxt:SetShadowOffset(1, -1)
+    timerTxt:SetPoint("TOPLEFT", watchIco, "BOTTOMLEFT", 0, -2)
+    timerTxt:SetTextColor(1.0, 0.96, 0.84, 1.0)
+    f.timerTxt = timerTxt
+
+    local noteFont = (Theme and Theme.GetFontObject and Theme:GetFontObject("small")) or "GameFontHighlightSmall"
+    local noteTxt = f:CreateFontString(nil, "OVERLAY", noteFont)
+    noteTxt:SetJustifyH("LEFT")
+    noteTxt:SetWordWrap(true)
+    noteTxt:SetPoint("TOPLEFT", timerTxt, "BOTTOMLEFT", 0, -2)
+    noteTxt:SetTextColor(0.95, 0.88, 0.68, 1.0)
+    noteTxt:Hide()
+    f.noteTxt = noteTxt
+
+    local sep = f:CreateTexture(nil, "OVERLAY", nil, 2)
+    sep:SetHeight(1)
+    sep:SetPoint("TOPLEFT", timerTxt, "BOTTOMLEFT", 0, -6)
+    sep:SetPoint("RIGHT", f, "RIGHT", -16, 0)
+    sep:SetTexture(WHITE8X8)
+    f._sep = sep
+
+    local whisperTxt = f:CreateFontString(nil, "OVERLAY", noteFont)
+    whisperTxt:SetJustifyH("LEFT")
+    whisperTxt:SetWordWrap(true)
+    whisperTxt:SetPoint("TOPLEFT", sep, "BOTTOMLEFT", 0, -5)
+    whisperTxt:SetTextColor(0.78, 0.84, 0.90, 0.92)
+    f.whisperTxt = whisperTxt
+
+    local hintTxt = f:CreateFontString(nil, "OVERLAY", noteFont)
+    hintTxt:SetJustifyH("LEFT")
+    hintTxt:SetWordWrap(false)
+    hintTxt:SetPoint("TOPLEFT", whisperTxt, "BOTTOMLEFT", 0, -2)
+    hintTxt:SetTextColor(0.62, 0.68, 0.76, 0.88)
+    hintTxt:SetText(L["Move or type /afk to return"])
+    f.hintTxt = hintTxt
 
     if Theme and Theme.MakeMovable then
         Theme:MakeMovable(f, {
@@ -2025,17 +2286,64 @@ local function EnsureAfkBannerFrame()
             allowLockedRestore = true,
             onReset = function(w)
                 w:ClearAllPoints()
-                w:SetPoint("CENTER", UIParent, "CENTER", 0, 128)
+                w:SetPoint("CENTER", UIParent, "CENTER", 0, 140)
             end,
         })
         if not (Theme.GetSavedWindowPosition and Theme:GetSavedWindowPosition("afk_banner")) then
             f:ClearAllPoints()
-            f:SetPoint("CENTER", UIParent, "CENTER", 0, 128)
+            f:SetPoint("CENTER", UIParent, "CENTER", 0, 140)
         end
     end
 
+    f:HookScript("OnHide", function(selfF)
+        if WorldChatBubbles._afkTicker and WorldChatBubbles._afkTicker.Cancel then
+            WorldChatBubbles._afkTicker:Cancel()
+        end
+        WorldChatBubbles._afkTicker = nil
+        if selfF._gpuAnims then
+            for i = 1, #selfF._gpuAnims do
+                local ag = selfF._gpuAnims[i]
+                if ag and ag.Stop then
+                    pcall(ag.Stop, ag)
+                end
+            end
+        end
+        if selfF.chromiePort and selfF.chromiePort.Clear then
+            selfF.chromiePort:Clear()
+        end
+    end)
+
     WorldChatBubbles._afkBanner = f
     return f
+end
+
+local function ApplyAfkGpuAnims(f, play)
+    if not (f and f._gpuAnims) then return end
+    for i = 1, #f._gpuAnims do
+        local ag = f._gpuAnims[i]
+        if ag then
+            if play then
+                if ag.IsPlaying and not ag:IsPlaying() and ag.Play then
+                    pcall(ag.Play, ag)
+                end
+            else
+                if ag.Stop then
+                    pcall(ag.Stop, ag)
+                end
+            end
+        end
+    end
+end
+
+local function RepositionAfkMotes(f, w, h)
+    if not (f and f._motes) then return end
+    for i = 1, #f._motes do
+        local m = f._motes[i]
+        if m then
+            m:ClearAllPoints()
+            m:SetPoint("CENTER", f, "BOTTOMLEFT", math.floor(w * m._relX), math.floor(h * m._relY))
+        end
+    end
 end
 
 local function LayoutAndStyleAfkBanner(tickerOnly)
@@ -2043,82 +2351,181 @@ local function LayoutAndStyleAfkBanner(tickerOnly)
     if not f then return end
 
     local pal = (Theme and Theme.GetPalette and Theme:GetPalette()) or nil
+    local pKey = tostring(pal and pal.key or "dark")
+    local chromieOn = (not Theme or not Theme.IsChromieAddonEnabled or Theme:IsChromieAddonEnabled()) == true
     local fPath, fSize, fFlags = nil, nil, nil
     if Theme and Theme.GetAddonChatFontSpec then
         fPath, fSize, fFlags = Theme:GetAddonChatFontSpec()
     end
-    local styleSig = tostring(pal and pal.key or "dark") .. ":" .. tostring(fPath or "") .. ":" .. tostring(fSize or 0) .. ":" .. tostring(fFlags or "")
+    local styleSig = pKey .. ":" .. tostring(fPath or "") .. ":" .. tostring(fSize or 0) .. ":" .. tostring(fFlags or "") .. ":" .. (chromieOn and "1" or "0")
     local needStyle = (not tickerOnly) or (f._afkThemeSig ~= styleSig)
     if needStyle then
         f._afkThemeSig = styleSig
-        if Theme and Theme.ApplyBackdrop then
-            Theme:ApplyBackdrop(f, "window", pal)
-            Theme:ApplyBackdrop(f.iconBox, "inset", pal)
+        local acc = (pal and pal.accent) or { 0.96, 0.74, 0.24 }
+        local gc = (pal and (pal.textGold or pal.accent)) or { 1.0, 0.84, 0.34 }
+        local mc = (pal and pal.textMuted) or { 0.66, 0.72, 0.80 }
+        local isBlizz = (pKey == "blizzard")
+        local isDark = (pKey == "dark")
+
+        if f.SetBackdrop then
+            f:SetBackdrop({ edgeFile = WHITE8X8, edgeSize = 1 })
+            f:SetBackdropBorderColor(acc[1], acc[2], acc[3], isBlizz and 0.82 or 0.90)
         end
-        local wBg = pal and pal.windowBg
         if f._solidOpaqueBg then
-            if wBg then
-                f._solidOpaqueBg:SetVertexColor(wBg[1], wBg[2], wBg[3], 1.0)
+            if isDark then
+                f._solidOpaqueBg:SetVertexColor(0.055, 0.068, 0.095, 1.0)
+            elseif isBlizz then
+                f._solidOpaqueBg:SetVertexColor(0.055, 0.048, 0.040, 1.0)
             else
-                f._solidOpaqueBg:SetVertexColor(0.08, 0.09, 0.12, 1.0)
+                f._solidOpaqueBg:SetVertexColor(0.075, 0.060, 0.042, 1.0)
             end
         end
-        if Theme and Theme.StyleButton and f.closeBtn then
-            Theme:StyleButton(f.closeBtn, "default")
+        if f._gradBg and Theme and Theme.ApplySafeGradient then
+            if isDark then
+                Theme:ApplySafeGradient(f._gradBg, "VERTICAL", 0.05, 0.065, 0.095, 0.96, 0.14, 0.125, 0.10, 0.96)
+            elseif isBlizz then
+                Theme:ApplySafeGradient(f._gradBg, "VERTICAL", 0.05, 0.042, 0.032, 0.96, 0.165, 0.122, 0.068, 0.96)
+            else
+                Theme:ApplySafeGradient(f._gradBg, "VERTICAL", 0.065, 0.052, 0.036, 0.96, 0.20, 0.145, 0.078, 0.96)
+            end
         end
-        if f.topGlow and pal then
-            local ac = pal.accent or { 1.0, 0.74, 0.22 }
-            f.topGlow:SetVertexColor(ac[1], ac[2], ac[3], 0.95)
+        if f._innerRim and f._innerRim.SetBackdropBorderColor then
+            f._innerRim:SetBackdropBorderColor(gc[1], gc[2], gc[3], 0.28)
         end
-        if f.titleTxt and pal then
-            local gc = pal.textGold or pal.accent or { 1.0, 0.85, 0.30 }
-            f.titleTxt:SetTextColor(gc[1], gc[2], gc[3])
+        if Theme and Theme.ApplySafeGradient then
+            if f._topWingL then
+                Theme:ApplySafeGradient(f._topWingL, "HORIZONTAL", gc[1], gc[2], gc[3], 0.0, gc[1], gc[2], gc[3], 0.95)
+            end
+            if f._topWingR then
+                Theme:ApplySafeGradient(f._topWingR, "HORIZONTAL", gc[1], gc[2], gc[3], 0.95, gc[1], gc[2], gc[3], 0.0)
+            end
+            if f._botShimmer then
+                Theme:ApplySafeGradient(f._botShimmer, "HORIZONTAL", 0.34, 0.84, 0.92, 0.0, gc[1], gc[2], gc[3], 0.65)
+            end
+            if f._sep then
+                Theme:ApplySafeGradient(f._sep, "HORIZONTAL", gc[1], gc[2], gc[3], 0.62, gc[1], gc[2], gc[3], 0.0)
+            end
         end
-        if f.subTxt and pal and pal.textMuted then
-            f.subTxt:SetTextColor(pal.textMuted[1], pal.textMuted[2], pal.textMuted[3])
+        if f._topDiamond then
+            f._topDiamond:SetVertexColor(1.0, 0.92, 0.62, 0.95)
+        end
+        if f._corners then
+            for _, c in ipairs(f._corners) do
+                c.h:SetVertexColor(gc[1], gc[2], gc[3], 0.78)
+                c.v:SetVertexColor(gc[1], gc[2], gc[3], 0.78)
+            end
+        end
+        if f.eyebrowTxt then
+            f.eyebrowTxt:SetTextColor(gc[1], gc[2], gc[3], 1.0)
+        end
+        if f.hintTxt then
+            f.hintTxt:SetTextColor(mc[1], mc[2], mc[3], 0.90)
+        end
+        if f.helpBtn and f.helpBtn.RefreshTheme then
+            f.helpBtn:RefreshTheme()
         end
         if fPath and fSize then
-            f.titleTxt:SetFont(fPath, math.max(13, math.min(20, fSize + 1)), fFlags or "")
-            f.subTxt:SetFont(fPath, math.max(11, math.min(16, fSize - 1)), fFlags or "")
+            f.eyebrowTxt:SetFont(fPath, math.max(10, math.min(13, fSize - 2)), fFlags or "")
+            f.timerTxt:SetFont(fPath, math.max(24, math.min(30, fSize + 13)), (fFlags and fFlags ~= "") and fFlags or "OUTLINE")
+            f.noteTxt:SetFont(fPath, math.max(11, math.min(14, fSize - 1)), fFlags or "")
+            f.whisperTxt:SetFont(fPath, math.max(10, math.min(13, fSize - 2)), fFlags or "")
+            f.hintTxt:SetFont(fPath, math.max(10, math.min(12, fSize - 3)), fFlags or "")
+        else
+            local baseF = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+            pcall(f.timerTxt.SetFont, f.timerTxt, baseF, 26, "OUTLINE")
         end
     end
 
-    local titleStr = L["Away (AFK)"]
-    local reason = WorldChatBubbles._afkCustomReason
-    if type(reason) == "string" and reason ~= "" and not IsDefaultAfkReason(reason) then
-        titleStr = titleStr .. " · " .. reason
+    local eyebrowStr = string.upper(L["Away (AFK)"])
+    if chromieOn then
+        eyebrowStr = eyebrowStr .. "  |cff47d7ea·  " .. L["Sands of Time"] .. "|r"
     end
-    local titleChanged = (f._lastTitleStr ~= titleStr)
-    if titleChanged then
-        f._lastTitleStr = titleStr
-        f.titleTxt:SetText(titleStr)
+    local eyebrowChanged = (f._lastEyebrowStr ~= eyebrowStr)
+    if eyebrowChanged then
+        f._lastEyebrowStr = eyebrowStr
+        f.eyebrowTxt:SetText(eyebrowStr)
     end
 
     local enteredAt = WorldChatBubbles._afkEnteredAt or time()
-    local elapsedStr = FormatAfkElapsedText(math.max(0, time() - enteredAt))
+    local elapsedSec = math.max(0, time() - enteredAt)
+    local elapsedStr = FormatAfkElapsedText(elapsedSec)
     local elapsedChanged = (f._lastElapsedStr ~= elapsedStr)
     local elapsedLenChanged = (#elapsedStr ~= (f._lastElapsedLen or -1))
     if elapsedChanged then
         f._lastElapsedStr = elapsedStr
         f._lastElapsedLen = #elapsedStr
-        f.subTxt:SetText(string.format(L["Away for %s · Move or type /afk to return"], elapsedStr))
+        f.timerTxt:SetText(elapsedStr)
     end
 
-    if needStyle or titleChanged or elapsedLenChanged then
-        f.titleTxt:SetWidth(0)
-        f.subTxt:SetWidth(0)
-        local tw1 = (f.titleTxt.GetUnboundedStringWidth and f.titleTxt:GetUnboundedStringWidth()) or f.titleTxt:GetStringWidth() or 120
-        local tw2 = (f.subTxt.GetUnboundedStringWidth and f.subTxt:GetUnboundedStringWidth()) or f.subTxt:GetStringWidth() or 180
-        local maxTextW = math.min(420, math.max(150, math.ceil(math.max(tw1 + 44, tw2))))
-        f.titleTxt:SetWidth(math.max(120, maxTextW - 44))
-        f.subTxt:SetWidth(maxTextW)
+    local reason = WorldChatBubbles._afkCustomReason
+    local hasReason = (type(reason) == "string" and reason ~= "" and not IsDefaultAfkReason(reason))
+    local noteStr = hasReason and ('"' .. reason .. '"') or ""
+    local noteChanged = (f._lastNoteStr ~= noteStr)
+    if noteChanged then
+        f._lastNoteStr = noteStr
+        if hasReason then
+            f.noteTxt:SetText(noteStr)
+            f.noteTxt:Show()
+            f._sep:ClearAllPoints()
+            f._sep:SetPoint("TOPLEFT", f.noteTxt, "BOTTOMLEFT", 0, -6)
+            f._sep:SetPoint("RIGHT", f, "RIGHT", -16, 0)
+        else
+            f.noteTxt:Hide()
+            f.noteTxt:SetText("")
+            f._sep:ClearAllPoints()
+            f._sep:SetPoint("TOPLEFT", f.timerTxt, "BOTTOMLEFT", 0, -6)
+            f._sep:SetPoint("RIGHT", f, "RIGHT", -16, 0)
+        end
+    end
 
-        local th1 = math.max(16, math.ceil(f.titleTxt:GetStringHeight() or 16))
-        local th2 = math.max(14, math.ceil(f.subTxt:GetStringHeight() or 14))
-        local boxW = math.max(264, maxTextW + 66)
-        local boxH = math.max(52, th1 + th2 + 20)
+    local whisperIdx = (math.floor(elapsedSec / 25) % #AFK_WHISPER_KEYS) + 1
+    local whisperStr = chromieOn and L[AFK_WHISPER_KEYS[whisperIdx]] or ""
+    local whisperChanged = (f._lastWhisperStr ~= whisperStr)
+    if whisperChanged then
+        f._lastWhisperStr = whisperStr
+        if chromieOn then
+            f.whisperTxt:SetText(whisperStr)
+            f.whisperTxt:Show()
+            f.hintTxt:ClearAllPoints()
+            f.hintTxt:SetPoint("TOPLEFT", f.whisperTxt, "BOTTOMLEFT", 0, -2)
+        else
+            f.whisperTxt:Hide()
+            f.whisperTxt:SetText("")
+            f.hintTxt:ClearAllPoints()
+            f.hintTxt:SetPoint("TOPLEFT", f._sep, "BOTTOMLEFT", 0, -5)
+        end
+    end
+
+    if needStyle or eyebrowChanged or elapsedLenChanged or noteChanged or whisperChanged then
+        local leftReserve = (f.chromiePort and 105) or 94
+        local rightPad = 20
+        f.timerTxt:SetWidth(0)
+        f.noteTxt:SetWidth(0)
+        f.whisperTxt:SetWidth(0)
+        f.hintTxt:SetWidth(0)
+        local wEye = ((f.eyebrowTxt.GetUnboundedStringWidth and f.eyebrowTxt:GetUnboundedStringWidth()) or f.eyebrowTxt:GetStringWidth() or 120) + 56
+        local wTim = (f.timerTxt.GetUnboundedStringWidth and f.timerTxt:GetUnboundedStringWidth()) or f.timerTxt:GetStringWidth() or 90
+        local wNote = hasReason and ((f.noteTxt.GetUnboundedStringWidth and f.noteTxt:GetUnboundedStringWidth()) or f.noteTxt:GetStringWidth() or 120) or 0
+        local wWhisp = chromieOn and ((f.whisperTxt.GetUnboundedStringWidth and f.whisperTxt:GetUnboundedStringWidth()) or f.whisperTxt:GetStringWidth() or 180) or 0
+        local wHint = (f.hintTxt.GetUnboundedStringWidth and f.hintTxt:GetUnboundedStringWidth()) or f.hintTxt:GetStringWidth() or 160
+        local textW = math.min(340, math.max(228, math.ceil(math.max(wEye, wTim, wNote, wWhisp, wHint))))
+
+        f.timerTxt:SetWidth(textW)
+        if hasReason then f.noteTxt:SetWidth(textW) end
+        if chromieOn then f.whisperTxt:SetWidth(textW) end
+        f.hintTxt:SetWidth(textW)
+
+        local hEye = math.max(14, math.ceil(f.eyebrowTxt:GetStringHeight() or 14))
+        local hTim = math.max(26, math.ceil(f.timerTxt:GetStringHeight() or 26))
+        local hNote = hasReason and (math.max(13, math.ceil(f.noteTxt:GetStringHeight() or 13)) + 2) or 0
+        local hWhisp = chromieOn and (math.max(13, math.ceil(f.whisperTxt:GetStringHeight() or 13)) + 2) or 0
+        local hHint = math.max(12, math.ceil(f.hintTxt:GetStringHeight() or 12))
+        local boxW = math.max(368, leftReserve + textW + rightPad)
+        local boxH = math.max(106, 14 + hEye + 2 + hTim + hNote + 12 + hWhisp + hHint + 14)
+
         if math.abs((f:GetWidth() or 0) - boxW) > 1 or math.abs((f:GetHeight() or 0) - boxH) > 1 then
             f:SetSize(boxW, boxH)
+            RepositionAfkMotes(f, boxW, boxH)
         end
         if f:IsShown() and (not f._scDragging) and Theme and Theme.ClampFrameToScreen then
             Theme:ClampFrameToScreen(f, 8)
@@ -2137,8 +2544,9 @@ function WorldChatBubbles:HidePlayerAfkBanner()
     StopAfkTicker()
     local f = self._afkBanner
     if f then
-        if f._pulseAnim and f._pulseAnim.Stop then
-            f._pulseAnim:Stop()
+        ApplyAfkGpuAnims(f, false)
+        if f.chromiePort and f.chromiePort.Clear then
+            f.chromiePort:Clear()
         end
         if f:IsShown() then
             f:Hide()
@@ -2153,17 +2561,29 @@ function WorldChatBubbles:ShowPlayerAfkBanner()
     end
     local f = EnsureAfkBannerFrame()
     LayoutAndStyleAfkBanner()
-    if not f:IsShown() then
+    local wasHidden = not f:IsShown()
+    if wasHidden then
         local restored = Theme and Theme.RestoreWindowPosition and Theme:RestoreWindowPosition(f, "afk_banner", false, { allowLockedRestore = true })
         if not restored then
             f:ClearAllPoints()
-            f:SetPoint("CENTER", UIParent, "CENTER", 0, 128)
+            f:SetPoint("CENTER", UIParent, "CENTER", 0, 140)
         end
         f:Show()
     end
-    if f._pulseAnim and not f._pulseAnim:IsPlaying() then
-        f._pulseAnim:Play()
+    if f.chromiePort then
+        if f.chromiePort.SyncLevels then
+            f.chromiePort:SyncLevels()
+        end
+        local chromieOn = (not Theme or not Theme.IsChromieAddonEnabled or Theme:IsChromieAddonEnabled()) == true
+        if chromieOn and (wasHidden or (f.chromiePort.model and not f.chromiePort.model._loadedOk)) then
+            if f.chromiePort.LoadModel then
+                f.chromiePort:LoadModel()
+            end
+        elseif not chromieOn and f.chromiePort.Clear then
+            f.chromiePort:Clear()
+        end
     end
+    ApplyAfkGpuAnims(f, true)
     if not self._afkTicker and C_Timer and C_Timer.NewTicker then
         self._afkTicker = C_Timer.NewTicker(1.0, function()
             if not WorldChatBubbles._afkActive or not WorldChatBubbles:IsPlayerAfkBannerEnabled() or WorldChatBubbles._afkDismissedSession then

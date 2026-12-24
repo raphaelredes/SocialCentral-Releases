@@ -1832,12 +1832,22 @@ function TalentGuideUI:Init()
             if Theme and Theme.IsNpcGuideShown and Theme:IsNpcGuideShown("talent_guide_window") then
                 if unspent > 0 or hasPending then
                     TalentGuideUI:ShowInWindowChromieGuide(true)
-                elseif (committedIncreased or appliedPending) and TG:IsChromieAvailable() then
+                elseif (committedIncreased or appliedPending) and TG:IsChromieAvailable()
+                    and not (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("talentGuideCelebrateShown"))
+                then
+                    if ns.SetAccountTutorialShown then
+                        ns:SetAccountTutorialShown("talentGuideCelebrateShown", true)
+                    end
                     local keyTxt = TG:GetTalentKeybind()
                     Theme:ShowNpcGuide({
                         key = "talent_guide_celebrate",
                         manual = true,
                         doneLabel = L["Got it!"],
+                        onClose = function()
+                            if ns.SetAccountTutorialShown then
+                                ns:SetAccountTutorialShown("talentGuideCelebrateShown", true)
+                            end
+                        end,
                         steps = {
                             {
                                 title = L["Great job! You learned a new talent!"],

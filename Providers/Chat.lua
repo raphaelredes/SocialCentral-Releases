@@ -19713,6 +19713,135 @@ function Chat:IsPlayerAddonConfirmed(targetOrKey, bnetAccountID)
     return false
 end
 
+function Chat:GetKnownAddonPeersList()
+    local myFac = Compat and Compat.PlayerFaction and Compat.PlayerFaction() or nil
+    local now = time()
+    local byKey = {}
+
+    local function UpsertPeer(rawKey, rawName, ver, lastSeenAt, verifiedNow, sourceTag, classHint)
+        local parsed = (Compat and Compat.ParseCharacterName) and Compat.ParseCharacterName(rawName or rawKey) or nil
+        local lk = (parsed and parsed.lookupKey) or (type(rawKey) == "string" and rawKey:lower()) or nil
+        if not lk or lk == "" then return end
+        local disp = (parsed and parsed.displayName and parsed.displayName ~= "" and parsed.displayName) or rawName or rawKey
+        if not disp or disp == "" or (Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(disp)) then
+            return
+        end
+        if Compat and Compat.IsMe and Compat.IsMe(disp) then
+            return
+        end
+        local peerFac = (self.GetKnownCharacterFaction and self:GetKnownCharacterFaction(disp, nil, nil)) or nil
+        if myFac and peerFac and peerFac ~= myFac then
+            return
+        end
+        local cleanVer = (type(ver) == "string" and ver ~= "" and ver) or "SC"
+        local ts = tonumber(lastSeenAt) or 0
+        if (not verifiedNow) and PEER_TTL_SECONDS and ts > 0 and (now - ts) > PEER_TTL_SECONDS then
+            return
+        end
+        local existing = byKey[lk]
+        if existing then
+            if verifiedNow then existing.verifiedNow = true end
+            if ts > (existing.lastSeenAt or 0) then existing.lastSeenAt = ts end
+            if cleanVer ~= "SC" and (not existing.version or existing.version == "SC") then
+                existing.version = cleanVer
+            end
+            if (not existing.classFile or existing.classFile == "") and type(classHint) == "string" and classHint ~= "" then
+                existing.classFile = classHint
+            end
+            if parsed and parsed.surname and parsed.surname ~= "" and (not existing.hasSurname) then
+                existing.displayName = parsed.displayName
+                existing.hasSurname = true
+            end
+            if (not existing.sourceTag or existing.sourceTag == "") and sourceTag then
+                existing.sourceTag = sourceTag
+            end
+            return
+        end
+        local cls = (type(classHint) == "string" and classHint ~= "" and classHint)
+            or (LookupClassFromCache and LookupClassFromCache(lk))
+            or nil
+        local bInfo = (ns.Social and ns.Social.GetBNetLinkInfo) and ns.Social:GetBNetLinkInfo(lk) or nil
+        local isFriend = (Compat and Compat.IsCharacterFriend and Compat.IsCharacterFriend(disp)) == true
+        local firstNm = (parsed and parsed.firstName and parsed.firstName ~= "" and parsed.firstName) or disp
+        local isGuild = (Compat and Compat.IsGuildMember and Compat.IsGuildMember(firstNm, nil, disp)) == true
+        byKey[lk] = {
+            key = "sc:" .. lk,
+            lookupKey = lk,
+            displayName = disp,
+            hasSurname = (parsed and parsed.surname and parsed.surname ~= "") == true,
+            hasCharacterName = true,
+            classFile = cls,
+            faction = peerFac or myFac,
+            version = cleanVer,
+            lastSeenAt = ts,
+            verifiedNow = (verifiedNow == true),
+            online = (verifiedNow == true),
+            sourceTag = sourceTag or "",
+            isScPeer = true,
+            bnetAccountID = bInfo and bInfo.bnetAccountID or nil,
+            bnetName = bInfo and bInfo.bnetName or nil,
+            sources = {
+                sc = true,
+                friend = isFriend,
+                guild = isGuild,
+                bnet = (bInfo ~= nil and bInfo.bnetAccountID ~= nil),
+            },
+        }
+    end
+
+    if type(self.sessionPeers) == "table" then
+        for lk, rec in pairs(self.sessionPeers) do
+            if type(rec) == "table" then
+                local disp = (ResolveChatSenderDisplay and ResolveChatSenderDisplay(lk, nil, nil)) or lk
+                UpsertPeer(lk, disp, rec.version, now, true, rec.source)
+            end
+        end
+    end
+    if ns.Clan and type(ns.Clan.peerVersions) == "table" then
+        local srcMap = ns.Clan.peerChatSources
+        for lk, ver in pairs(ns.Clan.peerVersions) do
+            local disp = (ResolveChatSenderDisplay and ResolveChatSenderDisplay(lk, nil, nil)) or lk
+            UpsertPeer(lk, disp, ver, now, true, srcMap and srcMap[lk] or "SC")
+        end
+    end
+    local savedPeers = GetAddonPeersScopeTable()
+    if type(savedPeers) == "table" then
+        for lk, rec in pairs(savedPeers) do
+            if type(rec) == "table" then
+                UpsertPeer(lk, rec.name or lk, rec.version, rec.lastSeenAt, false, "SAVED")
+            end
+        end
+    end
+    local clanBucket = (Store and Store.GetClanScopeData) and Store:GetClanScopeData() or nil
+    if clanBucket and type(clanBucket.peers) == "table" then
+        for lk, rec in pairs(clanBucket.peers) do
+            if type(rec) == "table" then
+                UpsertPeer(lk, rec.displayName or rec.name or lk, rec.version, rec.updatedAt, false, "GUILD", rec.classFile)
+            end
+        end
+    end
+
+    local out = {}
+    for _, row in pairs(byKey) do
+        out[#out + 1] = row
+    end
+    table.sort(out, function(a, b)
+        if a.verifiedNow ~= b.verifiedNow then
+            return a.verifiedNow == true
+        end
+        local ta, tb = (a.lastSeenAt or 0), (b.lastSeenAt or 0)
+        if ta ~= tb then
+            return ta > tb
+        end
+        local na, nb = (a.displayName or ""):lower(), (b.displayName or ""):lower()
+        if na ~= nb then
+            return na < nb
+        end
+        return tostring(a.lookupKey or "") < tostring(b.lookupKey or "")
+    end)
+    return out
+end
+
 function Chat:GetLookupKeyAddonBadge(lookupKey)
     if not lookupKey or lookupKey == "" then return "" end
     if self:IsLookupKeyVerified(lookupKey) then

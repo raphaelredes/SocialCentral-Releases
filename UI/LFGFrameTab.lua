@@ -2124,6 +2124,7 @@ local function CreateRightSideTab(parent, name, lastNative, tooltipTitle, toolti
                             ns.Theme:NotifyElementHiddenByChromie({
                                 key = "hidden_embed_" .. tostring(disabledSetting),
                                 title = L["Window Integration"],
+                                silentRepeatNotice = true,
                                 howText = L["To show the SocialCentral side tab in this Blizzard window again anytime, open Settings -> Summary & Windows (or type /sc)."],
                                 settingsTab = "overview",
                                 settingsSection = "windows",
@@ -9754,6 +9755,7 @@ local function BuildLfgQuickOptionsMenu(root, includeMirrorOption)
             ns.Theme:NotifyElementHiddenByChromie({
                 key = "hidden_embed_lfg",
                 title = L["Group Finder (I)"],
+                silentRepeatNotice = true,
                 howText = L["To show SocialCentral inside Group Finder (I) again anytime, open Settings -> Summary & Windows (or type /sc)."],
                 settingsTab = "overview",
                 settingsSection = "windows",
@@ -13441,6 +13443,7 @@ function LFGFrameTab:PopulateOfficialChatMenu(root, opts)
                 ns.Theme:NotifyElementHiddenByChromie({
                     key = "hidden_official_chat_btn",
                     title = L["Official Chat [SC] Button"],
+                    silentRepeatNotice = true,
                     howText = L["To show the quick [SC] button on Official Chat again anytime, open Settings -> General & Tools (or type /sc)."],
                     settingsTab = "general",
                     settingsSection = "official",
@@ -13473,6 +13476,7 @@ function LFGFrameTab:PopulateOfficialChatMenu(root, opts)
                 ns.Theme:NotifyElementHiddenByChromie({
                     key = "hidden_official_chat_enh",
                     title = L["Official Chat Enhancements"],
+                    silentRepeatNotice = true,
                     howText = L["To re-enable Official Chat enhancements anytime, open Settings -> General & Tools (or type /sc)."],
                     settingsTab = "general",
                     settingsSection = "official",
@@ -13867,6 +13871,7 @@ function LFGFrameTab:AttachProfessionButton()
                         ns.Theme:NotifyElementHiddenByChromie({
                             key = "hidden_embed_prof",
                             title = L["Professions"],
+                            silentRepeatNotice = true,
                             howText = L["To show the SocialCentral [SC] helper inside your Profession windows again anytime, open Settings -> Summary & Windows (or type /sc)."],
                             settingsTab = "overview",
                             settingsSection = "windows",
@@ -14164,9 +14169,20 @@ function LFGFrameTab:ApplyShortcutAutoOpenChoice(winKey, openAddonDirectly, appl
     end
 
     local openFlag = (openAddonDirectly == true)
+    if type(SocialCentralDB) == "table" then
+        if type(SocialCentralDB.accountTutorials) ~= "table" then
+            SocialCentralDB.accountTutorials = {}
+        end
+        if type(SocialCentralDB.accountTutorials.shortcutPromptAnswered) ~= "table" then
+            SocialCentralDB.accountTutorials.shortcutPromptAnswered = {}
+        end
+    end
     for _, k in ipairs(targets) do
         s.shortcutAutoOpenAddon[k] = openFlag
         s.shortcutPromptAnswered[k] = true
+        if type(SocialCentralDB) == "table" and type(SocialCentralDB.accountTutorials) == "table" and type(SocialCentralDB.accountTutorials.shortcutPromptAnswered) == "table" then
+            SocialCentralDB.accountTutorials.shortcutPromptAnswered[k] = true
+        end
         self._shortcutPromptDismissed[k] = nil
     end
 
@@ -14257,7 +14273,9 @@ function LFGFrameTab:ShowShortcutAutoOpenPrompt(winKey, hostFrame)
         end,
         isStillValid = function()
             local curS = ns.db and ns.db.settings
-            local ans = curS and type(curS.shortcutPromptAnswered) == "table" and curS.shortcutPromptAnswered[winKey] == true
+            local acctTut = (type(SocialCentralDB) == "table" and type(SocialCentralDB.accountTutorials) == "table") and SocialCentralDB.accountTutorials.shortcutPromptAnswered or nil
+            local ans = (acctTut and acctTut[winKey] == true)
+                or (curS and type(curS.shortcutPromptAnswered) == "table" and curS.shortcutPromptAnswered[winKey] == true)
             local dis = LFGFrameTab._shortcutPromptDismissed and LFGFrameTab._shortcutPromptDismissed[winKey] == true
             return (not ans) and (not dis)
         end,
@@ -14324,6 +14342,22 @@ function LFGFrameTab:ShowShortcutAutoOpenPrompt(winKey, hostFrame)
             if not decided then
                 LFGFrameTab._shortcutPromptDismissed = LFGFrameTab._shortcutPromptDismissed or {}
                 LFGFrameTab._shortcutPromptDismissed[winKey] = true
+                local curS = ns.db and ns.db.settings
+                if curS then
+                    if type(curS.shortcutPromptAnswered) ~= "table" then
+                        curS.shortcutPromptAnswered = { O = false, I = false, J = false, C = false }
+                    end
+                    curS.shortcutPromptAnswered[winKey] = true
+                end
+                if type(SocialCentralDB) == "table" then
+                    if type(SocialCentralDB.accountTutorials) ~= "table" then
+                        SocialCentralDB.accountTutorials = {}
+                    end
+                    if type(SocialCentralDB.accountTutorials.shortcutPromptAnswered) ~= "table" then
+                        SocialCentralDB.accountTutorials.shortcutPromptAnswered = {}
+                    end
+                    SocialCentralDB.accountTutorials.shortcutPromptAnswered[winKey] = true
+                end
             end
         end,
     }
@@ -14364,7 +14398,9 @@ function LFGFrameTab:HandleOfficialShortcutOpen(winKey, hostFrame, openSeq)
     end
 
     local s = ns.db and ns.db.settings
-    local answered = s and type(s.shortcutPromptAnswered) == "table" and s.shortcutPromptAnswered[winKey] == true
+    local acctTut = (type(SocialCentralDB) == "table" and type(SocialCentralDB.accountTutorials) == "table") and SocialCentralDB.accountTutorials.shortcutPromptAnswered or nil
+    local answered = (acctTut and acctTut[winKey] == true)
+        or (s and type(s.shortcutPromptAnswered) == "table" and s.shortcutPromptAnswered[winKey] == true)
     local autoOpen = s and type(s.shortcutAutoOpenAddon) == "table" and s.shortcutAutoOpenAddon[winKey] == true
     if autoOpen then
         if s and not answered then
@@ -14372,6 +14408,15 @@ function LFGFrameTab:HandleOfficialShortcutOpen(winKey, hostFrame, openSeq)
                 s.shortcutPromptAnswered = { O = false, I = false, J = false, C = false }
             end
             s.shortcutPromptAnswered[winKey] = true
+            if type(SocialCentralDB) == "table" then
+                if type(SocialCentralDB.accountTutorials) ~= "table" then
+                    SocialCentralDB.accountTutorials = {}
+                end
+                if type(SocialCentralDB.accountTutorials.shortcutPromptAnswered) ~= "table" then
+                    SocialCentralDB.accountTutorials.shortcutPromptAnswered = {}
+                end
+                SocialCentralDB.accountTutorials.shortcutPromptAnswered[winKey] = true
+            end
         end
         self:ActivateAddonTabForShortcut(winKey, hostFrame)
         return
