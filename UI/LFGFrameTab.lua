@@ -2222,7 +2222,11 @@ local function DiscoverRightSideTabs(parentFrame, excludeTab, namedKeys)
         end
     end
 
-    for _, poolKey in ipairs({ "TabPool", "tabPool", "socialTabPool" }) do
+    if not LFGFrameTab._hostPoolKeys then
+        LFGFrameTab._hostPoolKeys = { "TabPool", "tabPool", "socialTabPool" }
+        LFGFrameTab._hostListKeys = { "SideTabs", "Tabs" }
+    end
+    for _, poolKey in ipairs(LFGFrameTab._hostPoolKeys) do
         local pool = parentFrame[poolKey]
         if pool and pool.EnumerateActive then
             for tab in pool:EnumerateActive() do
@@ -2231,7 +2235,7 @@ local function DiscoverRightSideTabs(parentFrame, excludeTab, namedKeys)
         end
     end
 
-    for _, listKey in ipairs({ "SideTabs", "Tabs" }) do
+    for _, listKey in ipairs(LFGFrameTab._hostListKeys) do
         local tbl = parentFrame[listKey]
         if type(tbl) == "table" then
             for _, tab in ipairs(tbl) do
@@ -2614,41 +2618,46 @@ local function DimNativeTabSelectionVisual(nt, shouldDim)
         end
     end
     if nt.GetRegions then
-        for _, reg in ipairs({ nt:GetRegions() }) do
-            if reg and not neverDim[reg] and reg.GetObjectType and reg:GetObjectType() == "Texture" then
-                local matched = false
-                if reg.GetAtlas then
-                    local okAt, atlas = pcall(reg.GetAtlas, reg)
-                    if okAt and type(atlas) == "string" and atlas ~= "" then
-                        local low = atlas:lower()
-                        if not low:find("hover", 1, true)
-                            and not low:find("mask", 1, true)
-                            and not low:find("inactive", 1, true)
-                            and not low:find("deselect", 1, true)
-                            and (low:find("selected", 1, true) or low:find("checked", 1, true) or low:find("active", 1, true))
-                        then
-                            matched = true
+        local function ScanNtRegions(...)
+            local n = select("#", ...)
+            for ri = 1, n do
+                local reg = select(ri, ...)
+                if reg and not neverDim[reg] and reg.GetObjectType and reg:GetObjectType() == "Texture" then
+                    local matched = false
+                    if reg.GetAtlas then
+                        local okAt, atlas = pcall(reg.GetAtlas, reg)
+                        if okAt and type(atlas) == "string" and atlas ~= "" then
+                            local low = atlas:lower()
+                            if not low:find("hover", 1, true)
+                                and not low:find("mask", 1, true)
+                                and not low:find("inactive", 1, true)
+                                and not low:find("deselect", 1, true)
+                                and (low:find("selected", 1, true) or low:find("checked", 1, true) or low:find("active", 1, true))
+                            then
+                                matched = true
+                            end
                         end
                     end
-                end
-                if not matched and reg.GetTexture then
-                    local okTx, texPath = pcall(reg.GetTexture, reg)
-                    if okTx and type(texPath) == "string" and texPath ~= "" then
-                        local low = texPath:lower()
-                        if not low:find("hover", 1, true)
-                            and not low:find("mask", 1, true)
-                            and not low:find("inactive", 1, true)
-                            and (low:find("checkbuttonhilight", 1, true) or low:find("selected", 1, true) or low:find("active", 1, true))
-                        then
-                            matched = true
+                    if not matched and reg.GetTexture then
+                        local okTx, texPath = pcall(reg.GetTexture, reg)
+                        if okTx and type(texPath) == "string" and texPath ~= "" then
+                            local low = texPath:lower()
+                            if not low:find("hover", 1, true)
+                                and not low:find("mask", 1, true)
+                                and not low:find("inactive", 1, true)
+                                and (low:find("checkbuttonhilight", 1, true) or low:find("selected", 1, true) or low:find("active", 1, true))
+                            then
+                                matched = true
+                            end
                         end
                     end
-                end
-                if matched then
-                    DimTex(reg, false)
+                    if matched then
+                        DimTex(reg, false)
+                    end
                 end
             end
         end
+        ScanNtRegions(nt:GetRegions())
     end
     nt._scSelectionDimmed = true
 end
@@ -3076,23 +3085,28 @@ local function HarvestLfgListingArt(forceRefresh)
                 elseif lowName:find("guide") or lowName:find("newplayer") or child == (root.NewPlayerFriendlyButton) or child == (root.GuideButton) or child == (listing.NewPlayerFriendlyButton) then
                     roleKey = "GUIDE"
                 end
-                if roleKey and not cache.roles[roleKey] and child.GetRegions then
-                    local info = {}
-                    for _, reg in ipairs({ child:GetRegions() }) do
-                        local spec = captureTexture(reg)
-                        if spec then
-                            local hint = ((spec.atlas or tostring(spec.texture or ""))):lower()
-                            if hint:find("murloc") or hint:find("newcomer") or hint:find("baby") then
-                                info.badge = spec
-                            elseif hint:find("background") or hint:find("swirl") or hint:find("glow") then
-                                info.swirl = info.swirl or spec
-                            elseif (hint:find("role") or hint:find("shield") or hint:find("sword") or hint:find("heal") or hint:find("flag") or hint:find("guide") or hint:find("newplayer"))
-                                and not hint:find("eye")
-                            then
-                                info.icon = info.icon or spec
+                    if roleKey and not cache.roles[roleKey] and child.GetRegions then
+                        local info = {}
+                        local function ScanRoleRegions(...)
+                            local n = select("#", ...)
+                            for ri = 1, n do
+                                local reg = select(ri, ...)
+                                local spec = captureTexture(reg)
+                                if spec then
+                                    local hint = ((spec.atlas or tostring(spec.texture or ""))):lower()
+                                    if hint:find("murloc") or hint:find("newcomer") or hint:find("baby") then
+                                        info.badge = spec
+                                    elseif hint:find("background") or hint:find("swirl") or hint:find("glow") then
+                                        info.swirl = info.swirl or spec
+                                    elseif (hint:find("role") or hint:find("shield") or hint:find("sword") or hint:find("heal") or hint:find("flag") or hint:find("guide") or hint:find("newplayer"))
+                                        and not hint:find("eye")
+                                    then
+                                        info.icon = info.icon or spec
+                                    end
+                                end
                             end
                         end
-                    end
+                        ScanRoleRegions(child:GetRegions())
                     for _, iconField in pairs({ child.Icon, child.RoleIcon, child.Texture }) do
                         if iconField then
                             local iconSpec = captureTexture(iconField)
@@ -3128,9 +3142,11 @@ local function HarvestLfgListingArt(forceRefresh)
                 local function collectRegions(frm, rDepth)
                     if not isNonForbiddenUiObj(frm) or (rDepth or 0) <= 0 then return end
                     if frm.GetRegions then
-                        local okR, regs = pcall(function() return { frm:GetRegions() } end)
-                        if okR and type(regs) == "table" then
-                            for _, reg in ipairs(regs) do
+                        local function ScanFrmRegions(okR, ...)
+                            if not okR then return end
+                            local n = select("#", ...)
+                            for ri = 1, n do
+                                local reg = select(ri, ...)
                                 if isNonForbiddenUiObj(reg) then
                                     if reg.GetObjectType and reg:GetObjectType() == "FontString" then
                                         local okT, rawTxt = pcall(reg.GetText, reg)
@@ -3144,6 +3160,7 @@ local function HarvestLfgListingArt(forceRefresh)
                                 end
                             end
                         end
+                        ScanFrmRegions(pcall(frm.GetRegions, frm))
                     end
                     for _, texField in pairs({ frm.Background, frm.Cover, frm.Icon, frm.Texture, frm.Art, frm.Image, frm.Bg }) do
                         if texField then
@@ -3151,12 +3168,15 @@ local function HarvestLfgListingArt(forceRefresh)
                         end
                     end
                     if (rDepth or 0) > 1 and frm.GetChildren then
-                        local okSC, subKids = pcall(function() return { frm:GetChildren() } end)
-                        if okSC and type(subKids) == "table" then
-                            for _, subCh in ipairs(subKids) do
-                                collectRegions(subCh, (rDepth or 1) - 1)
+                        local nextDepth = rDepth - 1
+                        local function ScanFrmKids(okSC, ...)
+                            if not okSC then return end
+                            local n = select("#", ...)
+                            for ki = 1, n do
+                                collectRegions(select(ki, ...), nextDepth)
                             end
                         end
+                        ScanFrmKids(pcall(frm.GetChildren, frm))
                     end
                 end
                 collectRegions(child, 2)

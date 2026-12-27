@@ -98,6 +98,18 @@ function Safe.TableCall(fn, ...)
     return tbl
 end
 
+local function ReadFieldRaw(obj, key)
+    return obj[key]
+end
+
+--- Zero-closure secret-safe field read (returns ok, value without allocating a closure per pcall).
+function Safe.Field(obj, key)
+    if obj == nil or Safe.IsSecret(obj) then return false, nil end
+    local ok, val = pcall(ReadFieldRaw, obj, key)
+    if not ok then return false, nil end
+    return true, val
+end
+
 local cachedRealm
 local cachedRealmIsLive = false
 
@@ -1072,6 +1084,10 @@ function Compat.TrimMemoryCaches()
     if unitGuildByGuidCount >= 150 then
         unitGuildByGuid = {}
         unitGuildByGuidCount = 0
+    end
+    if shardLabelCacheCount >= 200 then
+        shardLabelCache = {}
+        shardLabelCacheCount = 0
     end
 end
 

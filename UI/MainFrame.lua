@@ -10115,10 +10115,14 @@ local function DisableChromeMouseRecursive(root, skipObj, depth)
         pcall(Theme.AttachDragHandle, Theme, root, frame)
     end
     if root.GetChildren then
-        local children = { root:GetChildren() }
-        for i = 1, #children do
-            DisableChromeMouseRecursive(children[i], skipObj, (depth or 1) - 1)
+        local function VisitDisableChildren(...)
+            local n = select("#", ...)
+            local nextDepth = (depth or 1) - 1
+            for i = 1, n do
+                DisableChromeMouseRecursive(select(i, ...), skipObj, nextDepth)
+            end
         end
+        VisitDisableChildren(root:GetChildren())
     end
 end
 
@@ -10141,15 +10145,18 @@ local function MaxHierarchyFrameLevel(root, depth, skipA, skipB)
         end
     end
     if root.GetChildren then
-        local okC, children = pcall(function() return { root:GetChildren() } end)
-        if okC and type(children) == "table" then
-            for i = 1, #children do
-                local childMax = MaxHierarchyFrameLevel(children[i], (depth or 1) - 1, skipA, skipB)
+        local nextDepth = (depth or 1) - 1
+        local function VisitMaxChildren(okC, ...)
+            if not okC then return end
+            local n = select("#", ...)
+            for i = 1, n do
+                local childMax = MaxHierarchyFrameLevel(select(i, ...), nextDepth, skipA, skipB)
                 if childMax > maxLevel then
                     maxLevel = childMax
                 end
             end
         end
+        VisitMaxChildren(pcall(root.GetChildren, root))
     end
     return maxLevel
 end
@@ -15672,9 +15679,21 @@ local function ElevateEmbeddedHostChrome(hostFrame, minControlLevel)
     local hLeft = hostFrame.GetLeft and hostFrame:GetLeft() or nil
     local hTop = hostFrame.GetTop and hostFrame:GetTop() or nil
     if hostFrame.GetChildren then
-        local okC, children = pcall(function() return { hostFrame:GetChildren() } end)
-        if okC and type(children) == "table" then
-            for _, child in ipairs(children) do
+        local function VisitSubTabs(okSC, ...)
+            if not okSC then return end
+            local n = select("#", ...)
+            for i = 1, n do
+                local subTab = select(i, ...)
+                if IsSafeHostObj(subTab) and not scSideTabs[subTab] then
+                    SetMinFrameLevel(subTab, minControlLevel + 9)
+                end
+            end
+        end
+        local function VisitHostChildren(okC, ...)
+            if not okC then return end
+            local n = select("#", ...)
+            for i = 1, n do
+                local child = select(i, ...)
                 if IsSafeHostObj(child) and child ~= frame and not IsAnyEmbedContainer(child) and child ~= _G.SocialCentralLFGSubPanel and not scSideTabs[child] then
                     local cLeft = child.GetLeft and child:GetLeft()
                     local cTop = child.GetTop and child:GetTop()
@@ -15684,14 +15703,7 @@ local function ElevateEmbeddedHostChrome(hostFrame, minControlLevel)
                     if hRight and cLeft and cLeft >= (hRight - 38) and cW >= 20 and cW <= 84 then
                         SetMinFrameLevel(child, minControlLevel + 8)
                         if child.GetChildren then
-                            local okSC, subTabs = pcall(function() return { child:GetChildren() } end)
-                            if okSC and type(subTabs) == "table" then
-                                for _, subTab in ipairs(subTabs) do
-                                    if IsSafeHostObj(subTab) and not scSideTabs[subTab] then
-                                        SetMinFrameLevel(subTab, minControlLevel + 9)
-                                    end
-                                end
-                            end
+                            VisitSubTabs(pcall(child.GetChildren, child))
                         end
                     elseif cName:find("Portrait") or (hLeft and hTop and cLeft and cTop and cLeft <= (hLeft + 34) and cTop >= (hTop - 34) and cW > 0 and cW <= 115 and cH > 0 and cH <= 115) then
                         SetMinFrameLevel(child, minControlLevel + 8)
@@ -15699,6 +15711,7 @@ local function ElevateEmbeddedHostChrome(hostFrame, minControlLevel)
                 end
             end
         end
+        VisitHostChildren(pcall(hostFrame.GetChildren, hostFrame))
     end
     if hostFrame.socialTabPool and hostFrame.socialTabPool.EnumerateActive then
         for tab in hostFrame.socialTabPool:EnumerateActive() do
@@ -17073,19 +17086,22 @@ function MapCoex.CollectMouseChildren(obj, depth, visited, outList)
         outList[#outList + 1] = obj
     end
     if obj.GetChildren then
-        local okC, children = pcall(function() return { obj:GetChildren() } end)
-        if okC and type(children) == "table" then
-            for i = 1, #children do
-                MapCoex.CollectMouseChildren(children[i], depth - 1, visited, outList)
+        local nextDepth = depth - 1
+        local function VisitMouseKids(okC, ...)
+            if not okC then return end
+            local n = select("#", ...)
+            for i = 1, n do
+                MapCoex.CollectMouseChildren(select(i, ...), nextDepth, visited, outList)
             end
         end
+        VisitMouseKids(pcall(obj.GetChildren, obj))
     end
     if (depth or 0) > 1 and type(obj) == "table" then
-        local okSb, sb = pcall(function() return obj.ScrollBox end)
+        local okSb, sb = Safe.Field(obj, "ScrollBox")
         if okSb and sb and sb ~= obj and not visited[sb] then
             MapCoex.CollectMouseChildren(sb, depth - 1, visited, outList)
         end
-        local okSt, st = pcall(function() return obj.ScrollTarget end)
+        local okSt, st = Safe.Field(obj, "ScrollTarget")
         if okSt and st and st ~= obj and not visited[st] then
             MapCoex.CollectMouseChildren(st, depth - 1, visited, outList)
         end
@@ -17710,7 +17726,13 @@ function UI:ShouldBlockFriendsTooltip(selfTip)
     if not anySocialVisible then
         return true, nil
     end
-    local candidates = {}
+    local candidates = self._friendsTipCands
+    if not candidates then
+        candidates = {}
+        self._friendsTipCands = candidates
+    else
+        wipe(candidates)
+    end
     local function addCand(obj)
         if obj and IsSafeHostObj(obj, true) then
             for i = 1, #candidates do
@@ -17719,7 +17741,7 @@ function UI:ShouldBlockFriendsTooltip(selfTip)
             candidates[#candidates + 1] = obj
         end
     end
-    local okBtn, tipBtn = pcall(function() return selfTip.button end)
+    local okBtn, tipBtn = Safe.Field(selfTip, "button")
     if okBtn and tipBtn then
         addCand(tipBtn)
     end

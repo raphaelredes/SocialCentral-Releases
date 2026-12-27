@@ -8,7 +8,7 @@
 ## Notes-esES: Carga las ventanas de Tiradas y Rastreo de Botín bajo demanda al entrar en grupo o abrir los paneles.
 ## Notes-esMX: Carga las ventanas de Tiradas y Rastreo de Botín bajo demanda al entrar en grupo o abrir los paneles.
 ## Author: raphaelredes
-## Version: 0.2.64
+## Version: 0.2.65
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

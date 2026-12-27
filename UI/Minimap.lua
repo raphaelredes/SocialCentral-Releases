@@ -8393,6 +8393,9 @@ function QuickReply:IsDockedOfficialFocused()
         or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
         or _G.ChatFrame1EditBox
         or nil
+    if ns.Safe and ns.Safe.MethodBool then
+        return (eb ~= nil and ns.Safe.MethodBool(eb, "HasFocus") == true) == true
+    end
     return (eb ~= nil and eb.HasFocus and eb:HasFocus() == true) == true
 end
 
@@ -8871,13 +8874,18 @@ local function ApplyDockedOfficialEditSkin(eb)
     if (not eb._scOrigTexAlphas) or (eb._scOrigTexScannedCount ~= numRegs) then
         eb._scOrigTexAlphas = eb._scOrigTexAlphas or {}
         eb._scOrigTexScannedCount = numRegs
-        local okR, regions = pcall(function() return { eb:GetRegions() } end)
-        if okR and type(regions) == "table" then
-            for _, reg in ipairs(regions) do
-                if reg and reg.GetObjectType and reg:GetObjectType() == "Texture" and reg.GetAlpha and reg.SetAlpha and eb._scOrigTexAlphas[reg] == nil then
-                    eb._scOrigTexAlphas[reg] = reg:GetAlpha() or 1
+        if eb.GetRegions then
+            local function ScanEditRegions(okR, ...)
+                if not okR then return end
+                local n = select("#", ...)
+                for ri = 1, n do
+                    local reg = select(ri, ...)
+                    if reg and reg.GetObjectType and reg:GetObjectType() == "Texture" and reg.GetAlpha and reg.SetAlpha and eb._scOrigTexAlphas[reg] == nil then
+                        eb._scOrigTexAlphas[reg] = reg:GetAlpha() or 1
+                    end
                 end
             end
+            ScanEditRegions(pcall(eb.GetRegions, eb))
         end
         local namedParts = {
             "Left", "Mid", "Right", "FocusLeft", "FocusMid", "FocusRight",
@@ -9805,7 +9813,7 @@ function QuickReply:RefreshBlizzardEditBoxSlashPopup(selfEb, txt)
         local acSafe = (not ns.Safe or not ns.Safe.MethodBool) or (not ns.Safe.MethodBool(_G.AutoCompleteBox, "IsForbidden"))
         local acShown = acSafe and ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(_G.AutoCompleteBox, "IsShown") == true
         if acShown then
-            local okP, acParent = pcall(function() return _G.AutoCompleteBox.parent end)
+            local okP, acParent = ns.Safe.Field(_G.AutoCompleteBox, "parent")
             if okP and (acParent == nil or acParent == selfEb) then
                 local curPos = ns.Safe and ns.Safe.Number and ns.Safe.Number(ns.Safe.Call(selfEb.GetCursorPosition, selfEb)) or nil
                 if curPos and curPos > 0 and curPos < #cleanTxt then
@@ -16182,7 +16190,7 @@ function QuickReply:HideBlizzAutoCompleteFor(eb)
     end
     if ac.IsShown and ac:IsShown() and ac.Hide then
         local acParent = nil
-        local okP, pv = pcall(function() return ac.parent end)
+        local okP, pv = ns.Safe.Field(ac, "parent")
         if okP then acParent = pv end
         if acParent == nil or acParent == eb then
             pcall(ac.Hide, ac)
@@ -16256,7 +16264,7 @@ function QuickReply:ReadBlizzAutoCompleteWhisperInfo(eb)
     if type(ac) == "table" and ((not ns.Safe or not ns.Safe.MethodBool) or not ns.Safe.MethodBool(ac, "IsForbidden")) then
         if ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(ac, "IsShown") == true then
             local acParent = nil
-            local okP, pv = pcall(function() return ac.parent end)
+            local okP, pv = ns.Safe.Field(ac, "parent")
             if okP then acParent = pv end
             if acParent == nil or acParent == eb then
                 acOwned = true
@@ -16292,13 +16300,14 @@ function QuickReply:ReadBlizzAutoCompleteWhisperInfo(eb)
             AddAcBtn(_G and _G["AutoCompleteButton" .. tostring(i)])
         end
         if #visBtns == 0 and type(ac.GetChildren) == "function" then
-            local function ScanAcKids(...)
+            local function ScanAcKids(okK, ...)
+                if not okK then return end
                 local n = select("#", ...)
                 for i = 1, n do
                     AddAcBtn(select(i, ...))
                 end
             end
-            pcall(function() ScanAcKids(ac:GetChildren()) end)
+            ScanAcKids(pcall(ac.GetChildren, ac))
         end
         local rawSel = ns.Safe and ns.Safe.Number(ac.selectedIndex) or nil
         if (not rawSel) and type(_G.AutoComplete_GetSelectedIndex) == "function" then
@@ -17101,17 +17110,15 @@ function QuickReply:HookBlizzardEditBoxForSlash(eb)
             if ns.Safe and ns.Safe.MethodBool and (ns.Safe.MethodBool(ac, "IsForbidden") or ns.Safe.MethodBool(acBtn, "IsForbidden") or ns.Safe.MethodBool(targetEb, "IsForbidden")) then
                 return
             end
-            local okP, acPar = pcall(function() return ac.parent end)
+            local okP, acPar = ns.Safe.Field(ac, "parent")
             local owner = (okP and acPar ~= nil) and acPar or QuickReply._lastAcParent
             if owner ~= targetEb then
                 return
             end
-            local okBp, btnPar = pcall(function()
-                if acBtn.GetParent then
-                    return acBtn:GetParent()
-                end
-                return nil
-            end)
+            local okBp, btnPar = false, nil
+            if acBtn.GetParent then
+                okBp, btnPar = pcall(acBtn.GetParent, acBtn)
+            end
             if okBp and btnPar and btnPar ~= ac then
                 return
             end
@@ -21472,6 +21479,7 @@ function QuickReply:TriggerWhoByName(rawTarget, opts)
             inlineChatOnly = inlineChatOnly,
             threadKey = targetThreadKey,
             fromMessageClick = fromMessageClick,
+            preferHubFeedback = (type(opts) == "table" and opts.preferHubFeedback == true) or false,
         })
         if ok then
             if (not inlineChatOnly) and self.frame and self.frame:IsShown() and self.ShowInlineNotice then
@@ -22381,7 +22389,7 @@ function QuickReply:AttachMsgFrameHandlers(f, msgFrame, Theme)
                         local cur = (typingTarget.GetText and typingTarget:GetText()) or ""
                         local ins = (cur ~= "" and cur:sub(-1) ~= " " and " " or "") .. disp .. " "
                         pcall(typingTarget.Insert, typingTarget, ins)
-                    else
+                    elseif not (ns.Compat and ns.Compat.IsMe and ns.Compat.IsMe(disp)) then
                         QuickReply:TriggerWhoByName(disp, {
                             inlineChatOnly = true,
                             threadKey = QuickReply.activeKey,
@@ -23517,12 +23525,20 @@ function QuickReply:LayoutHeaderBar(f, pendingList)
             }
             f._offHdrOrderScratch = offOrder
         end
-        local rSig = "O2:" .. tostring(winW) .. ":"
+        local rSigBuf = f._rSigBuf
+        if not rSigBuf then rSigBuf = {}; f._rSigBuf = rSigBuf end
+        local rSigN = 3
+        rSigBuf[1] = "O2:"
+        rSigBuf[2] = tostring(winW)
+        rSigBuf[3] = ":"
         for i = 1, #offOrder do
             local hb = offOrder[i]
             local vis = (hb and hb:IsShown()) == true
-            rSig = rSig .. (vis and tostring(math.ceil(hb._scAutoFitW or hb:GetWidth() or 18)) or "_") .. ":"
+            rSigN = rSigN + 2
+            rSigBuf[rSigN - 1] = vis and tostring(math.ceil(hb._scAutoFitW or hb:GetWidth() or 18)) or "_"
+            rSigBuf[rSigN] = ":"
         end
+        local rSig = table.concat(rSigBuf, "", 1, rSigN)
         if f._scHeaderGroupSig ~= rSig then
             f._scHeaderGroupSig = rSig
             f._scHeaderGrouped = true
@@ -23684,14 +23700,19 @@ function QuickReply:LayoutOfficialContextBar(f, state)
         f._offCtxOrderScratch = ctxOrder
     end
     local anyShown = false
-    local cSig = ""
+    local cSigBuf = f._cSigBuf
+    if not cSigBuf then cSigBuf = {}; f._cSigBuf = cSigBuf end
+    local cSigN = 0
     local btnLvl = (f.offCtxBar:GetFrameLevel() or 5) + 2
     for i = 1, #ctxOrder do
         local cb = ctxOrder[i]
         local vis = (cb and cb:IsShown()) == true
         if vis then anyShown = true end
-        cSig = cSig .. (vis and tostring(math.ceil(cb._scAutoFitW or cb:GetWidth() or 20)) or "_") .. ":"
+        cSigN = cSigN + 2
+        cSigBuf[cSigN - 1] = vis and tostring(math.ceil(cb._scAutoFitW or cb:GetWidth() or 20)) or "_"
+        cSigBuf[cSigN] = ":"
     end
+    local cSig = table.concat(cSigBuf, "", 1, cSigN)
     local wasShown = (f._scOffCtxShown == true)
     f._scOffCtxShown = anyShown
     f.offCtxBar:SetShown(anyShown)
@@ -23709,6 +23730,9 @@ function QuickReply:LayoutOfficialContextBar(f, state)
                 end
                 if cb.SetFrameLevel then
                     cb:SetFrameLevel(btnLvl)
+                    if ns.Theme and ns.Theme.SyncButtonLayers then
+                        ns.Theme:SyncButtonLayers(cb)
+                    end
                 end
                 prevR = cb
             end
@@ -24206,11 +24230,18 @@ function QuickReply:LayoutInfoBarActions(f, state)
     if f.btnGenChannel and f.btnGenChannel:IsShown() then order[#order + 1] = f.btnGenChannel end
     if f.btnCheckWho and f.btnCheckWho:IsShown() then order[#order + 1] = f.btnCheckWho end
 
-    local sig = ""
+    local sigBuf = f._infoSigBuf
+    if not sigBuf then sigBuf = {}; f._infoSigBuf = sigBuf end
+    local sigN = 0
     for i = 1, #order do
-        sig = sig .. tostring(order[i]:GetWidth() or 20) .. ":"
+        sigN = sigN + 2
+        sigBuf[sigN - 1] = tostring(order[i]:GetWidth() or 20)
+        sigBuf[sigN] = ":"
     end
-    sig = sig .. tostring(#order) .. ":" .. tostring(winW)
+    sigBuf[sigN + 1] = tostring(#order)
+    sigBuf[sigN + 2] = ":"
+    sigBuf[sigN + 3] = tostring(winW)
+    local sig = table.concat(sigBuf, "", 1, sigN + 3)
     if f._scInfoOrderSig ~= sig then
         f._scInfoOrderSig = sig
         local prev
@@ -27532,34 +27563,40 @@ local function LayoutQuickReplyChipsBar(f, pending)
         end
     end
 
-    table.sort(chanItems, function(a, b)
-        if (a.isAlwaysFirst == true) ~= (b.isAlwaysFirst == true) then
-            return a.isAlwaysFirst == true
+    if not QuickReply._sortChanItemsFn then
+        QuickReply._sortChanItemsFn = function(a, b)
+            if (a.isAlwaysFirst == true) ~= (b.isAlwaysFirst == true) then
+                return a.isAlwaysFirst == true
+            end
+            local ao, bo = a.staticOrder or 999, b.staticOrder or 999
+            if ao ~= bo then
+                return ao < bo
+            end
+            local aPin, bPin = (a.pinned == true), (b.pinned == true)
+            if aPin ~= bPin then
+                return aPin
+            end
+            return tostring(a.key or "") < tostring(b.key or "")
         end
-        local ao, bo = a.staticOrder or 999, b.staticOrder or 999
-        if ao ~= bo then
-            return ao < bo
-        end
-        local aPin, bPin = (a.pinned == true), (b.pinned == true)
-        if aPin ~= bPin then
-            return aPin
-        end
-        return tostring(a.key or "") < tostring(b.key or "")
-    end)
+    end
+    table.sort(chanItems, QuickReply._sortChanItemsFn)
 
-    local orderMap = QuickReply._qrTabOrder
-    table.sort(whispItems, function(a, b)
-        local aPin, bPin = (a.pinned == true), (b.pinned == true)
-        if aPin ~= bPin then
-            return aPin
+    if not QuickReply._sortWhispItemsFn then
+        QuickReply._sortWhispItemsFn = function(a, b)
+            local aPin, bPin = (a.pinned == true), (b.pinned == true)
+            if aPin ~= bPin then
+                return aPin
+            end
+            local orderMap = QuickReply._qrTabOrder
+            local ao = (orderMap and orderMap[a.key]) or 999999
+            local bo = (orderMap and orderMap[b.key]) or 999999
+            if ao ~= bo then
+                return ao < bo
+            end
+            return tostring(a.key or "") < tostring(b.key or "")
         end
-        local ao = orderMap[a.key] or 999999
-        local bo = orderMap[b.key] or 999999
-        if ao ~= bo then
-            return ao < bo
-        end
-        return tostring(a.key or "") < tostring(b.key or "")
-    end)
+    end
+    table.sort(whispItems, QuickReply._sortWhispItemsFn)
 
     QuickReply._lastChannelTabItems = chanItems
     QuickReply._lastWhisperTabItems = whispItems
@@ -28478,17 +28515,33 @@ function QuickReply:Refresh()
         and ns.Chat:GetThreadContentRevision(t or self.activeKey)
         or ((ns.Chat and ns.Chat._contentRevision) or 0)
     local curChatStyle = self:GetChatVisualStyle()
-    local delivSig = tostring(level or 0) .. ":" .. tostring(classFile or "") .. "|CS:" .. curChatStyle .. "|CR:" .. tostring(qrContentRev) .. ":"
+    local dBuf = self._delivSigBuf
+    if not dBuf then dBuf = {}; self._delivSigBuf = dBuf end
+    local dN = 7
+    dBuf[1] = tostring(level or 0)
+    dBuf[2] = ":"
+    dBuf[3] = tostring(classFile or "")
+    dBuf[4] = "|CS:"
+    dBuf[5] = curChatStyle
+    dBuf[6] = "|CR:"
+    dBuf[7] = tostring(qrContentRev)
+    dBuf[8] = ":"
+    dN = 8
     local canCarryAddonDeliv = (t.kind ~= "GENERAL" and t.kind ~= "WORLD" and t.kind ~= "LOOT_LOG" and t.kind ~= "SC_LOG" and t.kind ~= "ADDONS" and t.kind ~= "NOTES" and t.kind ~= "MENTIONS")
     if msgCount > 0 and canCarryAddonDeliv then
         local scanStart = math.max(1, msgCount - 149)
         for di = scanStart, msgCount do
             local dm = msgs[di]
             if type(dm) == "table" and not dm.incoming and dm.viaAddon then
-                delivSig = delivSig .. di .. ":" .. tostring(dm.deliveryState or "") .. ";"
+                dBuf[dN + 1] = di
+                dBuf[dN + 2] = ":"
+                dBuf[dN + 3] = tostring(dm.deliveryState or "")
+                dBuf[dN + 4] = ";"
+                dN = dN + 4
             end
         end
     end
+    local delivSig = table.concat(dBuf, "", 1, dN)
     local curRenderedMsgs = (f.msgFrame.GetNumMessages and f.msgFrame:GetNumMessages()) or 0
 
     local filterChangedNow = (isGeneralThread or isWorldThread or isLootThread or isCharScopedThread) and (self._renderedGeneralFilterSig ~= genFilterSig)
@@ -28861,14 +28914,19 @@ function QuickReply:Refresh()
                             or (ns.Chat and ns.Chat.ResolvePlayerLevel and ns.Chat:ResolvePlayerLevel(nil, m.senderCharName or m.sender, m.senderGuid, isPlayerThread and t.bnetAccountID or nil, true))
                             or (isPlayerThread and level > 0 and level)
                             or 0
+                        if t.kind == "WHISPER" and level > 0 and level > mLvl then
+                            mLvl = level
+                        end
                         if mLvl > 0 then
                             m.senderLevel = mLvl
                         end
-                        local cleanWho = tostring(m.senderCharName or m.sender or "?"):gsub("^<[^>]+>%s*", ""):gsub("[|\r\n]", "")
+                        local cleanWho = tostring(m.senderCharName or m.sender or "?"):gsub("^<[^>]+>%s*", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[|\r\n]", "")
+                        local showInlineFoundInThread = (curChatStyle == "official")
                         local inlineWhoTag = (ns.Chat and ns.Chat.GetInlineWhoTag)
-                            and ns.Chat:GetInlineWhoTag(cleanWho, m.senderGuid, mLvl, self.activeKey, isPlayerThread)
+                            and ns.Chat:GetInlineWhoTag(cleanWho, m.senderGuid, mLvl, self.activeKey, isPlayerThread, showInlineFoundInThread)
                             or nil
-                        local lvlTag = inlineWhoTag or ((mLvl > 0 and not (isPlayerThread and level > 0 and mLvl == level))
+                        local hideDupLvl = isPlayerThread and (not showInlineFoundInThread) and level > 0 and mLvl == level
+                        local lvlTag = inlineWhoTag or ((mLvl > 0 and not hideDupLvl)
                             and (" |cff7f8a9c[" .. L["Lv."] .. tostring(mLvl) .. "]|r")
                             or "")
                         local dispSenderRaw = tostring(m.sender or "?")

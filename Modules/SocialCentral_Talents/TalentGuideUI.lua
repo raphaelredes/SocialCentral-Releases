@@ -270,27 +270,30 @@ local function FindNodeButtonRecursive(root, targetNodeID, depth)
     if not IsSafeObj(root) or depth > 5 or type(root.GetChildren) ~= "function" then
         return nil
     end
-    local okC, children = pcall(function()
-        return { root:GetChildren() }
-    end)
-    if not okC or type(children) ~= "table" then
-        return nil
-    end
-    for _, child in ipairs(children) do
-        if IsSafeObj(child) then
-            local nid = ExtractButtonNodeID(child)
-            if nid and nid == targetNodeID and IsObjShown(child) then
-                return child
-            end
-            if IsObjShown(child) and depth < 5 then
-                local nested = FindNodeButtonRecursive(child, targetNodeID, depth + 1)
-                if nested then
-                    return nested
+    local found = nil
+    local function VisitKids(okC, ...)
+        if not okC then return end
+        local n = select("#", ...)
+        for i = 1, n do
+            local child = select(i, ...)
+            if IsSafeObj(child) then
+                local nid = ExtractButtonNodeID(child)
+                if nid and nid == targetNodeID and IsObjShown(child) then
+                    found = child
+                    return
+                end
+                if IsObjShown(child) and depth < 5 then
+                    local nested = FindNodeButtonRecursive(child, targetNodeID, depth + 1)
+                    if nested then
+                        found = nested
+                        return
+                    end
                 end
             end
         end
     end
-    return nil
+    VisitKids(pcall(root.GetChildren, root))
+    return found
 end
 
 local function FindOfficialTalentButton(rec)

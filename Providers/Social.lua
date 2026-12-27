@@ -1701,6 +1701,33 @@ function Social:GetPendingBNetInvites()
     return pendingBNetInvites
 end
 
+function Social:TrimRuntimeCaches()
+    local now = time()
+    local alertCount = 0
+    for k, ts in pairs(friendAlertLastAt) do
+        if (now - (tonumber(ts) or 0)) > (FRIEND_ALERT_DEBOUNCE * 2) then
+            friendAlertLastAt[k] = nil
+        else
+            alertCount = alertCount + 1
+        end
+    end
+    if alertCount == 0 then
+        friendAlertLastAt = {}
+    end
+    if next(guildOfflineByLookup) == nil or not (IsInGuild and IsInGuild()) then
+        guildOfflineByLookup = {}
+    end
+    if next(pendingBNetInvites) == nil then
+        pendingBNetInvites = {}
+    end
+    if next(bnetAccByLookup) == nil then
+        bnetAccByLookup = {}
+    end
+    if next(bnetFactionByLookup) == nil then
+        bnetFactionByLookup = {}
+    end
+end
+
 function Social:GetDirectoryEntry(keyOrName)
     if type(keyOrName) ~= "string" or keyOrName == "" then return nil end
     if Store.socialDirectoryByKey and Store.socialDirectoryByKey[keyOrName] then
@@ -2212,13 +2239,14 @@ local function ApplyBlizzardToastSuppressionToFrame(hideNow)
                 end
                 if (depth or 0) > 1 and node.GetChildren then
                     local nextD = (depth or 1) - 1
-                    local function SuppressToastChildrenVararg(...)
+                    local function SuppressToastChildrenVararg(okK, ...)
+                        if not okK then return end
                         local n = select("#", ...)
                         for ci = 1, n do
                             SuppressToastMouseNode(select(ci, ...), nextD)
                         end
                     end
-                    pcall(function() SuppressToastChildrenVararg(node:GetChildren()) end)
+                    SuppressToastChildrenVararg(pcall(node.GetChildren, node))
                 end
             end
             SuppressToastMouseNode(bf, 6)

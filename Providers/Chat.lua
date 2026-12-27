@@ -2796,6 +2796,8 @@ do
         return prefix .. bodyText, rSender, rSnippet
     end
 
+    ext._PREVIEW_LINK_TAGS = ext._PREVIEW_LINK_TAGS or { "item", "spell", "ach", "quest", "enchant" }
+
     function ext.ExtractPlainTextForCompose(entry, preserveRaidTokens)
         if type(entry) ~= "table" then return "" end
         local rawPlain = tostring(entry.text or "")
@@ -2803,8 +2805,10 @@ do
         if strippedBody and strippedBody ~= "" then
             rawPlain = strippedBody
         end
-        for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
-            rawPlain = rawPlain:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+        if rawPlain:find("{", 1, true) then
+            for _, tag in ipairs(ext._PREVIEW_LINK_TAGS) do
+                rawPlain = rawPlain:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+            end
         end
         if preserveRaidTokens then
             rawPlain = rawPlain:gsub("|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_(%d):[^|]*|t", "{rt%1}")
@@ -2830,8 +2834,10 @@ do
         if type(rawText) ~= "string" or rawText == "" then return "" end
         local _, _, bodyOnly = ext.ExtractQuoteWirePrefix(rawText)
         local s = (bodyOnly and bodyOnly ~= "") and bodyOnly or rawText
-        for _, tag in ipairs({ "item", "spell", "ach", "quest", "enchant" }) do
-            s = s:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+        if s:find("{", 1, true) then
+            for _, tag in ipairs(ext._PREVIEW_LINK_TAGS) do
+                s = s:gsub("{" .. tag .. ":%d+:([^}]+)}", "[%1]")
+            end
         end
         if s:find("||", 1, true) then
             local _, dblCount = s:gsub("||", "")
@@ -3818,17 +3824,18 @@ local function LookupLevelFromCache(lookupKey, displayName, guid, bnetAccountID,
     end
     local lk = (type(lookupKey) == "string" and lookupKey ~= "") and lookupKey or nil
     local firstLow, hasSurname = nil, false
+    local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
     if (not lk) and dispStr and dispStr ~= "" and not dispStr:find("|K", 1, true) and not dispStr:find("#", 1, true) and Compat.ParseCharacterFields then
         local pLk, pFirst, _, pSur = Compat.ParseCharacterFields(dispStr)
         lk = pLk
-        firstLow = pFirst and pFirst:lower() or nil
+        firstLow = pFirst and lowerFn(pFirst) or nil
         hasSurname = (pSur ~= nil and pSur ~= "")
     elseif lk and Compat.ParseCharacterFields then
         local pLk, pFirst, _, pSur = Compat.ParseCharacterFields(lk)
         if pLk and pLk ~= "" then
             lk = pLk
         end
-        firstLow = pFirst and pFirst:lower() or nil
+        firstLow = pFirst and lowerFn(pFirst) or nil
         hasSurname = (pSur ~= nil and pSur ~= "")
     end
 
@@ -3870,7 +3877,12 @@ local function LookupLevelFromCache(lookupKey, displayName, guid, bnetAccountID,
     end
 
     if (not cacheOnly) and not resolvedLvl and (guid or lk or firstLow) then
-        for _, u in ipairs({ "target", "focus", "mouseover" }) do
+        local liveUnits = Chat._LIVE_LEVEL_UNITS
+        if not liveUnits then
+            liveUnits = { "target", "focus", "mouseover" }
+            Chat._LIVE_LEVEL_UNITS = liveUnits
+        end
+        for _, u in ipairs(liveUnits) do
             resolvedLvl = MatchUnitTokenLevel(u, lk, firstLow, hasSurname, guid)
             if resolvedLvl then break end
         end
@@ -4012,6 +4024,11 @@ do
         return touched
     end
 
+    local function LowerWhoName(s)
+        local fn = (Compat and Compat.LowerUtf8) or string.lower
+        return fn(tostring(s or ""))
+    end
+
     local function ResolveInlineWhoEntry(lk, parsed)
         local store = Chat._inlineChatWho
         if type(store) ~= "table" or not lk or lk == "" then
@@ -4020,7 +4037,7 @@ do
         if store[lk] then
             return store[lk], lk
         end
-        local firstLow = parsed and parsed.firstName and parsed.firstName:lower() or nil
+        local firstLow = parsed and parsed.firstName and LowerWhoName(parsed.firstName) or nil
         if firstLow and firstLow ~= "" and store[firstLow] and store[firstLow].status == "pending" then
             local migrated = store[firstLow]
             store[firstLow] = nil
@@ -4036,7 +4053,7 @@ do
         if type(rawName) ~= "string" or rawName == "" then return false end
         local cleaned = CleanInlineWhoName(rawName)
         local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(cleaned)
-        local lk = (parsed and parsed.lookupKey) or cleaned:lower()
+        local lk = (parsed and parsed.lookupKey) or LowerWhoName(cleaned)
         if not lk or lk == "" then return false end
         Chat._inlineChatWho = Chat._inlineChatWho or {}
         local store = Chat._inlineChatWho
@@ -4072,14 +4089,11 @@ do
         end
         local cleaned = CleanInlineWhoName(rawName)
         local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(cleaned)
-        local lk = (parsed and parsed.lookupKey) or cleaned:lower()
+        local lk = (parsed and parsed.lookupKey) or LowerWhoName(cleaned)
         local rec, resolvedLk = ResolveInlineWhoEntry(lk, parsed)
         if rec and rec.status == "pending" then
-            local recTk = rec.threadKey
             Chat._inlineChatWho[resolvedLk] = nil
-            if recTk then
-                self:_BumpThreadContentRevision(recTk)
-            end
+            self:_BumpThreadContentRevision(nil)
             QueueChatEmit(0.02)
             return true
         end
@@ -4090,7 +4104,7 @@ do
         if type(rawName) ~= "string" or rawName == "" then return false end
         local cleaned = CleanInlineWhoName(rawName)
         local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(cleaned)
-        local lk = (parsed and parsed.lookupKey) or cleaned:lower()
+        local lk = (parsed and parsed.lookupKey) or LowerWhoName(cleaned)
         if not lk or lk == "" then return false end
         Chat._inlineChatWho = Chat._inlineChatWho or {}
         local rec, resolvedLk = ResolveInlineWhoEntry(lk, parsed)
@@ -4103,29 +4117,27 @@ do
         end
         rec.status = "miss"
         rec.updatedAt = (GetTime and GetTime()) or 0
-        if rec.threadKey then
-            self:_BumpThreadContentRevision(rec.threadKey)
-        end
+        self:_BumpThreadContentRevision(nil)
         QueueChatEmit(0.02)
         return true
     end
 
-    function Chat:GetInlineWhoTag(rawName, _guid, baseLevel, threadKey, isPlayerThread)
+    function Chat:GetInlineWhoTag(rawName, _guid, baseLevel, threadKey, isPlayerThread, showFoundInPlayerThread)
         if type(Chat._inlineChatWho) ~= "table" or type(rawName) ~= "string" or rawName == "" then
             return nil
         end
         local cleaned = CleanInlineWhoName(rawName)
         local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(cleaned)
-        local lk = (parsed and parsed.lookupKey) or cleaned:lower()
+        local lk = (parsed and parsed.lookupKey) or LowerWhoName(cleaned)
         local rec = lk and Chat._inlineChatWho[lk]
         if (not rec) and parsed and parsed.firstName then
-            local fLow = parsed.firstName:lower()
+            local fLow = LowerWhoName(parsed.firstName)
             rec = Chat._inlineChatWho[fLow]
         end
         if not rec then
             return nil
         end
-        if isPlayerThread and rec.status == "found" then
+        if isPlayerThread and (not showFoundInPlayerThread) and rec.status == "found" then
             return nil
         end
         local now = (GetTime and GetTime()) or 0
@@ -4200,8 +4212,12 @@ do
         end
 
         local existingInline, resolvedLk = ResolveInlineWhoEntry(lk, parsed)
+        local inlineChanged = false
         if existingInline or obsSource == "chat_who" then
             Chat._inlineChatWho = Chat._inlineChatWho or {}
+            local prevInlineStatus = existingInline and existingInline.status or nil
+            local prevInlineLvl = existingInline and existingInline.level or nil
+            local prevInlineCls = existingInline and existingInline.classFile or nil
             local rec = existingInline or {
                 lookupKey = resolvedLk,
                 displayName = parsed.displayName,
@@ -4213,11 +4229,20 @@ do
             if cleanArea then rec.area = cleanArea end
             if cleanGuild then rec.guild = cleanGuild end
             rec.updatedAt = (GetTime and GetTime()) or 0
+            if prevInlineStatus ~= "found" or prevInlineLvl ~= rec.level or prevInlineCls ~= rec.classFile then
+                inlineChanged = true
+            end
             changed = true
         end
 
+        local inlineTargetTk = (existingInline and existingInline.threadKey) or nil
+        if inlineChanged then
+            -- GetInlineWhoTag is keyed by player lookup across all tabs, so bump global revision to clear/update every visible tab.
+            self:_BumpThreadContentRevision(nil)
+        end
+
         if (lvl or cleanCls) and Chat.threads then
-            local targetTk = existingInline and existingInline.threadKey or nil
+            local targetTk = inlineTargetTk
             if targetTk and Chat.threads[targetTk] then
                 if BackfillThreadWhoMessages(Chat.threads[targetTk], lk, lvl, cleanCls) then
                     self:_BumpThreadContentRevision(Chat.threads[targetTk])
@@ -27151,7 +27176,7 @@ function Chat:EvaluateIncomingMention(eventName, text, senderDisp, senderLookupK
         return false
     end
     if mentionCooldownCount >= 160 then
-        wipe(mentionCooldowns)
+        mentionCooldowns = {}
         mentionCooldownCount = 0
     end
     if not mentionCooldowns[cdKey] then
@@ -28701,7 +28726,7 @@ function Chat:DecorateSystemErrorOrigin(msgRaw, lineID)
         end
     end
     if cacheCount > 60 then
-        wipe(self._errorOriginLineCache)
+        self._errorOriginLineCache = {}
     end
 
     if not self._sysErrPatterns then

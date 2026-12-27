@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.64"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.64" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.65"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.65" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -2243,6 +2243,15 @@ function ns:RunMemoryMaintenance(stepBudget, skipCacheTrim)
         end
         if ns.Group and ns.Group.TrimRuntimeCaches then
             pcall(ns.Group.TrimRuntimeCaches, ns.Group)
+        end
+        if ns.LootRoll and ns.LootRoll.TrimRuntimeCaches then
+            pcall(ns.LootRoll.TrimRuntimeCaches, ns.LootRoll)
+        end
+        if ns.UtilityAlerts and ns.UtilityAlerts.TrimRuntimeCaches then
+            pcall(ns.UtilityAlerts.TrimRuntimeCaches, ns.UtilityAlerts)
+        end
+        if ns.Social and ns.Social.TrimRuntimeCaches then
+            pcall(ns.Social.TrimRuntimeCaches, ns.Social)
         end
     end
     local budget = tonumber(stepBudget) or 0

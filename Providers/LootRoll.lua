@@ -5080,6 +5080,20 @@ function LootRoll:SyncEventRegistration()
     end
 end
 
+function LootRoll:TrimRuntimeCaches()
+    local nowMono = (GetTime and GetTime()) or 0
+    if type(self._handledStartAt) == "table" then
+        for oldRid, oldAt in pairs(self._handledStartAt) do
+            if (nowMono - (tonumber(oldAt) or 0)) > 60.0 then
+                self._handledStartAt[oldRid] = nil
+            end
+        end
+        if next(self._handledStartAt) == nil then
+            self._handledStartAt = {}
+        end
+    end
+end
+
 function LootRoll:InstallStaticPopupCancelHook()
     if self._staticPopupHooked or not (hooksecurefunc and _G.StaticPopup_OnHide) then return end
     self._staticPopupHooked = true

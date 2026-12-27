@@ -6470,7 +6470,7 @@ local function AdaptHexColor(hex)
         out = "|cff" .. hex
     end
     if ADAPTED_HEX_COUNT >= 128 then
-        wipe(ADAPTED_HEX_CACHE)
+        ADAPTED_HEX_CACHE = {}
         ADAPTED_HEX_COUNT = 0
     end
     ADAPTED_HEX_CACHE[hex] = out
@@ -16100,7 +16100,7 @@ function Theme:AcceptSlashAutocomplete(idx, triggerKind)
                 okF, forb = true, false
             end
             if okF and not forb then
-                local okP, acPar = pcall(function() return _G.AutoCompleteBox.parent end)
+                local okP, acPar = ns.Safe.Field(_G.AutoCompleteBox, "parent")
                 if okP and (acPar == nil or acPar == eb) then
                     pcall(_G.AutoCompleteBox.Hide, _G.AutoCompleteBox)
                 end

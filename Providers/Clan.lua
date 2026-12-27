@@ -12986,8 +12986,7 @@ function Clan:HandlePotentialLfgApplicantWhisper(text, sender, rawGuid, bnPresen
         end
     end
     if cdCount > 50 then
-        wipe(self._applicantToastCooldowns)
-        self._applicantToastCooldowns[senderLk] = now
+        self._applicantToastCooldowns = { [senderLk] = now }
     end
 
     if not resolvedLvl or resolvedLvl <= 0 then
@@ -13831,6 +13830,7 @@ function Clan:TrimRuntimeCaches()
                 self.lfgAlertCooldowns[k] = nil
             end
         end
+        if next(self.lfgAlertCooldowns) == nil then self.lfgAlertCooldowns = {} end
     end
     if type(self.lfgWatcherCooldowns) == "table" then
         for k, ts in pairs(self.lfgWatcherCooldowns) do
@@ -13838,6 +13838,7 @@ function Clan:TrimRuntimeCaches()
                 self.lfgWatcherCooldowns[k] = nil
             end
         end
+        if next(self.lfgWatcherCooldowns) == nil then self.lfgWatcherCooldowns = {} end
     end
     if type(self.globalChatLFG) == "table" and next(self.globalChatLFG) ~= nil then
         PruneAndBoundByTimestamp(self.globalChatLFG, self.MAX_GLOBAL_CHAT_LFG or 35, 600, nowEpoch)
@@ -13846,6 +13847,8 @@ function Clan:TrimRuntimeCaches()
     end
     if type(self.externalLFG) == "table" and next(self.externalLFG) ~= nil then
         PruneAndBoundByTimestamp(self.externalLFG, self.MAX_EXTERNAL_LFG or 40, 1800, nowEpoch)
+    elseif type(self.externalLFG) == "table" then
+        self.externalLFG = {}
     end
     if type(self.officialLfgCache) == "table" and next(self.officialLfgCache) ~= nil then
         PruneAndBoundByTimestamp(self.officialLfgCache, uiVisible and 120 or 80, uiVisible and 240 or 180, nowEpoch)
@@ -13855,13 +13858,21 @@ function Clan:TrimRuntimeCaches()
                     self._officialByResId[rid] = nil
                 end
             end
+            if next(self._officialByResId) == nil then self._officialByResId = {} end
         end
+    elseif type(self.officialLfgCache) == "table" then
+        self.officialLfgCache = {}
+        self._officialByResId = {}
     end
     if type(self.lfgPlayerInfoByLookup) == "table" and next(self.lfgPlayerInfoByLookup) ~= nil then
         PruneAndBoundByTimestamp(self.lfgPlayerInfoByLookup, uiVisible and 120 or 60, 900, nowEpoch)
         local recount = 0
         for _ in pairs(self.lfgPlayerInfoByLookup) do recount = recount + 1 end
         self._lfgPlayerInfoCount = recount
+        if recount == 0 then self.lfgPlayerInfoByLookup = {} end
+    elseif type(self.lfgPlayerInfoByLookup) == "table" then
+        self.lfgPlayerInfoByLookup = {}
+        self._lfgPlayerInfoCount = 0
     end
     if not uiVisible then
         self._lfgListCache = nil

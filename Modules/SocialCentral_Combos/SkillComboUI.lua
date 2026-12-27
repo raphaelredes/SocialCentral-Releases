@@ -4572,50 +4572,82 @@ function SkillComboUI:Init()
         end
     end)
 
-    ns.RegisterEvent(self, "UNIT_SPELLCAST_SUCCEEDED", function(_, _, unitTarget, _, spellID)
-        if unitTarget ~= "player" then return end
-        local sCast = GetSettings()
-        if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or (sCast and sCast.skillComboEnabled == false) then
-            return
+    if not SkillComboUI._playerCastFrame then
+        local cf = CreateFrame("Frame")
+        if cf.RegisterUnitEvent then
+            cf:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+        else
+            cf:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
         end
-        local sid = Safe.Number(spellID)
-        if not sid then return end
-        local spName = (C_Spell and C_Spell.GetSpellName) and Safe.String(Safe.Call(C_Spell.GetSpellName, sid)) or nil
-        local combos = (ns.SkillCombo and ns.SkillCombo.GetCombos) and ns.SkillCombo:GetCombos() or {}
-        local changed = false
-        for _, rec in ipairs(combos) do
-            if rec.id and rec.mode == "sequence" then
-                local cid = tonumber(rec.id) or 0
-                local steps = (ns.SkillCombo and ns.SkillCombo.GetComboSteps and ns.SkillCombo:GetComboSteps(rec)) or {}
-                if #steps >= 2 then
-                    local cur = math.max(1, math.min(#steps, SkillComboUI._seqStepByCombo[cid] or 1))
-                    local stCur = steps[cur]
-                    local stId = stCur and Safe.Number(stCur.spellID)
-                    local isMatch = stCur and ((stId and stId > 0 and stId == sid) or (spName and spName == stCur.name))
-                    if isMatch then
-                        local nxt = (cur < #steps) and (cur + 1) or 1
-                        SkillComboUI._seqStepByCombo[cid] = nxt
-                        changed = true
-                        local rSec = tonumber(rec.resetSec) or 0
-                        if nxt > 1 and rSec > 0 and C_Timer and C_Timer.After then
-                            local seqToken = tostring(GetTime and GetTime() or 0) .. ":" .. tostring(cid)
-                            SkillComboUI._seqResetTokens = SkillComboUI._seqResetTokens or {}
-                            SkillComboUI._seqResetTokens[cid] = seqToken
-                            C_Timer.After(rSec, function()
-                                if SkillComboUI._seqResetTokens and SkillComboUI._seqResetTokens[cid] == seqToken then
-                                    SkillComboUI._seqStepByCombo[cid] = 1
-                                    SkillComboUI:UpdateComboCooldowns()
-                                end
-                            end)
+        cf:SetScript("OnEvent", function(_, _, unitTarget, _, spellID)
+            if unitTarget ~= "player" then return end
+            local sCast = GetSettings()
+            if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) or (sCast and sCast.skillComboEnabled == false) then
+                return
+            end
+            local combos = (ns.SkillCombo and ns.SkillCombo.GetCombos) and ns.SkillCombo:GetCombos() or nil
+            if type(combos) ~= "table" or #combos == 0 then return end
+            local hasSeq = false
+            for ci = 1, #combos do
+                local cr = combos[ci]
+                if cr and cr.id and cr.mode == "sequence" then
+                    hasSeq = true
+                    break
+                end
+            end
+            if not hasSeq then return end
+            local sid = Safe.Number(spellID)
+            if not sid then return end
+            local spName = (C_Spell and C_Spell.GetSpellName) and Safe.String(Safe.Call(C_Spell.GetSpellName, sid)) or nil
+            local stepsBuf = SkillComboUI._castStepsBuf
+            if not stepsBuf then
+                stepsBuf = {}
+                SkillComboUI._castStepsBuf = stepsBuf
+            end
+            local slotPool = SkillComboUI._castSlotPool
+            if not slotPool then
+                slotPool = {}
+                SkillComboUI._castSlotPool = slotPool
+            end
+            local changed = false
+            for ci = 1, #combos do
+                local rec = combos[ci]
+                if rec and rec.id and rec.mode == "sequence" then
+                    local cid = tonumber(rec.id) or 0
+                    local steps = (ns.SkillCombo and ns.SkillCombo.FillComboSteps and ns.SkillCombo:FillComboSteps(rec, stepsBuf, slotPool))
+                        or ((ns.SkillCombo and ns.SkillCombo.GetComboSteps and ns.SkillCombo:GetComboSteps(rec)) or nil)
+                    if steps and #steps >= 2 then
+                        local cur = math.max(1, math.min(#steps, SkillComboUI._seqStepByCombo[cid] or 1))
+                        local stCur = steps[cur]
+                        local stId = stCur and Safe.Number(stCur.spellID)
+                        local isMatch = stCur and ((stId and stId > 0 and stId == sid) or (spName and spName == stCur.name))
+                        if isMatch then
+                            local nxt = (cur < #steps) and (cur + 1) or 1
+                            SkillComboUI._seqStepByCombo[cid] = nxt
+                            changed = true
+                            local rSec = tonumber(rec.resetSec) or 0
+                            if nxt > 1 and rSec > 0 and C_Timer and C_Timer.After then
+                                SkillComboUI._seqResetCounter = (SkillComboUI._seqResetCounter or 0) + 1
+                                local seqToken = SkillComboUI._seqResetCounter
+                                SkillComboUI._seqResetTokens = SkillComboUI._seqResetTokens or {}
+                                SkillComboUI._seqResetTokens[cid] = seqToken
+                                C_Timer.After(rSec, function()
+                                    if SkillComboUI._seqResetTokens and SkillComboUI._seqResetTokens[cid] == seqToken then
+                                        SkillComboUI._seqStepByCombo[cid] = 1
+                                        SkillComboUI:UpdateComboCooldowns()
+                                    end
+                                end)
+                            end
                         end
                     end
                 end
             end
-        end
-        if changed and SkillComboUI.comboBar and SkillComboUI.comboBar:IsShown() then
-            SkillComboUI:UpdateComboCooldowns()
-        end
-    end)
+            if changed and SkillComboUI.comboBar and SkillComboUI.comboBar:IsShown() then
+                SkillComboUI:UpdateComboCooldowns()
+            end
+        end)
+        SkillComboUI._playerCastFrame = cf
+    end
 
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
         SkillComboUI._appliedBindSig = nil

@@ -1025,7 +1025,7 @@ function Nearby:SyncEventRegistration()
     ns.RegisterEvent(self, "UNIT_LEVEL", function(_, _, unit)
         local cleanUnit = Safe.String(unit)
         if not cleanUnit or cleanUnit == "player" then return end
-        local isGroupUnit = cleanUnit:sub(1, 5) == "party" or cleanUnit:sub(1, 4) == "raid"
+        local isGroupUnit = (cleanUnit:match("^party%d+$") ~= nil) or (cleanUnit:match("^raid%d+$") ~= nil)
         if IsPlayerOnTaxiNow() and not isGroupUnit then
             return
         end

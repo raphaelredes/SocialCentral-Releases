@@ -51,9 +51,7 @@ function SocialPanels._RefreshModalSubtreeTheme(root, p, depth)
     if not root.GetChildren then
         return
     end
-    local children = { root:GetChildren() }
-    for i = 1, #children do
-        local child = children[i]
+    local function VisitThemeChild(child)
         if child and (not SocialPanels._IsForbidden(child)) then
             if child._scIsHelpBtn and child.RefreshTheme then
                 child:RefreshTheme()
@@ -84,6 +82,13 @@ function SocialPanels._RefreshModalSubtreeTheme(root, p, depth)
             end
         end
     end
+    local function VisitThemeChildren(...)
+        local n = select("#", ...)
+        for i = 1, n do
+            VisitThemeChild(select(i, ...))
+        end
+    end
+    VisitThemeChildren(root:GetChildren())
 end
 
 function SocialPanels:TrackModal(m, customRefreshFn)
@@ -11752,6 +11757,7 @@ function SocialPanels:CreateChatPanel(parent)
             inlineChatOnly = true,
             threadKey = threadKey,
             fromMessageClick = (fromMessageClick == true),
+            preferHubFeedback = true,
         })
         if ok then
             return true
@@ -12466,7 +12472,7 @@ function SocialPanels:CreateChatPanel(parent)
                         local cur = (replyInput.GetText and replyInput:GetText()) or ""
                         local ins = (cur ~= "" and cur:sub(-1) ~= " " and " " or "") .. disp .. " "
                         pcall(replyInput.Insert, replyInput, ins)
-                    else
+                    elseif not (Compat.IsMe and Compat.IsMe(disp)) then
                         TriggerHubChatWho(disp, ns.Chat and ns.Chat.activeThreadKey, true)
                     end
                     return
@@ -14968,16 +14974,35 @@ function SocialPanels:CreateChatPanel(parent)
             and ns.Chat:GetThreadContentRevision(active or activeKey)
             or ((ns.Chat and ns.Chat._contentRevision) or 0)
         local curStyleHub = (Theme.GetChatVisualStyle and Theme:GetChatVisualStyle()) or "official"
-        local delivSig = streamerFlag .. urlsFlag .. tostring((ns.Chat and ns.Chat._guildActionRev) or 0) .. "|CS:" .. curStyleHub .. "|CR:" .. tostring(actContentRev) .. "|GF:" .. genFilterSig .. "|NF:" .. notesFilterSig .. "|"
+        local dBuf = panel._delivSigBuf
+        if not dBuf then dBuf = {}; panel._delivSigBuf = dBuf end
+        dBuf[1] = streamerFlag
+        dBuf[2] = urlsFlag
+        dBuf[3] = tostring((ns.Chat and ns.Chat._guildActionRev) or 0)
+        dBuf[4] = "|CS:"
+        dBuf[5] = curStyleHub
+        dBuf[6] = "|CR:"
+        dBuf[7] = tostring(actContentRev)
+        dBuf[8] = "|GF:"
+        dBuf[9] = genFilterSig
+        dBuf[10] = "|NF:"
+        dBuf[11] = notesFilterSig
+        dBuf[12] = "|"
+        local dN = 12
         if active and lines and lineCount > 0 then
             local startScan = math.max(1, lineCount - 149)
             for i = startScan, lineCount do
                 local ent = lines[i]
                 if ent and not ent.incoming and ent.viaAddon then
-                    delivSig = delivSig .. i .. ":" .. tostring(ent.deliveryState or "") .. ";"
+                    dBuf[dN + 1] = i
+                    dBuf[dN + 2] = ":"
+                    dBuf[dN + 3] = tostring(ent.deliveryState or "")
+                    dBuf[dN + 4] = ";"
+                    dN = dN + 4
                 end
             end
         end
+        local delivSig = table.concat(dBuf, "", 1, dN)
         local sameRenderedThread = (panel._renderedMsgActiveKey == activeKey) and (panel._renderedMsgNil == (active == nil))
         local needBannerReset = resetScroll and (panel._renderedUnreadBannerShown == true)
         local prevSameThread = sameRenderedThread and (not needBannerReset)

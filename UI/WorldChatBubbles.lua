@@ -1097,7 +1097,7 @@ local function GetPlateUnitTokenSafe(plate)
     if (not tok) and plate.UnitFrame then
         local uf = plate.UnitFrame
         if CanAccessObj(uf) and type(uf) == "table" then
-            local okU, uRaw = pcall(function() return uf.unit end)
+            local okU, uRaw = Safe.Field(uf, "unit")
             if okU then
                 tok = Safe and Safe.String and Safe.String(uRaw) or nil
             end

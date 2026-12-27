@@ -2040,11 +2040,28 @@ function UtilityAlerts:Init()
         self:ScheduleBagScan(2.5)
     end)
 
-    ns.RegisterEvent(self, "UNIT_AURA", function(_, _, unit)
-        if unit ~= "player" then return end
-        if not IsMasterEnabled() or IsInCombatNow() then return end
-        self:ScheduleAuraScan(0.35)
-    end)
+    if not self._playerUnitFrame then
+        local uf = CreateFrame("Frame")
+        if uf.RegisterUnitEvent then
+            uf:RegisterUnitEvent("UNIT_AURA", "player")
+            uf:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
+        else
+            uf:RegisterEvent("UNIT_AURA")
+            uf:RegisterEvent("UNIT_INVENTORY_CHANGED")
+        end
+        uf:SetScript("OnEvent", function(_, eventName, unit)
+            if unit ~= "player" then return end
+            if not IsMasterEnabled() or IsInCombatNow() then return end
+            if eventName == "UNIT_AURA" then
+                UtilityAlerts:ScheduleAuraScan(0.35)
+            elseif eventName == "UNIT_INVENTORY_CHANGED" then
+                UtilityAlerts:ScanWeaponEnchants()
+                UtilityAlerts:ScanDurability()
+                UtilityAlerts:RebuildAlerts(true)
+            end
+        end)
+        self._playerUnitFrame = uf
+    end
 
     ns.RegisterEvent(self, "BAG_UPDATE_COOLDOWN", function()
         if not IsMasterEnabled() or IsInCombatNow() then return end
@@ -2055,14 +2072,6 @@ function UtilityAlerts:Init()
             return
         end
         self:ScheduleBagScan(BAG_SCAN_DEBOUNCE_SEC)
-    end)
-
-    ns.RegisterEvent(self, "UNIT_INVENTORY_CHANGED", function(_, _, unit)
-        if unit ~= "player" then return end
-        if not IsMasterEnabled() or IsInCombatNow() then return end
-        self:ScanWeaponEnchants()
-        self:ScanDurability()
-        self:RebuildAlerts(true)
     end)
 
     ns.RegisterEvent(self, "UPDATE_INVENTORY_DURABILITY", function()
@@ -2249,14 +2258,17 @@ function UtilityAlerts:Init()
 
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
         if not IsMasterEnabled() then return end
+        local hadInvFull = (self._pendingInvFull == true)
         self._pendingInvFull = false
         self:ScanDurability()
-        self:ScanItemCraftCooldowns()
         self:ScanBuffPresets()
         self:ScanWeaponEnchants()
-        self:ScanBagSpace()
-        self:ScanOrphanQuestItems()
+        if hadInvFull then
+            self:ScanBagSpace()
+        end
         self:RebuildAlerts(false)
+        -- Defer heavy bag/tooltip scans slightly after combat end to avoid frame spikes on every mob kill.
+        self:ScheduleBagScan(hadInvFull and 1.2 or 0.8)
     end)
 
     if ns.On then
@@ -2282,6 +2294,48 @@ function UtilityAlerts:Init()
             UtilityAlerts._lastLoginCraftReadyCheckDone = true
             UtilityAlerts:RefreshNow(true)
         end)
+    end
+end
+
+function UtilityAlerts:TrimRuntimeCaches()
+    if type(self._questCompletedCache) == "table" and ((self._questCompletedCacheCount or 0) > 80 or next(self._questCompletedCache) == nil) then
+        self._questCompletedCache = {}
+        self._questCompletedCacheCount = 0
+    end
+    if type(self._starterCache) == "table" then
+        local sc = 0
+        for _ in pairs(self._starterCache) do
+            sc = sc + 1
+            if sc > 160 then
+                self._starterCache = {}
+                break
+            end
+        end
+        if sc == 0 then
+            self._starterCache = {}
+        end
+    end
+    if type(self._sessionDismissed) == "table" and next(self._sessionDismissed) == nil then
+        self._sessionDismissed = {}
+    end
+    local nowMono = (GetTime and GetTime()) or 0
+    if type(self._recentlyTurnedIn) == "table" then
+        for qid, ts in pairs(self._recentlyTurnedIn) do
+            if (nowMono - (tonumber(ts) or 0)) > 600 then self._recentlyTurnedIn[qid] = nil end
+        end
+        if next(self._recentlyTurnedIn) == nil then self._recentlyTurnedIn = {} end
+    end
+    if type(self._recentlyRemoved) == "table" then
+        for qid, ts in pairs(self._recentlyRemoved) do
+            if (nowMono - (tonumber(ts) or 0)) > 600 then self._recentlyRemoved[qid] = nil end
+        end
+        if next(self._recentlyRemoved) == nil then self._recentlyRemoved = {} end
+    end
+    if type(self._recentlyAccepted) == "table" then
+        for qid, ts in pairs(self._recentlyAccepted) do
+            if (nowMono - (tonumber(ts) or 0)) > 600 then self._recentlyAccepted[qid] = nil end
+        end
+        if next(self._recentlyAccepted) == nil then self._recentlyAccepted = {} end
     end
 end
 

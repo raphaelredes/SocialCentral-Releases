@@ -2316,7 +2316,8 @@ local function CollectBlizzardBuffButtons()
         end
         local cont = bf.AuraContainer
         if IsBagObjSafe(cont) and type(cont.GetChildren) == "function" then
-            local function AddKids(...)
+            local function AddKids(okK, ...)
+                if not okK then return end
                 local n = select("#", ...)
                 for i = 1, n do
                     local ch = select(i, ...)
@@ -2326,7 +2327,7 @@ local function CollectBlizzardBuffButtons()
                     end
                 end
             end
-            pcall(function() AddKids(cont:GetChildren()) end)
+            AddKids(pcall(cont.GetChildren, cont))
         end
     end
     for i = 1, 40 do
@@ -3022,10 +3023,13 @@ local function LayoutBuffGlowAlerts(now)
     end
 
     if #active == 0 then return end
-    table.sort(active, function(a, b)
-        if a.cx ~= b.cx then return a.cx > b.cx end
-        return a.pillW > b.pillW
-    end)
+    if not BuffGlow._sortAlertOverlaysFn then
+        BuffGlow._sortAlertOverlaysFn = function(a, b)
+            if a.cx ~= b.cx then return a.cx > b.cx end
+            return a.pillW > b.pillW
+        end
+    end
+    table.sort(active, BuffGlow._sortAlertOverlaysFn)
 
     local placed = {}
     for _, rec in ipairs(active) do
@@ -3812,13 +3816,19 @@ function UtilityAlertsHUD:RefreshNativeIconAlerts()
         end
     end
 
-    for _, dir in ipairs({ "up", "down" }) do
+    if not NativeAlerts._dirs then
+        NativeAlerts._dirs = { "up", "down" }
+    end
+    if not NativeAlerts._sortGrpFn then
+        NativeAlerts._sortGrpFn = function(a, b)
+            if a.cx ~= b.cx then return a.cx > b.cx end
+            return a.pillW > b.pillW
+        end
+    end
+    for _, dir in ipairs(NativeAlerts._dirs) do
         local grp = groups[dir]
         if #grp > 0 then
-            table.sort(grp, function(a, b)
-                if a.cx ~= b.cx then return a.cx > b.cx end
-                return a.pillW > b.pillW
-            end)
+            table.sort(grp, NativeAlerts._sortGrpFn)
             local placed = {}
             for _, rec in ipairs(grp) do
                 local rowIdx = 0

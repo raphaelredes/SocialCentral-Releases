@@ -5,6 +5,18 @@ Versioning follows Semantic Versioning (`MAJOR.MINOR.PATCH`). Ongoing developmen
 
 ## [Unreleased]
 
+## [0.2.65] - 2026-12-27
+### Changed
+- **Runtime CPU & Memory Optimization Across Core, Providers, UI & Load-on-Demand Modules (`Core/Compat.lua`, `Core/Init.lua`, `Providers/UtilityAlerts.lua`, `Providers/Nearby.lua`, `Providers/LootRoll.lua`, `Providers/Clan.lua`, `Providers/Social.lua`, `Providers/Chat.lua`, `UI/MainFrame.lua`, `UI/Minimap.lua`, `UI/SocialPanels.lua`, `UI/LFGFrameTab.lua`, `UI/Theme.lua`, `UI/UtilityAlertsHUD.lua`, `UI/WorldChatBubbles.lua`, `Modules/SocialCentral_Combos/SkillComboUI.lua`, `Modules/SocialCentral_Talents/TalentGuideUI.lua`):**
+  - Scoped `UNIT_AURA`, `UNIT_INVENTORY_CHANGED`, and `UNIT_SPELLCAST_SUCCEEDED` to `"player"` via dedicated `RegisterUnitEvent` frames (with fallback), tightened `Nearby`'s `UNIT_LEVEL` filter to ignore party/raid pets, and deferred post-combat bag/tooltip scans (`0.8s`/`1.2s`) while keeping lightweight checks immediate.
+  - Added zero-closure `Safe.Field(obj, key)` and converted hot `GetChildren()`/`GetRegions()` traversals across `MainFrame`, `Minimap`, `SocialPanels`, `LFGFrameTab`, `UtilityAlertsHUD`, `Social`, and `TalentGuideUI` to zero-allocation vararg scans alongside pooled `SkillCombo` sequence buffers, hoisted sort comparators/lookup tables, and scratch `table.concat` signature buffers.
+  - Added `TrimRuntimeCaches()` hooks for `LootRoll`, `UtilityAlerts`, and `Social` inside `RunMemoryMaintenance`, reset bounded caches (`shardLabelCache`, `Clan` cooldown/LFG maps, `mentionCooldowns`, `_errorOriginLineCache`, `ADAPTED_HEX_CACHE`) to fresh `{}` instead of `wipe()` so Lua 5.1 actually releases hash-table memory, and fast-exited sequence spellcast handling when no sequence combo exists.
+### Fixed
+- **Official Minimalist (`official`) `Shift+Click` Inline `/who` Level Display & Feedback (`Providers/Chat.lua`, `Providers/Watchlist.lua`, `UI/Minimap.lua`, `UI/SocialPanels.lua`):**
+  - Enabled `[Lv.X]` inline display inside player whisper threads in `official` (Minimalist) chat style (where the full-width `infoBar` header is hidden), suppressing duplicate level tags only in non-`official` styles and upgrading whisper levels without contaminating `BN_WHISPER` threads.
+  - Fixed stale `[...]` inline indicators by bumping thread content revisions globally whenever `/who` resolves, clears, or records a miss (even when historical lines did not change), normalizing names with `Compat.LowerUtf8` across accented Forever names, and stripping trailing metadata from `/who` player links.
+  - Fixed `Watchlist` inline `/who` queries to target the exact clicked character (skipping `watchAllAlts` rotation), avoid stamping `[Offline]` on roster-confirmed online players, extend server timeout from `3.5s` to `4.5s`, route timeout/throttle/send-failure notices cleanly back to Quick Reply or Hub feedback (`preferHubFeedback`), preserve `FriendsFrame`'s `WHO_LIST_UPDATE` when already open, and allow `Shift+Click` `/who` even when the chat input is unfocused.
+
 ## [0.2.64] - 2026-12-27
 ### Added
 - **Unified Native Icon Glow + Directional Arrow + `[X]` Alerts (`Core/Init.lua`, `Providers/UtilityAlerts.lua`, `Providers/KeepTracking.lua`, `UI/UtilityAlertsHUD.lua`, `Modules/SocialCentral_Settings/Settings.lua`, `Modules/SocialCentral_Locale_ptBR`, `Modules/SocialCentral_Locale_esES`):**

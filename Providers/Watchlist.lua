@@ -241,7 +241,7 @@ local function SuppressWhoUiFrames()
     end
 
     for _, f in ipairs(list) do
-        if IsSafeWhoFrame(f) and f.UnregisterEvent then
+        if (not (Watchlist.friendsWasShownBeforeWho and f == _G.FriendsFrame)) and IsSafeWhoFrame(f) and f.UnregisterEvent then
             local ok = pcall(f.UnregisterEvent, f, "WHO_LIST_UPDATE")
             if ok then
                 if not suppressedSet[f] then
@@ -380,6 +380,7 @@ local function ParseWhoSystemLine(clean)
         playerLink = clean:match("^|Hplayer:([^|]+)|h%[.-%]:")
     end
     if playerLink then
+        playerLink = playerLink:match("^([^:]+)") or playerLink
         local parsed = Compat.ParseCharacterName(playerLink)
         if parsed then
             local lvl = rest and tonumber(rest:match("(%d+)")) or nil
@@ -448,6 +449,21 @@ local function IsWhoSummaryLine(clean, lower)
     return false
 end
 
+local function NotifyInlineWhoFeedback(pendingRef, msg)
+    if not msg or msg == "" then return end
+    local preferHub = (type(pendingRef) == "table" and pendingRef.preferHubFeedback == true)
+    if preferHub and ns.SocialPanels and ns.SocialPanels.ShowChatInlineNotice and ns.SocialPanels:ShowChatInlineNotice(msg) then
+        return
+    end
+    if (not preferHub) and ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.ShowInlineNotice then
+        ns.QuickReply:ShowInlineNotice(msg)
+    elseif ns.Chat and ns.Chat.NotifyChatInlineFeedback then
+        ns.Chat:NotifyChatInlineFeedback(msg)
+    else
+        ns:Print("%s", msg)
+    end
+end
+
 local function SystemChatFilter(_, _, msg)
     local monoNow = (GetTime and GetTime()) or 0
     local isPending = Watchlist.pending ~= nil
@@ -494,11 +510,15 @@ local function SystemChatFilter(_, _, msg)
                     if Watchlist.pending.inlineChatOnly == true and Watchlist.pending.displayName and ns.Chat and ns.Chat.ClearInlineWhoState then
                         ns.Chat:ClearInlineWhoState(Watchlist.pending.displayName)
                     end
-                    local silentP = Watchlist.pending.silent
-                    Watchlist.pending.chatThrottled = true
+                    local pendingRef = Watchlist.pending
+                    local silentP = pendingRef.silent
+                    pendingRef.chatThrottled = true
                     Watchlist:FinishChatFilterQuery(true)
-                    if not silentP and ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.ShowInlineNotice then
-                        ns.QuickReply:ShowInlineNotice(L["/who cooldown active (%ds remaining)."]:format(math.max(1, Watchlist:GetCooldownRemaining())))
+                    local cdMsg = L["/who cooldown active (%ds remaining)."]:format(math.max(1, Watchlist:GetCooldownRemaining()))
+                    if pendingRef.inlineChatOnly == true then
+                        NotifyInlineWhoFeedback(pendingRef, cdMsg)
+                    elseif not silentP and ns.QuickReply and ns.QuickReply.frame and ns.QuickReply.frame:IsShown() and ns.QuickReply.ShowInlineNotice then
+                        ns.QuickReply:ShowInlineNotice(cdMsg)
                     end
                 end
             end)
@@ -2118,12 +2138,13 @@ function Watchlist:ApplyWhoResults(matches, totalCount)
     local targetEntry = (not isBatchQuery) and list[pending.id] or nil
     local matchedStranger = nil
     if (not isBatchQuery) and (not targetEntry) and (not matchedTarget) and type(matches) == "table" then
-        local pendingLk = type(pending.id) == "string" and pending.id:lower() or ""
+        local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
+        local pendingLk = type(pending.id) == "string" and lowerFn(pending.id) or ""
         local pendingHasSur = (pendingLk:find("-", 1, true) ~= nil) or (pendingLk:find(" ", 1, true) ~= nil)
         for _, m in ipairs(matches) do
             local p = m and m.parsed
             if p and p.lookupKey then
-                if p.lookupKey == pendingLk or ((not pendingHasSur) and p.firstName and p.firstName:lower() == pendingLk) then
+                if p.lookupKey == pendingLk or ((not pendingHasSur) and p.firstName and lowerFn(p.firstName) == pendingLk) then
                     matchedTarget = true
                     matchedStranger = m
                     break
@@ -2240,8 +2261,20 @@ function Watchlist:ApplyWhoResults(matches, totalCount)
         ns:Emit("CHAT_UPDATED")
     end
     if pending.inlineChatOnly == true then
-        if (not matchedTarget) and (not matchedStranger) and ns.Chat and ns.Chat.RecordInlineWhoMiss then
-            ns.Chat:RecordInlineWhoMiss(pending.displayName)
+        if (not matchedTarget) and (not matchedStranger) then
+            local dispCheck = pending.displayName
+            local pCheck = dispCheck and Compat.ParseCharacterName and Compat.ParseCharacterName(dispCheck)
+            local lkCheck = (pCheck and pCheck.lookupKey) or pending.id
+            local socCheck = lkCheck and Store and Store.socialByLookup and Store.socialByLookup[lkCheck]
+            local isLiveConfirmed = IsRosterConfirmedOnline(socCheck)
+                or (Compat and Compat.GetMyGroupMemberConnection and Compat.GetMyGroupMemberConnection(dispCheck, socCheck and socCheck.guid or nil) == true)
+            if isLiveConfirmed then
+                if ns.Chat and ns.Chat.ClearInlineWhoState then
+                    ns.Chat:ClearInlineWhoState(dispCheck)
+                end
+            elseif ns.Chat and ns.Chat.RecordInlineWhoMiss then
+                ns.Chat:RecordInlineWhoMiss(dispCheck)
+            end
         end
     elseif pending.manualSlashQuery == true and (not pending.silent) then
         local totalNum = (totalCount and totalCount > #matches) and totalCount or #matches
@@ -2392,6 +2425,7 @@ local function DispatchHardwareWho(self, targetId, probedAltKey, queryDisplay, f
         token = token,
         silent = silent == true,
         inlineChatOnly = (type(opts) == "table" and opts.inlineChatOnly == true) or false,
+        preferHubFeedback = (type(opts) == "table" and opts.preferHubFeedback == true) or false,
         manualSlash = (type(opts) == "table" and opts.manualSlash == true) or false,
         manualSlashQuery = (type(opts) == "table" and opts.manualSlashQuery == true) or false,
         batchIds = (type(opts) == "table" and opts.batchIds) or nil,
@@ -2440,28 +2474,40 @@ local function DispatchHardwareWho(self, targetId, probedAltKey, queryDisplay, f
         end
     end
     if not sentOk then
+        local failedPending = self.pending
         CleanupPending()
+        if failedPending and failedPending.inlineChatOnly == true then
+            if failedPending.displayName and ns.Chat and ns.Chat.ClearInlineWhoState then
+                ns.Chat:ClearInlineWhoState(failedPending.displayName)
+            end
+            NotifyInlineWhoFeedback(failedPending, L["Check skipped: /who response timed out or was throttled."])
+        end
         return false, "send_failed"
     end
 
     -- Safety timeout in case server silently throttles the query; back off extra 10s.
-    C_Timer.After(3.5, function()
+    C_Timer.After(4.5, function()
         if Watchlist.pending and Watchlist.pending.token == token then
             if Watchlist.pending.chatMatches and #Watchlist.pending.chatMatches > 0 then
                 Watchlist:FinishChatFilterQuery()
             else
-                local wasSilent = Watchlist.pending.silent
-                local wasInlineChat = Watchlist.pending.inlineChatOnly == true
-                local pendingDisp = Watchlist.pending.displayName
+                local pendingRef = Watchlist.pending
+                local wasSilent = pendingRef.silent
+                local wasInlineChat = pendingRef.inlineChatOnly == true
+                local pendingDisp = pendingRef.displayName
                 Watchlist.backoffUntil = GetTime() + 10
-                if Watchlist.pending.mode == "silent_ui" then
+                if pendingRef.mode == "silent_ui" then
                     Watchlist.suppressPopupUntil = GetTime() + 0.35
                 end
                 CleanupPending(true)
-                if wasInlineChat and pendingDisp and ns.Chat and ns.Chat.ClearInlineWhoState then
-                    ns.Chat:ClearInlineWhoState(pendingDisp)
+                local timeoutMsg = L["Check skipped: /who response timed out or was throttled."]
+                if wasInlineChat then
+                    if pendingDisp and ns.Chat and ns.Chat.ClearInlineWhoState then
+                        ns.Chat:ClearInlineWhoState(pendingDisp)
+                    end
+                    NotifyInlineWhoFeedback(pendingRef, timeoutMsg)
                 elseif not wasSilent then
-                    ns:Print(L["Check skipped: /who response timed out or was throttled."])
+                    ns:Print(timeoutMsg)
                 end
                 ns:Emit("WATCHLIST_UPDATED")
             end
@@ -2513,12 +2559,13 @@ function Watchlist:CheckEntry(id, silent, forceWho, opts)
         end
     end
 
+    local exactTargetOnly = (type(opts) == "table" and opts.inlineChatOnly == true)
     local queryDisplay = entry.displayName
     local probedAltKey = entry.id
-    if entry.status == "online" and entry.activeAltName and entry.activeAltName ~= "" then
+    if (not exactTargetOnly) and entry.status == "online" and entry.activeAltName and entry.activeAltName ~= "" then
         queryDisplay = entry.activeAltName
         probedAltKey = entry.activeAltLookup or entry.id
-    elseif entry.watchAllAlts == true and entry.status ~= "online" and Store and Store.GetAllLinkedCharacters then
+    elseif (not exactTargetOnly) and entry.watchAllAlts == true and entry.status ~= "online" and Store and Store.GetAllLinkedCharacters then
         local linked = Store:GetAllLinkedCharacters(entry.id)
         if type(linked) == "table" and #linked > 0 then
             local pool = { { lookupKey = entry.id, displayName = entry.displayName } }
