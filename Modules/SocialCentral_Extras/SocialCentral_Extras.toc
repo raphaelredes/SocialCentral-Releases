@@ -1,0 +1,24 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Memories & Demo (On-Demand)|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Memórias e Demo (Sob Demanda)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Recuerdos y Demo (Bajo Demanda)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Recuerdos y Demo (Bajo Demanda)|r
+## Notes: Loads the Shared History & Trades modal and showcase demo mode on demand.
+## Notes-ptBR: Carrega a janela de Histórico e Trocas e o modo demonstração sob demanda.
+## Notes-esES: Carga la ventana de Historial y Comercios y el modo demostración bajo demanda.
+## Notes-esMX: Carga la ventana de Historial y Comercios y el modo demostración bajo demanda.
+## Author: raphaelredes
+## Version: 0.2.64
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## LoadOnDemand: 1
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+SocialMemoryModal.lua
+DemoShowcase.lua

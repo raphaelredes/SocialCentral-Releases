@@ -9801,6 +9801,19 @@ function QuickReply:RefreshBlizzardEditBoxSlashPopup(selfEb, txt)
         return
     end
     local cleanTxt = (type(txt) == "string") and txt or ((ns.Safe and ns.Safe.String and ns.Safe.String(selfEb:GetText())) or "")
+    if cleanTxt ~= "" and selfEb.GetCursorPosition and _G.AutoCompleteBox then
+        local acSafe = (not ns.Safe or not ns.Safe.MethodBool) or (not ns.Safe.MethodBool(_G.AutoCompleteBox, "IsForbidden"))
+        local acShown = acSafe and ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(_G.AutoCompleteBox, "IsShown") == true
+        if acShown then
+            local okP, acParent = pcall(function() return _G.AutoCompleteBox.parent end)
+            if okP and (acParent == nil or acParent == selfEb) then
+                local curPos = ns.Safe and ns.Safe.Number and ns.Safe.Number(ns.Safe.Call(selfEb.GetCursorPosition, selfEb)) or nil
+                if curPos and curPos > 0 and curPos < #cleanTxt then
+                    cleanTxt = cleanTxt:sub(1, curPos)
+                end
+            end
+        end
+    end
     local wantAuto = (ns.Chat and ns.Chat.ShouldShowInputAutocomplete and ns.Chat:ShouldShowInputAutocomplete(cleanTxt))
         or (cleanTxt:match("^%s*/") and not cleanTxt:match("^%s*//"))
     if wantAuto then
@@ -9882,14 +9895,18 @@ function QuickReply:EnforceOfficialEditBoxTarget(eb, wantType, wantChanId, clean
                 eb.tellTarget = nil
             end
         end
+        local isStickyType = (wantType ~= "EMOTE" and wantType ~= "RAID_WARNING")
+            and not (_G.ChatTypeInfo and _G.ChatTypeInfo[wantType] and _G.ChatTypeInfo[wantType].sticky == 0)
         if type(eb.SetChatType) == "function" then
             pcall(eb.SetChatType, eb, wantType)
-            if type(eb.SetStickyType) == "function" then
+            if isStickyType and type(eb.SetStickyType) == "function" then
                 pcall(eb.SetStickyType, eb, wantType)
             end
         elseif eb.SetAttribute then
             pcall(eb.SetAttribute, eb, "chatType", wantType)
-            pcall(eb.SetAttribute, eb, "stickyType", wantType)
+            if isStickyType then
+                pcall(eb.SetAttribute, eb, "stickyType", wantType)
+            end
         end
         needHeader = true
     end
@@ -9958,6 +9975,8 @@ function QuickReply:EnforceOfficialEditBoxFromSlashLine(eb, line)
         wantKind = "INSTANCE_CHAT"
     elseif lineUp == "/RW" then
         wantKind = "RAID_WARNING"
+    elseif lineUp == "/E" or lineUp == "/EM" or lineUp == "/EMOTE" or lineUp == "/ME" then
+        wantKind = "EMOTE"
     elseif lineUp:match("^/%d+$") then
         local cidNum = tonumber(lineUp:sub(2))
         if cidNum and cidNum >= 1 and cidNum <= 200 then
@@ -14089,7 +14108,7 @@ local function BuildCombatLogFrameUnsafe(self, pop)
     if msgFrame.SetIndentedWordWrap then msgFrame:SetIndentedWordWrap(true) end
     if msgFrame.SetInsertMode then msgFrame:SetInsertMode("BOTTOM") end
     msgFrame:SetFading(false)
-    msgFrame:SetMaxLines(400)
+    msgFrame:SetMaxLines(250)
     msgFrame:EnableMouse(true)
     if msgFrame.SetHyperlinksEnabled then msgFrame:SetHyperlinksEnabled(true) end
     msgFrame.EnableMouseWheel(msgFrame, true)
@@ -15107,6 +15126,11 @@ function QuickReply:CloseTabNow(threadKey)
     end
     self._closingThreadKey = threadKey
     self._closedThreadSuppressAt = self._closedThreadSuppressAt or {}
+    for oldKey, oldAt in pairs(self._closedThreadSuppressAt) do
+        if (nowClose - (tonumber(oldAt) or 0)) > 60.0 then
+            self._closedThreadSuppressAt[oldKey] = nil
+        end
+    end
     self._closedThreadSuppressAt[threadKey] = nowClose
     if self._composeState and self._composeState.threadKey == threadKey and self.ClearComposeState then
         self:ClearComposeState(true)
@@ -16147,6 +16171,222 @@ function QuickReply:ResolveLiveSlashThread(rawSlash, blizzChatType, blizzTellTar
     return nil
 end
 
+function QuickReply:HideBlizzAutoCompleteFor(eb)
+    local ac = _G and _G.AutoCompleteBox or nil
+    if not ac then return end
+    if ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(ac, "IsForbidden") then
+        return
+    end
+    if type(_G.AutoComplete_HideIfAttachedTo) == "function" and eb then
+        pcall(_G.AutoComplete_HideIfAttachedTo, eb)
+    end
+    if ac.IsShown and ac:IsShown() and ac.Hide then
+        local acParent = nil
+        local okP, pv = pcall(function() return ac.parent end)
+        if okP then acParent = pv end
+        if acParent == nil or acParent == eb then
+            pcall(ac.Hide, ac)
+        end
+    end
+    if self._lastAcParent == eb then
+        self._lastAcParent = nil
+    end
+end
+
+function QuickReply:CleanBlizzAutoCompleteTarget(raw)
+    if type(raw) ~= "string" or raw == "" then
+        return nil, false
+    end
+    if raw:find("|K", 1, true) then
+        local kClean = raw:gsub("[%c]", ""):match("^%s*(.-)%s*$") or ""
+        if kClean ~= "" then
+            return kClean, true
+        end
+        return nil, false
+    end
+    local clean = raw:gsub("|cn[^:]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
+    clean = clean:gsub("[%c|]", "")
+    clean = clean:match("^%s*(.-)%s*$") or ""
+    if clean == "" or clean:sub(1, 1) == "/" or clean:find("#", 1, true) then
+        return nil, false
+    end
+    if Compat and Compat.ParseCharacterName then
+        local parsed = Compat.ParseCharacterName(clean)
+        if parsed and type(parsed.displayName) == "string" and parsed.displayName ~= "" then
+            clean = parsed.displayName
+        end
+    end
+    local w1, w2, w3 = clean:match("^(%S+)%s+(%S+)%s+(%S+)")
+    if w3 then
+        return nil, false
+    end
+    if not w1 then
+        w1, w2 = clean:match("^(%S+)%s+(%S+)$")
+    end
+    if w2 and (w2:match("[%p%d]") ~= nil) then
+        return nil, false
+    end
+    return clean, false
+end
+
+function QuickReply:ReadBlizzAutoCompleteWhisperInfo(eb)
+    if not eb then
+        return nil
+    end
+    if ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(eb, "IsForbidden") then
+        return nil
+    end
+    local rawText = (eb.GetText and ns.Safe and ns.Safe.String(ns.Safe.Call(eb.GetText, eb))) or ""
+    if rawText == "" then
+        return nil
+    end
+    local slashPrefix, argRaw = rawText:match("^(%s*/[%a]+%s+)(.*)$")
+    if not slashPrefix then
+        return nil
+    end
+    local cmdTok = slashPrefix:match("^%s*(/[%a]+)") or ""
+    local up = cmdTok:upper()
+    if up ~= "/W" and up ~= "/WHISPER" and up ~= "/T" and up ~= "/TELL" and up ~= "/SUSSURRO" and up ~= "/SUSURRAR" then
+        return nil
+    end
+    local cursorPos = (eb.GetCursorPosition and ns.Safe and ns.Safe.Number(ns.Safe.Call(eb.GetCursorPosition, eb))) or #rawText
+
+    local ac = _G and _G.AutoCompleteBox or nil
+    local acOwned = false
+    if type(ac) == "table" and ((not ns.Safe or not ns.Safe.MethodBool) or not ns.Safe.MethodBool(ac, "IsForbidden")) then
+        if ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(ac, "IsShown") == true then
+            local acParent = nil
+            local okP, pv = pcall(function() return ac.parent end)
+            if okP then acParent = pv end
+            if acParent == nil or acParent == eb then
+                acOwned = true
+            end
+        end
+    end
+
+    local visBtns = {}
+    local selIdx = 1
+    if acOwned then
+        local seenBtn = {}
+        local function AddAcBtn(b)
+            if type(b) ~= "table" or seenBtn[b] then return end
+            if ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(b, "IsForbidden") then return end
+            if ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(b, "IsShown") ~= true then return end
+            if b.GetObjectType then
+                local okOt, ot = pcall(b.GetObjectType, b)
+                if not okOt or ot ~= "Button" then return end
+            end
+            if type(b.GetText) ~= "function" then return end
+            local txt = ns.Safe and ns.Safe.String(ns.Safe.Call(b.GetText, b)) or nil
+            if type(txt) ~= "string" or txt == "" then return end
+            seenBtn[b] = true
+            visBtns[#visBtns + 1] = b
+        end
+        if type(ac.autoCompleteButtons) == "table" then
+            for i = 1, #ac.autoCompleteButtons do
+                AddAcBtn(ac.autoCompleteButtons[i])
+            end
+        end
+        for i = 1, 10 do
+            AddAcBtn(ac["Button" .. tostring(i)])
+            AddAcBtn(_G and _G["AutoCompleteButton" .. tostring(i)])
+        end
+        if #visBtns == 0 and type(ac.GetChildren) == "function" then
+            local function ScanAcKids(...)
+                local n = select("#", ...)
+                for i = 1, n do
+                    AddAcBtn(select(i, ...))
+                end
+            end
+            pcall(function() ScanAcKids(ac:GetChildren()) end)
+        end
+        local rawSel = ns.Safe and ns.Safe.Number(ac.selectedIndex) or nil
+        if (not rawSel) and type(_G.AutoComplete_GetSelectedIndex) == "function" then
+            local okS, sv = pcall(_G.AutoComplete_GetSelectedIndex, ac)
+            if okS then rawSel = ns.Safe.Number(sv) end
+        end
+        if rawSel and rawSel >= 1 and rawSel <= #visBtns then
+            selIdx = rawSel
+        end
+        if visBtns[selIdx] then
+            local bTxt = ns.Safe and ns.Safe.String(ns.Safe.Call(visBtns[selIdx].GetText, visBtns[selIdx])) or nil
+            local tgt, isBNet = self:CleanBlizzAutoCompleteTarget(bTxt)
+            if tgt then
+                return tgt, #visBtns, slashPrefix, rawText, cursorPos, isBNet
+            end
+        end
+    end
+
+    local argTrim = (argRaw or ""):match("^%s*(.-)%s*$") or ""
+    if argTrim == "" then
+        return nil
+    end
+    local hasInlineGhost = (cursorPos < #rawText)
+    local tgt, isBNet = self:CleanBlizzAutoCompleteTarget(argTrim)
+    if not tgt then
+        return nil
+    end
+    if acOwned or hasInlineGhost then
+        return tgt, math.max(#visBtns, 1), slashPrefix, rawText, cursorPos, isBNet
+    end
+    local w1, w2 = tgt:match("^(%S+)%s+(%S+)$")
+    if w1 and w2 then
+        local capBoth = (w1:match("^[a-z0-9_]") == nil) and (w2:match("^[a-z0-9_]") == nil)
+        if capBoth then
+            return tgt, 1, slashPrefix, rawText, cursorPos, isBNet
+        end
+    elseif not tgt:find("%s") then
+        return tgt, 1, slashPrefix, rawText, cursorPos, isBNet
+    end
+    return nil
+end
+
+function QuickReply:TryCompleteBlizzAutoCompleteWhisper(eb, snap)
+    if not (eb and snap and snap.target and snap.target ~= "") then
+        return false
+    end
+    if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+        return false
+    end
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        return false
+    end
+    if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("chat") then
+        return false
+    end
+    if Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode() then
+        return false
+    end
+    local postTgt = self:ReadBlizzAutoCompleteWhisperInfo(eb)
+    if (snap.visCount or 0) >= 2 and postTgt and postTgt ~= snap.target then
+        -- Blizzard cycled cleanly to another match; let the user keep cycling.
+        return false
+    end
+    self:HideBlizzAutoCompleteFor(eb)
+    if self:IsSlashAutoOpenEnabled() and self.RedirectExternalWhisperToAddon then
+        local cType = snap.isBNet and "BN_WHISPER" or "WHISPER"
+        if self:RedirectExternalWhisperToAddon(cType, snap.target, "", eb) then
+            return true
+        end
+    end
+    local completed = (snap.prefix or "/w ") .. snap.target .. " "
+    eb._scRedirecting = true
+    if eb.SetText then
+        pcall(eb.SetText, eb, completed)
+    end
+    if eb.HighlightText then
+        pcall(eb.HighlightText, eb, 0, 0)
+    end
+    if eb.SetCursorPosition then
+        pcall(eb.SetCursorPosition, eb, #completed)
+    end
+    eb._scRedirecting = nil
+    if (not snap.target:find("%s")) and type(eb.ParseText) == "function" then
+        pcall(eb.ParseText, eb, 0)
+    end
+    return true
+end
+
 function QuickReply:RedirectExternalWhisperToAddon(cType, rawTarget, rawInitialText, eb)
     if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
         return false
@@ -16189,6 +16429,7 @@ function QuickReply:RedirectExternalWhisperToAddon(cType, rawTarget, rawInitialT
     end
 
     if eb then
+        self:HideBlizzAutoCompleteFor(eb)
         eb._scWhisperRedirectDoneAt = (GetTime and GetTime()) or 0
         eb._scPendingSlash = nil
         eb._scPendingSlashAt = nil
@@ -16592,6 +16833,43 @@ function QuickReply:HookBlizzardEditBoxForSlash(eb)
             end
         elseif key == "BACKSPACE" or key == "DELETE" or ((key == "X" or key == "Z") and IsControlKeyDown and IsControlKeyDown()) then
             selfEb._scLastUserEraseAt = nowT
+            selfEb._scPreTabAuto = nil
+        elseif key == "TAB" and not (IsControlKeyDown and IsControlKeyDown()) and not (IsAltKeyDown and IsAltKeyDown()) then
+            local inCombatTab = ((InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))) == true
+            if (not inCombatTab) and not (ns.Theme and ns.Theme.IsSlashAutocompleteShown and ns.Theme:IsSlashAutocompleteShown(selfEb)) then
+                local tgt, visCnt, slashPfx, preTxt, preCur, isBNet = QuickReply:ReadBlizzAutoCompleteWhisperInfo(selfEb)
+                if tgt then
+                    local tabSeq = (selfEb._scPreTabSeq or 0) + 1
+                    selfEb._scPreTabSeq = tabSeq
+                    selfEb._scPreTabAuto = {
+                        target = tgt,
+                        visCount = visCnt,
+                        prefix = slashPfx,
+                        preText = preTxt,
+                        preCursor = preCur,
+                        isBNet = isBNet,
+                        at = nowT,
+                        seq = tabSeq,
+                    }
+                    if C_Timer and C_Timer.After then
+                        C_Timer.After(0, function()
+                            local snap = selfEb._scPreTabAuto
+                            if not snap or snap.seq ~= tabSeq then return end
+                            selfEb._scPreTabAuto = nil
+                            if ((GetTime and GetTime()) or 0) - (snap.at or 0) > 0.30 then return end
+                            if selfEb.HasFocus and not selfEb:HasFocus() then return end
+                            QuickReply:TryCompleteBlizzAutoCompleteWhisper(selfEb, snap)
+                        end)
+                    end
+                else
+                    selfEb._scPreTabAuto = nil
+                end
+            else
+                selfEb._scPreTabAuto = nil
+            end
+        end
+        if key == "ENTER" or key == "NUMPADENTER" or key == "ESCAPE" then
+            selfEb._scPreTabAuto = nil
         end
     end)
     eb:HookScript("OnShow", function()
@@ -16714,13 +16992,36 @@ function QuickReply:HookBlizzardEditBoxForSlash(eb)
             or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
             or (Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode())
         then
+            selfEb._scPreTabAuto = nil
             return
         end
         if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+            selfEb._scPreTabAuto = nil
             return
         end
+        local snap = selfEb._scPreTabAuto
+        selfEb._scPreTabAuto = nil
         if ns.Theme and ns.Theme.IsSlashAutocompleteShown and ns.Theme:IsSlashAutocompleteShown(selfEb) then
             ns.Theme:AcceptSlashAutocomplete(nil, "tab")
+            QuickReply:HideBlizzAutoCompleteFor(selfEb)
+            return
+        end
+        local nowTab = (GetTime and GetTime()) or 0
+        if snap and (nowTab - (snap.at or 0)) <= 0.35 then
+            QuickReply:TryCompleteBlizzAutoCompleteWhisper(selfEb, snap)
+            return
+        end
+        local tgt, visCnt, slashPfx, curTxt, curPos, isBNet = QuickReply:ReadBlizzAutoCompleteWhisperInfo(selfEb)
+        if tgt then
+            QuickReply:TryCompleteBlizzAutoCompleteWhisper(selfEb, {
+                target = tgt,
+                visCount = visCnt,
+                prefix = slashPfx,
+                preText = curTxt,
+                preCursor = curPos,
+                isBNet = isBNet,
+                at = nowTab,
+            })
         end
     end)
     eb:HookScript("OnSpacePressed", function(selfEb)
@@ -16764,6 +17065,73 @@ function QuickReply:HookBlizzardEditBoxForSlash(eb)
         hooksecurefunc(eb, "ParseText", function(selfEb, send)
             if send == 0 then
                 QuickReply:HandleBlizzardEditBoxSlashTrigger(selfEb)
+            end
+        end)
+    end
+    if type(_G.AutoComplete_Update) == "function" and hooksecurefunc and not QuickReply._autoCompleteUpdateHooked then
+        QuickReply._autoCompleteUpdateHooked = true
+        pcall(hooksecurefunc, "AutoComplete_Update", function(parent)
+            if type(parent) == "table"
+                and (not ns.Safe or not ns.Safe.IsSecret or not ns.Safe.IsSecret(parent))
+                and (not ns.Safe or not ns.Safe.MethodBool or not ns.Safe.MethodBool(parent, "IsForbidden"))
+            then
+                QuickReply._lastAcParent = parent
+            end
+        end)
+    end
+    if type(_G.AutoCompleteButton_OnClick) == "function" and hooksecurefunc and not QuickReply._autoCompleteClickHooked then
+        QuickReply._autoCompleteClickHooked = true
+        pcall(hooksecurefunc, "AutoCompleteButton_OnClick", function(acBtn)
+            if (ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled())
+                or (ns.Compat and ns.Compat.IsAddonModuleLoaded and not ns.Compat.IsAddonModuleLoaded("chat"))
+                or (ns.db and ns.db.settings and ns.db.settings.moduleChatEnabled == false)
+                or (Compat and Compat.IsOfficialChatMode and Compat.IsOfficialChatMode())
+            then
+                return
+            end
+            if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+                return
+            end
+            if not QuickReply:IsSlashAutoOpenEnabled() then
+                return
+            end
+            local targetEb = _G.ChatFrame1EditBox
+            local ac = _G.AutoCompleteBox
+            if not (targetEb and ac and acBtn) then return end
+            if ns.Safe and ns.Safe.MethodBool and (ns.Safe.MethodBool(ac, "IsForbidden") or ns.Safe.MethodBool(acBtn, "IsForbidden") or ns.Safe.MethodBool(targetEb, "IsForbidden")) then
+                return
+            end
+            local okP, acPar = pcall(function() return ac.parent end)
+            local owner = (okP and acPar ~= nil) and acPar or QuickReply._lastAcParent
+            if owner ~= targetEb then
+                return
+            end
+            local okBp, btnPar = pcall(function()
+                if acBtn.GetParent then
+                    return acBtn:GetParent()
+                end
+                return nil
+            end)
+            if okBp and btnPar and btnPar ~= ac then
+                return
+            end
+            local clickedText = (acBtn.GetText and ns.Safe and ns.Safe.String(ns.Safe.Call(acBtn.GetText, acBtn))) or nil
+            local curTxt = (targetEb.GetText and ns.Safe and ns.Safe.String(ns.Safe.Call(targetEb.GetText, targetEb))) or ""
+            local cType = (targetEb.GetChatType and ns.Safe and ns.Safe.String(ns.Safe.Call(targetEb.GetChatType, targetEb)))
+                or (targetEb.GetAttribute and ns.Safe and ns.Safe.String(ns.Safe.Call(targetEb.GetAttribute, targetEb, "chatType")))
+                or nil
+            local slashPrefix = curTxt:match("^(%s*/[%a]+%s+)")
+            local cmdTok = slashPrefix and slashPrefix:match("^%s*(/[%a]+)") or ""
+            local up = cmdTok:upper()
+            local isWhisperCmd = (up == "/W" or up == "/WHISPER" or up == "/T" or up == "/TELL" or up == "/SUSSURRO" or up == "/SUSURRAR")
+                or (cType == "WHISPER" or cType == "BN_WHISPER")
+            if not isWhisperCmd then
+                return
+            end
+            local tgt, isBNet = QuickReply:CleanBlizzAutoCompleteTarget(clickedText)
+            if tgt and QuickReply.RedirectExternalWhisperToAddon then
+                targetEb._scPreTabAuto = nil
+                QuickReply:RedirectExternalWhisperToAddon((isBNet or cType == "BN_WHISPER") and "BN_WHISPER" or "WHISPER", tgt, "", targetEb)
             end
         end)
     end

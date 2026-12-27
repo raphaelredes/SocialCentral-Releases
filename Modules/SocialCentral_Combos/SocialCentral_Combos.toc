@@ -1,0 +1,23 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Skill Combo UI (On-Demand)|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Interface de Combos (Sob Demanda)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Interfaz de Combos (Bajo Demanda)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Interfaz de Combos (Bajo Demanda)|r
+## Notes: Loads the Skill Combo bar and editor on demand when combos are configured or the manager is opened.
+## Notes-ptBR: Carrega a barra e o editor de Combos de Habilidades sob demanda quando houver combos ou ao abrir o gerenciador.
+## Notes-esES: Carga la barra y el editor de Combos de Habilidades bajo demanda cuando hay combos o al abrir el gestor.
+## Notes-esMX: Carga la barra y el editor de Combos de Habilidades bajo demanda cuando hay combos o al abrir el gestor.
+## Author: raphaelredes
+## Version: 0.2.64
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## LoadOnDemand: 1
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+SkillComboUI.lua

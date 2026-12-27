@@ -1,0 +1,24 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Talent Guide (On-Demand)|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Guia de Talentos (Sob Demanda)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Guía de Talentos (Bajo Demanda)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Guía de Talentos (Bajo Demanda)|r
+## Notes: Loads Talent Guide data and overlays on demand when opening Talents or reaching Level 10.
+## Notes-ptBR: Carrega os dados e sobreposições do Guia de Talentos sob demanda ao abrir Talentos ou atingir o nível 10.
+## Notes-esES: Carga los datos y guías de Talentos bajo demanda al abrir Talentos o llegar al nivel 10.
+## Notes-esMX: Carga los datos y guías de Talentos bajo demanda al abrir Talentos o llegar al nivel 10.
+## Author: raphaelredes
+## Version: 0.2.64
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## LoadOnDemand: 1
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+TalentGuide.lua
+TalentGuideUI.lua

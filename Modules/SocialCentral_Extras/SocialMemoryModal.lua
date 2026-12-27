@@ -1,4 +1,4 @@
-local _, ns = ...
+local ns = (SocialCentralModuleBridge and SocialCentralModuleBridge.ns) or select(2, ...)
 
 local L = ns.L
 local Safe = ns.Safe

@@ -802,7 +802,7 @@ local function NoteKnownFullName(rawName, factionHint)
         local cur = Chat.knownFullByFirst[firstLow]
         if cur == nil then
             if knownFullCount >= MAX_CHAT_SESSION_CACHE then
-                wipe(Chat.knownFullByFirst)
+                Chat.knownFullByFirst = {}
                 knownFullCount = 0
             end
             knownFullCount = knownFullCount + 1
@@ -822,7 +822,7 @@ local function NoteKnownFullName(rawName, factionHint)
             Chat.knownFactionByKey = Chat.knownFactionByKey or {}
             if Chat.knownFactionByKey[lk] == nil then
                 if knownFactionCount >= MAX_CHAT_SESSION_CACHE then
-                    wipe(Chat.knownFactionByKey)
+                    Chat.knownFactionByKey = {}
                     knownFactionCount = 0
                 end
                 knownFactionCount = knownFactionCount + 1
@@ -3126,7 +3126,7 @@ local function PersistWhisperLine(threadKey, entry, unreadCount, threadObj)
     end
 end
 
-Chat._STARTUP_CHANNEL_HYDRATE_CAP = 400
+Chat._STARTUP_CHANNEL_HYDRATE_CAP = 100
 
 local function RewriteThreadHistory(thread)
     if not thread or type(thread.key) ~= "string" then return end
@@ -3406,28 +3406,111 @@ function Chat:TrimRuntimeMemory()
         self._cleanFmtSeen = nil
         self._cleanFmtCount = 0
     end
+    if not (ns.QuickReply and ns.QuickReply.IsCombatLogPopupActive and ns.QuickReply:IsCombatLogPopupActive("any")) then
+        if (self._combatLogCount or 0) > 0 or (self._combatLogBuffer and next(self._combatLogBuffer) ~= nil) then
+            self._combatLogBuffer = {}
+            self._combatLogViewBuf = {}
+            self._combatLogHead = 1
+            self._combatLogCount = 0
+        end
+        if self._worldLogViewBuf and next(self._worldLogViewBuf) ~= nil then
+            self._worldLogViewBuf = {}
+        end
+        if self._lootLogViewBuf and next(self._lootLogViewBuf) ~= nil then
+            self._lootLogViewBuf = {}
+        end
+        if self._addonLogViewBuf and next(self._addonLogViewBuf) ~= nil then
+            self._addonLogViewBuf = {}
+        end
+    end
+    if type(self._addonLogDedup) == "table" then
+        for k, tAt in pairs(self._addonLogDedup) do
+            if (nowEpoch - (tonumber(tAt) or 0)) > 4 then
+                self._addonLogDedup[k] = nil
+            end
+        end
+        self._addonLogDedup = TrimOrResetHashTable(self._addonLogDedup, 40)
+        if next(self._addonLogDedup) == nil then
+            self._addonLogDedupCount = 0
+        end
+    end
+    if type(self.seenDirectMsgIds) == "table" then
+        for k, ts in pairs(self.seenDirectMsgIds) do
+            if type(ts) ~= "number" or (nowMono > ts and (nowMono - ts) > 120) then
+                self.seenDirectMsgIds[k] = nil
+            end
+        end
+        self.seenDirectMsgIds = TrimOrResetHashTable(self.seenDirectMsgIds, 120)
+    end
+    if type(self._addonStackProbeAt) == "table" and (self._addonStackProbeCount or 0) > 160 then
+        self._addonStackProbeAt = {}
+        self._addonSharedProbeTries = {}
+        self._addonStackProbeCount = 0
+    end
+    if type(self._addonPrefixOwners) == "table" and (self._addonPrefixOwnerCount or 0) > 160 then
+        self._addonPrefixOwners = {}
+        self._addonPrefixOwnerCount = 0
+    end
+    if type(self._recentAddonErrorByPlain) == "table" then
+        for k, rec in pairs(self._recentAddonErrorByPlain) do
+            if type(rec) ~= "table" or (nowMono - (tonumber(rec.at) or 0)) > 10.0 then
+                self._recentAddonErrorByPlain[k] = nil
+            end
+        end
+        self._recentAddonErrorByPlain = TrimOrResetHashTable(self._recentAddonErrorByPlain, 40)
+    end
+    if type(self.knownFactionByKey) == "table" and next(self.knownFactionByKey) ~= nil then
+        self.knownFactionByKey = TrimOrResetHashTable(self.knownFactionByKey, MAX_CHAT_SESSION_CACHE)
+        if next(self.knownFactionByKey) == nil then
+            knownFactionCount = 0
+        end
+    end
     local hist = GetHistoryScopeTable()
     if type(hist) == "table" and type(self.threads) == "table" then
         for key, t in pairs(self.threads) do
-            if type(key) == "string" and key:sub(1, 2) == "w:" and type(t) == "table"
-                and t._hydrated ~= false and type(t.messages) == "table" and #t.messages > 10
+            if type(key) == "string" and type(t) == "table"
                 and (tonumber(t.unread) or 0) == 0
-                and (nowEpoch - (tonumber(t.lastAt) or 0)) > 240
                 and not (self.IsThreadPinned and self:IsThreadPinned(key))
                 and not (self.IsQuickReplyPinned and self:IsQuickReplyPinned(key))
                 and not (ns.QuickReply and ns.QuickReply.IsViewingThread and ns.QuickReply:IsViewingThread(key))
                 and not (ns.UI and ns.UI.IsChatThreadVisible and ns.UI:IsChatThreadVisible(key))
                 and self.activeThreadKey ~= key
             then
-                local histKey = t._savedHistKey or key
-                local saved = hist[histKey]
-                if type(saved) == "table" and type(saved.lines) == "table" and #saved.lines > 0 and self:ShouldPersistThreadKey(key) then
-                    t._savedHistKey = histKey
-                    t._savedCanonDisp = t.targetName or t.title
-                    t._savedCount = math.min(#saved.lines, self:GetHistoryLimitForKey(key))
-                    t._savedLastLine = saved.lines[#saved.lines]
-                    t._hydrated = false
-                    t.messages = {}
+                if key:sub(1, 2) == "w:" and t._hydrated ~= false and type(t.messages) == "table" and #t.messages > 10
+                    and (nowEpoch - (tonumber(t.lastAt) or 0)) > 240
+                then
+                    local histKey = t._savedHistKey or key
+                    local saved = hist[histKey]
+                    if type(saved) == "table" and type(saved.lines) == "table" and #saved.lines > 0 and self:ShouldPersistThreadKey(key) then
+                        t._savedHistKey = histKey
+                        t._savedCanonDisp = t.targetName or t.title
+                        t._savedCount = math.min(#saved.lines, self:GetHistoryLimitForKey(key))
+                        t._savedLastLine = saved.lines[#saved.lines]
+                        t._hydrated = false
+                        t.messages = {}
+                    end
+                elseif key:sub(1, 3) == "ch:" and type(t.messages) == "table" and #t.messages > 40
+                    and (nowEpoch - (tonumber(t.lastAt) or 0)) > 300
+                then
+                    local storageKey = t._unhydratedStorageKey or (self:IsGuildHistoryKey(key) and self:GetGuildStorageKey(key) or key)
+                    local saved = storageKey and hist[storageKey]
+                    local existingPref = tonumber(t._unhydratedPrefixCount) or 0
+                    if type(saved) == "table" and type(saved.lines) == "table" and #saved.lines >= (existingPref + #t.messages) then
+                        local dropCount = #t.messages - 40
+                        if self.TrimHeadExcess then
+                            self:TrimHeadExcess(t.messages, 40)
+                        else
+                            local trimmed = {}
+                            for mi = dropCount + 1, #t.messages do
+                                trimmed[#trimmed + 1] = t.messages[mi]
+                            end
+                            t.messages = trimmed
+                        end
+                        t._unhydratedStorageKey = storageKey
+                        t._unhydratedPrefixCount = existingPref + dropCount
+                        t._visStructRev = (t._visStructRev or 0) + 1
+                        self:_BumpThreadContentRevision(t)
+                    end
                 end
             end
         end
@@ -4082,7 +4165,7 @@ do
         if lvl then
             if whoLevelCache[lk] == nil then
                 if whoLevelCount >= MAX_WHO_LEVEL_CACHE then
-                    wipe(whoLevelCache)
+                    whoLevelCache = {}
                     whoLevelCount = 0
                 end
                 whoLevelCount = whoLevelCount + 1
@@ -11006,7 +11089,7 @@ function Chat:LoadGuildHistoryIfReady()
                 t.messages = {}
                 t.unread = t.unread or 0
                 local fullGuildCap = math.max(guildLimit, math.min(guildLimit * 4, 2000))
-                local initGuildCap = math.min(fullGuildCap, self._STARTUP_CHANNEL_HYDRATE_CAP or 400)
+                local initGuildCap = math.min(fullGuildCap, self._STARTUP_CHANNEL_HYDRATE_CAP or 100)
                 local startIdx = math.max(1, #combined - initGuildCap + 1)
                 for i = startIdx, #combined do
                     local line = combined[i]
@@ -11494,7 +11577,7 @@ function Chat:LoadSavedHistory()
 
     local genLimit = self:GetGeneralHistoryLimit()
     local multiGenLoadCap = math.max(genLimit, math.min(genLimit * 4, 2000))
-    local initChanCap = math.min(multiGenLoadCap, self._STARTUP_CHANNEL_HYDRATE_CAP or 400)
+    local initChanCap = math.min(multiGenLoadCap, self._STARTUP_CHANNEL_HYDRATE_CAP or 100)
     if hist and genLimit > 0 and self:ShouldSaveGroupHistory() then
         for _, gKey in ipairs({ "ch:party", "ch:instance", "ch:raid" }) do
             local saved = hist[gKey]
@@ -22995,6 +23078,212 @@ function Chat:IsSlashCommandText(rawText)
     return trimmed:match("^/([^%s]+)") ~= nil
 end
 
+function Chat:_FoldEmoteKey(raw)
+    if type(raw) ~= "string" or raw == "" then
+        return ""
+    end
+    local s = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(raw)) or raw:lower()
+    s = s:gsub("à", "a"):gsub("á", "a"):gsub("â", "a"):gsub("ã", "a")
+        :gsub("è", "e"):gsub("é", "e"):gsub("ê", "e")
+        :gsub("ì", "i"):gsub("í", "i")
+        :gsub("ò", "o"):gsub("ó", "o"):gsub("ô", "o"):gsub("õ", "o")
+        :gsub("ù", "u"):gsub("ú", "u"):gsub("ü", "u")
+        :gsub("ç", "c"):gsub("ñ", "n")
+    return s
+end
+
+function Chat:_GetEmoteTokenLookup()
+    if self._emoteTokenLookup then
+        return self._emoteTokenLookup
+    end
+    local map = {}
+    local function Put(slash, tok)
+        if type(slash) ~= "string" or slash == "" or type(tok) ~= "string" or tok == "" then
+            return
+        end
+        local k = self:_FoldEmoteKey(slash)
+        if k:sub(1, 1) ~= "/" then
+            k = "/" .. k
+        end
+        if not map[k] then
+            map[k] = tok:upper()
+        end
+    end
+
+    -- 1. Live Blizzard hash_EmoteTokenList (when populated)
+    if type(_G.hash_EmoteTokenList) == "table" then
+        for slash, tok in pairs(_G.hash_EmoteTokenList) do
+            Put(slash, tok)
+        end
+    end
+
+    -- 2. Live Blizzard EMOTE<n>_TOKEN / EMOTE<n>_CMD<m> globals (locale-native source of truth)
+    local missStreak = 0
+    for i = 1, 700 do
+        local tok = _G["EMOTE" .. tostring(i) .. "_TOKEN"]
+        if type(tok) == "string" and tok ~= "" then
+            missStreak = 0
+            for j = 1, 8 do
+                local cmd = _G["EMOTE" .. tostring(i) .. "_CMD" .. tostring(j)]
+                if type(cmd) ~= "string" or cmd == "" then
+                    break
+                end
+                Put(cmd, tok)
+            end
+        else
+            missStreak = missStreak + 1
+            if missStreak >= 40 then
+                break
+            end
+        end
+    end
+
+    -- 3. Built-in EN/PT/ES fallback map for common emotes (covers missing/partial tables & cross-language typing)
+    local builtins = {
+        { "WAVE", "/wave", "/acenar", "/saludar" },
+        { "DANCE", "/dance", "/dancar", "/bailar" },
+        { "CHEER", "/cheer", "/vibrar", "/animar" },
+        { "LAUGH", "/laugh", "/lol", "/rir", "/reir" },
+        { "THANK", "/thank", "/thanks", "/ty", "/tysm", "/obrigado", "/obrigada", "/gracias" },
+        { "SORRY", "/sorry", "/desculpa", "/desculpe", "/perdon" },
+        { "BYE", "/bye", "/goodbye", "/tchau", "/adeus", "/adios" },
+        { "SIT", "/sit", "/sentar", "/sentarse" },
+        { "SLEEP", "/sleep", "/dormir" },
+        { "BOW", "/bow", "/curvar", "/reverencia" },
+        { "APPLAUD", "/applaud", "/clap", "/aplaudir" },
+        { "CRY", "/cry", "/chorar", "/llorar" },
+        { "HELLO", "/hello", "/hi", "/oi", "/ola", "/hola" },
+        { "KISS", "/kiss", "/beijo", "/beijar", "/beso", "/besar" },
+        { "SALUTE", "/salute", "/saudar", "/continencia", "/saludo" },
+        { "SHRUG", "/shrug", "/ombros" },
+        { "SIGH", "/sigh", "/suspirar" },
+        { "SMILE", "/smile", "/sorrir", "/sonreir" },
+        { "FLEX", "/flex", "/exibir" },
+        { "FLIRT", "/flirt", "/flertar", "/coquetear" },
+        { "POINT", "/point", "/apontar", "/senalar" },
+        { "HUG", "/hug", "/abracar", "/abrazar" },
+        { "KNEEL", "/kneel", "/ajoelhar", "/arrodillarse" },
+        { "LOVE", "/love", "/amor" },
+        { "NO", "/no", "/nao" },
+        { "YES", "/yes", "/sim", "/si" },
+        { "NOD", "/nod", "/assentir", "/asentir" },
+        { "ROFL", "/rofl" },
+        { "ROAR", "/roar", "/rugir" },
+        { "SPIT", "/spit", "/cuspir", "/escupir" },
+        { "WAIT", "/wait", "/esperar" },
+        { "WELCOME", "/welcome", "/bemvindo" },
+        { "WHISTLE", "/whistle", "/assobiar", "/silbar" },
+        { "WINK", "/wink", "/piscar", "/guinar" },
+        { "YAWN", "/yawn", "/bocejar", "/bostezar" },
+        { "FACEPALM", "/facepalm" },
+        { "EAT", "/eat", "/comer" },
+        { "DRINK", "/drink", "/beber" },
+        { "PRAY", "/pray", "/rezar", "/orar" },
+        { "PANIC", "/panic", "/panico" },
+        { "SHY", "/shy", "/timido" },
+        { "TRAIN", "/train", "/trem", "/tren" },
+        { "CHICKEN", "/chicken", "/galinha", "/pollo" },
+        { "BEG", "/beg", "/implorar", "/rogar" },
+        { "BONK", "/bonk" },
+        { "BURP", "/burp", "/arrotar" },
+        { "CACKLE", "/cackle" },
+        { "CHUCKLE", "/chuckle" },
+        { "COMFORT", "/comfort" },
+        { "CONGRATULATE", "/congratulate", "/congrats", "/grats", "/gz", "/parabens" },
+        { "COWER", "/cower" },
+        { "FART", "/fart" },
+        { "FOLLOW", "/follow", "/seguir" },
+        { "GASP", "/gasp" },
+        { "GIGGLE", "/giggle" },
+        { "GLARE", "/glare" },
+        { "GROAN", "/groan" },
+        { "GROVEL", "/grovel" },
+        { "HELPME", "/helpme", "/socorro", "/ayuda" },
+        { "JOKE", "/joke", "/piada", "/chiste" },
+        { "LICK", "/lick", "/lamber", "/lamer" },
+        { "MASSAGE", "/massage" },
+        { "MOCK", "/mock" },
+        { "MOO", "/moo" },
+        { "MOURN", "/mourn" },
+        { "PAT", "/pat" },
+        { "PEER", "/peer" },
+        { "PURR", "/purr" },
+        { "RAISE", "/raise" },
+        { "READY", "/ready", "/pronto", "/listo" },
+        { "RUDE", "/rude" },
+        { "SCRATCH", "/scratch" },
+        { "SHIVER", "/shiver" },
+        { "SHOO", "/shoo" },
+        { "SLAP", "/slap", "/tapa", "/bofetada" },
+        { "SNICKER", "/snicker" },
+        { "SNIFF", "/sniff" },
+        { "STARE", "/stare" },
+        { "TAUNT", "/taunt", "/provocar" },
+        { "TEASE", "/tease" },
+        { "THREATEN", "/threaten" },
+        { "TICKLE", "/tickle" },
+        { "TIRED", "/tired", "/cansado" },
+        { "VICTORY", "/victory", "/vitoria" },
+    }
+    for _, row in ipairs(builtins) do
+        local tok = row[1]
+        for j = 2, #row do
+            Put(row[j], tok)
+        end
+    end
+
+    self._emoteTokenLookup = map
+    return map
+end
+
+function Chat:ResolveEmoteToken(slashKey, slashLow)
+    if type(_G.hash_EmoteTokenList) == "table" and slashKey then
+        local directTok = _G.hash_EmoteTokenList[slashKey]
+        if type(directTok) == "string" and directTok ~= "" then
+            return directTok:upper()
+        end
+    end
+    local lookup = self:_GetEmoteTokenLookup()
+    local folded = self:_FoldEmoteKey(slashLow or slashKey or "")
+    if folded ~= "" then
+        return lookup[folded]
+    end
+    return nil
+end
+
+function Chat:TryPerformEmote(emoteTok, rawTarget)
+    if type(emoteTok) ~= "string" or emoteTok == "" then
+        return false
+    end
+    local cleanTgt = (type(rawTarget) == "string") and ((Compat and Compat.Trim and Compat.Trim(rawTarget)) or rawTarget:match("^%s*(.-)%s*$") or "") or ""
+    if cleanTgt ~= "" and cleanTgt:lower() == "%t" then
+        cleanTgt = "target"
+    end
+    if _G.C_ChatInfo and type(_G.C_ChatInfo.PerformEmote) == "function" then
+        local ok, res
+        if cleanTgt ~= "" then
+            ok, res = pcall(_G.C_ChatInfo.PerformEmote, emoteTok, cleanTgt)
+        else
+            ok, res = pcall(_G.C_ChatInfo.PerformEmote, emoteTok)
+        end
+        if ok and res ~= false then
+            return true
+        end
+    end
+    if type(_G.DoEmote) == "function" then
+        local ok, res
+        if cleanTgt ~= "" then
+            ok, res = pcall(_G.DoEmote, emoteTok, cleanTgt)
+        else
+            ok, res = pcall(_G.DoEmote, emoteTok)
+        end
+        if ok and res ~= false then
+            return true
+        end
+    end
+    return false
+end
+
 function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
     if not self:IsSlashCommandText(rawText) then
         return false, "not_slash"
@@ -23211,10 +23500,9 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         return true, "slash_prefilled"
     end
 
-    local emoteTok = _G.hash_EmoteTokenList and _G.hash_EmoteTokenList[slashKey]
-    if emoteTok and _G.DoEmote then
-        local ok = pcall(_G.DoEmote, emoteTok, rest ~= "" and rest or nil)
-        if ok then
+    local emoteTok = self:ResolveEmoteToken(slashKey, slashLow)
+    if emoteTok then
+        if self:TryPerformEmote(emoteTok, trimmedRest) then
             return true, "slash_executed"
         end
     end
@@ -24848,7 +25136,7 @@ local function CleanRenderedChatLine(rawMsg)
     return s
 end
 
-Chat._COMBAT_LOG_CAP = 400
+Chat._COMBAT_LOG_CAP = 250
 Chat._combatLogBuffer = Chat._combatLogBuffer or {}
 Chat._combatLogEmitPending = false
 Chat._combatLogEmitFn = Chat._combatLogEmitFn or function()
@@ -24957,7 +25245,7 @@ function Chat:RecordCombatLogLine(rawMsg, r, g, b, customTs, isBackfill)
         buf = {}
         self._combatLogBuffer = buf
     end
-    local cap = self._COMBAT_LOG_CAP or 400
+    local cap = self._COMBAT_LOG_CAP or 250
     local count = self._combatLogCount or 0
     local head = self._combatLogHead or 1
     local writeIdx
@@ -25029,7 +25317,7 @@ function Chat:GetCombatLogEntries(filterKind)
         wipe(out)
     end
     local wantAll = (not filterKind or filterKind == "all")
-    local cap = self._COMBAT_LOG_CAP or 400
+    local cap = self._COMBAT_LOG_CAP or 250
     for i = 1, count do
         local idx = ((head + i - 2) % cap) + 1
         local item = buf[idx]
@@ -25048,7 +25336,7 @@ end
 Chat._worldLogBuffer = Chat._worldLogBuffer or {}
 Chat._worldLogDedup = Chat._worldLogDedup or {}
 
-Chat._WORLD_LOG_CAP = 400
+Chat._WORLD_LOG_CAP = 200
 Chat._WORLD_LOG_HEX_BY_KIND = {
     loot = "|cff47ef66",
     craft = "|cff6ec1e4",
@@ -25169,7 +25457,7 @@ function Chat:RecordWorldLogLine(kind, tagLabel, rawMsg, r, g, b, customTs, skip
         buf = {}
         self._worldLogBuffer = buf
     end
-    local cap = Chat._WORLD_LOG_CAP or 400
+    local cap = Chat._WORLD_LOG_CAP or 200
     local count = self._worldLogCount or #buf
     local head = self._worldLogHead or 1
     local writeIdx
@@ -25228,7 +25516,7 @@ function Chat:GetWorldLogEntries(filterKind)
         wipe(out)
     end
     local wantAll = (not filterKind or filterKind == "all")
-    local cap = Chat._WORLD_LOG_CAP or 400
+    local cap = Chat._WORLD_LOG_CAP or 200
     for i = 1, count do
         local idx = ((head + i - 2) % cap) + 1
         local item = buf[idx]
@@ -25545,7 +25833,7 @@ end
 
 Chat._addonLogBuffer = Chat._addonLogBuffer or {}
 Chat._addonLogDedup = Chat._addonLogDedup or {}
-Chat._ADDON_LOG_CAP = 400
+Chat._ADDON_LOG_CAP = 200
 
 function Chat:RecordAddonLogLine(sourceAddon, rawMsg, kind, r, g, b, customTs, skipEmit)
     if Safe.IsSecret(rawMsg) or type(rawMsg) ~= "string" then
@@ -25590,7 +25878,7 @@ function Chat:RecordAddonLogLine(sourceAddon, rawMsg, kind, r, g, b, customTs, s
         buf = {}
         self._addonLogBuffer = buf
     end
-    local cap = Chat._ADDON_LOG_CAP or 400
+    local cap = Chat._ADDON_LOG_CAP or 200
     local count = self._addonLogCount or #buf
     local head = self._addonLogHead or 1
     local writeIdx
@@ -25646,7 +25934,7 @@ function Chat:GetAddonLogEntries(filterKind)
         wipe(out)
     end
     local wantAll = (not filterKind or filterKind == "all")
-    local cap = Chat._ADDON_LOG_CAP or 400
+    local cap = Chat._ADDON_LOG_CAP or 200
     for i = 1, count do
         local idx = ((head + i - 2) % cap) + 1
         local item = buf[idx]
@@ -25821,7 +26109,8 @@ local function CaptureOfficialChatLine(chatId, rawMsg, r, g, b)
             return
         end
         local callerAddon = nil
-        if (not Safe.IsSecret(rawMsg)) and type(rawMsg) == "string"
+        if Chat:IsErrorOriginTaggingEnabled()
+            and (not Safe.IsSecret(rawMsg)) and type(rawMsg) == "string"
             and not rawMsg:find("|Haddon:SCentral:thread:", 1, true)
             and not rawMsg:find("|cff3fd996[", 1, true)
             and not rawMsg:find("|Hchannel:", 1, true)
@@ -25838,11 +26127,11 @@ local function CaptureOfficialChatLine(chatId, rawMsg, r, g, b)
                 local monoNow = (GetTime and GetTime()) or 0
                 local winStart = Chat._callerProbeWinStart or 0
                 local winCnt = Chat._callerProbeWinCount or 0
-                if (monoNow - winStart) > 1.0 then
+                if (monoNow - winStart) > 2.0 then
                     Chat._callerProbeWinStart = monoNow
                     winCnt = 0
                 end
-                if winCnt < 4 then
+                if winCnt < 2 then
                     Chat._callerProbeWinCount = winCnt + 1
                     callerAddon = Chat:_ResolveOfficialFrameCallerAddon()
                 end
@@ -29858,27 +30147,34 @@ function Chat:GetSlashSuggestions(rawText, threadKey, maxResults)
                 end
             end
         end
-        if #q >= 2 and addedDynamic < 24 and type(_G.hash_EmoteTokenList) == "table" then
-            for eKey in pairs(_G.hash_EmoteTokenList) do
-                if type(eKey) == "string" and eKey:sub(1, 1) == "/" then
-                    local lowEm = eKey:lower()
-                    local fEm = FoldSlash(lowEm)
-                    if not seenCmd[fEm] and fEm:sub(1, #q) == q then
-                        seenCmd[fEm] = true
-                        pool[#pool + 1] = {
-                            cmd = lowEm,
-                            insert = lowEm,
-                            desc = L["Emote animation"],
-                            tag = L["Emote"],
-                            aliases = { lowEm },
-                            available = true,
-                            baseWeight = 25,
-                            color = { 0.92, 0.76, 0.46 },
-                        }
-                        addedDynamic = addedDynamic + 1
-                        if addedDynamic >= 24 then break end
+        if #q >= 2 and addedDynamic < 24 then
+            local function ScanEmoteMap(emoteMap)
+                if type(emoteMap) ~= "table" or addedDynamic >= 24 then return end
+                for eKey in pairs(emoteMap) do
+                    if type(eKey) == "string" and eKey:sub(1, 1) == "/" then
+                        local lowEm = eKey:lower()
+                        local fEm = FoldSlash(lowEm)
+                        if not seenCmd[fEm] and fEm:sub(1, #q) == q then
+                            seenCmd[fEm] = true
+                            pool[#pool + 1] = {
+                                cmd = lowEm,
+                                insert = lowEm,
+                                desc = L["Emote animation"],
+                                tag = L["Emote"],
+                                aliases = { lowEm },
+                                available = true,
+                                baseWeight = 25,
+                                color = { 0.92, 0.76, 0.46 },
+                            }
+                            addedDynamic = addedDynamic + 1
+                            if addedDynamic >= 24 then break end
+                        end
                     end
                 end
+            end
+            ScanEmoteMap(_G.hash_EmoteTokenList)
+            if addedDynamic < 24 then
+                ScanEmoteMap(self:_GetEmoteTokenLookup())
             end
         end
     end

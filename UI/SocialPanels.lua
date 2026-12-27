@@ -13875,6 +13875,26 @@ function SocialPanels:CreateChatPanel(parent)
             local prevSlotKey = (prevReplyKey == "ch:general" and ns.Chat.GetGeneralSubDraftKey) and ns.Chat:GetGeneralSubDraftKey() or prevReplyKey
             local okSlash, slashReason = ns.Chat:ExecuteSlashCommand(txt, true)
             if okSlash then
+                local blizzActive = (slashReason == "slash_prefilled")
+                    and ((_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow and _G.ChatFrameUtil.GetActiveWindow())
+                        or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
+                        or nil)
+                    or nil
+                local blizzFocused = (blizzActive and blizzActive.HasFocus and blizzActive:HasFocus() == true) == true
+                local hasSlashBody = (slashReason == "slash_prefilled") and (trimmedTxt:match("^/%S+%s+%S") ~= nil)
+                if hasSlashBody and not blizzFocused then
+                    panel._drafts = panel._drafts or {}
+                    if prevSlotKey then
+                        panel._drafts[prevSlotKey] = txt
+                        if ns.Chat.SetQuickReplyDraft then
+                            ns.Chat:SetQuickReplyDraft(prevSlotKey, txt)
+                        end
+                    end
+                    if panel.ShowTransientStatus then
+                        panel:ShowTransientStatus("|cffffb347" .. L["Combat blocked Official Chat — message kept in box."] .. "|r", 3.2)
+                    end
+                    return
+                end
                 if ns.Chat.RecordSentInputHistory then
                     ns.Chat:RecordSentInputHistory(trimmedTxt)
                 end

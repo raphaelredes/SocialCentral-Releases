@@ -1,0 +1,23 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Settings Panel (On-Demand)|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Configurações (Sob Demanda)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Configuración (Bajo Demanda)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Configuración (Bajo Demanda)|r
+## Notes: Loads the SocialCentral Settings interface and instant search on demand to keep login memory low.
+## Notes-ptBR: Carrega a janela de Configurações e a busca instantânea sob demanda para reduzir o uso de memória no login.
+## Notes-esES: Carga la ventana de Configuración y la búsqueda instantánea bajo demanda para reducir la memoria al iniciar.
+## Notes-esMX: Carga la ventana de Configuración y la búsqueda instantánea bajo demanda para reducir la memoria al iniciar.
+## Author: raphaelredes
+## Version: 0.2.64
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## LoadOnDemand: 1
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+Settings.lua

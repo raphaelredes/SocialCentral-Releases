@@ -657,8 +657,8 @@ local function RebuildPositiveIndex()
     wipe(posAvoidFirsts)
     wipe(posIgnoreKeys)
     wipe(posIgnoreFirsts)
-    wipe(posGuildRawCache)
-    wipe(posGuildRawPrev)
+    posGuildRawCache = {}
+    posGuildRawPrev = {}
     posGuildRawCacheCount = 0
     socialCacheDirty = false
     posIndexDirty = false

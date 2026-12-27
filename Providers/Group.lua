@@ -162,6 +162,13 @@ function Group:Scan()
                 seen[parsed.lookupKey] = true
                 if guid and parsed.displayName then
                     local cachedPrev = self._guidNameCache[guid]
+                    if cachedPrev == nil then
+                        self._guidNameCacheCount = (self._guidNameCacheCount or 0) + 1
+                        if self._guidNameCacheCount > 200 then
+                            self._guidNameCache = {}
+                            self._guidNameCacheCount = 1
+                        end
+                    end
                     if (not cachedPrev) or (parsed.displayName:find("%s") and not cachedPrev:find("%s")) then
                         self._guidNameCache[guid] = parsed.displayName
                     end
@@ -4383,4 +4390,13 @@ function Group:Init()
     end)
 
     C_Timer.After(1.5, QueueScan)
+end
+
+function Group:TrimRuntimeCaches()
+    if not (Compat and Compat.IsInGroup and Compat.IsInGroup()) then
+        if self._guidNameCache and next(self._guidNameCache) ~= nil then
+            self._guidNameCache = {}
+            self._guidNameCacheCount = 0
+        end
+    end
 end

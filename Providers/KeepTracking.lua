@@ -576,6 +576,9 @@ function KeepTracking:Evaluate()
     end
     if not self:IsEnabled() or self:IsExternalAddonLoaded() then
         HideRecoveryButton()
+        if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshNativeIconAlerts then
+            ns.UtilityAlertsHUD:RefreshNativeIconAlerts()
+        end
         return
     end
     local kt = self:GetCharData()
@@ -585,6 +588,9 @@ function KeepTracking:Evaluate()
     local list, count = ScanTrackingSpells()
     if count == 0 then
         HideRecoveryButton()
+        if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshNativeIconAlerts then
+            ns.UtilityAlertsHUD:RefreshNativeIconAlerts()
+        end
         return
     end
 
@@ -632,6 +638,39 @@ function KeepTracking:Evaluate()
         wipe(self.ours)
         HideRecoveryButton()
     end
+    if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshNativeIconAlerts then
+        ns.UtilityAlertsHUD:RefreshNativeIconAlerts()
+    end
+end
+
+function KeepTracking:GetMissingFavoriteTracking()
+    if self.loading or not self.initialized then
+        return nil
+    end
+    if not self:IsEnabled() or self:IsExternalAddonLoaded() then
+        return nil
+    end
+    local kt = self:GetCharData()
+    if not (kt and kt.kept and next(kt.kept) ~= nil) then
+        return nil
+    end
+    local list, count = ScanTrackingSpells()
+    if count == 0 then
+        return nil
+    end
+    local missing = FirstMissingSpellID(list, kt.kept)
+    if not missing then
+        return nil
+    end
+    local entry = list[missing]
+    if not entry then
+        return nil
+    end
+    return {
+        spellID = missing,
+        name = entry.name or kt.kept[missing] or L["Tracking"],
+        texture = entry.texture or ICON_QUESTION,
+    }
 end
 
 function KeepTracking:GetStatusSummary()

@@ -1,0 +1,24 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Loot Windows (On-Demand)|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Janelas de Saque (Sob Demanda)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Ventanas de Botín (Bajo Demanda)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Ventanas de Botín (Bajo Demanda)|r
+## Notes: Loads group Loot Roll and Split-Piece Tracker windows on demand when joining groups or opening loot views.
+## Notes-ptBR: Carrega as janelas de Rolagem e Rastreamento de Saques sob demanda ao entrar em grupo ou abrir os painéis.
+## Notes-esES: Carga las ventanas de Tiradas y Rastreo de Botín bajo demanda al entrar en grupo o abrir los paneles.
+## Notes-esMX: Carga las ventanas de Tiradas y Rastreo de Botín bajo demanda al entrar en grupo o abrir los paneles.
+## Author: raphaelredes
+## Version: 0.2.64
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## LoadOnDemand: 1
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+LootRollFrame.lua
+LootTrackerFrame.lua

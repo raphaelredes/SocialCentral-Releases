@@ -1,4 +1,4 @@
-local ADDON_NAME, ns = ...
+local ns = (SocialCentralModuleBridge and SocialCentralModuleBridge.ns) or select(2, ...)
 local L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
 local Compat = ns.Compat
 local Safe = ns.Safe

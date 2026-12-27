@@ -182,7 +182,7 @@ local function NormalizeRealmPoolKey(realmName)
         end
     end
     if realmPoolCacheCount >= 64 then
-        wipe(realmPoolCache)
+        realmPoolCache = {}
         realmPoolCacheCount = 0
     end
     realmPoolCache[realmName] = key
@@ -338,7 +338,7 @@ function Compat.InvalidateRealmCache()
     cachedRealm = nil
     cachedRealmIsLive = false
     cachedCharacterKey = nil
-    wipe(shardLabelCache)
+    shardLabelCache = {}
     shardLabelCacheCount = 0
 end
 
@@ -445,7 +445,7 @@ function Compat.IsForeverShardLabel(label)
         end
     end
     if shardLabelCacheCount >= 512 then
-        wipe(shardLabelCache)
+        shardLabelCache = {}
         shardLabelCacheCount = 0
     end
     shardLabelCache[label] = res

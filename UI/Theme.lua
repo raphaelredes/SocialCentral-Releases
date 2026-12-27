@@ -6828,8 +6828,19 @@ local function SyncNpcGuideSpotlightAndDock(m, spec, stepSpec)
     local cx = (tl + tr) * 0.5
     local cy = (tb + tt) * 0.5
     local wantDir
+    local preferBelow = ((stepSpec and stepSpec.preferredSide) or (spec and spec.preferredSide)) == "below"
 
-    if canAbove then
+    if preferBelow and canBelow then
+        wantDir = "UP_BELOW"
+        if arrow._lastArrowPtDir ~= wantDir then
+            arrow._lastArrowPtDir = wantDir
+            arrow:SetDirection("UP")
+            arrow:ClearAllPoints()
+            arrow:SetPoint("TOP", spot, "BOTTOM", 0, -17)
+        end
+        dx = math.max(12, math.min(uiW - mw - 12, cx - mw * 0.5))
+        dy = math.max(12, math.min(uiH - mh - 12, tb - mh - 52))
+    elseif canAbove then
         wantDir = "DOWN"
         if arrow._lastArrowPtDir ~= wantDir then
             arrow._lastArrowPtDir = wantDir
@@ -13622,13 +13633,13 @@ do
                 if ln then
                     ln.msgIdx, ln.threadKey, ln.ts, ln.text = nil, nil, nil, nil
                     ln.isHeader, ln.isContinuation, ln.xOffset, ln.textWidth, ln.naturalTextW, ln.yOffset, ln.height, ln.wrappedRows = nil, nil, nil, nil, nil, nil, nil, nil
-                    if ePool and #ePool < 320 then
+                    if ePool and #ePool < 120 then
                         ePool[#ePool + 1] = ln
                     end
                     lines[j] = nil
                 end
             end
-            if #vp._linesArrPool < 240 then
+            if #vp._linesArrPool < 60 then
                 vp._linesArrPool[#vp._linesArrPool + 1] = lines
             end
         end
@@ -13636,7 +13647,7 @@ do
         it.text, it.isGroup, it.isUnread, it.isNotice, it.accentRgb, it.r, it.g, it.b = nil, nil, nil, nil, nil, nil, nil, nil
         it.isOtherAddon, it.sourceAddon = nil, nil
         it.yTop, it.yBottom, it.height, it.textHeight, it.bubbleW, it.bubbleTextW = nil, nil, nil, nil, nil, nil
-        if vp._itemPool and #vp._itemPool < 240 then
+        if vp._itemPool and #vp._itemPool < 60 then
             vp._itemPool[#vp._itemPool + 1] = it
         end
     end
@@ -13690,8 +13701,10 @@ do
             local bucket = cacheTbl[cacheBucketKey]
             if not bucket then
                 local bCount = cacheTbl._bucketCount or 0
-                if bCount >= 6 then
-                    wipe(cacheTbl)
+                if bCount >= 3 then
+                    for oldKey in pairs(cacheTbl) do
+                        cacheTbl[oldKey] = nil
+                    end
                     bCount = 0
                 end
                 bucket = {}
@@ -13701,8 +13714,9 @@ do
                 cacheTbl._counts[cacheBucketKey] = 0
             end
             local cnt = cacheTbl._counts[cacheBucketKey] or 0
-            if cnt >= 500 then
-                wipe(bucket)
+            if cnt >= 150 then
+                bucket = {}
+                cacheTbl[cacheBucketKey] = bucket
                 cnt = 0
             end
             if not bucket[txt] then
@@ -15011,6 +15025,29 @@ do
             end
         end
 
+        function vp:TrimMemory()
+            if self._itemPool and #self._itemPool > 0 then
+                self._itemPool = {}
+            end
+            if self._linesArrPool and #self._linesArrPool > 0 then
+                self._linesArrPool = {}
+            end
+            if self._lineEntryPool and #self._lineEntryPool > 0 then
+                self._lineEntryPool = {}
+            end
+            if self._measureCache and next(self._measureCache) ~= nil then
+                self._measureCache = {}
+            end
+        end
+
+        if vp.HookScript then
+            vp:HookScript("OnHide", function(selfVp)
+                if selfVp and selfVp.TrimMemory then
+                    selfVp:TrimMemory()
+                end
+            end)
+        end
+
         function vp:Clear()
             for i = 1, #self._turnPool do
                 self._turnPool[i]._item = nil
@@ -15377,7 +15414,7 @@ do
             self._fontFlags = nf
             self._measureFs:SetFont(np, nsSize, nf)
             if self._measureCache then
-                wipe(self._measureCache)
+                self._measureCache = {}
             end
             if #(self._items or {}) > 0 then
                 self:ReflowAllWidths()
@@ -15468,7 +15505,7 @@ do
             local styleChanged = (self._streamStyle ~= nextStyle)
             self._streamStyle = nextStyle
             if styleChanged and self._measureCache then
-                wipe(self._measureCache)
+                self._measureCache = {}
             end
             if #(self._items or {}) > 0 then
                 if styleChanged then
@@ -16051,6 +16088,24 @@ function Theme:AcceptSlashAutocomplete(idx, triggerKind)
     p._navigated = false
     if not keepSuggestions then
         self:HideSlashAutocomplete()
+    end
+    if isBlizz then
+        if _G.AutoComplete_HideIfAttachedTo then
+            pcall(_G.AutoComplete_HideIfAttachedTo, eb)
+        elseif _G.AutoCompleteBox and _G.AutoCompleteBox.Hide then
+            local okF, forb = false, true
+            if _G.AutoCompleteBox.IsForbidden then
+                okF, forb = pcall(_G.AutoCompleteBox.IsForbidden, _G.AutoCompleteBox)
+            else
+                okF, forb = true, false
+            end
+            if okF and not forb then
+                local okP, acPar = pcall(function() return _G.AutoCompleteBox.parent end)
+                if okP and (acPar == nil or acPar == eb) then
+                    pcall(_G.AutoCompleteBox.Hide, _G.AutoCompleteBox)
+                end
+            end
+        end
     end
     p._accepting = true
     p._acceptingPlayerTarget = (item and item.isPlayerTarget == true) or false
@@ -17066,6 +17121,9 @@ function Theme:HideAllOverlaysForDisable()
     end
     if self.HideNpcGuide then
         self:HideNpcGuide(true)
+    end
+    if ns and ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.HideAllOverlays then
+        ns.UtilityAlertsHUD:HideAllOverlays()
     end
     for _, fr in ipairs({ welcomeSetupPopup, themeWelcomePopup, staticHelpBox, reloadPopup, updatePopup }) do
         if fr and fr.IsShown and fr:IsShown() then

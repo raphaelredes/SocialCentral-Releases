@@ -35,12 +35,31 @@ local BAG_HINT_COLORS = {
     starter = { 0.22, 0.78, 1.00 },
     completed = { 0.98, 0.62, 0.18 },
     abandoned = { 0.96, 0.34, 0.30 },
+    craft_ready = { 0.28, 0.88, 0.56 },
 }
 local _hookedBagFrames = setmetatable({}, { __mode = "k" })
 local _bagSlotOverlays = {}
 local _backpackBadge = nil
 local _bagHintChip = nil
 local _bagTooltipHooked = false
+
+local BuffGlow = {
+    overlays = {},
+    hookedFrames = setmetatable({}, { __mode = "k" }),
+    hookedGlobals = {},
+    refreshQueued = false,
+    tickTimer = nil,
+    activeCount = 0,
+    firstOverlay = nil,
+    firstEntry = nil,
+    WHITE_TEX = "Interface\\Buttons\\WHITE8X8",
+    GLOW_TEX = "Interface\\AddOns\\SocialCentral\\Media\\toast-glow",
+    WARN_RGB = { 1.00, 0.72, 0.08 },
+    WARN_RIM = { 1.00, 0.96, 0.66 },
+    URGENT_RGB = { 1.00, 0.20, 0.10 },
+    URGENT_RIM = { 1.00, 0.88, 0.78 },
+    ALERT_LEAD_SEC = 120,
+}
 
 local function ShouldHideInCombat()
     local s = ns.db and ns.db.settings
@@ -360,7 +379,7 @@ function UtilityAlertsHUD:ShowTutorial(forceShow)
             {
                 title = L["Utility Alerts Pill"],
                 tag = "1/3",
-                text = L["This compact Radar-style pill alerts you about ready crafting cooldowns, expiring buffs (Cozy Sleeping Bag & Well Fed), temporary weapon enchants, low gear durability, almost-full bags, quest starters, and leftover quest items."],
+                text = L["This compact Radar-style pill alerts you about ready crafting cooldowns. Expiring buffs, weapon enchants, low durability, full bags, unspent talents, off tracking, and bag quest/craft items highlight directly on their icons by default — optional pill mirrors live in Settings."],
                 target = function() return selfObj.frame and selfObj.frame.pillBtn or selfObj.frame end,
             },
             {
@@ -398,7 +417,7 @@ function UtilityAlertsHUD:MaybeShowFirstTimeChromie(alertItem)
             {
                 title = L["Utility Alerts Pill"],
                 tag = "1/" .. totalTag,
-                text = L["This compact Radar-style pill alerts you about ready crafting cooldowns, expiring buffs (Cozy Sleeping Bag & Well Fed), temporary weapon enchants, low gear durability, almost-full bags, quest starters, and leftover quest items."],
+                text = L["This compact Radar-style pill alerts you about ready crafting cooldowns. Expiring buffs, weapon enchants, low durability, full bags, unspent talents, off tracking, and bag quest/craft items highlight directly on their icons by default — optional pill mirrors live in Settings."],
                 target = function() return selfObj.frame and selfObj.frame.pillBtn or selfObj.frame end,
             },
             {
@@ -895,7 +914,7 @@ local function StyleBagSlotOverlay(ov, status)
         ov.badge.txt:SetText("!")
         ov.badge.txt:SetTextColor(rgb[1], rgb[2], rgb[3], 1.0)
         ov.badge.txt:Show()
-    elseif status == "completed" then
+    elseif status == "completed" or status == "craft_ready" then
         ov.badge.txt:Hide()
         ov.badge.icon:SetTexture(BAG_CHECK_TEX)
         ov.badge.icon:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0)
@@ -1146,10 +1165,13 @@ end
 
 local function AppendBagQuestTooltip(tooltip, data, isLegacyHook)
     if not tooltip or tooltip ~= _G.GameTooltip then return end
-    if not ShouldShowBagHints() then return end
-    if not (ns.UtilityAlerts and ns.UtilityAlerts.GetBagQuestHints) then return end
-    local hints = ns.UtilityAlerts:GetBagQuestHints()
-    if not hints or (hints.total or 0) <= 0 then return end
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+    local showQuest = ShouldShowBagHints()
+    local hints = showQuest and (ns.UtilityAlerts and ns.UtilityAlerts.GetBagQuestHints) and ns.UtilityAlerts:GetBagQuestHints() or nil
+    local hasHints = (hints ~= nil and (hints.total or 0) > 0)
+    local readyCraft = (ns.UtilityAlerts and ns.UtilityAlerts.GetReadyCraftItemMap) and ns.UtilityAlerts:GetReadyCraftItemMap() or nil
+    local hasReadyCraft = (readyCraft ~= nil and next(readyCraft) ~= nil)
+    if (not hasHints) and (not hasReadyCraft) then return end
     local itemID = nil
     if type(data) == "table" and data.id then
         itemID = Safe.Number(data.id)
@@ -1164,16 +1186,21 @@ local function AppendBagQuestTooltip(tooltip, data, isLegacyHook)
         end
     end
     if not itemID or itemID <= 0 then return end
-    local entry = hints.byItemID and hints.byItemID[itemID]
-    if not entry then return end
-    if entry.status == "starter" then
-        tooltip:AddLine("|cff38c7ff[SocialCentral]|r " .. L["Starts a quest (not accepted yet)."], 0.65, 0.90, 1.0, true)
-    elseif entry.status == "completed" then
-        tooltip:AddLine("|cfff99e2e[SocialCentral]|r " .. L["Quest completed — leftover item (review before deleting)."], 1.0, 0.85, 0.55, true)
+    local entry = hasHints and hints.byItemID and hints.byItemID[itemID] or nil
+    if entry then
+        if entry.status == "starter" then
+            tooltip:AddLine("|cff38c7ff[SocialCentral]|r " .. L["Starts a quest (not accepted yet)."], 0.65, 0.90, 1.0, true)
+        elseif entry.status == "completed" then
+            tooltip:AddLine("|cfff99e2e[SocialCentral]|r " .. L["Quest completed — leftover item (review before deleting)."], 1.0, 0.85, 0.55, true)
+        else
+            tooltip:AddLine("|cfff5574c[SocialCentral]|r " .. L["Quest abandoned or failed — review before deleting."], 1.0, 0.65, 0.62, true)
+        end
+        tooltip:AddLine(L["Use Hide above your bag to hide this item, a category, or all hints."], 0.66, 0.72, 0.80, true)
+    elseif hasReadyCraft and readyCraft[itemID] then
+        tooltip:AddLine("|cff47e08f[SocialCentral]|r " .. L["Ready to use — cooldown finished."], 0.65, 0.96, 0.78, true)
     else
-        tooltip:AddLine("|cfff5574c[SocialCentral]|r " .. L["Quest abandoned or failed — review before deleting."], 1.0, 0.65, 0.62, true)
+        return
     end
-    tooltip:AddLine(L["Use Hide above your bag to hide this item, a category, or all hints."], 0.66, 0.72, 0.80, true)
     if isLegacyHook then
         pcall(tooltip.Show, tooltip)
     end
@@ -1257,20 +1284,24 @@ local function MaybeShowBagQuestHintsChromie(chipFrame)
 end
 
 function UtilityAlertsHUD:RefreshBagQuestHints()
-    if not ShouldShowBagHints() then
+    local hintsAllowed = ShouldShowBagHints()
+    local hints = hintsAllowed and (ns.UtilityAlerts and ns.UtilityAlerts.GetBagQuestHints) and ns.UtilityAlerts:GetBagQuestHints() or nil
+    local hasQuestHints = (hints ~= nil and (hints.total or 0) > 0)
+    local readyCraft = (ns.UtilityAlerts and ns.UtilityAlerts.GetReadyCraftItemMap) and ns.UtilityAlerts:GetReadyCraftItemMap() or nil
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled()) then
+        HideAllBagOverlays()
+        return
+    end
+    local hasReadyCraft = (readyCraft ~= nil and next(readyCraft) ~= nil)
+    if (not hasQuestHints) and (not hasReadyCraft) then
         HideAllBagOverlays()
         return
     end
     EnsureBagFrameHooks()
-    local hints = (ns.UtilityAlerts and ns.UtilityAlerts.GetBagQuestHints) and ns.UtilityAlerts:GetBagQuestHints() or nil
-    if not hints or (hints.total or 0) <= 0 then
-        HideAllBagOverlays()
-        return
-    end
 
-    -- 1. External corner badge on MainMenuBarBackpackButton
+    -- 1. External corner badge on MainMenuBarBackpackButton (strictly for quest hints)
     local bp = _G.MainMenuBarBackpackButton
-    if IsBagObjSafe(bp) and Safe.MethodBool(bp, "IsVisible") then
+    if hasQuestHints and IsBagObjSafe(bp) and Safe.MethodBool(bp, "IsVisible") then
         local b = EnsureBackpackBadge()
         local rgb = (hints.starterCount > 0 and BAG_HINT_COLORS.starter)
             or (hints.abandonedCount > 0 and BAG_HINT_COLORS.abandoned)
@@ -1349,11 +1380,12 @@ function UtilityAlertsHUD:RefreshBagQuestHints()
                     if bagID and slotID and bagID >= 0 and bagID <= 4 and slotID >= 1 and C_Container and C_Container.GetContainerItemID then
                         local okId, rawId = pcall(C_Container.GetContainerItemID, bagID, slotID)
                         local itemID = okId and Safe.Number(rawId) or nil
-                        local entry = (itemID and hints.byItemID) and hints.byItemID[itemID] or nil
-                        if entry then
+                        local entry = (hasQuestHints and itemID and hints.byItemID) and hints.byItemID[itemID] or nil
+                        local slotStatus = entry and entry.status or ((hasReadyCraft and itemID and readyCraft[itemID]) and "craft_ready" or nil)
+                        if slotStatus then
                             usedIdx = usedIdx + 1
                             local ov = AcquireBagSlotOverlay(usedIdx)
-                            StyleBagSlotOverlay(ov, entry.status)
+                            StyleBagSlotOverlay(ov, slotStatus)
                             local okBs, bStrataRaw = pcall(btn.GetFrameStrata, btn)
                             local bStrata = (okBs and Safe.String(bStrataRaw)) or "HIGH"
                             local okBl, bLvlRaw = pcall(btn.GetFrameLevel, btn)
@@ -1387,8 +1419,8 @@ function UtilityAlertsHUD:RefreshBagQuestHints()
         end
     end
 
-    -- 3. Compact Hide/Help chip above the topmost open bag window
-    if topBagFrame then
+    -- 3. Compact Hide/Help chip above the topmost open bag window (only when quest hints exist)
+    if hasQuestHints and topBagFrame then
         local chip = EnsureBagHintChip()
         local parts = {}
         if hints.starterCount > 0 then
@@ -1646,7 +1678,7 @@ function UtilityAlertsHUD:BuildFrame()
         local helpBtn = Theme:CreateHelpButton(
             f,
             L["Utility Alerts Pill"],
-            L["Alerts you about ready crafting cooldowns, expiring buffs (Cozy Sleeping Bag & Well Fed), temporary weapon enchants, low gear durability, almost-full bags, quest starters, and leftover quest items."],
+            L["Alerts you about ready crafting cooldowns. Expiring buffs, weapon enchants, low durability, full bags, unspent talents, off tracking, and bag quest/craft items highlight directly on their icons by default (optional pill mirrors in Settings)."],
             L["Left-click the pill to show quick actions (Use item out of combat, Open Alts, or Ignore quest item). Scroll wheel or numbers cycle multiple alerts; X snoozes the current alert."],
             19,
             { target = f }
@@ -2115,6 +2147,1965 @@ function UtilityAlertsHUD:Refresh()
     self:MaybeShowFirstTimeChromie(item)
 end
 
+local function StopBuffGlowTicker()
+    if BuffGlow.tickTimer and BuffGlow.tickTimer.Cancel then
+        pcall(BuffGlow.tickTimer.Cancel, BuffGlow.tickTimer)
+    end
+    BuffGlow.tickTimer = nil
+end
+
+local function ShouldShowBuffGlows()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    if s and (s.utilityAlertsEnabled == false or s.utilityBuffGlowEnabled == false) then
+        return false
+    end
+    return true
+end
+
+local function LowerBuffName(raw)
+    local str = Safe.String(raw)
+    if not str or str == "" then return "" end
+    if Compat and Compat.LowerUtf8 then
+        return Compat.LowerUtf8(str)
+    end
+    return str:lower()
+end
+
+local function BuffTexturesMatch(a, b)
+    if a == nil or b == nil then return false end
+    local va = Safe.Value(a)
+    local vb = Safe.Value(b)
+    if va == nil or vb == nil then return false end
+    if va == vb then return true end
+    if type(va) == "string" and type(vb) == "string" then
+        return va:lower():gsub("/", "\\") == vb:lower():gsub("/", "\\")
+    end
+    return false
+end
+
+local function StopOverlayAnims(ov)
+    if not ov then return end
+    if type(ov._allAnims) == "table" then
+        for i = 1, #ov._allAnims do
+            local ag = ov._allAnims[i]
+            if ag and ag.Stop then pcall(ag.Stop, ag) end
+        end
+    end
+    if ov.alertAg and ov.alertAg.Stop then
+        pcall(ov.alertAg.Stop, ov.alertAg)
+    end
+end
+
+local function HideAllBuffGlowOverlays()
+    StopBuffGlowTicker()
+    BuffGlow.activeCount = 0
+    BuffGlow.firstOverlay = nil
+    BuffGlow.firstEntry = nil
+    for i = 1, #BuffGlow.overlays do
+        local ov = BuffGlow.overlays[i]
+        if ov then
+            StopOverlayAnims(ov)
+            ov._entry = nil
+            ov._targetRegion = nil
+            ov._lastUrgent = nil
+            ov._lastSpanW = nil
+            ov._lastSpanH = nil
+            ov._alertShown = nil
+            ov._lastAlertSec = nil
+            ov._lastAlertPillW = nil
+            ov._lastAlertUrg = nil
+            ov._lastAlertEntryId = nil
+            ov._alertCloseHovered = nil
+            if ov.alertCloseBg then ov.alertCloseBg:SetVertexColor(1, 0.35, 0.25, 0.0) end
+            if ov.alertCloseBars then
+                ov.alertCloseBars[1]:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+                ov.alertCloseBars[2]:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+            end
+            if ov.alertFrame then
+                ov.alertFrame:Hide()
+                ov.alertFrame:ClearAllPoints()
+            end
+            ov:Hide()
+            ov:ClearAllPoints()
+        end
+    end
+    if Theme and Theme.DismissNpcGuideSilently then
+        Theme:DismissNpcGuideSilently("utility_buff_glow_intro")
+    end
+end
+
+local function FormatBuffShortTime(sec)
+    local s = math.max(1, math.floor(tonumber(sec) or 0))
+    if s >= 60 then
+        local m = math.floor(s / 60)
+        local r = s - (m * 60)
+        if r > 0 then
+            return string.format("%dm %02ds", m, r)
+        end
+        return string.format("%dm", m)
+    end
+    return string.format("%ds", s)
+end
+
+local function FormatBuffAlertLabel(entry, remSec, urgent)
+    local shortName
+    if entry and entry.isWeaponEnchant then
+        shortName = (entry.invSlot == 17) and L["Off Hand"] or L["Main Hand"]
+    else
+        local rawName = (entry and entry.buffName) or L["Well Fed"]
+        if type(rawName) ~= "string" or rawName == "" then
+            rawName = L["Well Fed"]
+        end
+        if #rawName > 28 and Compat and Compat.TruncateUtf8 then
+            shortName = Compat.TruncateUtf8(rawName, 26) .. "..."
+        else
+            shortName = rawName
+        end
+    end
+    local hex = urgent and "|cffffb4a4" or "|cffffe68a"
+    return shortName .. " · " .. hex .. FormatBuffShortTime(remSec) .. "|r"
+end
+
+local function FindBuffIconRegion(btn, btnName)
+    if not IsBagObjSafe(btn) then return nil end
+    local ico = btn.Icon or btn.icon
+    if not ico and btnName and btnName ~= "" then
+        ico = _G[btnName .. "Icon"]
+    end
+    if ico and IsBagObjSafe(ico) and ico.GetLeft then
+        local okW, rw = pcall(ico.GetWidth, ico)
+        local okH, rh = pcall(ico.GetHeight, ico)
+        local w = okW and Safe.Number(rw) or 0
+        local h = okH and Safe.Number(rh) or 0
+        if w >= 12 and h >= 12 then
+            return ico, w, h
+        end
+    end
+    local okBw, bw = pcall(btn.GetWidth, btn)
+    local okBh, bh = pcall(btn.GetHeight, btn)
+    local fw = okBw and Safe.Number(bw) or 30
+    local fh = okBh and Safe.Number(bh) or 30
+    return btn, fw, math.min(fw, fh)
+end
+
+local function CollectBlizzardBuffButtons()
+    local list = {}
+    local seen = {}
+    local collapseBtn = nil
+    local bf = _G.BuffFrame
+    if IsBagObjSafe(bf) then
+        collapseBtn = bf.CollapseAndExpandButton
+        if type(bf.auraFrames) == "table" then
+            for _, fr in ipairs(bf.auraFrames) do
+                if fr ~= collapseBtn and IsBagObjSafe(fr) and not seen[fr] then
+                    seen[fr] = true
+                    list[#list + 1] = fr
+                end
+            end
+        end
+        if type(bf.tempEnchantButtons) == "table" then
+            for _, fr in ipairs(bf.tempEnchantButtons) do
+                if IsBagObjSafe(fr) and not seen[fr] then
+                    seen[fr] = true
+                    list[#list + 1] = fr
+                end
+            end
+        end
+        local cont = bf.AuraContainer
+        if IsBagObjSafe(cont) and type(cont.GetChildren) == "function" then
+            local function AddKids(...)
+                local n = select("#", ...)
+                for i = 1, n do
+                    local ch = select(i, ...)
+                    if ch ~= collapseBtn and IsBagObjSafe(ch) and not seen[ch] then
+                        seen[ch] = true
+                        list[#list + 1] = ch
+                    end
+                end
+            end
+            pcall(function() AddKids(cont:GetChildren()) end)
+        end
+    end
+    for i = 1, 40 do
+        local fr = _G["BuffButton" .. tostring(i)]
+        if IsBagObjSafe(fr) and not seen[fr] then
+            seen[fr] = true
+            list[#list + 1] = fr
+        end
+    end
+    for i = 1, 3 do
+        local fr = _G["TempEnchant" .. tostring(i)]
+        if IsBagObjSafe(fr) and not seen[fr] then
+            seen[fr] = true
+            list[#list + 1] = fr
+        end
+    end
+    return list
+end
+
+local function MatchBuffNameToGlow(nameLow, glows)
+    if not nameLow or nameLow == "" then return nil end
+    if glows.byName and glows.byName[nameLow] then
+        return glows.byName[nameLow]
+    end
+    for i = 1, #glows.list do
+        local entry = glows.list[i]
+        if entry and not entry.isWeaponEnchant then
+            if entry.buffNameLow and entry.buffNameLow ~= "" and (nameLow == entry.buffNameLow or nameLow:find(entry.buffNameLow, 1, true)) then
+                return entry
+            end
+            if type(entry.matchNames) == "table" then
+                for _, mn in ipairs(entry.matchNames) do
+                    if mn and mn ~= "" and (nameLow == mn or nameLow:find(mn, 1, true)) then
+                        return entry
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function MatchBuffButtonToGlow(btn, glows, iconCounts)
+    if not (IsBagObjSafe(btn) and Safe.MethodBool(btn, "IsVisible")) then
+        return nil
+    end
+    local okNm, rawNm = pcall(btn.GetName, btn)
+    local btnName = okNm and Safe.String(rawNm) or nil
+    local info = (type(btn.buttonInfo) == "table") and btn.buttonInfo or nil
+    local btnInstId = Safe.Number(btn.auraInstanceID) or (info and Safe.Number(info.auraInstanceID)) or nil
+    local btnIdx = (info and Safe.Number(info.index)) or nil
+    local btnTex = (info and Safe.Value(info.texture)) or nil
+    local btnExp = (info and Safe.Number(info.expirationTime)) or nil
+    local iconRegion = btn.Icon or btn.icon or (btnName and btnName ~= "" and _G[btnName .. "Icon"]) or nil
+    if (btnTex == nil) and iconRegion and IsBagObjSafe(iconRegion) and type(iconRegion.GetTexture) == "function" then
+        local okT, tx = pcall(iconRegion.GetTexture, iconRegion)
+        if okT then btnTex = Safe.Value(tx) end
+    end
+
+    -- 1. Temporary weapon enchants (Main Hand 16 / Off Hand 17)
+    if glows.byWeaponSlot and next(glows.byWeaponSlot) ~= nil then
+        local attrSlot = nil
+        if type(btn.GetAttribute) == "function" then
+            local okA, av = pcall(btn.GetAttribute, btn, "target-slot")
+            if okA then attrSlot = Safe.Number(av) end
+        end
+        local infoAuraType = (info and Safe.String(info.auraType)) or nil
+        local isTempBtn = (info and Safe.Bool(info.isTempEnchant) == true)
+            or (infoAuraType == "TempEnchant")
+            or (btnName ~= nil and btnName:sub(1, 11) == "TempEnchant")
+            or (attrSlot == 16 or attrSlot == 17)
+            or (info ~= nil and (Safe.Number(info.ID) == 16 or Safe.Number(info.ID) == 17) and btnIdx == nil and btnInstId == nil)
+        if isTempBtn then
+            local slotId = attrSlot
+                or (info and (Safe.Number(info.slotID) or Safe.Number(info.tempEnchantSlot) or Safe.Number(info.tempEnchantIndex) or Safe.Number(info.ID)))
+                or nil
+            if (not slotId) and type(btn.GetID) == "function" then
+                local okId, rawId = pcall(btn.GetID, btn)
+                local nid = okId and Safe.Number(rawId) or nil
+                if nid == 16 or nid == 17 then slotId = nid end
+            end
+            if slotId and glows.byWeaponSlot[slotId] then
+                return glows.byWeaponSlot[slotId]
+            end
+            for i = 1, #glows.list do
+                local entry = glows.list[i]
+                if entry and entry.isWeaponEnchant and btnExp and entry.expirationTime
+                    and math.abs(btnExp - entry.expirationTime) <= 2.5
+                    and BuffTexturesMatch(btnTex, entry.icon)
+                then
+                    return entry
+                end
+            end
+            if btnTex ~= nil then
+                local texHit = nil
+                local texMatches = 0
+                for i = 1, #glows.list do
+                    local entry = glows.list[i]
+                    if entry and entry.isWeaponEnchant and BuffTexturesMatch(btnTex, entry.icon) then
+                        texMatches = texMatches + 1
+                        texHit = entry
+                    end
+                end
+                if texMatches == 1 then
+                    return texHit
+                end
+            end
+            return nil
+        end
+    end
+
+    -- 2. Exact auraInstanceID match (O(1), safe across shifts & combat when non-secret)
+    if btnInstId and btnInstId > 0 and glows.byAuraInstanceID and glows.byAuraInstanceID[btnInstId] then
+        return glows.byAuraInstanceID[btnInstId]
+    end
+
+    -- 3. Direct metadata on buttonInfo if exposed
+    if info then
+        local infoSid = Safe.Number(info.spellId) or Safe.Number(info.spellID)
+        if infoSid and infoSid ~= 429960 and glows.bySpellID and glows.bySpellID[infoSid] then
+            return glows.bySpellID[infoSid]
+        end
+        local infoName = LowerBuffName(info.name)
+        if infoName ~= "" then
+            local nmHit = MatchBuffNameToGlow(infoName, glows)
+            if nmHit then return nmHit end
+        end
+    end
+
+    -- 4. Index -> C_UnitAuras.GetAuraDataByIndex lookup (out of combat)
+    if (not btnIdx) and btnName and btnName:sub(1, 10) == "BuffButton" and type(btn.GetID) == "function" then
+        local okId, rawId = pcall(btn.GetID, btn)
+        if okId then btnIdx = Safe.Number(rawId) end
+    end
+    if (not IsInCombatNow()) and btnIdx and btnIdx > 0 and C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        local okA, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", btnIdx, "HELPFUL")
+        if okA and type(aura) == "table" then
+            local sid = Safe.Number(aura.spellId)
+            if sid == 429960 then
+                return nil
+            end
+            if sid and glows.bySpellID and glows.bySpellID[sid] then
+                return glows.bySpellID[sid]
+            end
+            local aInst = Safe.Number(aura.auraInstanceID)
+            if aInst and glows.byAuraInstanceID and glows.byAuraInstanceID[aInst] then
+                return glows.byAuraInstanceID[aInst]
+            end
+            local nmHit = MatchBuffNameToGlow(LowerBuffName(aura.name), glows)
+            if nmHit then return nmHit end
+        end
+    end
+
+    -- 5. Fallback: exact expirationTime + icon texture match (never guesses ambiguous slots)
+    if btnExp and btnExp > 0 and btnTex ~= nil then
+        for i = 1, #glows.list do
+            local entry = glows.list[i]
+            if entry and not entry.isWeaponEnchant and entry.expirationTime
+                and math.abs(btnExp - entry.expirationTime) <= 2.5
+                and BuffTexturesMatch(btnTex, entry.icon)
+            then
+                return entry
+            end
+        end
+    end
+
+    -- 6. Combat-safe fallback: match ONLY if icon texture is non-secret and unique across visible buff buttons
+    if btnTex ~= nil and type(iconCounts) == "table" then
+        local texKey = (type(btnTex) == "string") and btnTex:lower():gsub("/", "\\") or btnTex
+        if iconCounts[texKey] == 1 then
+            for i = 1, #glows.list do
+                local entry = glows.list[i]
+                if entry and not entry.isWeaponEnchant and BuffTexturesMatch(btnTex, entry.icon) then
+                    return entry
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function CreateGlowAlphaAg(frame, fromA, toA, dur, looping)
+    if not (frame and frame.CreateAnimationGroup) then return nil, nil end
+    local okAg, ag = pcall(frame.CreateAnimationGroup, frame)
+    if not (okAg and ag) then return nil, nil end
+    if looping then pcall(ag.SetLooping, ag, looping) end
+    local okA, al = pcall(ag.CreateAnimation, ag, "Alpha")
+    if okA and al then
+        if al.SetFromAlpha then al:SetFromAlpha(fromA) end
+        if al.SetToAlpha then al:SetToAlpha(toA) end
+        if al.SetDuration then al:SetDuration(dur) end
+        if al.SetSmoothing then al:SetSmoothing("IN_OUT") end
+        return ag, al
+    end
+    return ag, nil
+end
+
+local function CreateStreakRunner(parent, isHoriz, texPath)
+    local t = parent:CreateTexture(nil, "OVERLAY", nil, 7)
+    t:SetTexture(texPath)
+    t:SetBlendMode("ADD")
+    if isHoriz then
+        t:SetSize(20, 7)
+    else
+        t:SetSize(7, 20)
+    end
+    local ag, tr = nil, nil
+    if t.CreateAnimationGroup then
+        local okAg, g = pcall(t.CreateAnimationGroup, t)
+        if okAg and g then
+            pcall(g.SetLooping, g, "REPEAT")
+            local okT, a = pcall(g.CreateAnimation, g, "Translation")
+            if okT and a then
+                if a.SetDuration then a:SetDuration(1.15) end
+                if a.SetSmoothing then a:SetSmoothing("NONE") end
+                tr = a
+            end
+            ag = g
+        end
+    end
+    return { tex = t, ag = ag, anim = tr }
+end
+
+local function AcquireBuffGlowOverlay(idx)
+    local ov = BuffGlow.overlays[idx]
+    if ov then return ov end
+
+    ov = CreateFrame("Frame", nil, UIParent)
+    ov:EnableMouse(false)
+
+    -- 1. Exterior halos & 4-corner star blooms (strictly outside the icon so the icon art stays crisp)
+    local haloFrame = CreateFrame("Frame", nil, ov)
+    haloFrame:SetAllPoints(ov)
+    haloFrame:EnableMouse(false)
+    local haloTop = haloFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
+    haloTop:SetTexture(BuffGlow.GLOW_TEX)
+    haloTop:SetBlendMode("ADD")
+    haloTop:SetPoint("BOTTOM", ov, "TOP", 0, -4)
+    local haloBot = haloFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
+    haloBot:SetTexture(BuffGlow.GLOW_TEX)
+    haloBot:SetBlendMode("ADD")
+    haloBot:SetPoint("TOP", ov, "BOTTOM", 0, 4)
+    local haloLeft = haloFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
+    haloLeft:SetTexture(BuffGlow.GLOW_TEX)
+    haloLeft:SetBlendMode("ADD")
+    haloLeft:SetPoint("RIGHT", ov, "LEFT", 4, 0)
+    local haloRight = haloFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
+    haloRight:SetTexture(BuffGlow.GLOW_TEX)
+    haloRight:SetBlendMode("ADD")
+    haloRight:SetPoint("LEFT", ov, "RIGHT", -4, 0)
+    local corners = {}
+    for ci, pt in ipairs({ "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" }) do
+        local c = haloFrame:CreateTexture(nil, "ARTWORK", nil, 2)
+        c:SetTexture(BuffGlow.GLOW_TEX)
+        c:SetBlendMode("ADD")
+        c:SetSize(18, 18)
+        c:SetPoint("CENTER", ov, pt, 0, 0)
+        corners[ci] = c
+    end
+    ov.haloFrame = haloFrame
+    ov.haloEdges = { haloTop, haloBot, haloLeft, haloRight }
+    ov.haloCorners = corners
+    local haloAg, haloAl = CreateGlowAlphaAg(haloFrame, 0.45, 1.0, 0.62, "BOUNCE")
+    ov.haloAg = haloAg
+    ov.haloAl = haloAl
+
+    -- 2. Outer expanding radar-like pulse ripple (impossible to miss in peripheral vision)
+    local rippleFrame = CreateFrame("Frame", nil, ov)
+    rippleFrame:SetAllPoints(ov)
+    rippleFrame:EnableMouse(false)
+    local rTop = rippleFrame:CreateTexture(nil, "ARTWORK", nil, 3)
+    rTop:SetTexture(BuffGlow.WHITE_TEX)
+    rTop:SetHeight(2)
+    rTop:SetPoint("TOPLEFT", rippleFrame, "TOPLEFT", 0, 0)
+    rTop:SetPoint("TOPRIGHT", rippleFrame, "TOPRIGHT", 0, 0)
+    local rBot = rippleFrame:CreateTexture(nil, "ARTWORK", nil, 3)
+    rBot:SetTexture(BuffGlow.WHITE_TEX)
+    rBot:SetHeight(2)
+    rBot:SetPoint("BOTTOMLEFT", rippleFrame, "BOTTOMLEFT", 0, 0)
+    rBot:SetPoint("BOTTOMRIGHT", rippleFrame, "BOTTOMRIGHT", 0, 0)
+    local rLeft = rippleFrame:CreateTexture(nil, "ARTWORK", nil, 3)
+    rLeft:SetTexture(BuffGlow.WHITE_TEX)
+    rLeft:SetWidth(2)
+    rLeft:SetPoint("TOPLEFT", rippleFrame, "TOPLEFT", 0, 0)
+    rLeft:SetPoint("BOTTOMLEFT", rippleFrame, "BOTTOMLEFT", 0, 0)
+    local rRight = rippleFrame:CreateTexture(nil, "ARTWORK", nil, 3)
+    rRight:SetTexture(BuffGlow.WHITE_TEX)
+    rRight:SetWidth(2)
+    rRight:SetPoint("TOPRIGHT", rippleFrame, "TOPRIGHT", 0, 0)
+    rRight:SetPoint("BOTTOMRIGHT", rippleFrame, "BOTTOMRIGHT", 0, 0)
+    ov.rippleEdges = { rTop, rBot, rLeft, rRight }
+    local ripAg, ripSc, ripAl = nil, nil, nil
+    if rippleFrame.CreateAnimationGroup then
+        local okAg, g = pcall(rippleFrame.CreateAnimationGroup, rippleFrame)
+        if okAg and g then
+            pcall(g.SetLooping, g, "REPEAT")
+            local okS, s = pcall(g.CreateAnimation, g, "Scale")
+            if okS and s then
+                if s.SetScaleFrom then pcall(s.SetScaleFrom, s, 1.0, 1.0)
+                elseif s.SetFromScale then pcall(s.SetFromScale, s, 1.0, 1.0) end
+                if s.SetScaleTo then pcall(s.SetScaleTo, s, 1.34, 1.34)
+                elseif s.SetToScale then pcall(s.SetToScale, s, 1.34, 1.34) end
+                if s.SetOrigin then pcall(s.SetOrigin, s, "CENTER", 0, 0) end
+                if s.SetDuration then s:SetDuration(1.25) end
+                if s.SetSmoothing then s:SetSmoothing("OUT") end
+                ripSc = s
+            end
+            local okA, a = pcall(g.CreateAnimation, g, "Alpha")
+            if okA and a then
+                if a.SetFromAlpha then a:SetFromAlpha(0.95) end
+                if a.SetToAlpha then a:SetToAlpha(0.0) end
+                if a.SetDuration then a:SetDuration(1.25) end
+                if a.SetSmoothing then a:SetSmoothing("OUT") end
+                ripAl = a
+            end
+            ripAg = g
+        end
+    end
+    ov.rippleFrame = rippleFrame
+    ov.ripAg = ripAg
+    ov.ripSc = ripSc
+    ov.ripAl = ripAl
+
+    -- 3. Crisp dual border (3px vivid outer + 1px hot inner rim)
+    local borderFrame = CreateFrame("Frame", nil, ov)
+    borderFrame:SetAllPoints(ov)
+    borderFrame:EnableMouse(false)
+    local bTop = borderFrame:CreateTexture(nil, "OVERLAY", nil, 4)
+    bTop:SetTexture(BuffGlow.WHITE_TEX)
+    bTop:SetHeight(3)
+    bTop:SetPoint("TOPLEFT", 0, 0)
+    bTop:SetPoint("TOPRIGHT", 0, 0)
+    local bBot = borderFrame:CreateTexture(nil, "OVERLAY", nil, 4)
+    bBot:SetTexture(BuffGlow.WHITE_TEX)
+    bBot:SetHeight(3)
+    bBot:SetPoint("BOTTOMLEFT", 0, 0)
+    bBot:SetPoint("BOTTOMRIGHT", 0, 0)
+    local bLeft = borderFrame:CreateTexture(nil, "OVERLAY", nil, 4)
+    bLeft:SetTexture(BuffGlow.WHITE_TEX)
+    bLeft:SetWidth(3)
+    bLeft:SetPoint("TOPLEFT", 0, 0)
+    bLeft:SetPoint("BOTTOMLEFT", 0, 0)
+    local bRight = borderFrame:CreateTexture(nil, "OVERLAY", nil, 4)
+    bRight:SetTexture(BuffGlow.WHITE_TEX)
+    bRight:SetWidth(3)
+    bRight:SetPoint("TOPRIGHT", 0, 0)
+    bRight:SetPoint("BOTTOMRIGHT", 0, 0)
+    local iTop = borderFrame:CreateTexture(nil, "OVERLAY", nil, 5)
+    iTop:SetTexture(BuffGlow.WHITE_TEX)
+    iTop:SetHeight(1)
+    iTop:SetPoint("TOPLEFT", 1, -1)
+    iTop:SetPoint("TOPRIGHT", -1, -1)
+    local iBot = borderFrame:CreateTexture(nil, "OVERLAY", nil, 5)
+    iBot:SetTexture(BuffGlow.WHITE_TEX)
+    iBot:SetHeight(1)
+    iBot:SetPoint("BOTTOMLEFT", 1, 1)
+    iBot:SetPoint("BOTTOMRIGHT", -1, 1)
+    local iLeft = borderFrame:CreateTexture(nil, "OVERLAY", nil, 5)
+    iLeft:SetTexture(BuffGlow.WHITE_TEX)
+    iLeft:SetWidth(1)
+    iLeft:SetPoint("TOPLEFT", 1, -1)
+    iLeft:SetPoint("BOTTOMLEFT", 1, 1)
+    local iRight = borderFrame:CreateTexture(nil, "OVERLAY", nil, 5)
+    iRight:SetTexture(BuffGlow.WHITE_TEX)
+    iRight:SetWidth(1)
+    iRight:SetPoint("TOPRIGHT", -1, -1)
+    iRight:SetPoint("BOTTOMRIGHT", -1, 1)
+    ov.borderEdges = { bTop, bBot, bLeft, bRight }
+    ov.rimEdges = { iTop, iBot, iLeft, iRight }
+    local brdAg, brdAl = CreateGlowAlphaAg(borderFrame, 0.72, 1.0, 0.62, "BOUNCE")
+    ov.brdAg = brdAg
+    ov.brdAl = brdAl
+
+    -- 4. 4 clockwise racing luminous streaks around the icon edges
+    local streakFrame = CreateFrame("Frame", nil, ov)
+    streakFrame:SetAllPoints(ov)
+    streakFrame:EnableMouse(false)
+    ov.streakFrame = streakFrame
+    local sTop = CreateStreakRunner(streakFrame, true, BuffGlow.GLOW_TEX)
+    sTop.tex:SetPoint("CENTER", ov, "TOPLEFT", 0, -1)
+    local sRight = CreateStreakRunner(streakFrame, false, BuffGlow.GLOW_TEX)
+    sRight.tex:SetPoint("CENTER", ov, "TOPRIGHT", -1, 0)
+    local sBot = CreateStreakRunner(streakFrame, true, BuffGlow.GLOW_TEX)
+    sBot.tex:SetPoint("CENTER", ov, "BOTTOMRIGHT", 0, 1)
+    local sLeft = CreateStreakRunner(streakFrame, false, BuffGlow.GLOW_TEX)
+    sLeft.tex:SetPoint("CENTER", ov, "BOTTOMLEFT", 1, 0)
+    ov.streaks = { sTop, sRight, sBot, sLeft }
+
+    -- 5. Crisp upward arrow + compact opaque alert callout when <= 2 minutes remain (zero Media/arrow.tga reuse)
+    local alertFrame = CreateFrame("Frame", nil, ov)
+    alertFrame:EnableMouse(false)
+    alertFrame:SetSize(24, 40)
+    alertFrame:Hide()
+    local bounceFrame = CreateFrame("Frame", nil, alertFrame)
+    bounceFrame:SetAllPoints(alertFrame)
+    bounceFrame:EnableMouse(false)
+
+    local tipClip = CreateFrame("Frame", nil, bounceFrame)
+    tipClip:SetSize(16, 9)
+    tipClip:SetPoint("TOP", bounceFrame, "TOP", 0, 0)
+    tipClip:SetClipsChildren(true)
+    tipClip:EnableMouse(false)
+
+    local tipShadow = tipClip:CreateTexture(nil, "OVERLAY", nil, 4)
+    tipShadow:SetTexture(BuffGlow.WHITE_TEX)
+    tipShadow:SetSize(12, 12)
+    tipShadow:SetPoint("CENTER", tipClip, "BOTTOM", 0, -1)
+    tipShadow:SetVertexColor(0.06, 0.05, 0.04, 1.0)
+    if tipShadow.SetRotation then pcall(tipShadow.SetRotation, tipShadow, math.pi / 4) end
+
+    local tipFill = tipClip:CreateTexture(nil, "OVERLAY", nil, 5)
+    tipFill:SetTexture(BuffGlow.WHITE_TEX)
+    tipFill:SetSize(9, 9)
+    tipFill:SetPoint("CENTER", tipClip, "BOTTOM", 0, -1)
+    if tipFill.SetRotation then pcall(tipFill.SetRotation, tipFill, math.pi / 4) end
+
+    local stemFrame = CreateFrame("Frame", nil, bounceFrame)
+    stemFrame:SetAllPoints(bounceFrame)
+    stemFrame:EnableMouse(false)
+
+    local shaftShadow = stemFrame:CreateTexture(nil, "OVERLAY", nil, 3)
+    shaftShadow:SetTexture(BuffGlow.WHITE_TEX)
+    shaftShadow:SetWidth(6)
+    shaftShadow:SetHeight(7)
+    shaftShadow:SetPoint("TOP", tipClip, "BOTTOM", 0, 0)
+    shaftShadow:SetVertexColor(0.06, 0.05, 0.04, 1.0)
+
+    local shaftFill = stemFrame:CreateTexture(nil, "OVERLAY", nil, 6)
+    shaftFill:SetTexture(BuffGlow.WHITE_TEX)
+    shaftFill:SetWidth(2)
+    shaftFill:SetHeight(11)
+    shaftFill:SetPoint("TOP", tipClip, "BOTTOM", 0, 4)
+
+    local pill = CreateFrame("Frame", nil, bounceFrame)
+    pill:EnableMouse(false)
+    pill:SetSize(108, 20)
+    pill:SetPoint("TOP", bounceFrame, "TOP", 0, -14)
+    local pillBg = pill:CreateTexture(nil, "BACKGROUND", nil, -8)
+    pillBg:SetAllPoints(pill)
+    pillBg:SetTexture(BuffGlow.WHITE_TEX)
+    pillBg:SetVertexColor(0.08, 0.065, 0.055, 1.0)
+    local pbTop = pill:CreateTexture(nil, "BORDER", nil, 2)
+    pbTop:SetTexture(BuffGlow.WHITE_TEX)
+    pbTop:SetHeight(1)
+    pbTop:SetPoint("TOPLEFT", 0, 0)
+    pbTop:SetPoint("TOPRIGHT", 0, 0)
+    local pbBot = pill:CreateTexture(nil, "BORDER", nil, 2)
+    pbBot:SetTexture(BuffGlow.WHITE_TEX)
+    pbBot:SetHeight(1)
+    pbBot:SetPoint("BOTTOMLEFT", 0, 0)
+    pbBot:SetPoint("BOTTOMRIGHT", 0, 0)
+    local pbLeft = pill:CreateTexture(nil, "BORDER", nil, 2)
+    pbLeft:SetTexture(BuffGlow.WHITE_TEX)
+    pbLeft:SetWidth(1)
+    pbLeft:SetPoint("TOPLEFT", 0, 0)
+    pbLeft:SetPoint("BOTTOMLEFT", 0, 0)
+    local pbRight = pill:CreateTexture(nil, "BORDER", nil, 2)
+    pbRight:SetTexture(BuffGlow.WHITE_TEX)
+    pbRight:SetWidth(1)
+    pbRight:SetPoint("TOPRIGHT", 0, 0)
+    pbRight:SetPoint("BOTTOMRIGHT", 0, 0)
+    local pillAccent = pill:CreateTexture(nil, "ARTWORK", nil, 2)
+    pillAccent:SetTexture(BuffGlow.WHITE_TEX)
+    pillAccent:SetWidth(2)
+    pillAccent:SetPoint("TOPLEFT", 1, -2)
+    pillAccent:SetPoint("BOTTOMLEFT", 1, 2)
+    local alertTxt = pill:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    alertTxt:SetPoint("LEFT", pill, "LEFT", 7, 0)
+    alertTxt:SetJustifyH("LEFT")
+    alertTxt:SetWordWrap(false)
+    alertTxt:SetTextColor(1.0, 0.96, 0.88)
+
+    local closeSep = pill:CreateTexture(nil, "ARTWORK", nil, 2)
+    closeSep:SetTexture(BuffGlow.WHITE_TEX)
+    closeSep:SetWidth(1)
+    closeSep:SetPoint("TOPRIGHT", pill, "TOPRIGHT", -19, -3)
+    closeSep:SetPoint("BOTTOMRIGHT", pill, "BOTTOMRIGHT", -19, 3)
+    closeSep:SetVertexColor(1.0, 0.72, 0.08, 0.38)
+
+    local closeBtn = CreateFrame("Button", nil, pill)
+    closeBtn:EnableMouse(true)
+    closeBtn:SetSize(18, 18)
+    closeBtn:SetPoint("RIGHT", pill, "RIGHT", -1, 0)
+    closeBtn:RegisterForClicks("LeftButtonUp")
+    local closeBg = closeBtn:CreateTexture(nil, "BACKGROUND", nil, 1)
+    closeBg:SetAllPoints(closeBtn)
+    closeBg:SetTexture(BuffGlow.WHITE_TEX)
+    closeBg:SetVertexColor(1.0, 0.35, 0.25, 0.0)
+    local xBarA = closeBtn:CreateTexture(nil, "OVERLAY", nil, 3)
+    xBarA:SetTexture(BuffGlow.WHITE_TEX)
+    xBarA:SetSize(9, 1.5)
+    xBarA:SetPoint("CENTER", closeBtn, "CENTER", 0, 0)
+    xBarA:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+    if xBarA.SetRotation then pcall(xBarA.SetRotation, xBarA, math.pi / 4) end
+    local xBarB = closeBtn:CreateTexture(nil, "OVERLAY", nil, 3)
+    xBarB:SetTexture(BuffGlow.WHITE_TEX)
+    xBarB:SetSize(9, 1.5)
+    xBarB:SetPoint("CENTER", closeBtn, "CENTER", 0, 0)
+    xBarB:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+    if xBarB.SetRotation then pcall(xBarB.SetRotation, xBarB, -math.pi / 4) end
+
+    local function ResetCloseVisual(selfBtn)
+        ov._alertCloseHovered = nil
+        closeBg:SetVertexColor(1.0, 0.35, 0.25, 0.0)
+        xBarA:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+        xBarB:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+        if GameTooltip and selfBtn and GameTooltip:IsOwned(selfBtn) then
+            GameTooltip:Hide()
+        end
+    end
+
+    closeBtn:SetScript("OnEnter", function(selfBtn)
+        ov._alertCloseHovered = true
+        closeBg:SetVertexColor(1.0, 0.32, 0.22, 0.30)
+        xBarA:SetVertexColor(1.0, 0.98, 0.94, 1.0)
+        xBarB:SetVertexColor(1.0, 0.98, 0.94, 1.0)
+        if ov.alertAg then
+            if ov.alertAg.Pause then
+                pcall(ov.alertAg.Pause, ov.alertAg)
+            elseif ov.alertAg.Stop then
+                pcall(ov.alertAg.Stop, ov.alertAg)
+            end
+        end
+        if GameTooltip then
+            GameTooltip:SetOwner(selfBtn, "ANCHOR_BOTTOM")
+            GameTooltip:ClearLines()
+            GameTooltip:AddLine(L["Dismiss Buff Alert"], 1.0, 0.84, 0.30)
+            GameTooltip:AddLine(L["Hides the glow and arrow alert for this buff until you refresh it."], 0.90, 0.88, 0.84, true)
+            GameTooltip:Show()
+        end
+    end)
+    closeBtn:SetScript("OnLeave", function(selfBtn)
+        ResetCloseVisual(selfBtn)
+        if ov._alertShown and ov.alertFrame:IsShown() and ov.alertAg and ov.alertAg.Play then
+            pcall(ov.alertAg.Play, ov.alertAg)
+        end
+    end)
+    closeBtn:SetScript("OnHide", ResetCloseVisual)
+    closeBtn:SetScript("OnClick", function(selfBtn)
+        local entryId = ov._entry and ov._entry.id or nil
+        ResetCloseVisual(selfBtn)
+        if entryId and ns.UtilityAlerts and ns.UtilityAlerts.DismissAlert then
+            ns.UtilityAlerts:DismissAlert(entryId)
+        end
+        if UtilityAlertsHUD and UtilityAlertsHUD.RefreshExpiringBuffGlows then
+            UtilityAlertsHUD:RefreshExpiringBuffGlows()
+        end
+    end)
+
+    local alertAg, alertTr = nil, nil
+    if bounceFrame.CreateAnimationGroup then
+        local okAg, g = pcall(bounceFrame.CreateAnimationGroup, bounceFrame)
+        if okAg and g then
+            pcall(g.SetLooping, g, "BOUNCE")
+            local okT, tr = pcall(g.CreateAnimation, g, "Translation")
+            if okT and tr then
+                if tr.SetOffset then tr:SetOffset(0, -4) end
+                if tr.SetDuration then tr:SetDuration(0.55) end
+                if tr.SetSmoothing then tr:SetSmoothing("IN_OUT") end
+                alertTr = tr
+            end
+            alertAg = g
+        end
+    end
+
+    ov.alertFrame = alertFrame
+    ov.alertBounce = bounceFrame
+    ov.alertTipClip = tipClip
+    ov.alertTipFill = tipFill
+    ov.alertStemFrame = stemFrame
+    ov.alertShaftShadow = shaftShadow
+    ov.alertShaftFill = shaftFill
+    ov.alertPill = pill
+    ov.alertBorderEdges = { pbTop, pbBot, pbLeft, pbRight }
+    ov.alertPillAccent = pillAccent
+    ov.alertTxt = alertTxt
+    ov.alertCloseSep = closeSep
+    ov.alertCloseBtn = closeBtn
+    ov.alertCloseBg = closeBg
+    ov.alertCloseBars = { xBarA, xBarB }
+    ov.alertAg = alertAg
+    ov.alertTr = alertTr
+
+    ov._allAnims = { haloAg, ripAg, brdAg, sTop.ag, sRight.ag, sBot.ag, sLeft.ag }
+    ov:Hide()
+    BuffGlow.overlays[idx] = ov
+    return ov
+end
+
+local function UpdateBuffAlertContent(ov, remSec, urgent)
+    if not (ov and ov.alertFrame and ov._entry) then return 108 end
+    local rgb = urgent and BuffGlow.URGENT_RGB or BuffGlow.WARN_RGB
+    local rim = urgent and BuffGlow.URGENT_RIM or BuffGlow.WARN_RIM
+    local secInt = math.max(1, math.floor(tonumber(remSec) or 0))
+    local entryId = ov._entry.id
+    if ov._lastAlertEntryId ~= entryId or ov._lastAlertSec ~= secInt or ov._lastAlertUrg ~= urgent then
+        ov._lastAlertEntryId = entryId
+        ov._lastAlertSec = secInt
+        ov.alertTxt:SetWidth(0)
+        ov.alertTxt:SetText(FormatBuffAlertLabel(ov._entry, remSec, urgent))
+        local rawW = (ov.alertTxt.GetStringWidth and Safe.Number(ov.alertTxt:GetStringWidth())) or 88
+        local pillW = math.max(96, math.min(238, math.ceil(rawW) + 33))
+        if ov._lastAlertPillW ~= pillW then
+            ov._lastAlertPillW = pillW
+            ov.alertPill:SetWidth(pillW)
+        end
+    end
+    if ov._lastAlertUrg ~= urgent then
+        ov._lastAlertUrg = urgent
+        ov.alertTipFill:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0)
+        ov.alertShaftFill:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0)
+        ov.alertPillAccent:SetVertexColor(rim[1], rim[2], rim[3], 1.0)
+        if ov.alertCloseSep then
+            ov.alertCloseSep:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.42)
+        end
+        for _, e in ipairs(ov.alertBorderEdges) do
+            e:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0)
+        end
+        if ov.alertTr and ov.alertTr.SetDuration then
+            ov.alertTr:SetDuration(urgent and 0.36 or 0.55)
+        end
+        if (not ov._alertCloseHovered) and ov.alertAg and ov.alertAg.Stop and ov.alertAg.Play then
+            pcall(ov.alertAg.Stop, ov.alertAg)
+            pcall(ov.alertAg.Play, ov.alertAg)
+        end
+    end
+    return ov._lastAlertPillW or 108
+end
+
+local function LayoutBuffGlowAlerts(now)
+    local active = {}
+    local uiRight = (UIParent and UIParent.GetRight and Safe.Number(Safe.Call(UIParent.GetRight, UIParent))) or 1280
+    local uiScale = (UIParent and UIParent.GetEffectiveScale and Safe.Number(Safe.Call(UIParent.GetEffectiveScale, UIParent))) or 1
+    if not uiScale or uiScale <= 0 then uiScale = 1 end
+    local sharedAlertBaseLvl = 20
+    for i = 1, (BuffGlow.activeCount or 0) do
+        local ov = BuffGlow.overlays[i]
+        local entry = ov and ov._entry
+        if ov and ov.alertFrame then
+            local rem = (entry and entry.expirationTime) and (entry.expirationTime - now) or 999
+            local showAlert = ov:IsShown() and (rem > 0) and (rem <= (BuffGlow.ALERT_LEAD_SEC or 120))
+            if showAlert then
+                local isUrg = (rem <= 60)
+                local pillW = UpdateBuffAlertContent(ov, rem, isUrg)
+                if (ov._scLvl or 12) + 8 > sharedAlertBaseLvl then
+                    sharedAlertBaseLvl = math.min(9780, (ov._scLvl or 12) + 8)
+                end
+                local cx = nil
+                local tgt = ov._targetRegion
+                if tgt and tgt.GetCenter then
+                    local okTc, rawTcx = pcall(tgt.GetCenter, tgt)
+                    local tcx = okTc and Safe.Number(rawTcx) or nil
+                    if tcx then
+                        local tScale = (tgt.GetEffectiveScale and Safe.Number(Safe.Call(tgt.GetEffectiveScale, tgt))) or uiScale
+                        if not tScale or tScale <= 0 then tScale = uiScale end
+                        cx = tcx * (tScale / uiScale)
+                    end
+                end
+                if not cx and ov.GetCenter then
+                    local okC, rawCx = pcall(ov.GetCenter, ov)
+                    if okC then cx = Safe.Number(rawCx) end
+                end
+                if not cx then cx = uiRight - 100 end
+                local halfW = pillW * 0.5
+                local shiftX = 0
+                local maxRight = uiRight - 8
+                if (cx + halfW) > maxRight then
+                    shiftX = math.floor(maxRight - (cx + halfW))
+                elseif (cx - halfW) < 8 then
+                    shiftX = math.ceil(8 - (cx - halfW))
+                end
+                local maxShift = math.max(0, math.floor(halfW - 10))
+                if shiftX < -maxShift then shiftX = -maxShift end
+                if shiftX > maxShift then shiftX = maxShift end
+                active[#active + 1] = {
+                    ov = ov,
+                    cx = cx,
+                    left = cx + shiftX - halfW - 4,
+                    right = cx + shiftX + halfW + 4,
+                    shiftX = shiftX,
+                    pillW = pillW,
+                }
+            else
+                if ov._alertShown then
+                    ov._alertShown = nil
+                    ov._lastAlertSec = nil
+                    if ov.alertAg and ov.alertAg.Stop then pcall(ov.alertAg.Stop, ov.alertAg) end
+                    ov.alertFrame:Hide()
+                    ov.alertFrame:ClearAllPoints()
+                end
+            end
+        end
+    end
+
+    if #active == 0 then return end
+    table.sort(active, function(a, b)
+        if a.cx ~= b.cx then return a.cx > b.cx end
+        return a.pillW > b.pillW
+    end)
+
+    local placed = {}
+    for _, rec in ipairs(active) do
+        local rowIdx = 0
+        while rowIdx < 6 do
+            local collides = false
+            for _, p in ipairs(placed) do
+                if p.rowIdx == rowIdx and rec.left < p.right and rec.right > p.left then
+                    collides = true
+                    break
+                end
+            end
+            if not collides then break end
+            rowIdx = rowIdx + 1
+        end
+        placed[#placed + 1] = { rowIdx = rowIdx, left = rec.left, right = rec.right }
+
+        local ov = rec.ov
+        local stemH = 7 + (rowIdx * 25)
+        local pillY = -(14 + (rowIdx * 25))
+        -- Keep every opaque pill strictly above every vertical stem regardless of BuffFrame button level.
+        ov.alertFrame:SetFrameStrata(ov._scStrata or "LOW")
+        ov.alertFrame:SetFrameLevel(sharedAlertBaseLvl)
+        ov.alertBounce:SetFrameLevel(sharedAlertBaseLvl)
+        ov.alertTipClip:SetFrameLevel(sharedAlertBaseLvl + 1)
+        if ov.alertStemFrame then
+            ov.alertStemFrame:SetFrameLevel(sharedAlertBaseLvl + 2)
+        end
+        ov.alertPill:SetFrameLevel(sharedAlertBaseLvl + 10)
+        if ov.alertCloseBtn then
+            ov.alertCloseBtn:SetFrameLevel(sharedAlertBaseLvl + 12)
+        end
+
+        ov.alertFrame:ClearAllPoints()
+        ov.alertFrame:SetPoint("TOP", ov, "BOTTOM", 0, -15)
+        ov.alertShaftShadow:SetHeight(stemH)
+        ov.alertShaftFill:SetHeight(stemH + 3)
+        ov.alertPill:ClearAllPoints()
+        ov.alertPill:SetPoint("TOP", ov.alertBounce, "TOP", rec.shiftX, pillY)
+
+        if not ov._alertShown then
+            ov._alertShown = true
+            ov.alertFrame:Show()
+            if (not ov._alertCloseHovered) and ov.alertAg and ov.alertAg.Play then
+                pcall(ov.alertAg.Play, ov.alertAg)
+            end
+        elseif not ov.alertFrame:IsShown() then
+            ov.alertFrame:Show()
+            if (not ov._alertCloseHovered) and ov.alertAg and ov.alertAg.Play then
+                pcall(ov.alertAg.Play, ov.alertAg)
+            end
+        end
+    end
+end
+
+local function ApplyBuffGlowStyle(ov, urgent, iconW, iconH)
+    local rgb = urgent and BuffGlow.URGENT_RGB or BuffGlow.WARN_RGB
+    local rim = urgent and BuffGlow.URGENT_RIM or BuffGlow.WARN_RIM
+    local spanW = math.max(20, math.floor((iconW or 30) + 6 + 0.5))
+    local spanH = math.max(20, math.floor((iconH or 30) + 6 + 0.5))
+    local sizeChanged = (ov._lastSpanW ~= spanW) or (ov._lastSpanH ~= spanH)
+    local urgChanged = (ov._lastUrgent ~= urgent)
+
+    if sizeChanged then
+        ov._lastSpanW = spanW
+        ov._lastSpanH = spanH
+        ov.haloEdges[1]:SetSize(spanW + 14, 16)
+        ov.haloEdges[2]:SetSize(spanW + 14, 16)
+        ov.haloEdges[3]:SetSize(14, spanH + 14)
+        ov.haloEdges[4]:SetSize(14, spanH + 14)
+        if ov.streaks[1].anim and ov.streaks[1].anim.SetOffset then
+            ov.streaks[1].anim:SetOffset(spanW, 0)
+        end
+        if ov.streaks[2].anim and ov.streaks[2].anim.SetOffset then
+            ov.streaks[2].anim:SetOffset(0, -spanH)
+        end
+        if ov.streaks[3].anim and ov.streaks[3].anim.SetOffset then
+            ov.streaks[3].anim:SetOffset(-spanW, 0)
+        end
+        if ov.streaks[4].anim and ov.streaks[4].anim.SetOffset then
+            ov.streaks[4].anim:SetOffset(0, spanH)
+        end
+    end
+
+    if urgChanged then
+        ov._lastUrgent = urgent
+        for _, t in ipairs(ov.haloEdges) do t:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.92) end
+        for _, t in ipairs(ov.haloCorners) do t:SetVertexColor(rim[1], rim[2], rim[3], 0.95) end
+        for _, t in ipairs(ov.rippleEdges) do t:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0) end
+        for _, t in ipairs(ov.borderEdges) do t:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0) end
+        for _, t in ipairs(ov.rimEdges) do t:SetVertexColor(rim[1], rim[2], rim[3], 1.0) end
+        for _, s in ipairs(ov.streaks) do s.tex:SetVertexColor(1.0, 1.0, urgent and 0.85 or 0.90, 1.0) end
+
+        local pulseDur = urgent and 0.34 or 0.62
+        local ripDur = urgent and 0.68 or 1.25
+        local streakDur = urgent and 0.62 or 1.15
+        if ov.haloAl and ov.haloAl.SetDuration then ov.haloAl:SetDuration(pulseDur) end
+        if ov.brdAl and ov.brdAl.SetDuration then ov.brdAl:SetDuration(pulseDur) end
+        if ov.ripSc then
+            local toS = urgent and 1.48 or 1.34
+            if ov.ripSc.SetScaleTo then pcall(ov.ripSc.SetScaleTo, ov.ripSc, toS, toS)
+            elseif ov.ripSc.SetToScale then pcall(ov.ripSc.SetToScale, ov.ripSc, toS, toS) end
+            if ov.ripSc.SetDuration then ov.ripSc:SetDuration(ripDur) end
+        end
+        if ov.ripAl and ov.ripAl.SetDuration then ov.ripAl:SetDuration(ripDur) end
+        for _, s in ipairs(ov.streaks) do
+            if s.anim and s.anim.SetDuration then s.anim:SetDuration(streakDur) end
+        end
+    end
+
+    if sizeChanged or urgChanged or not ov:IsShown() then
+        StopOverlayAnims(ov)
+        if not ov:IsShown() then ov:Show() end
+        for i = 1, #ov._allAnims do
+            local ag = ov._allAnims[i]
+            if ag and ag.Play then pcall(ag.Play, ag) end
+        end
+    end
+end
+
+local function EnsureBuffGlowTicker()
+    if BuffGlow.tickTimer or not (C_Timer and C_Timer.NewTicker) then return end
+    BuffGlow.tickTimer = C_Timer.NewTicker(1.0, function()
+        if (BuffGlow.activeCount or 0) <= 0 or not ShouldShowBuffGlows() then
+            StopBuffGlowTicker()
+            return
+        end
+        local now = (GetTime and GetTime()) or 0
+        local needAlertLayout = false
+        for i = 1, BuffGlow.activeCount do
+            local ov = BuffGlow.overlays[i]
+            local entry = ov and ov._entry
+            if ov and ov:IsShown() and entry then
+                if ov._targetRegion and not Safe.MethodBool(ov._targetRegion, "IsVisible") then
+                    if UtilityAlertsHUD and UtilityAlertsHUD.RefreshExpiringBuffGlows then
+                        UtilityAlertsHUD:RefreshExpiringBuffGlows()
+                    end
+                    return
+                end
+                if entry.expirationTime then
+                    local rem = entry.expirationTime - now
+                    local isUrg = (rem <= 60)
+                    if ov._lastUrgent ~= isUrg then
+                        ApplyBuffGlowStyle(ov, isUrg, ov._lastIconW, ov._lastIconH)
+                    end
+                    local wantAlert = (rem > 0) and (rem <= (BuffGlow.ALERT_LEAD_SEC or 120))
+                    if wantAlert ~= (ov._alertShown == true) then
+                        needAlertLayout = true
+                    elseif wantAlert and math.max(1, math.floor(rem)) ~= ov._lastAlertSec then
+                        local prevW = ov._lastAlertPillW
+                        local newW = UpdateBuffAlertContent(ov, rem, isUrg)
+                        if newW ~= prevW then
+                            needAlertLayout = true
+                        end
+                    end
+                end
+            end
+        end
+        if needAlertLayout then
+            LayoutBuffGlowAlerts(now)
+        end
+    end)
+end
+
+local function MaybeShowBuffGlowChromie()
+    if IsTutorialShown("utilityBuffGlowTutorialShown") then return end
+    if not (Theme and (Theme.QueueNpcIntervention or Theme.ShowNpcGuide)) then return end
+    if Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll() then return end
+    if not ShouldShowBuffGlows() then return end
+    if not (BuffGlow.firstOverlay and BuffGlow.firstOverlay:IsShown()) then return end
+
+    local spec = {
+        key = "utility_buff_glow_intro",
+        tutorialKey = "utilityBuffGlowTutorialShown",
+        title = L["Chromie — Expiring Buff Glow"],
+        preferredSide = "below",
+        doneLabel = L["Got it, don't show again"],
+        skipLabel = L["Disable buff glow"],
+        showSkipOnLast = true,
+        defaultTarget = function()
+            if BuffGlow.firstOverlay and BuffGlow.firstOverlay:IsShown() then
+                return BuffGlow.firstOverlay
+            end
+            return nil
+        end,
+        isAnchorVisible = function()
+            return ShouldShowBuffGlows() and (BuffGlow.firstOverlay ~= nil and BuffGlow.firstOverlay:IsShown())
+        end,
+        isStillValid = function()
+            return (not IsTutorialShown("utilityBuffGlowTutorialShown"))
+                and ShouldShowBuffGlows()
+                and not (Theme.IsTutorialsDismissedAll and Theme:IsTutorialsDismissedAll())
+                and (BuffGlow.activeCount or 0) > 0
+        end,
+        steps = {
+            {
+                title = L["Chromie — Expiring Buff Glow"],
+                preferredSide = "below",
+                text = L["See that glowing buff icon? Whenever a tracked buff (like Well Fed, Cozy Sleeping Bag, or a temporary weapon enchant) is about to expire, its icon pulses bright amber-gold — showing a bouncing arrow alert at 2 minutes left (click [X] to dismiss it until refreshed) and turning fast red-orange in the final minute! Refresh it before it runs out. This tip appears only once per account."],
+                target = function()
+                    if BuffGlow.firstOverlay and BuffGlow.firstOverlay:IsShown() then
+                        return BuffGlow.firstOverlay
+                    end
+                    return nil
+                end,
+            },
+        },
+        onDisplay = function()
+            MarkTutorialShown("utilityBuffGlowTutorialShown")
+        end,
+        onSkip = function()
+            MarkTutorialShown("utilityBuffGlowTutorialShown")
+            MuteCategorySetting("utilityBuffGlowEnabled", "Expiring Buff Glow")
+        end,
+        onClose = function()
+            MarkTutorialShown("utilityBuffGlowTutorialShown")
+        end,
+    }
+    if Theme.QueueNpcIntervention then
+        if Theme:QueueNpcIntervention(spec) then
+            MarkTutorialShown("utilityBuffGlowTutorialShown")
+        end
+    elseif Theme:ShowNpcGuide(spec) then
+        MarkTutorialShown("utilityBuffGlowTutorialShown")
+    end
+end
+
+local NativeAlerts = {
+    overlays = {},
+    dismissedTalentPts = nil,
+    dismissedTrackingId = nil,
+    refreshQueued = false,
+    hookedDurability = setmetatable({}, { __mode = "k" }),
+}
+
+local function GetNativeUnspentTalentPoints()
+    local lvl = (UnitLevel and Safe.Number(Safe.Call(UnitLevel, "player"))) or 1
+    if lvl < 10 then
+        return 0
+    end
+    if ns.TalentGuide and ns.TalentGuide.GetUnspentPoints then
+        local pts = Safe.Number(ns.TalentGuide:GetUnspentPoints()) or 0
+        if pts > 0 then return pts end
+    end
+    if C_ClassTalents and C_ClassTalents.GetActiveConfigID and C_Traits and C_Traits.GetConfigInfo and C_Traits.GetTreeCurrencyInfo then
+        local cfg = Safe.Number(Safe.Call(C_ClassTalents.GetActiveConfigID))
+        if cfg then
+            local info = Safe.TableCall(C_Traits.GetConfigInfo, cfg)
+            if info and type(info.treeIDs) == "table" then
+                local total = 0
+                local seenCur = {}
+                for _, treeID in ipairs(info.treeIDs) do
+                    local cur = Safe.TableCall(C_Traits.GetTreeCurrencyInfo, cfg, treeID, true)
+                    if type(cur) == "table" then
+                        for _, ci in ipairs(cur) do
+                            if type(ci) == "table" then
+                                local cid = Safe.Number(ci.traitCurrencyID)
+                                if not (cid and seenCur[cid]) then
+                                    if cid then seenCur[cid] = true end
+                                    local q = Safe.Number(ci.quantity)
+                                    if q and q > 0 then
+                                        total = total + q
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+                if total > 0 then
+                    return total
+                end
+            end
+        end
+    end
+    if type(GetUnspentTalentPoints) == "function" then
+        local pts = Safe.Number(Safe.Call(GetUnspentTalentPoints))
+        if pts and pts > 0 then return pts end
+    end
+    if type(UnitCharacterPoints) == "function" then
+        local pts = Safe.Number(Safe.Call(UnitCharacterPoints, "player"))
+        if pts and pts > 0 then return pts end
+    end
+    return 0
+end
+
+local function FindFirstVisibleGlobalButton(names)
+    for _, nm in ipairs(names) do
+        local obj = _G[nm]
+        if IsBagObjSafe(obj) and Safe.MethodBool(obj, "IsVisible") then
+            local okW, rw = pcall(obj.GetWidth, obj)
+            local okH, rh = pcall(obj.GetHeight, obj)
+            if (okW and (Safe.Number(rw) or 0) >= 12) and (okH and (Safe.Number(rh) or 0) >= 12) then
+                return obj
+            end
+        end
+    end
+    return nil
+end
+
+local function FindTrackingButtonRegion()
+    local mc = _G.MinimapCluster
+    if IsBagObjSafe(mc) then
+        local trk = mc.Tracking
+        if IsBagObjSafe(trk) then
+            if IsBagObjSafe(trk.Button) and Safe.MethodBool(trk.Button, "IsVisible") then
+                return trk.Button
+            end
+            if Safe.MethodBool(trk, "IsVisible") then
+                return trk
+            end
+        end
+        if IsBagObjSafe(mc.TrackingFrame) and Safe.MethodBool(mc.TrackingFrame, "IsVisible") then
+            return mc.TrackingFrame
+        end
+    end
+    return FindFirstVisibleGlobalButton({ "MiniMapTrackingButton", "MiniMapTrackingFrame", "MiniMapTracking" })
+end
+
+local function AcquireNativeAlertOverlay(key)
+    local ov = NativeAlerts.overlays[key]
+    if ov then return ov end
+
+    ov = CreateFrame("Frame", nil, UIParent)
+    ov:EnableMouse(false)
+
+    -- Soft exterior halo + crisp 2px border (click-through, zero taint)
+    local halo = CreateFrame("Frame", nil, ov)
+    halo:SetAllPoints(ov)
+    halo:EnableMouse(false)
+    local hEdges = {}
+    for i = 1, 4 do
+        local ht = halo:CreateTexture(nil, "BACKGROUND", nil, 1)
+        ht:SetTexture(BuffGlow.GLOW_TEX)
+        ht:SetBlendMode("ADD")
+        hEdges[i] = ht
+    end
+    hEdges[1]:SetPoint("BOTTOM", ov, "TOP", 0, -4)
+    hEdges[2]:SetPoint("TOP", ov, "BOTTOM", 0, 4)
+    hEdges[3]:SetPoint("RIGHT", ov, "LEFT", 4, 0)
+    hEdges[4]:SetPoint("LEFT", ov, "RIGHT", -4, 0)
+    local haloAg, haloAl = CreateGlowAlphaAg(halo, 0.40, 0.95, 0.72, "BOUNCE")
+
+    local brd = CreateFrame("Frame", nil, ov)
+    brd:SetAllPoints(ov)
+    brd:EnableMouse(false)
+    local bTop = brd:CreateTexture(nil, "OVERLAY", nil, 4)
+    bTop:SetTexture(BuffGlow.WHITE_TEX); bTop:SetHeight(2); bTop:SetPoint("TOPLEFT", 0, 0); bTop:SetPoint("TOPRIGHT", 0, 0)
+    local bBot = brd:CreateTexture(nil, "OVERLAY", nil, 4)
+    bBot:SetTexture(BuffGlow.WHITE_TEX); bBot:SetHeight(2); bBot:SetPoint("BOTTOMLEFT", 0, 0); bBot:SetPoint("BOTTOMRIGHT", 0, 0)
+    local bLeft = brd:CreateTexture(nil, "OVERLAY", nil, 4)
+    bLeft:SetTexture(BuffGlow.WHITE_TEX); bLeft:SetWidth(2); bLeft:SetPoint("TOPLEFT", 0, 0); bLeft:SetPoint("BOTTOMLEFT", 0, 0)
+    local bRight = brd:CreateTexture(nil, "OVERLAY", nil, 4)
+    bRight:SetTexture(BuffGlow.WHITE_TEX); bRight:SetWidth(2); bRight:SetPoint("TOPRIGHT", 0, 0); bRight:SetPoint("BOTTOMRIGHT", 0, 0)
+    local brdAg, brdAl = CreateGlowAlphaAg(brd, 0.68, 1.0, 0.72, "BOUNCE")
+
+    local alertFrame = CreateFrame("Frame", nil, ov)
+    alertFrame:EnableMouse(false)
+    alertFrame:SetSize(24, 40)
+    local bounceFrame = CreateFrame("Frame", nil, alertFrame)
+    bounceFrame:SetAllPoints(alertFrame)
+    bounceFrame:EnableMouse(false)
+
+    local tipClip = CreateFrame("Frame", nil, bounceFrame)
+    tipClip:SetSize(16, 9)
+    tipClip:SetClipsChildren(true)
+    tipClip:EnableMouse(false)
+
+    local tipShadow = tipClip:CreateTexture(nil, "OVERLAY", nil, 4)
+    tipShadow:SetTexture(BuffGlow.WHITE_TEX)
+    tipShadow:SetSize(12, 12)
+    tipShadow:SetVertexColor(0.06, 0.05, 0.04, 1.0)
+    if tipShadow.SetRotation then pcall(tipShadow.SetRotation, tipShadow, math.pi / 4) end
+
+    local tipFill = tipClip:CreateTexture(nil, "OVERLAY", nil, 5)
+    tipFill:SetTexture(BuffGlow.WHITE_TEX)
+    tipFill:SetSize(9, 9)
+    if tipFill.SetRotation then pcall(tipFill.SetRotation, tipFill, math.pi / 4) end
+
+    local stemFrame = CreateFrame("Frame", nil, bounceFrame)
+    stemFrame:SetAllPoints(bounceFrame)
+    stemFrame:EnableMouse(false)
+    local shaftShadow = stemFrame:CreateTexture(nil, "OVERLAY", nil, 3)
+    shaftShadow:SetTexture(BuffGlow.WHITE_TEX)
+    shaftShadow:SetWidth(6)
+    shaftShadow:SetVertexColor(0.06, 0.05, 0.04, 1.0)
+    local shaftFill = stemFrame:CreateTexture(nil, "OVERLAY", nil, 6)
+    shaftFill:SetTexture(BuffGlow.WHITE_TEX)
+    shaftFill:SetWidth(2)
+
+    local pill = CreateFrame("Frame", nil, bounceFrame)
+    pill:EnableMouse(false)
+    pill:SetSize(112, 20)
+    local pillBg = pill:CreateTexture(nil, "BACKGROUND", nil, -8)
+    pillBg:SetAllPoints(pill)
+    pillBg:SetTexture(BuffGlow.WHITE_TEX)
+    pillBg:SetVertexColor(0.08, 0.065, 0.055, 1.0)
+    local pbTop = pill:CreateTexture(nil, "BORDER", nil, 2)
+    pbTop:SetTexture(BuffGlow.WHITE_TEX); pbTop:SetHeight(1); pbTop:SetPoint("TOPLEFT", 0, 0); pbTop:SetPoint("TOPRIGHT", 0, 0)
+    local pbBot = pill:CreateTexture(nil, "BORDER", nil, 2)
+    pbBot:SetTexture(BuffGlow.WHITE_TEX); pbBot:SetHeight(1); pbBot:SetPoint("BOTTOMLEFT", 0, 0); pbBot:SetPoint("BOTTOMRIGHT", 0, 0)
+    local pbLeft = pill:CreateTexture(nil, "BORDER", nil, 2)
+    pbLeft:SetTexture(BuffGlow.WHITE_TEX); pbLeft:SetWidth(1); pbLeft:SetPoint("TOPLEFT", 0, 0); pbLeft:SetPoint("BOTTOMLEFT", 0, 0)
+    local pbRight = pill:CreateTexture(nil, "BORDER", nil, 2)
+    pbRight:SetTexture(BuffGlow.WHITE_TEX); pbRight:SetWidth(1); pbRight:SetPoint("TOPRIGHT", 0, 0); pbRight:SetPoint("BOTTOMRIGHT", 0, 0)
+    local pillAccent = pill:CreateTexture(nil, "ARTWORK", nil, 2)
+    pillAccent:SetTexture(BuffGlow.WHITE_TEX); pillAccent:SetWidth(2); pillAccent:SetPoint("TOPLEFT", 1, -2); pillAccent:SetPoint("BOTTOMLEFT", 1, 2)
+
+    local alertTxt = pill:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    alertTxt:SetPoint("LEFT", pill, "LEFT", 7, 0)
+    alertTxt:SetJustifyH("LEFT")
+    alertTxt:SetWordWrap(false)
+    alertTxt:SetTextColor(1.0, 0.96, 0.88)
+
+    local closeSep = pill:CreateTexture(nil, "ARTWORK", nil, 2)
+    closeSep:SetTexture(BuffGlow.WHITE_TEX); closeSep:SetWidth(1)
+    closeSep:SetPoint("TOPRIGHT", pill, "TOPRIGHT", -19, -3)
+    closeSep:SetPoint("BOTTOMRIGHT", pill, "BOTTOMRIGHT", -19, 3)
+
+    local closeBtn = CreateFrame("Button", nil, pill)
+    closeBtn:EnableMouse(true)
+    closeBtn:SetSize(18, 18)
+    closeBtn:SetPoint("RIGHT", pill, "RIGHT", -1, 0)
+    closeBtn:RegisterForClicks("LeftButtonUp")
+    local closeBg = closeBtn:CreateTexture(nil, "BACKGROUND", nil, 1)
+    closeBg:SetAllPoints(closeBtn)
+    closeBg:SetTexture(BuffGlow.WHITE_TEX)
+    closeBg:SetVertexColor(1.0, 0.35, 0.25, 0.0)
+    local xBarA = closeBtn:CreateTexture(nil, "OVERLAY", nil, 3)
+    xBarA:SetTexture(BuffGlow.WHITE_TEX); xBarA:SetSize(9, 1.5); xBarA:SetPoint("CENTER", closeBtn, "CENTER", 0, 0)
+    xBarA:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+    if xBarA.SetRotation then pcall(xBarA.SetRotation, xBarA, math.pi / 4) end
+    local xBarB = closeBtn:CreateTexture(nil, "OVERLAY", nil, 3)
+    xBarB:SetTexture(BuffGlow.WHITE_TEX); xBarB:SetSize(9, 1.5); xBarB:SetPoint("CENTER", closeBtn, "CENTER", 0, 0)
+    xBarB:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+    if xBarB.SetRotation then pcall(xBarB.SetRotation, xBarB, -math.pi / 4) end
+
+    local alertAg, alertTr = nil, nil
+    if bounceFrame.CreateAnimationGroup then
+        local okAg, g = pcall(bounceFrame.CreateAnimationGroup, bounceFrame)
+        if okAg and g then
+            pcall(g.SetLooping, g, "BOUNCE")
+            local okT, tr = pcall(g.CreateAnimation, g, "Translation")
+            if okT and tr then
+                if tr.SetOffset then tr:SetOffset(0, -4) end
+                if tr.SetDuration then tr:SetDuration(0.65) end
+                if tr.SetSmoothing then tr:SetSmoothing("IN_OUT") end
+                alertTr = tr
+            end
+            alertAg = g
+        end
+    end
+
+    local function ResetCloseVisual(selfBtn)
+        ov._closeHovered = nil
+        closeBg:SetVertexColor(1.0, 0.35, 0.25, 0.0)
+        xBarA:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+        xBarB:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+        if GameTooltip and selfBtn and GameTooltip:IsOwned(selfBtn) then
+            GameTooltip:Hide()
+        end
+    end
+
+    closeBtn:SetScript("OnEnter", function(selfBtn)
+        ov._closeHovered = true
+        closeBg:SetVertexColor(1.0, 0.32, 0.22, 0.30)
+        xBarA:SetVertexColor(1.0, 0.98, 0.94, 1.0)
+        xBarB:SetVertexColor(1.0, 0.98, 0.94, 1.0)
+        if ov.alertAg then
+            if ov.alertAg.Pause then pcall(ov.alertAg.Pause, ov.alertAg)
+            elseif ov.alertAg.Stop then pcall(ov.alertAg.Stop, ov.alertAg) end
+        end
+        if GameTooltip then
+            GameTooltip:SetOwner(selfBtn, ov._dir == "down" and "ANCHOR_TOP" or "ANCHOR_BOTTOM")
+            GameTooltip:ClearLines()
+            GameTooltip:AddLine(L["Dismiss Alert"], 1.0, 0.84, 0.30)
+            GameTooltip:AddLine(L["Hides this icon glow and arrow until the state changes or resets."], 0.90, 0.88, 0.84, true)
+            GameTooltip:Show()
+        end
+    end)
+    closeBtn:SetScript("OnLeave", function(selfBtn)
+        ResetCloseVisual(selfBtn)
+        if ov:IsShown() and ov.alertAg and ov.alertAg.Play then
+            pcall(ov.alertAg.Play, ov.alertAg)
+        end
+    end)
+    closeBtn:SetScript("OnHide", ResetCloseVisual)
+    closeBtn:SetScript("OnClick", function(selfBtn)
+        local entry = ov._entry
+        ResetCloseVisual(selfBtn)
+        if entry then
+            if (entry.key == "durability" or entry.key == "bagspace") and entry.id and ns.UtilityAlerts and ns.UtilityAlerts.DismissAlert then
+                ns.UtilityAlerts:DismissAlert(entry.id)
+                return
+            elseif entry.key == "talents" then
+                NativeAlerts.dismissedTalentPts = entry.unspent
+            elseif entry.key == "tracking" then
+                NativeAlerts.dismissedTrackingId = entry.spellID
+            end
+        end
+        if UtilityAlertsHUD and UtilityAlertsHUD.RefreshNativeIconAlerts then
+            UtilityAlertsHUD:RefreshNativeIconAlerts()
+        end
+    end)
+
+    ov.halo = halo
+    ov.hEdges = hEdges
+    ov.haloAg = haloAg
+    ov.haloAl = haloAl
+    ov.brd = brd
+    ov.bEdges = { bTop, bBot, bLeft, bRight }
+    ov.brdAg = brdAg
+    ov.brdAl = brdAl
+    ov.alertFrame = alertFrame
+    ov.alertBounce = bounceFrame
+    ov.alertTipClip = tipClip
+    ov.alertTipShadow = tipShadow
+    ov.alertTipFill = tipFill
+    ov.alertStemFrame = stemFrame
+    ov.alertShaftShadow = shaftShadow
+    ov.alertShaftFill = shaftFill
+    ov.alertPill = pill
+    ov.alertBorderEdges = { pbTop, pbBot, pbLeft, pbRight }
+    ov.alertPillAccent = pillAccent
+    ov.alertTxt = alertTxt
+    ov.alertCloseSep = closeSep
+    ov.alertCloseBtn = closeBtn
+    ov.alertCloseBg = closeBg
+    ov.alertCloseBars = { xBarA, xBarB }
+    ov.alertAg = alertAg
+    ov.alertTr = alertTr
+    ov:Hide()
+    NativeAlerts.overlays[key] = ov
+    return ov
+end
+
+local function HideNativeAlertOverlay(ov)
+    if not ov then return end
+    if ov.haloAg and ov.haloAg.Stop then pcall(ov.haloAg.Stop, ov.haloAg) end
+    if ov.brdAg and ov.brdAg.Stop then pcall(ov.brdAg.Stop, ov.brdAg) end
+    if ov.alertAg and ov.alertAg.Stop then pcall(ov.alertAg.Stop, ov.alertAg) end
+    ov._entry = nil
+    ov._target = nil
+    ov._closeHovered = nil
+    ov._lastSig = nil
+    ov._lastAnimSig = nil
+    ov._lastSpanW = nil
+    ov._lastSpanH = nil
+    if ov.alertCloseBg then ov.alertCloseBg:SetVertexColor(1.0, 0.35, 0.25, 0.0) end
+    if ov.alertCloseBars then
+        ov.alertCloseBars[1]:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+        ov.alertCloseBars[2]:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+    end
+    ov:Hide()
+    ov:ClearAllPoints()
+end
+
+local function HideAllNativeIconAlerts()
+    for _, ov in pairs(NativeAlerts.overlays) do
+        HideNativeAlertOverlay(ov)
+    end
+end
+
+function UtilityAlertsHUD:HideAllOverlays()
+    HideAllBagOverlays()
+    HideAllBuffGlowOverlays()
+    HideAllNativeIconAlerts()
+end
+
+function UtilityAlertsHUD:RefreshNativeIconAlerts()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        HideAllNativeIconAlerts()
+        return
+    end
+    local s = ns.db and ns.db.settings
+    if s and s.utilityAlertsEnabled == false then
+        HideAllNativeIconAlerts()
+        return
+    end
+    local entries = {}
+    local uiScale = (UIParent and UIParent.GetEffectiveScale and Safe.Number(Safe.Call(UIParent.GetEffectiveScale, UIParent))) or 1
+    if not uiScale or uiScale <= 0 then uiScale = 1 end
+    local uiRight = (UIParent and UIParent.GetRight and Safe.Number(Safe.Call(UIParent.GetRight, UIParent))) or 1280
+    local uiHeight = (UIParent and UIParent.GetHeight and Safe.Number(Safe.Call(UIParent.GetHeight, UIParent))) or 720
+
+    -- 1. Durability low (<= 25% amber / <= 10% urgent red-orange)
+    local dur = (ns.UtilityAlerts and ns.UtilityAlerts.GetLowDurability) and ns.UtilityAlerts:GetLowDurability() or nil
+    if dur then
+        local durTarget = FindFirstVisibleGlobalButton({ "DurabilityFrame", "CharacterMicroButton" })
+        if durTarget then
+            local isCrit = (dur.pct <= 10)
+            entries[#entries + 1] = {
+                key = "durability",
+                id = "durability:" .. (isCrit and "crit" or "low"),
+                target = durTarget,
+                text = L["Durability"] .. " · " .. (isCrit and "|cffffb4a4" or "|cffffe68a") .. tostring(dur.pct) .. "%|r",
+                rgb = isCrit and BuffGlow.URGENT_RGB or BuffGlow.WARN_RGB,
+                rim = isCrit and BuffGlow.URGENT_RIM or BuffGlow.WARN_RIM,
+                urgent = isCrit,
+            }
+        end
+    end
+
+    -- 2. Bags almost full / full (<= 2 free amber / 0 or error urgent red-orange)
+    local bs, bsId
+    if ns.UtilityAlerts and ns.UtilityAlerts.GetLowBagSpace then
+        bs, bsId = ns.UtilityAlerts:GetLowBagSpace()
+    end
+    if bs then
+        local bpTarget = FindFirstVisibleGlobalButton({ "MainMenuBarBackpackButton" })
+        if bpTarget then
+            local isFull = (bs.free <= 0) or (bs.forcedByError == true)
+            entries[#entries + 1] = {
+                key = "bagspace",
+                id = bsId,
+                target = bpTarget,
+                text = isFull
+                    and ("|cffffb4a4" .. L["Bags full!"] .. "|r")
+                    or (L["Bags"] .. " · |cffffe68a" .. tostring(bs.free) .. "|r"),
+                rgb = isFull and BuffGlow.URGENT_RGB or BuffGlow.WARN_RGB,
+                rim = isFull and BuffGlow.URGENT_RIM or BuffGlow.WARN_RIM,
+                urgent = isFull,
+            }
+        end
+    end
+
+    -- 3. Unspent talent points (Level 10+)
+    if (not s) or s.utilityTalentGlowEnabled ~= false then
+        local unspent = GetNativeUnspentTalentPoints()
+        if unspent <= 0 then
+            NativeAlerts.dismissedTalentPts = nil
+        elseif unspent > (NativeAlerts.dismissedTalentPts or 0) then
+            local tTarget = FindFirstVisibleGlobalButton({ "PlayerSpellsMicroButton", "TalentMicroButton" })
+            if tTarget then
+                entries[#entries + 1] = {
+                    key = "talents",
+                    unspent = unspent,
+                    target = tTarget,
+                    text = L["Talents"] .. " · |cffffe68a+" .. tostring(unspent) .. "|r",
+                    rgb = { 1.00, 0.80, 0.22 },
+                    rim = { 1.00, 0.96, 0.72 },
+                    urgent = false,
+                }
+            end
+        end
+    else
+        NativeAlerts.dismissedTalentPts = nil
+    end
+
+    -- 4. Favorite KeepTracking spell currently turned OFF
+    if (not s) or s.utilityTrackingGlowEnabled ~= false then
+        local missing = (ns.KeepTracking and ns.KeepTracking.GetMissingFavoriteTracking) and ns.KeepTracking:GetMissingFavoriteTracking() or nil
+        if not missing then
+            NativeAlerts.dismissedTrackingId = nil
+        elseif NativeAlerts.dismissedTrackingId ~= missing.spellID then
+            local trkTarget = FindTrackingButtonRegion()
+            if trkTarget then
+                local rawNm = missing.name or L["Tracking"]
+                local shortNm = (#rawNm > 20 and Compat and Compat.TruncateUtf8) and (Compat.TruncateUtf8(rawNm, 18) .. "...") or rawNm
+                entries[#entries + 1] = {
+                    key = "tracking",
+                    spellID = missing.spellID,
+                    target = trkTarget,
+                    text = shortNm .. " · |cffffe68a" .. L["Off"] .. "|r",
+                    rgb = { 0.98, 0.66, 0.16 },
+                    rim = { 1.00, 0.92, 0.66 },
+                    urgent = false,
+                }
+            end
+        end
+    else
+        NativeAlerts.dismissedTrackingId = nil
+    end
+
+    local activeKeys = {}
+    local groups = { up = {}, down = {} }
+    local sharedBaseLvl = 25
+
+    for _, entry in ipairs(entries) do
+        activeKeys[entry.key] = true
+        local ov = AcquireNativeAlertOverlay(entry.key)
+        ov._entry = entry
+        local tgt = entry.target
+        local okW, rw = pcall(tgt.GetWidth, tgt)
+        local okH, rh = pcall(tgt.GetHeight, tgt)
+        local tScale = (tgt.GetEffectiveScale and Safe.Number(Safe.Call(tgt.GetEffectiveScale, tgt))) or uiScale
+        if not tScale or tScale <= 0 then tScale = uiScale end
+        local scaleRatio = tScale / uiScale
+        local dispW = math.max(18, math.floor(((okW and Safe.Number(rw)) or 30) * scaleRatio + 0.5))
+        local dispH = math.max(18, math.floor(((okH and Safe.Number(rh)) or 30) * scaleRatio + 0.5))
+
+        local okC, rawCx, rawCy = pcall(tgt.GetCenter, tgt)
+        local nCx = okC and Safe.Number(rawCx) or nil
+        local nCy = okC and Safe.Number(rawCy) or nil
+        local cx = nCx and (nCx * scaleRatio) or (uiRight - 100)
+        local cy = nCy and (nCy * scaleRatio) or (uiHeight * 0.5)
+        local dir = (cy < (uiHeight * 0.5)) and "down" or "up"
+        ov._dir = dir
+        ov._target = tgt
+
+        local okBs, bStrataRaw = pcall(tgt.GetFrameStrata, tgt)
+        local bStrata = (okBs and Safe.String(bStrataRaw)) or "MEDIUM"
+        local okBl, bLvlRaw = pcall(tgt.GetFrameLevel, tgt)
+        local bLvl = math.min(9760, ((okBl and Safe.Number(bLvlRaw)) or 10) + 6)
+        if bLvl + 6 > sharedBaseLvl then sharedBaseLvl = math.min(9780, bLvl + 6) end
+
+        ov:SetFrameStrata(bStrata)
+        ov:SetFrameLevel(bLvl)
+        ov.halo:SetFrameLevel(math.max(1, bLvl - 1))
+        ov.brd:SetFrameLevel(bLvl + 1)
+        ov:ClearAllPoints()
+        ov:SetPoint("TOPLEFT", tgt, "TOPLEFT", -3, 3)
+        ov:SetPoint("BOTTOMRIGHT", tgt, "BOTTOMRIGHT", 3, -3)
+
+        local spanW = dispW + 6
+        local spanH = dispH + 6
+        if ov._lastSpanW ~= spanW or ov._lastSpanH ~= spanH then
+            ov._lastSpanW = spanW
+            ov._lastSpanH = spanH
+            ov.hEdges[1]:SetSize(spanW + 12, 12)
+            ov.hEdges[2]:SetSize(spanW + 12, 12)
+            ov.hEdges[3]:SetSize(12, spanH + 12)
+            ov.hEdges[4]:SetSize(12, spanH + 12)
+        end
+
+        local sig = tostring(entry.text) .. ":" .. tostring(entry.urgent) .. ":" .. dir
+        local animSig = tostring(entry.urgent) .. ":" .. dir
+        local animChanged = (ov._lastAnimSig ~= animSig)
+        local wasShown = ov:IsShown()
+        if ov._lastSig ~= sig or not wasShown then
+            ov._lastSig = sig
+            local rgb, rim = entry.rgb, entry.rim
+            for _, ht in ipairs(ov.hEdges) do ht:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.85) end
+            for _, bt in ipairs(ov.bEdges) do bt:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0) end
+            ov.alertTipFill:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0)
+            ov.alertShaftFill:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0)
+            ov.alertPillAccent:SetVertexColor(rim[1], rim[2], rim[3], 1.0)
+            ov.alertCloseSep:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.42)
+            for _, e in ipairs(ov.alertBorderEdges) do e:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0) end
+            ov.alertTxt:SetWidth(0)
+            ov.alertTxt:SetText(entry.text)
+            local rawTxtW = (ov.alertTxt.GetStringWidth and Safe.Number(ov.alertTxt:GetStringWidth())) or 90
+            local pillW = math.max(94, math.min(238, math.ceil(rawTxtW) + 33))
+            ov.alertPill:SetWidth(pillW)
+            ov._pillW = pillW
+        end
+        if animChanged or not wasShown then
+            ov._lastAnimSig = animSig
+            local durSec = entry.urgent and 0.38 or 0.68
+            if ov.haloAl and ov.haloAl.SetDuration then ov.haloAl:SetDuration(durSec) end
+            if ov.brdAl and ov.brdAl.SetDuration then ov.brdAl:SetDuration(durSec) end
+            if ov.alertTr and ov.alertTr.SetDuration then ov.alertTr:SetDuration(durSec) end
+            if ov.alertTr and ov.alertTr.SetOffset then
+                ov.alertTr:SetOffset(0, (dir == "down") and 4 or -4)
+            end
+        end
+
+        local pillW = ov._pillW or 112
+        local halfW = pillW * 0.5
+        local shiftX = 0
+        if (cx + halfW) > (uiRight - 8) then
+            shiftX = math.floor((uiRight - 8) - (cx + halfW))
+        elseif (cx - halfW) < 8 then
+            shiftX = math.ceil(8 - (cx - halfW))
+        end
+        local maxShift = math.max(0, math.floor(halfW - 10))
+        if shiftX < -maxShift then shiftX = -maxShift end
+        if shiftX > maxShift then shiftX = maxShift end
+
+        groups[dir][#groups[dir] + 1] = {
+            ov = ov,
+            cx = cx,
+            left = cx + shiftX - halfW - 4,
+            right = cx + shiftX + halfW + 4,
+            shiftX = shiftX,
+            pillW = pillW,
+            strata = bStrata,
+            animChanged = animChanged,
+        }
+    end
+
+    for key, ov in pairs(NativeAlerts.overlays) do
+        if not activeKeys[key] then
+            HideNativeAlertOverlay(ov)
+        end
+    end
+
+    for _, dir in ipairs({ "up", "down" }) do
+        local grp = groups[dir]
+        if #grp > 0 then
+            table.sort(grp, function(a, b)
+                if a.cx ~= b.cx then return a.cx > b.cx end
+                return a.pillW > b.pillW
+            end)
+            local placed = {}
+            for _, rec in ipairs(grp) do
+                local rowIdx = 0
+                while rowIdx < 6 do
+                    local collides = false
+                    for _, p in ipairs(placed) do
+                        if p.rowIdx == rowIdx and rec.left < p.right and rec.right > p.left then
+                            collides = true
+                            break
+                        end
+                    end
+                    if not collides then break end
+                    rowIdx = rowIdx + 1
+                end
+                placed[#placed + 1] = { rowIdx = rowIdx, left = rec.left, right = rec.right }
+
+                local ov = rec.ov
+                local stemH = 7 + (rowIdx * 25)
+                ov.alertFrame:SetFrameStrata(rec.strata or "MEDIUM")
+                ov.alertFrame:SetFrameLevel(sharedBaseLvl)
+                ov.alertBounce:SetFrameLevel(sharedBaseLvl)
+                ov.alertTipClip:SetFrameLevel(sharedBaseLvl + 1)
+                ov.alertStemFrame:SetFrameLevel(sharedBaseLvl + 2)
+                ov.alertPill:SetFrameLevel(sharedBaseLvl + 10)
+                ov.alertCloseBtn:SetFrameLevel(sharedBaseLvl + 12)
+
+                ov.alertFrame:ClearAllPoints()
+                ov.alertTipClip:ClearAllPoints()
+                ov.alertTipShadow:ClearAllPoints()
+                ov.alertTipFill:ClearAllPoints()
+                ov.alertShaftShadow:ClearAllPoints()
+                ov.alertShaftFill:ClearAllPoints()
+                ov.alertPill:ClearAllPoints()
+
+                if dir == "down" then
+                    ov.alertFrame:SetPoint("BOTTOM", ov, "TOP", 0, 5)
+                    ov.alertTipClip:SetPoint("BOTTOM", ov.alertBounce, "BOTTOM", 0, 0)
+                    ov.alertTipShadow:SetPoint("CENTER", ov.alertTipClip, "TOP", 0, 1)
+                    ov.alertTipFill:SetPoint("CENTER", ov.alertTipClip, "TOP", 0, 1)
+                    ov.alertShaftShadow:SetPoint("BOTTOM", ov.alertTipClip, "TOP", 0, 0)
+                    ov.alertShaftShadow:SetHeight(stemH)
+                    ov.alertShaftFill:SetPoint("BOTTOM", ov.alertTipClip, "TOP", 0, -4)
+                    ov.alertShaftFill:SetHeight(stemH + 3)
+                    ov.alertPill:SetPoint("BOTTOM", ov.alertBounce, "BOTTOM", rec.shiftX, 14 + (rowIdx * 25))
+                else
+                    ov.alertFrame:SetPoint("TOP", ov, "BOTTOM", 0, -5)
+                    ov.alertTipClip:SetPoint("TOP", ov.alertBounce, "TOP", 0, 0)
+                    ov.alertTipShadow:SetPoint("CENTER", ov.alertTipClip, "BOTTOM", 0, -1)
+                    ov.alertTipFill:SetPoint("CENTER", ov.alertTipClip, "BOTTOM", 0, -1)
+                    ov.alertShaftShadow:SetPoint("TOP", ov.alertTipClip, "BOTTOM", 0, 0)
+                    ov.alertShaftShadow:SetHeight(stemH)
+                    ov.alertShaftFill:SetPoint("TOP", ov.alertTipClip, "BOTTOM", 0, 4)
+                    ov.alertShaftFill:SetHeight(stemH + 3)
+                    ov.alertPill:SetPoint("TOP", ov.alertBounce, "TOP", rec.shiftX, -(14 + (rowIdx * 25)))
+                end
+
+                if not ov:IsShown() then
+                    ov:Show()
+                    if ov.haloAg and ov.haloAg.Play then pcall(ov.haloAg.Play, ov.haloAg) end
+                    if ov.brdAg and ov.brdAg.Play then pcall(ov.brdAg.Play, ov.brdAg) end
+                    if (not ov._closeHovered) and ov.alertAg and ov.alertAg.Play then pcall(ov.alertAg.Play, ov.alertAg) end
+                elseif rec.animChanged then
+                    if ov.haloAg and ov.haloAg.Stop and ov.haloAg.Play then
+                        pcall(ov.haloAg.Stop, ov.haloAg)
+                        pcall(ov.haloAg.Play, ov.haloAg)
+                    end
+                    if ov.brdAg and ov.brdAg.Stop and ov.brdAg.Play then
+                        pcall(ov.brdAg.Stop, ov.brdAg)
+                        pcall(ov.brdAg.Play, ov.brdAg)
+                    end
+                    if (not ov._closeHovered) and ov.alertAg and ov.alertAg.Stop and ov.alertAg.Play then
+                        pcall(ov.alertAg.Stop, ov.alertAg)
+                        pcall(ov.alertAg.Play, ov.alertAg)
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function ScheduleNativeIconAlertsRefresh()
+    if NativeAlerts.refreshQueued then return end
+    NativeAlerts.refreshQueued = true
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0, function()
+            NativeAlerts.refreshQueued = false
+            if UtilityAlertsHUD and UtilityAlertsHUD.RefreshNativeIconAlerts then
+                UtilityAlertsHUD:RefreshNativeIconAlerts()
+            end
+        end)
+    else
+        NativeAlerts.refreshQueued = false
+        if UtilityAlertsHUD and UtilityAlertsHUD.RefreshNativeIconAlerts then
+            UtilityAlertsHUD:RefreshNativeIconAlerts()
+        end
+    end
+end
+
+function UtilityAlertsHUD:RefreshExpiringBuffGlows()
+    if not ShouldShowBuffGlows() then
+        HideAllBuffGlowOverlays()
+        return
+    end
+    local glows = (ns.UtilityAlerts and ns.UtilityAlerts.GetExpiringBuffGlows) and ns.UtilityAlerts:GetExpiringBuffGlows() or nil
+    if not glows or (glows.total or 0) <= 0 then
+        HideAllBuffGlowOverlays()
+        return
+    end
+
+    local buttons = CollectBlizzardBuffButtons()
+    -- Build visible icon-texture frequency map for combat-safe unique fallback.
+    local iconCounts = {}
+    for _, btn in ipairs(buttons) do
+        if IsBagObjSafe(btn) and Safe.MethodBool(btn, "IsVisible") then
+            local info = (type(btn.buttonInfo) == "table") and btn.buttonInfo or nil
+            local tx = info and Safe.Value(info.texture) or nil
+            if tx == nil then
+                local okNm, rawNm = pcall(btn.GetName, btn)
+                local bNm = okNm and Safe.String(rawNm) or nil
+                local ir = btn.Icon or btn.icon or (bNm and bNm ~= "" and _G[bNm .. "Icon"]) or nil
+                if ir and IsBagObjSafe(ir) and type(ir.GetTexture) == "function" then
+                    local okT, rv = pcall(ir.GetTexture, ir)
+                    if okT then tx = Safe.Value(rv) end
+                end
+            end
+            if tx ~= nil then
+                local tk = (type(tx) == "string") and tx:lower():gsub("/", "\\") or tx
+                iconCounts[tk] = (iconCounts[tk] or 0) + 1
+            end
+        end
+    end
+
+    local now = (GetTime and GetTime()) or 0
+    local usedIdx = 0
+    local matchedIds = {}
+    BuffGlow.firstOverlay = nil
+    BuffGlow.firstEntry = nil
+
+    for _, btn in ipairs(buttons) do
+        local entry = MatchBuffButtonToGlow(btn, glows, iconCounts)
+        if entry and not matchedIds[entry.id] then
+            matchedIds[entry.id] = true
+            local okNm, rawNm = pcall(btn.GetName, btn)
+            local btnName = okNm and Safe.String(rawNm) or nil
+            local targetReg, iconW, iconH = FindBuffIconRegion(btn, btnName)
+            if targetReg then
+                local uiScale = (UIParent and UIParent.GetEffectiveScale and Safe.Number(Safe.Call(UIParent.GetEffectiveScale, UIParent))) or 1
+                if not uiScale or uiScale <= 0 then uiScale = 1 end
+                local tgtScale = (targetReg.GetEffectiveScale and Safe.Number(Safe.Call(targetReg.GetEffectiveScale, targetReg))) or uiScale
+                if not tgtScale or tgtScale <= 0 then tgtScale = uiScale end
+                local scaleRatio = tgtScale / uiScale
+                local isRectFallback = (targetReg == btn and iconH < iconW)
+                local dispW = (isRectFallback and iconH or iconW) * scaleRatio
+                local dispH = iconH * scaleRatio
+
+                usedIdx = usedIdx + 1
+                local ov = AcquireBuffGlowOverlay(usedIdx)
+                ov._entry = entry
+                ov._targetRegion = targetReg
+                ov._lastIconW = dispW
+                ov._lastIconH = dispH
+
+                local okBs, bStrataRaw = pcall(btn.GetFrameStrata, btn)
+                local bStrata = (okBs and Safe.String(bStrataRaw)) or "LOW"
+                local okBl, bLvlRaw = pcall(btn.GetFrameLevel, btn)
+                local bLvl = math.min(9800, ((okBl and Safe.Number(bLvlRaw)) or 10) + 2)
+                if ov._scStrata ~= bStrata then
+                    ov._scStrata = bStrata
+                    ov:SetFrameStrata(bStrata)
+                end
+                if ov._scLvl ~= bLvl then
+                    ov._scLvl = bLvl
+                    ov:SetFrameLevel(bLvl)
+                    ov.haloFrame:SetFrameLevel(math.max(1, bLvl - 1))
+                    ov.rippleFrame:SetFrameLevel(bLvl)
+                    ov.borderFrame:SetFrameLevel(bLvl + 1)
+                    ov.streakFrame:SetFrameLevel(bLvl + 2)
+                end
+
+                ov:ClearAllPoints()
+                if isRectFallback then
+                    ov:SetPoint("TOPLEFT", btn, "TOPLEFT", -3, 3)
+                    ov:SetPoint("BOTTOMRIGHT", btn, "TOPLEFT", dispH + 3, -(dispH + 3))
+                else
+                    ov:SetPoint("TOPLEFT", targetReg, "TOPLEFT", -3, 3)
+                    ov:SetPoint("BOTTOMRIGHT", targetReg, "BOTTOMRIGHT", 3, -3)
+                end
+
+                local isUrg = ((entry.expirationTime and (entry.expirationTime - now)) or 999) <= 60
+                ApplyBuffGlowStyle(ov, isUrg, dispW, dispH)
+                if not BuffGlow.firstOverlay then
+                    BuffGlow.firstOverlay = ov
+                    BuffGlow.firstEntry = entry
+                end
+            end
+        end
+    end
+
+    BuffGlow.activeCount = usedIdx
+    for i = usedIdx + 1, #BuffGlow.overlays do
+        local ov = BuffGlow.overlays[i]
+        if ov then
+            StopOverlayAnims(ov)
+            ov._entry = nil
+            ov._targetRegion = nil
+            ov._lastUrgent = nil
+            ov._lastSpanW = nil
+            ov._lastSpanH = nil
+            ov._alertShown = nil
+            ov._lastAlertSec = nil
+            ov._lastAlertPillW = nil
+            ov._lastAlertUrg = nil
+            ov._lastAlertEntryId = nil
+            ov._alertCloseHovered = nil
+            if ov.alertCloseBg then ov.alertCloseBg:SetVertexColor(1, 0.35, 0.25, 0.0) end
+            if ov.alertCloseBars then
+                ov.alertCloseBars[1]:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+                ov.alertCloseBars[2]:SetVertexColor(0.92, 0.86, 0.76, 0.88)
+            end
+            if ov.alertFrame then
+                ov.alertFrame:Hide()
+                ov.alertFrame:ClearAllPoints()
+            end
+            ov:Hide()
+            ov:ClearAllPoints()
+        end
+    end
+
+    if usedIdx > 0 then
+        LayoutBuffGlowAlerts(now)
+        EnsureBuffGlowTicker()
+        MaybeShowBuffGlowChromie()
+    else
+        StopBuffGlowTicker()
+    end
+end
+
+local function ScheduleBuffGlowRefresh()
+    if BuffGlow.refreshQueued then return end
+    BuffGlow.refreshQueued = true
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0, function()
+            BuffGlow.refreshQueued = false
+            if UtilityAlertsHUD and UtilityAlertsHUD.RefreshExpiringBuffGlows then
+                UtilityAlertsHUD:RefreshExpiringBuffGlows()
+            end
+        end)
+    else
+        BuffGlow.refreshQueued = false
+        if UtilityAlertsHUD and UtilityAlertsHUD.RefreshExpiringBuffGlows then
+            UtilityAlertsHUD:RefreshExpiringBuffGlows()
+        end
+    end
+end
+
+local function InstallBuffFrameHooks()
+    local bf = _G.BuffFrame
+    if IsBagObjSafe(bf) and not BuffGlow.hookedFrames[bf] then
+        BuffGlow.hookedFrames[bf] = true
+        for _, mName in ipairs({ "UpdateAuraButtons", "Update", "UpdatePlayerBuffs" }) do
+            if type(bf[mName]) == "function" then
+                pcall(hooksecurefunc, bf, mName, ScheduleBuffGlowRefresh)
+            end
+        end
+        if bf.HookScript then
+            pcall(bf.HookScript, bf, "OnShow", ScheduleBuffGlowRefresh)
+        end
+    end
+    for _, gName in ipairs({ "BuffFrame_UpdateAllBuffAnchors", "TemporaryEnchantFrame_Update" }) do
+        if (not BuffGlow.hookedGlobals[gName]) and type(_G[gName]) == "function" then
+            BuffGlow.hookedGlobals[gName] = true
+            pcall(hooksecurefunc, gName, ScheduleBuffGlowRefresh)
+        end
+    end
+end
+
+local function InstallDurabilityFrameHooks()
+    local df = _G.DurabilityFrame
+    if IsBagObjSafe(df) and not NativeAlerts.hookedDurability[df] then
+        NativeAlerts.hookedDurability[df] = true
+        if df.HookScript then
+            pcall(df.HookScript, df, "OnShow", ScheduleNativeIconAlertsRefresh)
+            pcall(df.HookScript, df, "OnHide", ScheduleNativeIconAlertsRefresh)
+        end
+    end
+end
+
 function UtilityAlertsHUD:Init()
     ns.RegisterEvent(self, "PLAYER_REGEN_DISABLED", function()
         local f = self.frame
@@ -2149,6 +4140,8 @@ function UtilityAlertsHUD:Init()
             self._pendingBuild = false
             self:Refresh()
         end
+        ScheduleBuffGlowRefresh()
+        ScheduleNativeIconAlertsRefresh()
     end)
 
     if Theme and Theme.RegisterListener then
@@ -2160,13 +4153,39 @@ function UtilityAlertsHUD:Init()
 
     InstallBagQuestTooltipHook()
     EnsureBagFrameHooks()
+    InstallBuffFrameHooks()
+    InstallDurabilityFrameHooks()
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
         EnsureBagFrameHooks()
+        InstallBuffFrameHooks()
+        InstallDurabilityFrameHooks()
         self:RefreshBagQuestHints()
+        ScheduleBuffGlowRefresh()
+        ScheduleNativeIconAlertsRefresh()
     end)
+    ns.RegisterEvent(self, "UI_SCALE_CHANGED", function()
+        ScheduleBuffGlowRefresh()
+        ScheduleNativeIconAlertsRefresh()
+    end)
+    ns.RegisterEvent(self, "DISPLAY_SIZE_CHANGED", function()
+        ScheduleBuffGlowRefresh()
+        ScheduleNativeIconAlertsRefresh()
+    end)
+    ns.RegisterEvent(self, "UPDATE_INVENTORY_DURABILITY", ScheduleNativeIconAlertsRefresh)
+    ns.RegisterEvent(self, "BAG_UPDATE_DELAYED", function()
+        self:RefreshBagQuestHints()
+        ScheduleNativeIconAlertsRefresh()
+    end)
+    ns.RegisterEvent(self, "CHARACTER_POINTS_CHANGED", ScheduleNativeIconAlertsRefresh)
+    ns.RegisterEvent(self, "TRAIT_CONFIG_UPDATED", ScheduleNativeIconAlertsRefresh)
+    ns.RegisterEvent(self, "TRAIT_TREE_CURRENCY_INFO_UPDATED", ScheduleNativeIconAlertsRefresh)
+    ns.RegisterEvent(self, "PLAYER_LEVEL_UP", ScheduleNativeIconAlertsRefresh)
+    ns.RegisterEvent(self, "MINIMAP_UPDATE_TRACKING", ScheduleNativeIconAlertsRefresh)
     if ns.On then
         ns:On("SETTINGS_UPDATED", function()
             self:RefreshBagQuestHints()
+            ScheduleBuffGlowRefresh()
+            ScheduleNativeIconAlertsRefresh()
         end)
     end
 end

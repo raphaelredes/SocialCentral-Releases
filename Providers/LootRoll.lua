@@ -3250,6 +3250,14 @@ function LootRoll:OnStartLootRoll(rollID, rollTime, retryAttempt)
             end
         end
         self._handledStartAt = self._handledStartAt or {}
+        if (nowMono - (self._lastHandledStartPruneAt or 0)) >= 30.0 then
+            self._lastHandledStartPruneAt = nowMono
+            for oldRid, oldAt in pairs(self._handledStartAt) do
+                if (nowMono - (tonumber(oldAt) or 0)) > 60.0 then
+                    self._handledStartAt[oldRid] = nil
+                end
+            end
+        end
         self._handledStartAt[rId] = nowMono
     end
 

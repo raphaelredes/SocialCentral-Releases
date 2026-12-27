@@ -2,14 +2,15 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.63"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.63" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.64"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.64" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
 
 ns.modules = {}
 ns.listeners = {}
+SocialCentralModuleBridge = { ns = ns }
 
 local lastPrintText = nil
 local lastPrintAt = 0
@@ -374,9 +375,18 @@ local DEFAULTS = {
         utilityBuffAlertsEnabled = true,   -- alert before tracked personal buffs (e.g. Cozy Sleeping Bag) expire
         utilityWellFedAlertsEnabled = true, -- alert before Well Fed (+5% XP) expires
         utilityWeaponEnchantAlertsEnabled = true, -- alert before temporary weapon enchants expire
+        utilityBuffGlowEnabled = true,     -- show eye-catching pulsing glow directly on expiring buff/weapon-enchant icons
+        utilityBuffShowInPill = false,     -- optional mirror to also list expiring buffs/weapon enchants inside the Utility Alerts pill
         utilityDurabilityAlertsEnabled = true, -- alert when equipped gear durability is low (<= 25% / <= 10%)
+        utilityDurabilityGlowEnabled = true,   -- direct glow + arrow alert on Durability/Character button
+        utilityDurabilityShowInPill = false,   -- optional mirror of low-durability warning inside the Utility Alerts pill
         utilityBagSpaceAlertsEnabled = true, -- alert when normal bags are almost full (<= 2 free slots)
+        utilityBagSpaceGlowEnabled = true,   -- direct glow + arrow alert on the main Backpack button
+        utilityBagSpaceShowInPill = false,   -- optional mirror of bag-space / junk discard alert inside the Utility Alerts pill
         utilityBagSpaceShowJunk = true,    -- highlight cheapest gray junk item to discard when bags are full/low
+        utilityTalentGlowEnabled = true,   -- subtle golden glow + arrow alert on Talents button when points are unspent
+        utilityTrackingGlowEnabled = true, -- subtle amber glow + arrow alert on minimap Tracking button when a favorite is off
+        utilityCraftBagGlowEnabled = true, -- emerald-gold glow on ready cooldown items inside open bags
         utilityBuffWarnMin = 5,            -- minutes before buff expires to alert (default 5m)
         utilityAlertsSound = true,         -- subtle chime on new utility alert (under anti-spam cooldown)
         utilityAlertsLockHUD = false,      -- lock utility alerts pill position
@@ -1416,6 +1426,7 @@ local ACCOUNT_TUTORIAL_KEYS = {
     "guideAskTipDismissed",
     "utilityAlertsTutorialShown",
     "utilityBuffTutorialShown",
+    "utilityBuffGlowTutorialShown",
     "utilityWeaponEnchantTutorialShown",
     "utilityCraftTutorialShown",
     "utilityQuestItemTutorialShown",
@@ -2162,6 +2173,37 @@ local lastIdleGcAt = 0
 local lastFullCacheTrimAt = 0
 local idleGcQueued = false
 local idleMaintTimerStarted = false
+local idleGcBurstRemaining = 0
+local idleGcBurstPending = false
+
+local function RunIdleGcBurstSlice()
+    idleGcBurstPending = false
+    if idleGcBurstRemaining <= 0 then
+        return
+    end
+    if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
+        idleGcBurstRemaining = 0
+        return
+    end
+    local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    if inCombat then
+        idleGcBurstRemaining = 0
+        return
+    end
+    if type(collectgarbage) == "function" then
+        local slice = math.max(20, math.min(60, idleGcBurstRemaining))
+        idleGcBurstRemaining = math.max(0, idleGcBurstRemaining - slice)
+        lastIdleGcAt = (GetTime and GetTime()) or lastIdleGcAt
+        pcall(collectgarbage, "step", slice)
+    else
+        idleGcBurstRemaining = 0
+        return
+    end
+    if idleGcBurstRemaining > 0 and C_Timer and C_Timer.After then
+        idleGcBurstPending = true
+        C_Timer.After(0.6, RunIdleGcBurstSlice)
+    end
+end
 
 function ns:RunMemoryMaintenance(stepBudget, skipCacheTrim)
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
@@ -2199,11 +2241,24 @@ function ns:RunMemoryMaintenance(stepBudget, skipCacheTrim)
         if ns.WorldChatBubbles and ns.WorldChatBubbles.TrimRuntimeCaches then
             pcall(ns.WorldChatBubbles.TrimRuntimeCaches, ns.WorldChatBubbles)
         end
+        if ns.Group and ns.Group.TrimRuntimeCaches then
+            pcall(ns.Group.TrimRuntimeCaches, ns.Group)
+        end
     end
     local budget = tonumber(stepBudget) or 0
-    if budget > 0 and type(collectgarbage) == "function" and (lastIdleGcAt == 0 or (monoNow - lastIdleGcAt) >= 15.0) then
+    if budget > 0 and type(collectgarbage) == "function" and (lastIdleGcAt == 0 or (monoNow - lastIdleGcAt) >= 8.0) then
         lastIdleGcAt = monoNow
-        pcall(collectgarbage, "step", math.max(20, math.min(60, budget)))
+        local clampedTotal = math.min(240, budget)
+        local firstSlice = math.max(20, math.min(60, clampedTotal))
+        pcall(collectgarbage, "step", firstSlice)
+        local rem = clampedTotal - firstSlice
+        if rem > 0 and C_Timer and C_Timer.After then
+            idleGcBurstRemaining = math.max(idleGcBurstRemaining, rem)
+            if not idleGcBurstPending then
+                idleGcBurstPending = true
+                C_Timer.After(0.6, RunIdleGcBurstSlice)
+            end
+        end
     end
     return true
 end
@@ -2221,17 +2276,21 @@ function ns:RequestIdleGcStep(steps, delay, skipTrim)
         return
     end
     local now = (GetTime and GetTime()) or 0
-    if lastIdleGcAt > 0 and (now - lastIdleGcAt) < 15.0 and skipTrim == true then
+    if lastIdleGcAt > 0 and (now - lastIdleGcAt) < 8.0 and skipTrim == true then
         return
     end
+    local clamped = math.max(0, math.min(240, tonumber(steps) or 0))
     if idleGcQueued then
+        if clamped > (ns._queuedGcSteps or 0) then
+            ns._queuedGcSteps = clamped
+        end
         if skipTrim == false then
             ns._queuedGcSkipTrim = false
         end
         return
     end
     idleGcQueued = true
-    ns._queuedGcSteps = math.max(0, math.min(60, tonumber(steps) or 0))
+    ns._queuedGcSteps = clamped
     ns._queuedGcSkipTrim = (skipTrim == true)
     C_Timer.After(tonumber(delay) or 1.2, ns._runIdleGcFn)
 end
@@ -2422,6 +2481,85 @@ function ns:RunAfterCombat(actionId, fn, noticeText)
         ns:Print("%s", noticeText)
     end
     return false
+end
+
+local lodLoadedFlags = {}
+
+--- Load an internal LoadOnDemand companion addon pack safely, initializing newly registered modules once.
+function ns:IsLoDPackLoaded(folder)
+    if type(folder) ~= "string" or folder == "" then
+        return false
+    end
+    if lodLoadedFlags[folder] then
+        return true
+    end
+    if C_AddOns and C_AddOns.IsAddOnLoaded then
+        local okL, loaded = pcall(C_AddOns.IsAddOnLoaded, folder)
+        if okL and loaded == true then
+            lodLoadedFlags[folder] = true
+            return true
+        end
+    end
+    return false
+end
+
+function ns:LoadOnDemandModule(folder, callback, opts)
+    if type(folder) ~= "string" or folder == "" then
+        return false
+    end
+    opts = opts or {}
+    if self:IsLoDPackLoaded(folder) then
+        if type(callback) == "function" then
+            local okCb, errCb = pcall(callback)
+            if not okCb and geterrorhandler then geterrorhandler()(errCb) end
+        end
+        return true
+    end
+    local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    if inCombat then
+        local notice = (not opts.silent) and (L["Will open right after combat ends."]) or nil
+        self:RunAfterCombat("lod:" .. folder .. (opts.queueKey or ""), function()
+            ns:LoadOnDemandModule(folder, callback, opts)
+        end, notice)
+        return false
+    end
+    if not (C_AddOns and C_AddOns.LoadAddOn) then
+        return false
+    end
+    local prevModCount = #ns.modules
+    local okCall, loaded, reason = pcall(C_AddOns.LoadAddOn, folder)
+    if (not okCall or not loaded) and reason == "DISABLED" and opts.autoEnable ~= false and C_AddOns.EnableAddOn then
+        local rawP = nil
+        if UnitName and ns.Safe and ns.Safe.String and ns.Safe.Call then
+            rawP = ns.Safe.String(ns.Safe.Call(UnitName, "player"))
+        elseif UnitName then
+            local nm = UnitName("player")
+            if (not issecretvalue or not issecretvalue(nm)) and type(nm) == "string" then
+                rawP = nm
+            end
+        end
+        if type(rawP) == "string" and rawP ~= "" then
+            pcall(C_AddOns.EnableAddOn, folder, rawP)
+        end
+        pcall(C_AddOns.EnableAddOn, folder)
+        okCall, loaded, reason = pcall(C_AddOns.LoadAddOn, folder)
+    end
+    if not okCall or not loaded then
+        return false, reason
+    end
+    lodLoadedFlags[folder] = true
+    for i = prevModCount + 1, #ns.modules do
+        local mod = ns.modules[i]
+        if type(mod) == "table" and type(mod.Init) == "function" then
+            local okInit, errInit = pcall(mod.Init, mod)
+            if not okInit and geterrorhandler then geterrorhandler()(errInit) end
+        end
+    end
+    if type(callback) == "function" then
+        local okCb, errCb = pcall(callback)
+        if not okCb and geterrorhandler then geterrorhandler()(errCb) end
+    end
+    return true
 end
 
 --- Navigate to a SocialCentral module safely, deferring official Blizzard frame opens if currently in combat.

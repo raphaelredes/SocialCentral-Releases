@@ -610,10 +610,10 @@ local function GetBrowseActivityOptions(catId)
     if myLvl <= 0 then myLvl = 60 end
     local nowClock = GetTime and GetTime() or 0
     if browseActivityOptionsCacheLvl ~= myLvl then
-        wipe(browseActivityOptionsCache)
-        if LFGFrameTab._browseActIdxCache then wipe(LFGFrameTab._browseActIdxCache) end
+        browseActivityOptionsCache = {}
+        if LFGFrameTab._browseActIdxCache then LFGFrameTab._browseActIdxCache = {} end
         if LFGFrameTab._canonicalBucketMemo then
-            wipe(LFGFrameTab._canonicalBucketMemo.map)
+            LFGFrameTab._canonicalBucketMemo.map = {}
             LFGFrameTab._canonicalBucketMemo.count = 0
         end
         browseActivityOptionsCacheLvl = myLvl
@@ -723,12 +723,12 @@ local function GetBrowseActivityOptions(catId)
 end
 
 function LFGFrameTab:InvalidateBrowseActivityCache()
-    wipe(browseActivityOptionsCache)
+    browseActivityOptionsCache = {}
     if self._browseActIdxCache then
-        wipe(self._browseActIdxCache)
+        self._browseActIdxCache = {}
     end
     if self._canonicalBucketMemo then
-        wipe(self._canonicalBucketMemo.map)
+        self._canonicalBucketMemo.map = {}
         self._canonicalBucketMemo.count = 0
     end
 end
@@ -786,7 +786,7 @@ local function FoldLfgLookupText(s)
         :gsub("ó", "o"):gsub("ô", "o"):gsub("õ", "o")
         :gsub("ú", "u"):gsub("ç", "c"):gsub("ñ", "n")
     if foldLfgTextCount >= 300 then
-        wipe(foldLfgTextCache)
+        foldLfgTextCache = {}
         foldLfgTextCount = 0
     end
     if #s <= 140 then

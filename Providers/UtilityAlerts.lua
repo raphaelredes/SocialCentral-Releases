@@ -14,6 +14,8 @@ local UtilityAlerts = {
     _orphanItems = {},
     _questStarterItems = {},
     _bagQuestHints = { list = {}, byItemID = {}, starterCount = 0, completedCount = 0, abandonedCount = 0, total = 0 },
+    _expiringBuffGlows = { list = {}, bySpellID = {}, byAuraInstanceID = {}, byName = {}, byWeaponSlot = {}, total = 0 },
+    _lastKnownGlowIds = {},
     _lowDurability = nil,
     _lowBagSpace = nil,
     _cheapestJunk = nil,
@@ -373,6 +375,7 @@ local function ReadPlayerPresetAura(preset)
             if dur and dur > 0 and exp and exp > 0 then
                 return {
                     spellID = Safe.Number(aura.spellId) or preset.spellID,
+                    auraInstanceID = Safe.Number(aura.auraInstanceID),
                     name = Safe.String(aura.name) or "",
                     icon = Safe.Value(aura.icon),
                     applications = Safe.Number(aura.applications) or 0,
@@ -405,6 +408,8 @@ local function ReadPlayerPresetAura(preset)
                 if dur and dur > 0 and exp and exp > 0 then
                     return {
                         spellID = sid or preset.spellID,
+                        auraInstanceID = Safe.Number(aura.auraInstanceID),
+                        index = idx,
                         name = Safe.String(aura.name) or "",
                         icon = Safe.Value(aura.icon),
                         applications = Safe.Number(aura.applications) or 0,
@@ -438,6 +443,9 @@ local function ReadWellFedAura()
                     local exp = Safe.Number(aura.expirationTime)
                     if dur and dur > 0 and exp and exp > 0 then
                         return {
+                            spellID = Safe.Number(aura.spellId),
+                            auraInstanceID = Safe.Number(aura.auraInstanceID),
+                            index = idx,
                             name = Safe.String(aura.name) or L["Well Fed"],
                             icon = Safe.Value(aura.icon) or "Interface\\Icons\\Spell_Misc_Food",
                             duration = dur,
@@ -677,6 +685,7 @@ local function CollectCraftCooldownAlerts(nowWall, earlySec)
                                     isCurrentChar = isCurrentChar,
                                     charName = charDisp,
                                     prof = cd.prof or "",
+                                    itemID = cd.itemID,
                                     priorityRank = PRIORITY_RANK.CRAFT_CD,
                                     sortTs = readyAt,
                                 }
@@ -777,8 +786,9 @@ end
 
 function UtilityAlerts:ScanBuffPresets()
     local s = GetSettings()
-    local wantPreset = (s.utilityBuffAlertsEnabled ~= false)
-    local wantWellFed = (s.utilityWellFedAlertsEnabled ~= false)
+    local wantDisplay = (s.utilityBuffGlowEnabled ~= false) or (s.utilityBuffShowInPill == true)
+    local wantPreset = wantDisplay and (s.utilityBuffAlertsEnabled ~= false)
+    local wantWellFed = wantDisplay and (s.utilityWellFedAlertsEnabled ~= false)
     if (not IsMasterEnabled()) or (not wantPreset and not wantWellFed) then
         CancelTimerField(self, "_buffTimer")
         self._buffState = {}
@@ -805,6 +815,8 @@ function UtilityAlerts:ScanBuffPresets()
                 self._buffState[preset.key] = {
                     preset = preset,
                     spellID = aura.spellID,
+                    auraInstanceID = aura.auraInstanceID,
+                    index = aura.index,
                     buffName = (aura.name ~= "" and aura.name) or L["Well-Rested"],
                     itemName = GetSafeItemName(preset.itemID, L["Cozy Sleeping Bag"]),
                     itemID = preset.itemID,
@@ -837,6 +849,9 @@ function UtilityAlerts:ScanBuffPresets()
             local warnSec = GetBuffWarnSeconds(5)
             local rem = wfAura.expirationTime - now
             self._wellFedState = {
+                spellID = wfAura.spellID,
+                auraInstanceID = wfAura.auraInstanceID,
+                index = wfAura.index,
                 buffName = wfAura.name,
                 icon = wfAura.icon,
                 duration = wfAura.duration,
@@ -864,7 +879,9 @@ function UtilityAlerts:ScanBuffPresets()
 end
 
 function UtilityAlerts:ScanWeaponEnchants()
-    if (not IsMasterEnabled()) or (GetSettings().utilityWeaponEnchantAlertsEnabled == false) then
+    local s = GetSettings()
+    local wantDisplay = (s.utilityBuffGlowEnabled ~= false) or (s.utilityBuffShowInPill == true)
+    if (not IsMasterEnabled()) or (not wantDisplay) or (s.utilityWeaponEnchantAlertsEnabled == false) then
         CancelTimerField(self, "_weaponTimer")
         self._weaponEnchantState.mh = nil
         self._weaponEnchantState.oh = nil
@@ -1362,9 +1379,10 @@ function UtilityAlerts:ScheduleAuraScan(delaySec)
     CancelTimerField(self, "_auraTimer")
     if not IsMasterEnabled() then return end
     local s = GetSettings()
-    if s.utilityBuffAlertsEnabled == false
-        and s.utilityWellFedAlertsEnabled == false
-        and s.utilityWeaponEnchantAlertsEnabled == false
+    if (s.utilityBuffGlowEnabled == false and s.utilityBuffShowInPill ~= true)
+        or (s.utilityBuffAlertsEnabled == false
+            and s.utilityWellFedAlertsEnabled == false
+            and s.utilityWeaponEnchantAlertsEnabled == false)
     then
         return
     end
@@ -1387,17 +1405,28 @@ function UtilityAlerts:RebuildAlerts(allowSound)
         self.alerts = {}
         self._alertById = {}
         self._bagQuestHints = { list = {}, byItemID = {}, starterCount = 0, completedCount = 0, abandonedCount = 0, total = 0 }
+        self._expiringBuffGlows = { list = {}, bySpellID = {}, byAuraInstanceID = {}, byName = {}, byWeaponSlot = {}, total = 0 }
+        self._lastKnownGlowIds = {}
         CancelTimerField(self, "_buffTimer")
         CancelTimerField(self, "_craftTimer")
         CancelTimerField(self, "_weaponTimer")
         CancelTimerField(self, "_auraTimer")
         CancelTimerField(self, "_bagTimer")
         CancelTimerField(self, "_coldTipTimer")
+        if ns.Theme and ns.Theme.DismissNpcGuideSilently then
+            ns.Theme:DismissNpcGuideSilently("utility_buff_glow_intro")
+        end
         if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.Refresh then
             ns.UtilityAlertsHUD:Refresh()
         end
         if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshBagQuestHints then
             ns.UtilityAlertsHUD:RefreshBagQuestHints()
+        end
+        if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshExpiringBuffGlows then
+            ns.UtilityAlertsHUD:RefreshExpiringBuffGlows()
+        end
+        if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshNativeIconAlerts then
+            ns.UtilityAlertsHUD:RefreshNativeIconAlerts()
         end
         return
     end
@@ -1406,8 +1435,8 @@ function UtilityAlerts:RebuildAlerts(allowSound)
     local nowMono = (GetTime and GetTime()) or 0
     local nowWall = time()
 
-    -- 1. Low equipment durability
-    if s.utilityDurabilityAlertsEnabled ~= false and self._lowDurability then
+    -- 1. Low equipment durability (native icon glow by default; pill mirror is opt-in)
+    if s.utilityDurabilityAlertsEnabled ~= false and s.utilityDurabilityShowInPill == true and self._lowDurability then
         local d = self._lowDurability
         local isCrit = (d.pct <= 10)
         nextList[#nextList + 1] = {
@@ -1423,8 +1452,39 @@ function UtilityAlerts:RebuildAlerts(allowSound)
         }
     end
 
-    -- 2. Expiring personal buffs (Cozy Sleeping Bag + Well Fed)
-    if s.utilityBuffAlertsEnabled ~= false then
+    -- 2. Expiring personal buffs (Cozy Sleeping Bag + Well Fed) — icon glow by default, optional pill mirror.
+    local showBuffGlow = (s.utilityBuffGlowEnabled ~= false)
+    local showBuffInPill = (s.utilityBuffShowInPill == true)
+    local glowList = {}
+    local glowBySpell = {}
+    local glowByInst = {}
+    local glowByName = {}
+    local glowByWeaponSlot = {}
+
+    local function RegisterExpiringGlow(entry)
+        glowList[#glowList + 1] = entry
+        if entry.spellID and entry.spellID > 0 then
+            glowBySpell[entry.spellID] = entry
+        end
+        if entry.auraInstanceID and entry.auraInstanceID > 0 then
+            glowByInst[entry.auraInstanceID] = entry
+        end
+        if entry.buffNameLow and entry.buffNameLow ~= "" then
+            glowByName[entry.buffNameLow] = entry
+        end
+        if type(entry.matchNames) == "table" then
+            for _, mn in ipairs(entry.matchNames) do
+                if mn and mn ~= "" then
+                    glowByName[mn] = entry
+                end
+            end
+        end
+        if entry.invSlot and (entry.invSlot == 16 or entry.invSlot == 17) then
+            glowByWeaponSlot[entry.invSlot] = entry
+        end
+    end
+
+    if s.utilityBuffAlertsEnabled ~= false and (showBuffGlow or showBuffInPill) then
         for pKey, st in pairs(self._buffState) do
             if type(st) == "table" and st.expirationTime and st.expirationTime > 0 then
                 local warnSec = st.warnSec or GetBuffWarnSeconds(5)
@@ -1444,19 +1504,121 @@ function UtilityAlerts:RebuildAlerts(allowSound)
                         if itemCdRem > 5 then
                             subTxt = subTxt .. " · " .. string.format(L["CD %s"], Compat.FormatDurationShort(math.ceil(itemCdRem)))
                         end
+                        if showBuffGlow then
+                            RegisterExpiringGlow({
+                                id = alertId,
+                                kind = "BUFF_EXPIRING",
+                                isWellFed = false,
+                                spellID = st.spellID or (st.preset and st.preset.spellID),
+                                auraInstanceID = st.auraInstanceID,
+                                index = st.index,
+                                buffName = st.buffName or L["Well-Rested"],
+                                buffNameLow = LowerSafe(st.buffName),
+                                matchNames = st.preset and st.preset.fallbackBuffNames or nil,
+                                itemName = st.itemName,
+                                itemID = st.itemID,
+                                icon = st.icon or GetSafeItemIcon(st.itemID),
+                                expirationTime = st.expirationTime,
+                                urgent = (rem <= 60),
+                            })
+                        end
+                        if showBuffInPill then
+                            nextList[#nextList + 1] = {
+                                id = alertId,
+                                kind = "BUFF_EXPIRING",
+                                title = (st.buffName or L["Well-Rested"]) .. stacksTxt,
+                                subText = subTxt,
+                                itemName = st.itemName,
+                                itemID = st.itemID,
+                                icon = st.icon or GetSafeItemIcon(st.itemID),
+                                color = (rem <= 60) and { 0.98, 0.36, 0.28 } or { 0.98, 0.72, 0.22 },
+                                expirationTime = st.expirationTime,
+                                itemCdRem = itemCdRem,
+                                priorityRank = PRIORITY_RANK.BUFF_EXPIRING,
+                                sortTs = st.expirationTime,
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if s.utilityWellFedAlertsEnabled ~= false and (showBuffGlow or showBuffInPill) and self._wellFedState then
+        local wf = self._wellFedState
+        local rem = wf.expirationTime - nowMono
+        local alertId = "wellfed:" .. tostring(math.floor(wf.expirationTime / 30))
+        if rem <= (wf.warnSec or 300) and rem > -180 and (not self._sessionDismissed[alertId]) then
+            if showBuffGlow then
+                RegisterExpiringGlow({
+                    id = alertId,
+                    kind = "BUFF_EXPIRING",
+                    isWellFed = true,
+                    spellID = wf.spellID,
+                    auraInstanceID = wf.auraInstanceID,
+                    index = wf.index,
+                    buffName = wf.buffName or L["Well Fed"],
+                    buffNameLow = LowerSafe(wf.buffName),
+                    matchNames = WELL_FED_NAMES,
+                    icon = wf.icon or "Interface\\Icons\\Spell_Misc_Food",
+                    expirationTime = wf.expirationTime,
+                    urgent = (rem <= 60),
+                })
+            end
+            if showBuffInPill then
+                local subTxt = (rem > 0)
+                    and string.format(L["Expires in %s · eat food"], Compat.FormatDurationShort(math.ceil(rem)))
+                    or L["Expired · eat food"]
+                nextList[#nextList + 1] = {
+                    id = alertId,
+                    kind = "BUFF_EXPIRING",
+                    isWellFed = true,
+                    title = wf.buffName or L["Well Fed"],
+                    subText = subTxt,
+                    icon = wf.icon or "Interface\\Icons\\Spell_Misc_Food",
+                    color = (rem <= 60) and { 0.98, 0.36, 0.28 } or { 0.98, 0.76, 0.28 },
+                    expirationTime = wf.expirationTime,
+                    priorityRank = PRIORITY_RANK.BUFF_EXPIRING,
+                    sortTs = wf.expirationTime,
+                }
+            end
+        end
+    end
+
+    -- 3. Temporary weapon enchants (oils, sharpening/weightstones, poisons, imbues) — icon glow by default, optional pill mirror.
+    if s.utilityWeaponEnchantAlertsEnabled ~= false and (showBuffGlow or showBuffInPill) then
+        for _, slotKey in ipairs({ "mh", "oh" }) do
+            local we = self._weaponEnchantState[slotKey]
+            if type(we) == "table" and we.expirationTime then
+                local rem = we.expirationTime - nowMono
+                local alertId = "wenc:" .. slotKey .. ":" .. tostring(math.floor(we.expirationTime / 30))
+                if rem <= (we.warnSec or 300) and rem > -120 and (not self._sessionDismissed[alertId]) then
+                    if showBuffGlow then
+                        RegisterExpiringGlow({
+                            id = alertId,
+                            kind = "WEAPON_ENCHANT",
+                            isWeaponEnchant = true,
+                            invSlot = we.invSlot,
+                            buffName = string.format(L["Weapon Enchant (%s)"], we.slotLabel or ""),
+                            icon = we.icon or "Interface\\Icons\\INV_Stone_SharpeningStone_05",
+                            expirationTime = we.expirationTime,
+                            urgent = (rem <= 60),
+                        })
+                    end
+                    if showBuffInPill then
+                        local subTxt = (rem > 0)
+                            and string.format(L["Expires in %s · reapply on weapon"], Compat.FormatDurationShort(math.ceil(rem)))
+                            or L["Expired · reapply on weapon"]
                         nextList[#nextList + 1] = {
                             id = alertId,
-                            kind = "BUFF_EXPIRING",
-                            title = (st.buffName or L["Well-Rested"]) .. stacksTxt,
+                            kind = "WEAPON_ENCHANT",
+                            title = string.format(L["Weapon Enchant (%s)"], we.slotLabel or ""),
                             subText = subTxt,
-                            itemName = st.itemName,
-                            itemID = st.itemID,
-                            icon = st.icon or GetSafeItemIcon(st.itemID),
-                            color = (rem <= 60) and { 0.98, 0.36, 0.28 } or { 0.98, 0.72, 0.22 },
-                            expirationTime = st.expirationTime,
-                            itemCdRem = itemCdRem,
-                            priorityRank = PRIORITY_RANK.BUFF_EXPIRING,
-                            sortTs = st.expirationTime,
+                            icon = we.icon or "Interface\\Icons\\INV_Stone_SharpeningStone_05",
+                            color = (rem <= 60) and { 0.98, 0.36, 0.28 } or { 0.66, 0.56, 0.98 },
+                            expirationTime = we.expirationTime,
+                            priorityRank = PRIORITY_RANK.WEAPON_ENCHANT,
+                            sortTs = we.expirationTime,
                         }
                     end
                 end
@@ -1464,58 +1626,17 @@ function UtilityAlerts:RebuildAlerts(allowSound)
         end
     end
 
-    if s.utilityWellFedAlertsEnabled ~= false and self._wellFedState then
-        local wf = self._wellFedState
-        local rem = wf.expirationTime - nowMono
-        local alertId = "wellfed:" .. tostring(math.floor(wf.expirationTime / 30))
-        if rem <= (wf.warnSec or 300) and rem > -180 and (not self._sessionDismissed[alertId]) then
-            local subTxt = (rem > 0)
-                and string.format(L["Expires in %s · eat food"], Compat.FormatDurationShort(math.ceil(rem)))
-                or L["Expired · eat food"]
-            nextList[#nextList + 1] = {
-                id = alertId,
-                kind = "BUFF_EXPIRING",
-                isWellFed = true,
-                title = wf.buffName or L["Well Fed"],
-                subText = subTxt,
-                icon = wf.icon or "Interface\\Icons\\Spell_Misc_Food",
-                color = (rem <= 60) and { 0.98, 0.36, 0.28 } or { 0.98, 0.76, 0.28 },
-                expirationTime = wf.expirationTime,
-                priorityRank = PRIORITY_RANK.BUFF_EXPIRING,
-                sortTs = wf.expirationTime,
-            }
-        end
-    end
+    self._expiringBuffGlows = {
+        list = glowList,
+        bySpellID = glowBySpell,
+        byAuraInstanceID = glowByInst,
+        byName = glowByName,
+        byWeaponSlot = glowByWeaponSlot,
+        total = #glowList,
+    }
 
-    -- 3. Temporary weapon enchants (oils, sharpening/weightstones, poisons, imbues)
-    if s.utilityWeaponEnchantAlertsEnabled ~= false then
-        for _, slotKey in ipairs({ "mh", "oh" }) do
-            local we = self._weaponEnchantState[slotKey]
-            if type(we) == "table" and we.expirationTime then
-                local rem = we.expirationTime - nowMono
-                local alertId = "wenc:" .. slotKey .. ":" .. tostring(math.floor(we.expirationTime / 30))
-                if rem <= (we.warnSec or 300) and rem > -120 and (not self._sessionDismissed[alertId]) then
-                    local subTxt = (rem > 0)
-                        and string.format(L["Expires in %s · reapply on weapon"], Compat.FormatDurationShort(math.ceil(rem)))
-                        or L["Expired · reapply on weapon"]
-                    nextList[#nextList + 1] = {
-                        id = alertId,
-                        kind = "WEAPON_ENCHANT",
-                        title = string.format(L["Weapon Enchant (%s)"], we.slotLabel or ""),
-                        subText = subTxt,
-                        icon = we.icon or "Interface\\Icons\\INV_Stone_SharpeningStone_05",
-                        color = (rem <= 60) and { 0.98, 0.36, 0.28 } or { 0.66, 0.56, 0.98 },
-                        expirationTime = we.expirationTime,
-                        priorityRank = PRIORITY_RANK.WEAPON_ENCHANT,
-                        sortTs = we.expirationTime,
-                    }
-                end
-            end
-        end
-    end
-
-    -- 4. Almost-full / full normal bags (+ cheapest gray junk item to discard)
-    if s.utilityBagSpaceAlertsEnabled ~= false and self._lowBagSpace then
+    -- 4. Almost-full / full normal bags (+ cheapest gray junk item to discard; native backpack glow by default, pill mirror opt-in)
+    if s.utilityBagSpaceAlertsEnabled ~= false and s.utilityBagSpaceShowInPill == true and self._lowBagSpace then
         local bs = self._lowBagSpace
         local bsId = "bagspace:" .. tostring(bs.forcedByError and "fullerr" or bs.free)
         if not self._sessionDismissed[bsId] then
@@ -1551,11 +1672,16 @@ function UtilityAlerts:RebuildAlerts(allowSound)
 
     -- 5. Ready (or soon-ready) profession & item crafting cooldowns
     local craftAlerts, nextCraftWake = CollectCraftCooldownAlerts(nowWall, GetCraftEarlyWarnSeconds())
+    local readyCraftMap = {}
     for _, item in ipairs(craftAlerts) do
         if not self._sessionDismissed[item.id] then
             nextList[#nextList + 1] = item
+            if item.isReady and item.isCurrentChar and item.itemID then
+                readyCraftMap[item.itemID] = item
+            end
         end
     end
+    self._readyCraftItemMap = readyCraftMap
     self:ScheduleNextCraftTimer(nextCraftWake)
 
     -- Build direct bag quest-hint snapshot (used by non-Chromie bag overlays & backpack badge).
@@ -1680,11 +1806,30 @@ function UtilityAlerts:RebuildAlerts(allowSound)
         self._lastKnownAlertIds[item.id] = true
     end
 
+    local hasNewGlow = false
+    local newGlowKind = nil
+    for _, gItem in ipairs(glowList) do
+        if gItem.id and not self._lastKnownGlowIds[gItem.id] then
+            hasNewGlow = true
+            newGlowKind = newGlowKind or gItem.kind
+        end
+    end
+    self._lastKnownGlowIds = {}
+    for _, gItem in ipairs(glowList) do
+        if gItem.id then
+            self._lastKnownGlowIds[gItem.id] = true
+        end
+    end
+
     self.alerts = nextList
     self._alertById = nextById
 
-    if allowSound and hasNew and newKind then
-        PlayUtilityChime(newKind)
+    if allowSound then
+        if hasNew and newKind then
+            PlayUtilityChime(newKind)
+        elseif hasNewGlow and newGlowKind then
+            PlayUtilityChime(newGlowKind)
+        end
     end
     local hasQuestStarter = false
     for _, item in ipairs(nextList) do
@@ -1696,12 +1841,61 @@ function UtilityAlerts:RebuildAlerts(allowSound)
     if (not hasQuestStarter) and ns.Theme and ns.Theme.DismissNpcGuideSilently then
         ns.Theme:DismissNpcGuideSilently("utility_cat_QUEST_STARTER")
     end
+    if (#glowList == 0) and ns.Theme and ns.Theme.DismissNpcGuideSilently then
+        ns.Theme:DismissNpcGuideSilently("utility_buff_glow_intro")
+    end
     if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.Refresh then
         ns.UtilityAlertsHUD:Refresh()
     end
     if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshBagQuestHints then
         ns.UtilityAlertsHUD:RefreshBagQuestHints()
     end
+    if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshExpiringBuffGlows then
+        ns.UtilityAlertsHUD:RefreshExpiringBuffGlows()
+    end
+    if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshNativeIconAlerts then
+        ns.UtilityAlertsHUD:RefreshNativeIconAlerts()
+    end
+end
+
+function UtilityAlerts:GetLowDurability()
+    if not IsMasterEnabled() then return nil end
+    local s = GetSettings()
+    if s.utilityDurabilityAlertsEnabled == false or s.utilityDurabilityGlowEnabled == false then
+        return nil
+    end
+    return self._lowDurability
+end
+
+function UtilityAlerts:GetLowBagSpace()
+    if not IsMasterEnabled() then return nil end
+    local s = GetSettings()
+    if s.utilityBagSpaceAlertsEnabled == false or s.utilityBagSpaceGlowEnabled == false then
+        return nil
+    end
+    local bs = self._lowBagSpace
+    if not bs then return nil end
+    local bsId = "bagspace:" .. tostring(bs.forcedByError and "fullerr" or bs.free)
+    if self._sessionDismissed[bsId] then
+        return nil
+    end
+    return bs, bsId
+end
+
+function UtilityAlerts:GetReadyCraftItemMap()
+    if not IsMasterEnabled() then return nil end
+    local s = GetSettings()
+    if s.utilityCraftAlertsEnabled == false or s.utilityCraftBagGlowEnabled == false then
+        return nil
+    end
+    return self._readyCraftItemMap
+end
+
+function UtilityAlerts:GetExpiringBuffGlows()
+    if type(self._expiringBuffGlows) ~= "table" then
+        self._expiringBuffGlows = { list = {}, bySpellID = {}, byAuraInstanceID = {}, byName = {}, byWeaponSlot = {}, total = 0 }
+    end
+    return self._expiringBuffGlows
 end
 
 function UtilityAlerts:GetBagQuestHints()
@@ -1728,14 +1922,19 @@ end
 function UtilityAlerts:DismissAlert(alertId)
     if not alertId then return end
     local item = self._alertById[alertId]
-    self._sessionDismissed[alertId] = true
-    if item and item.kind == "CRAFT_CD" and item.dedupKey then
+    local isDur = (item and item.kind == "DURABILITY") or (type(alertId) == "string" and alertId:sub(1, 11) == "durability:")
+    if not isDur then
+        self._sessionDismissed[alertId] = true
+    end
+    if (item and item.kind == "CRAFT_CD" and item.dedupKey) or (type(alertId) == "string" and alertId:sub(1, 6) == "craft:") then
+        local dk = (item and item.dedupKey) or alertId:sub(7)
         local bucket = EnsureSavedBucket()
-        if bucket then
-            bucket.dismissedCraft[item.dedupKey] = time()
+        if bucket and dk and dk ~= "" then
+            bucket.dismissedCraft[dk] = time()
         end
-    elseif item and item.kind == "DURABILITY" then
-        self._snoozedDurabilityPct = item.durPct or 25
+    elseif isDur then
+        local pct = (item and item.durPct) or (self._lowDurability and self._lowDurability.pct) or 25
+        self._snoozedDurabilityPct = pct
         self._lowDurability = nil
     end
     self:RebuildAlerts(false)
@@ -1850,7 +2049,9 @@ function UtilityAlerts:Init()
     ns.RegisterEvent(self, "BAG_UPDATE_COOLDOWN", function()
         if not IsMasterEnabled() or IsInCombatNow() then return end
         local s = GetSettings()
-        if s.utilityCraftAlertsEnabled == false and s.utilityBuffAlertsEnabled == false then
+        local wantBuffCd = (s.utilityBuffAlertsEnabled ~= false)
+            and ((s.utilityBuffGlowEnabled ~= false) or (s.utilityBuffShowInPill == true))
+        if s.utilityCraftAlertsEnabled == false and not wantBuffCd then
             return
         end
         self:ScheduleBagScan(BAG_SCAN_DEBOUNCE_SEC)

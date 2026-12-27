@@ -469,8 +469,8 @@ function SocialMemory:ResolveTradeItemInfo(it)
         _resolvedAt = time(),
         _pendingLoad = needsLoad,
     }
-    if resolvedItemCacheCount > 360 then
-        wipe(resolvedItemCache)
+    if resolvedItemCacheCount > 180 then
+        resolvedItemCache = {}
         resolvedItemCacheCount = 0
     end
     resolvedItemCacheCount = resolvedItemCacheCount + 1

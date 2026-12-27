@@ -4,15 +4,20 @@ move-folders:
   SocialCentral/Modules/SocialCentral_Alts: SocialCentral_Alts
   SocialCentral/Modules/SocialCentral_Bars: SocialCentral_Bars
   SocialCentral/Modules/SocialCentral_Chat: SocialCentral_Chat
+  SocialCentral/Modules/SocialCentral_Combos: SocialCentral_Combos
+  SocialCentral/Modules/SocialCentral_Extras: SocialCentral_Extras
   SocialCentral/Modules/SocialCentral_Group: SocialCentral_Group
   SocialCentral/Modules/SocialCentral_Guide: SocialCentral_Guide
   SocialCentral/Modules/SocialCentral_Guild: SocialCentral_Guild
   SocialCentral/Modules/SocialCentral_Locale_esES: SocialCentral_Locale_esES
   SocialCentral/Modules/SocialCentral_Locale_ptBR: SocialCentral_Locale_ptBR
   SocialCentral/Modules/SocialCentral_Loot: SocialCentral_Loot
+  SocialCentral/Modules/SocialCentral_LootUI: SocialCentral_LootUI
   SocialCentral/Modules/SocialCentral_MainWindow: SocialCentral_MainWindow
   SocialCentral/Modules/SocialCentral_Radar: SocialCentral_Radar
+  SocialCentral/Modules/SocialCentral_Settings: SocialCentral_Settings
   SocialCentral/Modules/SocialCentral_Social: SocialCentral_Social
+  SocialCentral/Modules/SocialCentral_Talents: SocialCentral_Talents
   SocialCentral/Modules/SocialCentral_World: SocialCentral_World
 
 ignore:

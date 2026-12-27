@@ -1,4 +1,4 @@
-local _, ns = ...
+local ns = (SocialCentralModuleBridge and SocialCentralModuleBridge.ns) or select(2, ...)
 
 local L = ns.L
 local Compat = ns.Compat
@@ -5569,7 +5569,7 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
     local utilHeader = AddSectionHeader(
         rd, L["Utility Alerts Pill (Crafts, Quest Items, Buffs & Gear)"], anchorTo, -14,
         L["Help: Utility Alerts Pill"],
-        L["Shows a compact Radar-style pill for ready crafting cooldowns, expiring buffs (Cozy Sleeping Bag & Well Fed), temporary weapon enchants, low gear durability, almost-full bags, quest starters, and leftover quest items."],
+        L["Shows a compact Radar-style pill for ready crafting cooldowns. Expiring buffs, weapon enchants, low durability, full bags, unspent talents, off tracking, and bag quest/craft items highlight directly on their icons by default (with optional pill mirrors below)."],
         L["Left-click the pill to expand quick actions (Use item out of combat, Open Alts, or Ignore quest item). Right-click to dismiss, mute a category, reset position, or open Settings. Hover restores opacity, scroll wheel switches alerts, and X snoozes the current alert."]
     )
     if refs then
@@ -5595,8 +5595,8 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
             NotifySettingChanged()
         end,
         L["Help: Enable Utility Alerts"],
-        L["Master switch for the compact Radar-style pill that warns about crafting cooldowns, expiring buffs, temporary weapon enchants, low durability, almost-full bags, quest starters, and leftover quest items."],
-        L["Turn off to hide the pill and pause its scans completely without deleting your saved cooldowns or ignored item list."]
+        L["Master switch for the Utility Alerts pill (crafting cooldowns), native icon glows (buffs, weapon enchants, durability, bag space, unspent talents, off tracking), and bag quest/ready-craft markers."],
+        L["Turn off to hide the pill, buff icon glows, and bag markers and pause their scans completely without deleting your saved cooldowns or ignored item list."]
     )
 
     Search.SetPendingMeta(nil, nil, nil, nil, "craft cooldown profession alts arcanite legionite mooncloth salt shaker snowmaster camp tent")
@@ -5717,9 +5717,23 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
         L["Turn on only if you prefer seeing bag quest items in both places."]
     )
 
+    Search.SetPendingMeta(nil, nil, nil, nil, "buff glow brilho brillo pulsing aura icon icone well fed sleeping bag weapon enchant expiring")
+    local utilBuffGlowCb = CreateCheckbox(
+        rd, L["Glow expiring buff & weapon enchant icons"], utilQuestPillCb, -8,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityBuffGlowEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityBuffGlowEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Expiring Buff Icon Glow"],
+        L["Shows an eye-catching pulsing glow directly around expiring buff icons (Well Fed, Cozy Sleeping Bag) and temporary weapon enchants on your buff bar — amber-gold while running low, adding a dismissible [X] bouncing arrow alert at 2 minutes remaining and shifting to fast red-orange in the final minute."],
+        L["Chromie explains this glow once per account on first appearance; afterwards only the animated glow shows. Turn off to disable the buff-bar glow."]
+    )
+
     Search.SetPendingMeta(nil, nil, nil, nil, "cozy sleeping bag well rested saco dormir cama xp buff")
     local utilBuffCb = CreateCheckbox(
-        rd, L["Alert before Cozy Sleeping Bag buff expires (if in bags)"], utilQuestPillCb, -6,
+        rd, L["Cozy Sleeping Bag buff expiring (icon glow, if in bags)"], utilBuffGlowCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.utilityBuffAlertsEnabled ~= false end,
         function(checked)
             ns.db.settings.utilityBuffAlertsEnabled = checked
@@ -5727,13 +5741,13 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
             NotifySettingChanged()
         end,
         L["Help: Expiring Buff Alerts"],
-        L["Tracks personal utility buffs such as Well-Rested from Cozy Sleeping Bag and warns before they expire only when the item is in your bags."],
-        L["Schedules a single exact wakeup out of combat so alerts still arrive during combat; the Use button unlocks automatically after combat ends."]
+        L["Tracks personal utility buffs such as Well-Rested from Cozy Sleeping Bag and glows its buff icon before it expires only when the item is in your bags."],
+        L["Schedules a single exact wakeup out of combat so the glow still starts during combat. Enable the pill mirror below if you also want a Use button in the floating pill."]
     )
 
     Search.SetPendingMeta(nil, nil, nil, nil, "well fed food bem alimentado bien alimentado comida xp buff")
     local utilWellFedCb = CreateCheckbox(
-        rd, L["Alert before Well Fed XP buff expires"], utilBuffCb, -6,
+        rd, L["Well Fed XP buff expiring (icon glow)"], utilBuffCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.utilityWellFedAlertsEnabled ~= false end,
         function(checked)
             ns.db.settings.utilityWellFedAlertsEnabled = checked
@@ -5741,13 +5755,13 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
             NotifySettingChanged()
         end,
         L["Help: Well Fed Buff Alerts"],
-        L["Warns before your Well Fed (+5% bonus XP) food buff runs out so you can eat again without losing momentum."],
+        L["Glows your Well Fed (+5% bonus XP) food buff icon before it runs out so you can eat again without losing momentum."],
         L["Uses the same warning minutes setting below."]
     )
 
     Search.SetPendingMeta(nil, nil, nil, nil, "weapon enchant oil poison sharpening stone weightstone imbue arma oleo veneno pedra")
     local utilWeaponEncCb = CreateCheckbox(
-        rd, L["Alert before temporary weapon enchants expire"], utilWellFedCb, -6,
+        rd, L["Temporary weapon enchants expiring (icon glow)"], utilWellFedCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.utilityWeaponEnchantAlertsEnabled ~= false end,
         function(checked)
             ns.db.settings.utilityWeaponEnchantAlertsEnabled = checked
@@ -5755,14 +5769,28 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
             NotifySettingChanged()
         end,
         L["Help: Weapon Enchant Alerts"],
-        L["Warns before temporary Main Hand or Off Hand enhancements (oils, sharpening or weightstones, poisons, and imbues) expire."],
+        L["Glows expiring temporary Main Hand or Off Hand enhancements (oils, sharpening or weightstones, poisons, and imbues) on your buff bar."],
         L["Uses the same warning minutes setting below."]
     )
 
+    Search.SetPendingMeta(nil, nil, nil, nil, "utility pill mirror buff well fed sleeping bag weapon enchant pilula alerta")
+    local utilBuffPillCb = CreateCheckbox(
+        rd, L["Also show expiring buffs & weapon enchants on the Utility Alerts pill"], utilWeaponEncCb, -6,
+        function() return ns.db and ns.db.settings and ns.db.settings.utilityBuffShowInPill == true end,
+        function(checked)
+            ns.db.settings.utilityBuffShowInPill = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Mirror Buffs on Pill"],
+        L["Off by default so expiring buffs only glow directly on your buff icons instead of spawning a Radar-style pill. Turn on if you also want them listed inside the floating Utility Alerts pill."],
+        L["Turn on only if you prefer seeing expiring buffs in both places."]
+    )
+
     local utilBuffMinLbl = CreateFieldLabel(
-        rd, L["Minutes before buff / weapon enchant expires to alert:"], utilWeaponEncCb, -6,
+        rd, L["Minutes before buff / weapon enchant expires to glow:"], utilBuffPillCb, -6,
         L["Help: Buff Warning Minutes"],
-        L["Sets how many minutes before expiration the pill appears for Cozy Sleeping Bag, Well Fed, and temporary weapon enchants (default 5 minutes)."],
+        L["Sets how many minutes before expiration the icon glow (and optional pill) starts for Cozy Sleeping Bag, Well Fed, and temporary weapon enchants (default 5 minutes)."],
         L["Adjust between 1 and 15 minutes using the - and + buttons."]
     )
     local utilBuffMinStep = CreateStepperRow(
@@ -5794,9 +5822,37 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
         L["Dismissing snoozes until durability drops another 10% (or hits critical 10%) and resets automatically once repaired to 80% or higher."]
     )
 
+    Search.SetPendingMeta(nil, nil, nil, nil, "durability glow arrow durabilidade seta brilho character personagem")
+    local utilDurGlowCb = CreateCheckbox(
+        rd, L["Glow & arrow on Durability / Character icon"], utilDurabilityCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityDurabilityGlowEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityDurabilityGlowEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Durability Icon Glow"],
+        L["Highlights the game's durability figure (or Character button) with a pulsing glow, directional arrow, percentage callout, and [X] dismiss button."],
+        L["Off to stop the icon glow while keeping optional pill notifications if enabled."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "durability pill mirror pilula durabilidade")
+    local utilDurPillCb = CreateCheckbox(
+        rd, L["Also show low durability on the Utility Alerts pill"], utilDurGlowCb, -6,
+        function() return ns.db and ns.db.settings and ns.db.settings.utilityDurabilityShowInPill == true end,
+        function(checked)
+            ns.db.settings.utilityDurabilityShowInPill = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Mirror Durability on Pill"],
+        L["Off by default so low durability only highlights directly on your Durability / Character icon. Turn on to also list it on the floating Utility Alerts pill."],
+        L["Turn on only if you prefer seeing durability warnings in both places."]
+    )
+
     Search.SetPendingMeta(nil, nil, nil, nil, "bag space full trash junk lixo basura discard descartar mochila cheia bolsa llena slots free")
     local utilBagSpaceCb = CreateCheckbox(
-        rd, L["Alert when normal bags are almost full (<= 2 slots)"], utilDurabilityCb, -6,
+        rd, L["Alert when normal bags are almost full (<= 2 slots)"], utilDurPillCb, -8,
         function() return not ns.db or not ns.db.settings or ns.db.settings.utilityBagSpaceAlertsEnabled ~= false end,
         function(checked)
             ns.db.settings.utilityBagSpaceAlertsEnabled = checked
@@ -5804,13 +5860,41 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
             NotifySettingChanged()
         end,
         L["Help: Bag Space Alerts"],
-        L["Warns when your normal bags have 2 or fewer free slots left (or when you try to loot with full bags), highlighting the cheapest gray junk item so you can discard it with confirmation."],
+        L["Warns when your normal bags have 2 or fewer free slots left (or when you try to loot with full bags), highlighting the cheapest gray junk item if the pill mirror is on."],
         L["Specialty bags are excluded. Never deletes anything automatically; clears once you free up at least 4 slots."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "bag space glow backpack arrow mochila cheia brilho seta")
+    local utilBagGlowCb = CreateCheckbox(
+        rd, L["Glow & arrow on Backpack button when bags are full"], utilBagSpaceCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityBagSpaceGlowEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityBagSpaceGlowEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Backpack Icon Glow"],
+        L["Highlights your main Backpack button with a pulsing glow, downward arrow, free-slot callout, and [X] dismiss button when bags are almost full or full."],
+        L["Clears automatically once you free up at least 4 slots."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "bag space pill mirror junk discard lixo descartar pilula")
+    local utilBagPillCb = CreateCheckbox(
+        rd, L["Also show bag space & junk discard on the Utility Alerts pill"], utilBagGlowCb, -6,
+        function() return ns.db and ns.db.settings and ns.db.settings.utilityBagSpaceShowInPill == true end,
+        function(checked)
+            ns.db.settings.utilityBagSpaceShowInPill = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Mirror Bag Space on Pill"],
+        L["Off by default so full bags highlight directly on your Backpack button. Turn on if you also want the floating pill with the cheapest gray junk Discard button."],
+        L["Nothing is ever deleted without explicit confirmation."]
     )
 
     Search.SetPendingMeta(nil, nil, nil, nil, "trash junk lixo basura discard descartar cheapest gray cinza mochila cheia")
     local utilBagJunkCb = CreateCheckbox(
-        rd, L["Show cheapest gray junk item to discard when bags are full"], utilBagSpaceCb, -6,
+        rd, L["Show cheapest gray junk item to discard when bags are full"], utilBagPillCb, -6,
         function() return not ns.db or not ns.db.settings or ns.db.settings.utilityBagSpaceShowJunk ~= false end,
         function(checked)
             ns.db.settings.utilityBagSpaceShowJunk = checked
@@ -5818,12 +5902,54 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
             NotifySettingChanged()
         end,
         L["Help: Cheapest Junk Suggestion"],
-        L["Highlights the lowest-value gray (poor quality) non-quest item in your normal bags when space runs low or when looting fails due to full bags."],
+        L["Highlights the lowest-value gray (poor quality) non-quest item in your normal bags when space runs low or when looting fails due to full bags (when the pill mirror is on)."],
         L["Turn off to keep only the free-slot warning without the junk item or Discard button. Nothing is ever deleted automatically."]
     )
 
+    Search.SetPendingMeta(nil, nil, nil, nil, "talent points unspent glow arrow talentos pontos brilho seta")
+    local utilTalentGlowCb = CreateCheckbox(
+        rd, L["Glow & arrow on Talents button when points are unspent"], utilBagJunkCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityTalentGlowEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityTalentGlowEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Unspent Talent Glow"],
+        L["Shows a soft golden glow, downward arrow, and [X] dismiss button on your Talents micro button whenever you have unspent talent points (Level 10+)."],
+        L["Clicking [X] hides it until you earn another talent point."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "tracking favorite minimap glass lupa rastreamento glow arrow")
+    local utilTrackingGlowCb = CreateCheckbox(
+        rd, L["Glow & arrow on minimap Tracking icon when favorite is off"], utilTalentGlowCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityTrackingGlowEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityTrackingGlowEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Tracking Icon Glow"],
+        L["Highlights your minimap Tracking button with an amber glow, arrow, and [X] dismiss button if your saved favorite tracking is currently disabled."],
+        L["Works alongside Keep Tracking Active. Clears automatically once tracking turns back on."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "craft cooldown ready bag glow recarga profissao pronta bolsa")
+    local utilCraftBagGlowCb = CreateCheckbox(
+        rd, L["Glow ready cooldown items inside open bags"], utilTrackingGlowCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityCraftBagGlowEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityCraftBagGlowEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Ready Craft Bag Glow"],
+        L["Adds an emerald-gold border glow directly around ready crafting/cooldown items (such as Salt Shaker, Snowmaster 9000, or Camp Tent) when your bags are open."],
+        L["Quest markers take priority if an item matches both."]
+    )
+
     local utilSoundCb = CreateCheckbox(
-        rd, L["Play subtle sound on new utility alert"], utilBagJunkCb, -8,
+        rd, L["Play subtle sound on new utility alert"], utilCraftBagGlowCb, -8,
         function() return not ns.db or not ns.db.settings or ns.db.settings.utilityAlertsSound ~= false end,
         function(checked)
             ns.db.settings.utilityAlertsSound = checked
@@ -6367,9 +6493,18 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
                 s.utilityBuffAlertsEnabled = true
                 s.utilityWellFedAlertsEnabled = true
                 s.utilityWeaponEnchantAlertsEnabled = true
+                s.utilityBuffGlowEnabled = true
+                s.utilityBuffShowInPill = false
                 s.utilityDurabilityAlertsEnabled = true
+                s.utilityDurabilityGlowEnabled = true
+                s.utilityDurabilityShowInPill = false
                 s.utilityBagSpaceAlertsEnabled = true
+                s.utilityBagSpaceGlowEnabled = true
+                s.utilityBagSpaceShowInPill = false
                 s.utilityBagSpaceShowJunk = true
+                s.utilityTalentGlowEnabled = true
+                s.utilityTrackingGlowEnabled = true
+                s.utilityCraftBagGlowEnabled = true
                 s.utilityBuffWarnMin = 5
                 s.utilityAlertsSound = true
                 s.utilityAlertsLockHUD = false
@@ -9620,7 +9755,7 @@ local function BuildPanelUnsafe()
     local pageHeights = {
         overview = 1480,
         notifications = 3800,
-        radar = 1960,
+        radar = 2230,
         general = 4680,
     }
     local catTabs = {
@@ -10355,6 +10490,131 @@ function SettingsMod:Register()
             pcall(InterfaceOptions_AddCategory, subFrame)
             subPanels[#subPanels + 1] = subFrame
         end
+    end
+end
+
+--- Attach the on-demand Settings UI to the placeholder Blizzard Settings frames created by SettingsProxy.
+function SettingsMod:AttachHost(hostPanel, hostCategory, hostSubPanels, tabId, sectionKey, activeHostFrame, skipDock)
+    if hostPanel and not panel then
+        panel = hostPanel
+    end
+    if hostCategory and not category then
+        category = hostCategory
+    end
+    if type(hostSubPanels) == "table" and #subPanels == 0 then
+        for i = 1, #hostSubPanels do
+            subPanels[#subPanels + 1] = hostSubPanels[i]
+        end
+    end
+    if panel and not panel._scRealSettingsAttached then
+        panel._scRealSettingsAttached = true
+        panel:HookScript("OnShow", function()
+            local wasBuilt = (panelBuilt == true)
+            BuildPanel()
+            DockRootContainer(panel, nil)
+            SyncPanelControls(not wasBuilt)
+            if Search.query ~= "" then
+                Search.RenderResults()
+            end
+            if ns.Theme and ns.Theme.PromptWindowTutorial then
+                ns.Theme:PromptWindowTutorial({
+                    tutorialKey = "winPrompt_settings",
+                    title = L["Settings"],
+                    guideSpec = {
+                        key = "settings_panel",
+                        title = L["Settings"],
+                        defaultTarget = panel,
+                        isAnchorVisible = function() return rootContainer ~= nil and rootContainer:IsVisible() == true end,
+                        steps = {
+                            {
+                                title = L["Settings & Instant Search"],
+                                text = L["Search any option at the top or click [?] beside any setting."],
+                                target = function() return _G.SocialCentralSettingsSearchBox or rootContainer end,
+                            },
+                        },
+                    },
+                    isWindowVisible = function() return rootContainer ~= nil and rootContainer:IsVisible() == true end,
+                })
+            end
+        end)
+        for i = 1, #subPanels do
+            local sf = subPanels[i]
+            local sid = (sf.GetName and sf:GetName() or ""):match("^SocialCentralSettingsSub_(.+)$")
+            if sf and sf.HookScript and sid then
+                sf:HookScript("OnShow", function()
+                    BuildPanel()
+                    DockRootContainer(sf, sid)
+                    SyncPanelControls(false)
+                    if Search.query ~= "" then
+                        Search.RenderResults()
+                    end
+                end)
+            end
+        end
+        ns:On("SETTINGS_UPDATED", function()
+            SettingsMod:Refresh()
+        end)
+        ns:On("OFFICIAL_CHAT_FONT_CHANGED", function()
+            SettingsMod:Refresh()
+            if Search and Search.searchPage and Search.searchPage:IsShown() and Search.RenderResults then
+                Search.RenderResults()
+            end
+        end)
+        ns.RegisterEvent(panel, "PLAYER_GUILD_UPDATE", function(_, _, unit)
+            local cleanUnit = (unit ~= nil and ns.Safe and ns.Safe.String) and ns.Safe.String(unit) or nil
+            if unit == nil or cleanUnit == "player" then
+                SettingsMod:Refresh()
+            end
+        end)
+    end
+    if skipDock then
+        return
+    end
+    local wasBuilt = (panelBuilt == true)
+    BuildPanel()
+    local targetHost = activeHostFrame or panel
+    if targetHost then
+        DockRootContainer(targetHost, tabId)
+    end
+    SyncPanelControls(not wasBuilt)
+    if Search.query ~= "" then
+        Search.RenderResults()
+    end
+    if sectionKey and focusSectionFn then
+        if C_Timer and C_Timer.After then
+            local targetTab = tabId
+            local targetSec = sectionKey
+            C_Timer.After(0.06, function()
+                if targetTab and selectCategoryTabFn and activeCategoryTab ~= targetTab then
+                    selectCategoryTabFn(targetTab)
+                end
+                if focusSectionFn then
+                    focusSectionFn(targetSec)
+                end
+            end)
+        else
+            focusSectionFn(sectionKey)
+        end
+    end
+    if targetHost == panel and ns.Theme and ns.Theme.PromptWindowTutorial then
+        ns.Theme:PromptWindowTutorial({
+            tutorialKey = "winPrompt_settings",
+            title = L["Settings"],
+            guideSpec = {
+                key = "settings_panel",
+                title = L["Settings"],
+                defaultTarget = panel,
+                isAnchorVisible = function() return rootContainer ~= nil and rootContainer:IsVisible() == true end,
+                steps = {
+                    {
+                        title = L["Settings & Instant Search"],
+                        text = L["Search any option at the top or click [?] beside any setting."],
+                        target = function() return _G.SocialCentralSettingsSearchBox or rootContainer end,
+                    },
+                },
+            },
+            isWindowVisible = function() return rootContainer ~= nil and rootContainer:IsVisible() == true end,
+        })
     end
 end
 
