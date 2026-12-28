@@ -5,6 +5,15 @@ Versioning follows Semantic Versioning (`MAJOR.MINOR.PATCH`). Ongoing developmen
 
 ## [Unreleased]
 
+## [0.2.66] - 2026-12-28
+### Changed
+- **Crowded-City CPU, Memory & Nameplate Optimization (`Core/Compat.lua`, `Core/Store.lua`, `Providers/Chat.lua`, `Providers/Clan.lua`, `Providers/ClanSpotter.lua`, `Providers/GatherHighlight.lua`, `Providers/LootTracker.lua`, `Providers/Nearby.lua`, `Providers/UtilityAlerts.lua`, `UI/LFGFrameTab.lua`, `UI/MainFrame.lua`, `UI/Minimap.lua`, `UI/SocialPanels.lua`, `UI/Theme.lua`, `UI/UtilityAlertsHUD.lua`, `UI/WorldChatBubbles.lua`):**
+  - Spaced and memoized overhead **World Chat Bubbles** scans (`0.08s` burst / `0.15s` active cadence, throttled burst triggers, cached `nameplateShowEnemies` checks for `0.25s`, guarded escape stripping, throttled native texture muting, memoized layout/color styling, and retry-capped bubble metadata lookups) while resetting `recentSpeech` to `{}` instead of `wipe()` so Lua 5.1 releases memory.
+  - Lowered idle GC bursts (`220–260 -> 120`) and removed self-triggering GC nudges inside **Quick Reply** refreshes/idle sleep; hoisted `OnUpdate` closures once across movable windows, resize handles, and pinned chat-tab drag watchers; eliminated temporary vararg table allocations in `SyncStructuralBandHeights`, `HarvestLfgListingArt`, and `SetOfficialSurfaceFrameHidden` (`Safe.Field`).
+  - Reduced crowded-city event churn across **Nearby**, **ClanSpotter**, **GatherHighlight**, **Chat**, **LootTracker**, **UtilityAlerts**, **Compat**, and **Store**: fast-path skipping untracked nameplate removals and inactive gather scans, caching `PLAYER_TARGET_CHANGED` GUIDs, checking `posFirstSet` / `IsInGroup()` / cooldowns before hostility lookups, hooking `AddMessage` only on `ChatFrame1`/`ChatFrame2`, switching `QueueGeneralOfficialFrameLine` to an explicit `head`/`tail` deque, caching date keys (`60s`), `instanceReset` patterns, and vendor sell prices (`<= 200`), skipping bag/quest rescans during `BAG_UPDATE_COOLDOWN`, raising `Compat` cache trim caps to prevent thrashing, throttling unresolved surname retries (`>= 5s`), reusing scratch buffers in `RefreshExpiringBuffGlows`, and resetting bounded caches to `{}` instead of `wipe()`.
+### Fixed
+- **Expiring Buff Glow Nil Error (`UI/UtilityAlertsHUD.lua`):** Assigned `ov.borderFrame = borderFrame` inside `AcquireBuffGlowOverlay`, fixing a live nil-index error when refreshing expiring buff icon glows.
+
 ## [0.2.65] - 2026-12-27
 ### Changed
 - **Runtime CPU & Memory Optimization Across Core, Providers, UI & Load-on-Demand Modules (`Core/Compat.lua`, `Core/Init.lua`, `Providers/UtilityAlerts.lua`, `Providers/Nearby.lua`, `Providers/LootRoll.lua`, `Providers/Clan.lua`, `Providers/Social.lua`, `Providers/Chat.lua`, `UI/MainFrame.lua`, `UI/Minimap.lua`, `UI/SocialPanels.lua`, `UI/LFGFrameTab.lua`, `UI/Theme.lua`, `UI/UtilityAlertsHUD.lua`, `UI/WorldChatBubbles.lua`, `Modules/SocialCentral_Combos/SkillComboUI.lua`, `Modules/SocialCentral_Talents/TalentGuideUI.lua`):**

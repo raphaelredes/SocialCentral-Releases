@@ -22,15 +22,19 @@ local MIN_BUBBLE_H = 24
 local RECENT_SPEECH_TTL = 12.0
 local MAX_RECENT_SPEECH = 32
 local BURST_WINDOW_SEC = 0.85
-local BURST_STEP_SEC = 0.03
-local ACTIVE_STEP_SEC = 0.08
+local BURST_STEP_SEC = 0.08
+local ACTIVE_STEP_SEC = 0.15
 
 local bubbleStates = setmetatable({}, { __mode = "k" })
 local activeStyled = {}
 local recentSpeech = {}
+local recentSpeechCount = 0
+local enemyPlateCheckCacheAt = -1
+local enemyPlateCheckCacheVal = false
 local watchFrame = nil
 local burstUntil = 0
 local scanAccum = 0
+local lastBubbleScanAt = 0
 local scanSeq = 0
 local isBooted = false
 
@@ -124,7 +128,10 @@ local function NormalizeSpeechKey(raw)
     if type(s) ~= "string" or s == "" then
         return nil
     end
-    local cleaned = s:gsub("|cn[%a%d_]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", ""):gsub("|T.-|t", ""):gsub("|A.-|a", "")
+    local cleaned = s
+    if s:find("|", 1, true) then
+        cleaned = s:gsub("|cn[%a%d_]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", ""):gsub("|T.-|t", ""):gsub("|A.-|a", "")
+    end
     cleaned = Compat and Compat.Trim and Compat.Trim(cleaned) or cleaned:match("^%s*(.-)%s*$")
     if not cleaned or cleaned == "" then
         return nil
@@ -135,7 +142,10 @@ local function NormalizeSpeechKey(raw)
     return string.lower(cleaned)
 end
 
-local function PruneRecentSpeech(nowMono)
+local function PruneRecentSpeech(nowMono, force)
+    if (not force) and recentSpeechCount < MAX_RECENT_SPEECH then
+        return
+    end
     local count = 0
     local oldestKey, oldestTs = nil, nil
     for k, rec in pairs(recentSpeech) do
@@ -160,6 +170,7 @@ local function PruneRecentSpeech(nowMono)
             end
         end
     end
+    recentSpeechCount = count
 end
 
 local function ResolveSpeakerClass(lookupKey, guid, isSelf)
@@ -217,11 +228,19 @@ local function RecordChatLineForBubble(eventName, msgRaw, authorRaw, guidRaw)
     end
     local author = Safe and Safe.String and Safe.String(authorRaw) or nil
     local guid = Safe and Safe.String and Safe.String(guidRaw) or nil
-    local parsed = (author and Compat and Compat.ParseCharacterName) and Compat.ParseCharacterName(author) or nil
-    local lookupKey = (parsed and parsed.lookupKey) or (author and NormalizeSpeechKey(author)) or nil
+    local lookupKey, dispName
+    if author and Compat and Compat.ParseCharacterFields then
+        local lk, _, dn = Compat.ParseCharacterFields(author)
+        lookupKey, dispName = lk, dn
+    elseif author and Compat and Compat.ParseCharacterName then
+        local parsed = Compat.ParseCharacterName(author)
+        lookupKey = parsed and parsed.lookupKey or nil
+        dispName = parsed and parsed.displayName or nil
+    end
+    lookupKey = lookupKey or (author and NormalizeSpeechKey(author)) or nil
     local isSelf = false
     if kind ~= "MONSTER" and eventName ~= "CHAT_MSG_MONSTER_YELL" then
-        if parsed and Compat and Compat.IsMe and Compat.IsMe(parsed.displayName, guid) then
+        if dispName and Compat and Compat.IsMe and Compat.IsMe(dispName, guid) then
             isSelf = true
         elseif author and Compat and Compat.IsMe and Compat.IsMe(author, guid) then
             isSelf = true
@@ -232,7 +251,13 @@ local function RecordChatLineForBubble(eventName, msgRaw, authorRaw, guidRaw)
         classFile = ResolveSpeakerClass(lookupKey, guid, isSelf)
     end
     local nowMono = (GetTime and GetTime()) or 0
-    PruneRecentSpeech(nowMono)
+    local isNewKey = (recentSpeech[key] == nil)
+    if isNewKey then
+        PruneRecentSpeech(nowMono, false)
+    end
+    if recentSpeech[key] == nil then
+        recentSpeechCount = recentSpeechCount + 1
+    end
     recentSpeech[key] = {
         kind = kind,
         isSelf = isSelf,
@@ -449,6 +474,16 @@ local function RestoreNativeTextures(state)
     end
     state.chromeShown = false
     state.lastSig = nil
+    state.nativeMuted = false
+    state.lastMuteCheckAt = 0
+    state.lastRawTxt = nil
+    state.lastW = nil
+    state.lastH = nil
+    state.lastPalKey = nil
+    state.lastUseClass = nil
+    state.lastMetaHit = nil
+    state.lastMetaTries = 0
+    state.lastMetaTryAt = 0
 end
 
 local function MakeOwnedTexture(child, state, subLevel, texPath)
@@ -503,25 +538,28 @@ local function CreateWorldBubbleState(outer, child, fs)
     return state
 end
 
-local function ResolveBubbleMeta(state)
+local function ResolveBubbleMeta(state, curRawTxt)
     local kind = ClassifyKindFromFontColor(state.fs)
     local isSelf = false
     local classFile = nil
-    if state.fs and CanAccessObj(state.fs) and state.fs.GetText then
+    local metaHit = false
+    local txt = curRawTxt
+    if txt == nil and state.fs and CanAccessObj(state.fs) and state.fs.GetText then
         local okTxt, rawTxt = pcall(state.fs.GetText, state.fs)
-        local txt = okTxt and Safe and Safe.String and Safe.String(rawTxt) or nil
-        local key = NormalizeSpeechKey(txt)
-        if key and recentSpeech[key] then
-            local rec = recentSpeech[key]
-            local nowMono = (GetTime and GetTime()) or 0
-            if (nowMono - (rec.ts or 0)) <= RECENT_SPEECH_TTL then
-                kind = rec.kind or kind
-                isSelf = rec.isSelf == true
-                classFile = rec.classFile
-            end
+        txt = okTxt and Safe and Safe.String and Safe.String(rawTxt) or nil
+    end
+    local key = NormalizeSpeechKey(txt)
+    if key and recentSpeech[key] then
+        local rec = recentSpeech[key]
+        local nowMono = (GetTime and GetTime()) or 0
+        if (nowMono - (rec.ts or 0)) <= RECENT_SPEECH_TTL then
+            kind = rec.kind or kind
+            isSelf = rec.isSelf == true
+            classFile = rec.classFile
+            metaHit = true
         end
     end
-    return kind, isSelf, classFile
+    return kind, isSelf, classFile, metaHit
 end
 
 local function ComputeCompactBubbleGeometry(state, rawW, rawH)
@@ -559,16 +597,44 @@ local function ComputeCompactBubbleGeometry(state, rawW, rawH)
     return bw, bh, alignKey, true
 end
 
-local function LayoutAndColorState(state, rawW, rawH)
+local function LayoutAndColorState(state, rawW, rawH, curRawTxt)
     local child = state.child
     local fs = state.fs
+    local pal = Theme and Theme.GetPalette and Theme:GetPalette() or nil
+    local palKey = (pal and pal.key) or "dark"
+    local useClass = IsClassColorEnabled()
+    local qW = math.floor((rawW or 0) + 0.5)
+    local qH = math.floor((rawH or 0) + 0.5)
+    local nowMono = (GetTime and GetTime()) or 0
+    local needMetaRetry = (state.lastMetaHit == false) and ((state.lastMetaTries or 0) < 3) and ((nowMono - (state.lastMetaTryAt or 0)) >= 0.15)
+    if state.chromeShown
+        and state.lastSig ~= nil
+        and state.lastW == qW
+        and state.lastH == qH
+        and state.lastPalKey == palKey
+        and state.lastUseClass == useClass
+        and state.lastRawTxt == curRawTxt
+        and not needMetaRetry
+    then
+        return
+    end
+    local textChanged = (state.lastRawTxt ~= curRawTxt)
+    state.lastW = qW
+    state.lastH = qH
+    state.lastPalKey = palKey
+    state.lastUseClass = useClass
+    state.lastRawTxt = curRawTxt
+    if textChanged then
+        state.lastMetaTries = 0
+    end
+
     local bw, bh, alignKey, anchorToFs = ComputeCompactBubbleGeometry(state, rawW, rawH)
     local r = math.max(5, math.min(10, math.floor(bh * 0.42), math.floor(bw * 0.28)))
 
-    local kind, isSelf, classFile = ResolveBubbleMeta(state)
-    local useClass = IsClassColorEnabled()
-    local pal = Theme and Theme.GetPalette and Theme:GetPalette() or nil
-    local palKey = (pal and pal.key) or "dark"
+    local kind, isSelf, classFile, metaHit = ResolveBubbleMeta(state, curRawTxt)
+    state.lastMetaHit = metaHit
+    state.lastMetaTryAt = nowMono
+    state.lastMetaTries = metaHit and 0 or ((state.lastMetaTries or 0) + 1)
     local fr, fg, fb, sr, sg, sb, baseSheenA
     if Theme and Theme.GetBubbleStyleSpec then
         fr, fg, fb, sr, sg, sb, baseSheenA = Theme:GetBubbleStyleSpec({
@@ -757,8 +823,21 @@ local function SyncOneBubble(outer)
         state.fs = fs
     end
 
-    MuteNativeTextures(state)
-    LayoutAndColorState(state, w, h)
+    local curRawTxt = nil
+    if fs and CanAccessObj(fs) and fs.GetText then
+        local okTxt, rawTxt = pcall(fs.GetText, fs)
+        if okTxt then
+            curRawTxt = Safe and Safe.String and Safe.String(rawTxt) or nil
+        end
+    end
+    local nowMono = (GetTime and GetTime()) or 0
+    local textChanged = (curRawTxt ~= state.lastRawTxt)
+    if (not state.nativeMuted) or textChanged or (not state.lastMuteCheckAt) or (nowMono - state.lastMuteCheckAt) >= 1.5 then
+        MuteNativeTextures(state)
+        state.nativeMuted = true
+        state.lastMuteCheckAt = nowMono
+    end
+    LayoutAndColorState(state, w, h, curRawTxt)
     state.seenSeq = scanSeq
     activeStyled[outer] = state
     return true
@@ -936,6 +1015,7 @@ local function OnWatcherUpdate(self, elapsed)
         return
     end
     scanAccum = 0
+    lastBubbleScanAt = nowMono
     ScanActiveChatBubbles()
     if (not inBurst) and next(activeStyled) == nil then
         self:SetScript("OnUpdate", nil)
@@ -962,7 +1042,10 @@ local function TriggerBurstScan(duration)
     if targetUntil > burstUntil then
         burstUntil = targetUntil
     end
-    ScanActiveChatBubbles()
+    if (nowMono - lastBubbleScanAt) >= BURST_STEP_SEC then
+        lastBubbleScanAt = nowMono
+        ScanActiveChatBubbles()
+    end
     EnsureWatcherOnUpdate()
 end
 
@@ -1058,7 +1141,13 @@ function WorldChatBubbles:IsEnemyNameplateDisplayPossible()
     if not self:IsMonsterFleeEnabled() then
         return false
     end
+    local nowMono = (GetTime and GetTime()) or 0
+    if enemyPlateCheckCacheAt >= 0 and (nowMono - enemyPlateCheckCacheAt) < 0.25 then
+        return enemyPlateCheckCacheVal
+    end
+    enemyPlateCheckCacheAt = nowMono
     if not ReadBubbleCVarBool("nameplateShowEnemies") then
+        enemyPlateCheckCacheVal = false
         return false
     end
     if C_NamePlate and C_NamePlate.GetNamePlates then
@@ -1069,12 +1158,15 @@ function WorldChatBubbles:IsEnemyNameplateDisplayPossible()
         if okList and type(plates) == "table" and #plates > 0 then
             for i = 1, #plates do
                 if IsPlateAnchorSafe(plates[i]) then
+                    enemyPlateCheckCacheVal = true
                     return true
                 end
             end
+            enemyPlateCheckCacheVal = false
             return false
         end
     end
+    enemyPlateCheckCacheVal = true
     return true
 end
 
@@ -2718,6 +2810,9 @@ function WorldChatBubbles:TrimRuntimeCaches()
         end
         if c == 0 or c > MAX_RECENT_SPEECH then
             recentSpeech = {}
+            recentSpeechCount = 0
+        else
+            recentSpeechCount = c
         end
     end
     if type(activeStyled) == "table" and next(activeStyled) == nil then
@@ -2786,8 +2881,11 @@ function WorldChatBubbles:Init()
     end)
     ns.RegisterEvent(WorldChatBubbles, "CVAR_UPDATE", function(_, _, cvarRaw)
         local cvarName = Safe and Safe.String and Safe.String(cvarRaw) or nil
-        if cvarName == "nameplateShowEnemies" and WorldChatBubbles._activeFlees and #WorldChatBubbles._activeFlees > 0 then
-            UpdateFleeBubblesAndWatcher()
+        if cvarName == "nameplateShowEnemies" then
+            enemyPlateCheckCacheAt = -1
+            if WorldChatBubbles._activeFlees and #WorldChatBubbles._activeFlees > 0 then
+                UpdateFleeBubblesAndWatcher()
+            end
         end
     end)
     for _, remEv in ipairs({ "NAME_PLATE_UNIT_REMOVED", "FORBIDDEN_NAME_PLATE_UNIT_ADDED" }) do
@@ -2808,7 +2906,9 @@ function WorldChatBubbles:Init()
         wipe(fleeFloatLastAt)
         ClearAllFleeBubbles()
         RestoreAllBubbles()
-        wipe(recentSpeech)
+        recentSpeech = {}
+        recentSpeechCount = 0
+        enemyPlateCheckCacheAt = -1
         WorldChatBubbles:SyncPlayerAfkBanner()
         if C_Timer and C_Timer.After then
             C_Timer.After(0.35, function()

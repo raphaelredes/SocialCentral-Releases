@@ -12121,19 +12121,20 @@ local function SetupMainFrameResizeHandles(targetFrame)
         if not targetFrame._scSizeWatch then
             local sw = CreateFrame("Frame", nil, targetFrame)
             sw:Hide()
+            sw._scSizeOnUpdateFn = function()
+                if not targetFrame._scSizing then
+                    targetFrame._scSizeWatch:SetScript("OnUpdate", nil)
+                    targetFrame._scSizeWatch:Hide()
+                    return
+                end
+                if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+                    StopActiveResize(true)
+                end
+            end
             targetFrame._scSizeWatch = sw
         end
         targetFrame._scSizeWatch:Show()
-        targetFrame._scSizeWatch:SetScript("OnUpdate", function()
-            if not targetFrame._scSizing then
-                targetFrame._scSizeWatch:SetScript("OnUpdate", nil)
-                targetFrame._scSizeWatch:Hide()
-                return
-            end
-            if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
-                StopActiveResize(true)
-            end
-        end)
+        targetFrame._scSizeWatch:SetScript("OnUpdate", targetFrame._scSizeWatch._scSizeOnUpdateFn)
     end
 
     local grip = CreateFrame("Button", nil, targetFrame)
@@ -14633,7 +14634,7 @@ function UI._BuildMainFrameUnsafe()
         SaveGeometry()
         ClearSearchFilter()
         if ns.RequestIdleGcStep then
-            ns:RequestIdleGcStep(250, 0.8)
+            ns:RequestIdleGcStep(120, 0.8)
         end
         local wasEmbedded = embeddedState.active
         local prevHost = embeddedState.host
@@ -16744,7 +16745,7 @@ local function CloseSingleContainer(container, hostFrame)
             ns.LFGFrameTab:SyncAllEmbeddedTabStates()
         end
         if ns.RequestIdleGcStep then
-            ns:RequestIdleGcStep(250, 0.8)
+            ns:RequestIdleGcStep(120, 0.8)
         end
     end
 end
@@ -17970,7 +17971,7 @@ function UI:CloseEmbeddedIfHost(hostFrame)
             ns.LFGFrameTab:SyncAllEmbeddedTabStates()
         end
         if ns.RequestIdleGcStep then
-            ns:RequestIdleGcStep(250, 0.8)
+            ns:RequestIdleGcStep(120, 0.8)
         end
     elseif (not embeddedState.active) and hostFrame and IsSocialHostFrame(hostFrame)
         and type(embeddedState.alphaHiddenSocialFrames) == "table" and next(embeddedState.alphaHiddenSocialFrames) ~= nil

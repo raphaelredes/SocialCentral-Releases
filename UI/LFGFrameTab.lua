@@ -3063,9 +3063,7 @@ local function HarvestLfgListingArt(forceRefresh)
 
     local function scanContainer(root, depth)
         if not isNonForbiddenUiObj(root) or (depth or 0) <= 0 or not root.GetChildren then return end
-        local okC, children = pcall(function() return { root:GetChildren() } end)
-        if not okC or type(children) ~= "table" then return end
-        for _, child in ipairs(children) do
+        local function visitChild(child)
             if isNonForbiddenUiObj(child) then
             local objType = child.GetObjectType and child:GetObjectType()
             local w = (child.GetWidth and child:GetWidth()) or 0
@@ -3236,6 +3234,16 @@ local function HarvestLfgListingArt(forceRefresh)
             scanContainer(child, (depth or 1) - 1)
             end
         end
+        local function iterChildren(...)
+            local n = select("#", ...)
+            for i = 1, n do
+                visitChild(select(i, ...))
+            end
+        end
+        local function callIter()
+            iterChildren(root:GetChildren())
+        end
+        pcall(callIter)
     end
 
     pcall(scanContainer, listing, 5)
@@ -4680,7 +4688,7 @@ local function EnsureStandaloneLfgHost()
             LFGFrameTab:UpdateTabSelectionVisual()
             LFGFrameTab:SyncAllEmbeddedTabStates()
             if ns.RequestIdleGcStep then
-                ns:RequestIdleGcStep(220, 0.8)
+                ns:RequestIdleGcStep(120, 0.8)
             end
         end
     end)
@@ -5165,7 +5173,7 @@ function LFGFrameTab:HideSubPanel(restoreNative)
         ns.Clan:TrimBrowseUiMemory()
     end
     if ns.RequestIdleGcStep then
-        ns:RequestIdleGcStep(220, 0.8)
+        ns:RequestIdleGcStep(120, 0.8)
     end
 end
 
@@ -12541,7 +12549,7 @@ function LFGFrameTab:AttachHooks()
         LFGFrameTab:OnHostHidden(parent)
         LFGFrameTab:HideSubPanel(false)
         if ns.RequestIdleGcStep then
-            ns:RequestIdleGcStep(250, 0.8)
+            ns:RequestIdleGcStep(120, 0.8)
         end
     end)
 

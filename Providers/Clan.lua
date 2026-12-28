@@ -13817,7 +13817,7 @@ function Clan:TrimBrowseUiMemory()
         end
     end
     if ns.RequestIdleGcStep then
-        ns:RequestIdleGcStep(260, 0.8)
+        ns:RequestIdleGcStep(120, 0.8)
     end
 end
 

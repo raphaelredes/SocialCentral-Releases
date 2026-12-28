@@ -2695,6 +2695,7 @@ local function AcquireBuffGlowOverlay(idx)
     iRight:SetWidth(1)
     iRight:SetPoint("TOPRIGHT", -1, -1)
     iRight:SetPoint("BOTTOMRIGHT", -1, 1)
+    ov.borderFrame = borderFrame
     ov.borderEdges = { bTop, bBot, bLeft, bRight }
     ov.rimEdges = { iTop, iBot, iLeft, iRight }
     local brdAg, brdAl = CreateGlowAlphaAg(borderFrame, 0.72, 1.0, 0.62, "BOUNCE")
@@ -3940,7 +3941,13 @@ function UtilityAlertsHUD:RefreshExpiringBuffGlows()
 
     local buttons = CollectBlizzardBuffButtons()
     -- Build visible icon-texture frequency map for combat-safe unique fallback.
-    local iconCounts = {}
+    local iconCounts = BuffGlow._iconCountsScratch
+    if not iconCounts then
+        iconCounts = {}
+        BuffGlow._iconCountsScratch = iconCounts
+    else
+        wipe(iconCounts)
+    end
     for _, btn in ipairs(buttons) do
         if IsBagObjSafe(btn) and Safe.MethodBool(btn, "IsVisible") then
             local info = (type(btn.buttonInfo) == "table") and btn.buttonInfo or nil
@@ -3962,8 +3969,16 @@ function UtilityAlertsHUD:RefreshExpiringBuffGlows()
     end
 
     local now = (GetTime and GetTime()) or 0
+    local uiScale = (UIParent and UIParent.GetEffectiveScale and Safe.Number(Safe.Call(UIParent.GetEffectiveScale, UIParent))) or 1
+    if not uiScale or uiScale <= 0 then uiScale = 1 end
     local usedIdx = 0
-    local matchedIds = {}
+    local matchedIds = BuffGlow._matchedIdsScratch
+    if not matchedIds then
+        matchedIds = {}
+        BuffGlow._matchedIdsScratch = matchedIds
+    else
+        wipe(matchedIds)
+    end
     BuffGlow.firstOverlay = nil
     BuffGlow.firstEntry = nil
 
@@ -3975,8 +3990,6 @@ function UtilityAlertsHUD:RefreshExpiringBuffGlows()
             local btnName = okNm and Safe.String(rawNm) or nil
             local targetReg, iconW, iconH = FindBuffIconRegion(btn, btnName)
             if targetReg then
-                local uiScale = (UIParent and UIParent.GetEffectiveScale and Safe.Number(Safe.Call(UIParent.GetEffectiveScale, UIParent))) or 1
-                if not uiScale or uiScale <= 0 then uiScale = 1 end
                 local tgtScale = (targetReg.GetEffectiveScale and Safe.Number(Safe.Call(targetReg.GetEffectiveScale, targetReg))) or uiScale
                 if not tgtScale or tgtScale <= 0 then tgtScale = uiScale end
                 local scaleRatio = tgtScale / uiScale

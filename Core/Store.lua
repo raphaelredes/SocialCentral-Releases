@@ -1451,7 +1451,8 @@ function Store:GetResolvedSocialMeta(rawNameOrKey)
         self._resolvedMetaCache = cache
         self._resolvedMetaCacheCount = 0
     elseif (self._resolvedMetaCacheCount or 0) >= 200 then
-        wipe(cache)
+        cache = {}
+        self._resolvedMetaCache = cache
         self._resolvedMetaCacheCount = 0
     end
     local resolved = {

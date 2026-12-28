@@ -8,7 +8,7 @@
 ## Notes-esES: Carga la barra y el editor de Combos de Habilidades bajo demanda cuando hay combos o al abrir el gestor.
 ## Notes-esMX: Carga la barra y el editor de Combos de Habilidades bajo demanda cuando hay combos o al abrir el gestor.
 ## Author: raphaelredes
-## Version: 0.2.65
+## Version: 0.2.66
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

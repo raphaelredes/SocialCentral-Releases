@@ -6119,49 +6119,52 @@ function Theme:MakeMovable(win, opts)
         }
         win._scDragging = true
         local dw = EnsureDragWatch()
+        if not dw._scDragOnUpdateFn then
+            dw._scDragOnUpdateFn = function()
+                if not win._scDragging or not win:IsVisible() then
+                    EndDrag()
+                    return
+                end
+                local ds = win._scDragState
+                if not ds then
+                    EndDrag()
+                    return
+                end
+                if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") and ((GetTime and GetTime() or 0) - (ds.startedAt or 0)) > 0.08 then
+                    EndDrag()
+                    return
+                end
+                if ds.usedNativeMove then
+                    return
+                end
+                local curX, curY
+                if GetCursorPosition then
+                    curX, curY = GetCursorPosition()
+                end
+                if not (curX and curY and curX == curX and curY == curY) then
+                    return
+                end
+                if curX == ds.lastRawX and curY == ds.lastRawY then
+                    return
+                end
+                ds.lastRawX = curX
+                ds.lastRawY = curY
+                local newX = ds.startOffX + ((curX - ds.startRawX) / ds.winScale)
+                local newY = ds.startOffY + ((curY - ds.startRawY) / ds.winScale)
+                if ds.minOffX and ds.maxOffX then
+                    newX = math.max(ds.minOffX, math.min(ds.maxOffX, newX))
+                end
+                if ds.minOffY and ds.maxOffY then
+                    newY = math.max(ds.minOffY, math.min(ds.maxOffY, newY))
+                end
+                if UIParent and win.GetParent and win:GetParent() == UIParent then
+                    win:ClearAllPoints()
+                    win:SetPoint(ds.anchor, UIParent, ds.anchor, newX, newY)
+                end
+            end
+        end
         dw:Show()
-        dw:SetScript("OnUpdate", function()
-            if not win._scDragging or not win:IsVisible() then
-                EndDrag()
-                return
-            end
-            local ds = win._scDragState
-            if not ds then
-                EndDrag()
-                return
-            end
-            if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") and ((GetTime and GetTime() or 0) - (ds.startedAt or 0)) > 0.08 then
-                EndDrag()
-                return
-            end
-            if ds.usedNativeMove then
-                return
-            end
-            local curX, curY
-            if GetCursorPosition then
-                curX, curY = GetCursorPosition()
-            end
-            if not (curX and curY and curX == curX and curY == curY) then
-                return
-            end
-            if curX == ds.lastRawX and curY == ds.lastRawY then
-                return
-            end
-            ds.lastRawX = curX
-            ds.lastRawY = curY
-            local newX = ds.startOffX + ((curX - ds.startRawX) / ds.winScale)
-            local newY = ds.startOffY + ((curY - ds.startRawY) / ds.winScale)
-            if ds.minOffX and ds.maxOffX then
-                newX = math.max(ds.minOffX, math.min(ds.maxOffX, newX))
-            end
-            if ds.minOffY and ds.maxOffY then
-                newY = math.max(ds.minOffY, math.min(ds.maxOffY, newY))
-            end
-            if UIParent and win.GetParent and win:GetParent() == UIParent then
-                win:ClearAllPoints()
-                win:SetPoint(ds.anchor, UIParent, ds.anchor, newX, newY)
-            end
-        end)
+        dw:SetScript("OnUpdate", dw._scDragOnUpdateFn)
     end
 
     win._scCombatLock = opts.combatLock and true or false

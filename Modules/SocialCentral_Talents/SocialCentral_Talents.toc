@@ -8,7 +8,7 @@
 ## Notes-esES: Carga los datos y guías de Talentos bajo demanda al abrir Talentos o llegar al nivel 10.
 ## Notes-esMX: Carga los datos y guías de Talentos bajo demanda al abrir Talentos o llegar al nivel 10.
 ## Author: raphaelredes
-## Version: 0.2.65
+## Version: 0.2.66
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

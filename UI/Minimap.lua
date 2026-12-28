@@ -2990,8 +2990,13 @@ local function SetOfficialSurfaceFrameHidden(fr, hidden, allowMouseToggle, kind,
                 end
             end
             if type(fr) == "table" then
-                for _, subK in ipairs({ "scrollFrame", "ScrollBox", "ScrollTarget", "ClickAnywhereButton" }) do
-                    local okSub, sub = pcall(function() return fr[subK] end)
+                local subKeys = MinimapBtn._OFFICIAL_SUB_KEYS
+                if not subKeys then
+                    subKeys = { "scrollFrame", "ScrollBox", "ScrollTarget", "ClickAnywhereButton" }
+                    MinimapBtn._OFFICIAL_SUB_KEYS = subKeys
+                end
+                for si = 1, #subKeys do
+                    local okSub, sub = ns.Safe.Field(fr, subKeys[si])
                     if okSub and sub and sub ~= fr and not vis[sub] then
                         SetOfficialSurfaceFrameHidden(sub, true, allowMouseToggle, kind, cf, chatId, d + 1, vis)
                     end
@@ -14528,18 +14533,25 @@ function QuickReply:SyncStructuralBandHeights(f, heightHint)
     if f.btnWhispers and math.abs((f.btnWhispers:GetHeight() or 0) - chipBtnH) >= 1 then
         f.btnWhispers:SetHeight(chipBtnH)
     end
-    for _, navBtn in ipairs({ f.chipsPrevBtn, f.chipsNextBtn, f.btnChannelsOverflow, f.whispPrevBtn, f.whispNextBtn, f.btnWhispersOverflow }) do
-        if navBtn and math.abs((navBtn:GetHeight() or 0) - chipBtnH) >= 1 then
-            navBtn:SetHeight(chipBtnH)
+    if f.chipsPrevBtn and math.abs((f.chipsPrevBtn:GetHeight() or 0) - chipBtnH) >= 1 then f.chipsPrevBtn:SetHeight(chipBtnH) end
+    if f.chipsNextBtn and math.abs((f.chipsNextBtn:GetHeight() or 0) - chipBtnH) >= 1 then f.chipsNextBtn:SetHeight(chipBtnH) end
+    if f.btnChannelsOverflow and math.abs((f.btnChannelsOverflow:GetHeight() or 0) - chipBtnH) >= 1 then f.btnChannelsOverflow:SetHeight(chipBtnH) end
+    if f.whispPrevBtn and math.abs((f.whispPrevBtn:GetHeight() or 0) - chipBtnH) >= 1 then f.whispPrevBtn:SetHeight(chipBtnH) end
+    if f.whispNextBtn and math.abs((f.whispNextBtn:GetHeight() or 0) - chipBtnH) >= 1 then f.whispNextBtn:SetHeight(chipBtnH) end
+    if f.btnWhispersOverflow and math.abs((f.btnWhispersOverflow:GetHeight() or 0) - chipBtnH) >= 1 then f.btnWhispersOverflow:SetHeight(chipBtnH) end
+    if type(f.chips) == "table" then
+        for i = 1, #f.chips do
+            local cb = f.chips[i]
+            if cb and math.abs((cb:GetHeight() or 0) - chipBtnH) >= 1 then
+                cb:SetHeight(chipBtnH)
+            end
         end
     end
-    for _, chipPool in ipairs({ f.chips, f.whisperChips }) do
-        if type(chipPool) == "table" then
-            for i = 1, #chipPool do
-                local cb = chipPool[i]
-                if cb and math.abs((cb:GetHeight() or 0) - chipBtnH) >= 1 then
-                    cb:SetHeight(chipBtnH)
-                end
+    if type(f.whisperChips) == "table" then
+        for i = 1, #f.whisperChips do
+            local cb = f.whisperChips[i]
+            if cb and math.abs((cb:GetHeight() or 0) - chipBtnH) >= 1 then
+                cb:SetHeight(chipBtnH)
             end
         end
     end
@@ -22911,7 +22923,7 @@ function QuickReply:OpenLootFilterMenu(anchorBtn)
     end)
 end
 
-function QuickReply:ApplyChatFontSize()
+function QuickReply:ApplyChatFontSize(force)
     local f = self.frame
     if not (f and f.msgFrame) then return end
     local Theme = ns.Theme
@@ -22922,16 +22934,20 @@ function QuickReply:ApplyChatFontSize()
     fontPath = fontPath or "Fonts\\FRIZQT__.TTF"
     targetSize = targetSize or 14
     fontFlags = fontFlags or ""
-    if f.msgFrame.SetFont then
-        pcall(f.msgFrame.SetFont, f.msgFrame, fontPath, targetSize, fontFlags)
+    local fontSig = fontPath .. ":" .. tostring(targetSize) .. ":" .. fontFlags
+    if force or f._scAppliedMsgFontSig ~= fontSig then
+        f._scAppliedMsgFontSig = fontSig
+        if f.msgFrame.SetFont then
+            pcall(f.msgFrame.SetFont, f.msgFrame, fontPath, targetSize, fontFlags)
+        end
+        if f.msgFrame.SetShadowColor then
+            f.msgFrame:SetShadowColor(0, 0, 0, 0.95)
+        end
+        if f.msgFrame.SetShadowOffset then
+            f.msgFrame:SetShadowOffset(1, -1)
+        end
     end
-    if f.msgFrame.SetShadowColor then
-        f.msgFrame:SetShadowColor(0, 0, 0, 0.95)
-    end
-    if f.msgFrame.SetShadowOffset then
-        f.msgFrame:SetShadowOffset(1, -1)
-    end
-    self:SyncInputStyleToOfficial(true)
+    self:SyncInputStyleToOfficial(force == true)
 end
 
 function QuickReply:BuildInputPlaceholder(t, titleStr, gTarget)
@@ -23211,7 +23227,7 @@ function QuickReply:PopulateThreadOptionsMenu(root, k, t, menuOpts)
                 if ns.db and ns.db.settings then
                     ns.db.settings.quickReplyFontSize = fOpt.val
                 end
-                QuickReply:ApplyChatFontSize()
+                QuickReply:ApplyChatFontSize(true)
                 QuickReply._forceMsgRebuild = true
                 QuickReply:Refresh()
                 if ns.Emit then
@@ -26394,10 +26410,6 @@ local function BuildQuickReplyFrameUnsafe(self, f)
                     QuickReply._idleWakeTargetAt = nil
                     QuickReply._idleWakeNextScheduledAt = nil
                     selfFrame:SetScript("OnUpdate", nil)
-                    if (QuickReply._refreshesSinceGc or 0) >= 8 and ns.RequestIdleGcStep then
-                        QuickReply._refreshesSinceGc = 0
-                        ns:RequestIdleGcStep(100, 1.5)
-                    end
                     return
                 end
             end
@@ -27759,11 +27771,6 @@ function QuickReply:Refresh()
         f:Hide()
         return
     end
-    self._refreshesSinceGc = (self._refreshesSinceGc or 0) + 1
-    if self._refreshesSinceGc >= 12 and ns.RequestIdleGcStep then
-        self._refreshesSinceGc = 0
-        ns:RequestIdleGcStep(140, 1.5)
-    end
     local Theme = ns.Theme
     local p = (Theme and Theme.GetPalette) and Theme:GetPalette() or nil
 
@@ -28060,11 +28067,15 @@ function QuickReply:Refresh()
         local zoneSuffix = ""
         if gTarget and gTarget.channelId then
             local curZone = (ns.Compat and ns.Compat.CurrentZoneName and ns.Compat.CurrentZoneName()) or ""
-            local nameLow = (ns.Compat and ns.Compat.LowerUtf8) and ns.Compat.LowerUtf8(gTarget.name or "") or tostring(gTarget.name or ""):lower()
-            local zoneLow = (ns.Compat and ns.Compat.LowerUtf8) and ns.Compat.LowerUtf8(curZone) or curZone:lower()
-            if curZone ~= "" and not nameLow:find(zoneLow, 1, true) then
-                zoneSuffix = " · " .. curZone
+            local rawChanNm = gTarget.name or ""
+            local zKey = rawChanNm .. "\0" .. curZone
+            if f._genZoneCacheKey ~= zKey then
+                f._genZoneCacheKey = zKey
+                local nameLow = (ns.Compat and ns.Compat.LowerUtf8) and ns.Compat.LowerUtf8(rawChanNm) or tostring(rawChanNm):lower()
+                local zoneLow = (ns.Compat and ns.Compat.LowerUtf8) and ns.Compat.LowerUtf8(curZone) or curZone:lower()
+                f._genZoneSuffix = (curZone ~= "" and not nameLow:find(zoneLow, 1, true)) and (" · " .. curZone) or ""
             end
+            zoneSuffix = f._genZoneSuffix or ""
         end
         f._genSubCompact = tcHex .. modeLbl .. " · " .. chShort .. "|r"
         f._genSubFull = tcHex .. modeLbl .. " · " .. L["Channel"] .. " " .. chShort .. zoneSuffix .. "|r"
@@ -28072,10 +28083,14 @@ function QuickReply:Refresh()
     elseif t.kind == "PUB_CHANNEL" then
         local pubName = (livePubInfo and livePubInfo.name) or t.channelName or L["Channel"]
         local curZone = (ns.Compat and ns.Compat.CurrentZoneName and ns.Compat.CurrentZoneName()) or ""
-        local nameLow = (ns.Compat and ns.Compat.LowerUtf8) and ns.Compat.LowerUtf8(pubName) or tostring(pubName):lower()
-        local zoneLow = (ns.Compat and ns.Compat.LowerUtf8) and ns.Compat.LowerUtf8(curZone) or curZone:lower()
-        local zoneSuffix = (curZone ~= "" and not nameLow:find(zoneLow, 1, true)) and (" · " .. curZone) or ""
-        chanLabel = L["Channel"] .. " /" .. tostring(t.channelId or "?") .. zoneSuffix
+        local pKey = tostring(pubName) .. "\0" .. curZone
+        if f._pubZoneCacheKey ~= pKey then
+            f._pubZoneCacheKey = pKey
+            local nameLow = (ns.Compat and ns.Compat.LowerUtf8) and ns.Compat.LowerUtf8(pubName) or tostring(pubName):lower()
+            local zoneLow = (ns.Compat and ns.Compat.LowerUtf8) and ns.Compat.LowerUtf8(curZone) or curZone:lower()
+            f._pubZoneSuffix = (curZone ~= "" and not nameLow:find(zoneLow, 1, true)) and (" · " .. curZone) or ""
+        end
+        chanLabel = L["Channel"] .. " /" .. tostring(t.channelId or "?") .. (f._pubZoneSuffix or "")
     end
     if t.kind ~= "GENERAL" then
         f._genSubCompact = nil
@@ -28755,8 +28770,13 @@ function QuickReply:Refresh()
                 and ns.Chat:GetThreadGroupRenderMap(t)
                 or nil
 
-            local todayKey = date("%Y-%m-%d")
-            local yesterdayKey = date("%Y-%m-%d", time() - 86400)
+            local todayKey, yesterdayKey
+            if ns.Chat and ns.Chat.GetTodayYesterdayDateKeys then
+                todayKey, yesterdayKey = ns.Chat:GetTodayYesterdayDateKeys()
+            else
+                todayKey = date("%Y-%m-%d")
+                yesterdayKey = date("%Y-%m-%d", time() - 86400)
+            end
             local lastDayKey = canIncrementalAppend and self._renderedLastDayKey or nil
             local lastDateLabel = canIncrementalAppend and self._renderedLastDateLabel or nil
             local lastGroupSessKey = canIncrementalAppend and self._renderedLastGroupSessKey or nil
@@ -30980,7 +31000,10 @@ function QuickReply:Init()
         end
     end)
     ns:On("NEARBY_UPDATED", function()
-        RefreshIfActiveKindMatches(false, false)
+        local fNow = QuickReply.frame
+        if fNow and fNow:IsShown() and ((not fNow._headerMeta) or (tonumber(fNow._headerMeta.level) or 0) <= 0) then
+            RefreshIfActiveKindMatches(false, false)
+        end
     end)
     ns:On("WATCHLIST_UPDATED", function()
         RefreshIfActiveKindMatches(false, false)
@@ -32085,7 +32108,7 @@ function QuickReply:Init()
         QuickReply._officialInputStyleSynced = nil
         QuickReply._forceMsgRebuild = true
         if QuickReply.frame then
-            QuickReply:ApplyChatFontSize()
+            QuickReply:ApplyChatFontSize(true)
             if QuickReply.frame:IsShown() then
                 QuickReply:LayoutHeaderBar(QuickReply.frame)
                 QuickReply:SyncInputStyleToOfficial(true)

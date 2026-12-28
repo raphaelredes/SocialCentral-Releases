@@ -2328,28 +2328,32 @@ local function QuickCandidateGate(unit, guid, rawUnitName)
     if (not hasAnyPosPeople) and (not hasAnyPosGuilds) then
         return false, true
     end
-    local isOppositeHostile = IsUnitOppositeOrHostile(unit, nil)
+    local checkedOpp = false
+    local isOppositeHostile = false
     if guid and posGuidSet[guid] then
+        checkedOpp = true
+        isOppositeHostile = IsUnitOppositeOrHostile(unit, nil)
         if not isOppositeHostile or not (guildPosGuidSet and guildPosGuidSet[guid]) then
             return true, true
         end
     end
     if hasAnyPosPeople and rawUnitName and rawUnitName ~= "" then
-        if isOppositeHostile then
-            local pKey = Compat.ParseCharacterFields and Compat.ParseCharacterFields(rawUnitName)
-            local normFull = (pKey and pKey ~= "" and pKey) or NormalizeKeyPart(rawUnitName)
-            if normFull and (posAvoidKeys[normFull] or posIgnoreKeys[normFull] or (posKeySet[normFull] and not (guildPosKeySet and guildPosKeySet[normFull]))) then
-                return true, true
+        local firstLower = ExtractFastFirstLower(rawUnitName)
+        if firstLower and posFirstSet[firstLower] then
+            if not checkedOpp then
+                checkedOpp = true
+                isOppositeHostile = IsUnitOppositeOrHostile(unit, nil)
             end
-            if not rawUnitName:find("%s") then
-                local firstLow = ExtractFastFirstLower(rawUnitName)
-                if firstLow and Spotter._posNonGuildFirstSet[firstLow] then
+            if isOppositeHostile then
+                local pKey = Compat.ParseCharacterFields and Compat.ParseCharacterFields(rawUnitName)
+                local normFull = (pKey and pKey ~= "" and pKey) or NormalizeKeyPart(rawUnitName)
+                if normFull and (posAvoidKeys[normFull] or posIgnoreKeys[normFull] or (posKeySet[normFull] and not (guildPosKeySet and guildPosKeySet[normFull]))) then
                     return true, true
                 end
-            end
-        else
-            local firstLower = ExtractFastFirstLower(rawUnitName)
-            if firstLower and posFirstSet[firstLower] then
+                if not rawUnitName:find("%s") and Spotter._posNonGuildFirstSet[firstLower] then
+                    return true, true
+                end
+            else
                 return true, true
             end
         end
@@ -2394,11 +2398,19 @@ local function QuickCandidateGate(unit, guid, rawUnitName)
             if cached == false then
                 return false, true
             end
+            if not checkedOpp then
+                checkedOpp = true
+                isOppositeHostile = IsUnitOppositeOrHostile(unit, nil)
+            end
             if isOppositeHostile and (cached == "SAME" or cached == "ALLY") then
                 return false, true
             end
             return true, true
         else
+            if not checkedOpp then
+                checkedOpp = true
+                isOppositeHostile = IsUnitOppositeOrHostile(unit, nil)
+            end
             if isOppositeHostile then
                 return false, true
             end
@@ -2748,7 +2760,7 @@ function Spotter:InspectUnit(unit, isNameplate, fromTicker, skipCooldown, skipSl
     end
 
     -- O(1) Raid/Party short-circuit BEFORE touching GUID/Name/Guild tables
-    if s.spotterIgnoreGroup ~= false and next(self.manualTracked) == nil then
+    if s.spotterIgnoreGroup ~= false and next(self.manualTracked) == nil and (Compat.IsInGroup and Compat.IsInGroup()) then
         if unit ~= "player" and (Safe.Value(Safe.Call(UnitInRaid, unit)) == true or Safe.Value(Safe.Call(UnitInParty, unit)) == true) then
             HidePlateBadge(unit, nil)
             if isNameplate and self.visibleUnits[unit] then
@@ -4608,7 +4620,9 @@ function Spotter:Init()
                         Spotter:UpdatePlateBadge(addedPlate, unit, knownEntry)
                     end
                 end
-                if addedPlate and (insp or Spotter.visibleUnits[unit] or Safe.Value(Safe.Call(UnitIsUnit, unit, "target")) == true) and C_Timer and C_Timer.After then
+                local maybeTarget = (Spotter._cachedTargetGuid == nil and Safe.Value(Safe.Call(UnitExists, "target")) == true)
+                    or (pGuid ~= nil and pGuid == Spotter._cachedTargetGuid)
+                if addedPlate and (insp or Spotter.visibleUnits[unit] or (maybeTarget and Safe.Value(Safe.Call(UnitIsUnit, unit, "target")) == true)) and C_Timer and C_Timer.After then
                     pendingPlateUnits[unit] = true
                     if not plateRecheckQueued then
                         plateRecheckQueued = true
@@ -4627,27 +4641,33 @@ function Spotter:Init()
             elseif event == "NAME_PLATE_UNIT_REMOVED" then
                 local unit = Safe.String(arg1)
                 if unit then
-                    local pGuid = Safe.String(Safe.Call(UnitGUID, unit))
-                    if pGuid and activePlateUnitByGuid[pGuid] == unit then
-                        activePlateUnitByGuid[pGuid] = nil
-                    end
                     local removedPlate = activePlatesByUnit[unit]
-                    if removedPlate then
-                        activePlateCount = math.max(0, activePlateCount - 1)
-                    end
-                    activePlatesByUnit[unit] = nil
-                    Spotter._pendingColdPlates[unit] = nil
-                    HidePlateBadge(unit, removedPlate)
-                    if Spotter.targetArrowFrame and (Spotter.targetArrowFrame._boundUnit == unit or (removedPlate and Spotter.targetArrowFrame._boundPlate == removedPlate)) then
-                        Spotter.targetArrowFrame:Hide()
-                        Spotter:UpdateFocusedPlateMarker()
-                    end
-                    if Spotter.visibleUnits[unit] then
-                        Spotter.visibleUnits[unit] = nil
-                        Spotter:QueueBatchEmit(true)
+                    local hadVisible = Spotter.visibleUnits[unit] ~= nil
+                    if removedPlate or hadVisible then
+                        if next(activePlateUnitByGuid) ~= nil then
+                            local pGuid = Safe.String(Safe.Call(UnitGUID, unit))
+                            if pGuid and activePlateUnitByGuid[pGuid] == unit then
+                                activePlateUnitByGuid[pGuid] = nil
+                            end
+                        end
+                        if removedPlate then
+                            activePlateCount = math.max(0, activePlateCount - 1)
+                            activePlatesByUnit[unit] = nil
+                        end
+                        Spotter._pendingColdPlates[unit] = nil
+                        HidePlateBadge(unit, removedPlate)
+                        if Spotter.targetArrowFrame and (Spotter.targetArrowFrame._boundUnit == unit or (removedPlate and Spotter.targetArrowFrame._boundPlate == removedPlate)) then
+                            Spotter.targetArrowFrame:Hide()
+                            Spotter:UpdateFocusedPlateMarker()
+                        end
+                        if hadVisible then
+                            Spotter.visibleUnits[unit] = nil
+                            Spotter:QueueBatchEmit(true)
+                        end
                     end
                 end
             elseif event == "PLAYER_TARGET_CHANGED" then
+                Spotter._cachedTargetGuid = Safe.String(Safe.Call(UnitGUID, "target"))
                 Spotter:InspectUnit("target", false, false, true)
                 Spotter:UpdateFocusedPlateMarker()
             elseif event == "PLAYER_FOCUS_CHANGED" then

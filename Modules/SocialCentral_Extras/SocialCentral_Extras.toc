@@ -8,7 +8,7 @@
 ## Notes-esES: Carga la ventana de Historial y Comercios y el modo demostración bajo demanda.
 ## Notes-esMX: Carga la ventana de Historial y Comercios y el modo demostración bajo demanda.
 ## Author: raphaelredes
-## Version: 0.2.65
+## Version: 0.2.66
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social

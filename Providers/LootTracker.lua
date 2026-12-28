@@ -2067,9 +2067,12 @@ function LootTracker:SyncEvents()
             if not clean then return end
             local resetFmt = Safe.String(_G.INSTANCE_RESET_SUCCESS)
             if resetFmt then
-                local esc = EscapeLuaPattern(resetFmt)
-                local pat = "^" .. esc:gsub("%%%%s", ".+") .. "$"
-                if clean:find(pat) then
+                if self._instanceResetFmtSrc ~= resetFmt then
+                    self._instanceResetFmtSrc = resetFmt
+                    local esc = EscapeLuaPattern(resetFmt)
+                    self._instanceResetPat = "^" .. esc:gsub("%%%%s", ".+") .. "$"
+                end
+                if self._instanceResetPat and clean:find(self._instanceResetPat) then
                     CheckAutoSessionReset(self, "RESET_INSTANCE")
                 end
             end

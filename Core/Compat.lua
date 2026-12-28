@@ -1069,11 +1069,11 @@ local function PutBoundedMap(tbl, curCount, maxCount, key, val)
 end
 
 function Compat.TrimMemoryCaches()
-    if parseCharCacheCount >= 120 then
+    if parseCharCacheCount >= 600 then
         parseCharCache = {}
         parseCharCacheCount = 0
     end
-    if parseForeverCacheCount >= 120 then
+    if parseForeverCacheCount >= 600 then
         parseForeverCache = {}
         parseForeverCacheCount = 0
     end
@@ -1081,11 +1081,11 @@ function Compat.TrimMemoryCaches()
         foreverLookupMissAt = {}
         foreverLookupMissCount = 0
     end
-    if unitGuildByGuidCount >= 150 then
+    if unitGuildByGuidCount >= 220 then
         unitGuildByGuid = {}
         unitGuildByGuidCount = 0
     end
-    if shardLabelCacheCount >= 200 then
+    if shardLabelCacheCount >= 320 then
         shardLabelCache = {}
         shardLabelCacheCount = 0
     end
@@ -1630,27 +1630,36 @@ end
 local cachedMyGuid
 local cachedMyName
 local cachedMyParsed
+local cachedMyFirstLow
+local lastMyResolveAttemptAt = 0
 
 function Compat.IsMe(rawName, guid)
     if not cachedMyGuid then
         cachedMyGuid = Safe.String(Safe.Call(UnitGUID, "player"))
     end
-    local cleanGuid = Safe.String(guid)
-    if cachedMyGuid and cleanGuid then
-        return cleanGuid == cachedMyGuid
+    if guid ~= nil and cachedMyGuid then
+        local cleanGuid = Safe.String(guid)
+        if cleanGuid then
+            return cleanGuid == cachedMyGuid
+        end
     end
     local parsed = ParseCharInternal(rawName)
     if not cachedMyName or cachedMyName == "Unknown" or not (cachedMyParsed and cachedMyParsed.surname) then
-        local resolved = Compat.ResolvePlayerFullName and Compat.ResolvePlayerFullName()
-        local liveName = (resolved and resolved.fullName) or Safe.String(Safe.Call(UnitName, "player"))
-        if liveName and liveName ~= "" and liveName ~= "Unknown" then
-            cachedMyName = liveName
-            cachedMyParsed = ParseCharInternal(liveName)
+        local nowMono = (GetTime and GetTime()) or 0
+        if (not cachedMyParsed) or lastMyResolveAttemptAt == 0 or (nowMono - lastMyResolveAttemptAt) >= 5.0 then
+            lastMyResolveAttemptAt = nowMono
+            local resolved = Compat.ResolvePlayerFullName and Compat.ResolvePlayerFullName()
+            local liveName = (resolved and resolved.fullName) or Safe.String(Safe.Call(UnitName, "player"))
+            if liveName and liveName ~= "" and liveName ~= "Unknown" then
+                cachedMyName = liveName
+                cachedMyParsed = ParseCharInternal(liveName)
+                cachedMyFirstLow = cachedMyParsed and cachedMyParsed.firstName and LowerUtf8(cachedMyParsed.firstName) or nil
+            end
         end
     end
     if not parsed or not cachedMyParsed then return false end
     if parsed.lookupKey == cachedMyParsed.lookupKey then return true end
-    if not parsed.surname and LowerUtf8(parsed.firstName) == LowerUtf8(cachedMyParsed.firstName) then
+    if not parsed.surname and cachedMyFirstLow and LowerUtf8(parsed.firstName) == cachedMyFirstLow then
         return true
     end
     return false

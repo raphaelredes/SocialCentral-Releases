@@ -62,8 +62,22 @@ local function RecordCooldown(key, expiresAt)
     if not key then return end
     if nearbyInspectCooldown[key] == nil then
         if nearbyCooldownCount >= 500 then
-            wipe(nearbyInspectCooldown)
-            nearbyCooldownCount = 0
+            local nowClock = (GetTime and GetTime()) or time()
+            local alive = 0
+            for k, exp in pairs(nearbyInspectCooldown) do
+                if nowClock >= exp then
+                    nearbyInspectCooldown[k] = nil
+                else
+                    alive = alive + 1
+                end
+            end
+            if alive >= 600 then
+                nearbyInspectCooldown = {}
+                alive = 0
+            elseif alive == 0 then
+                nearbyInspectCooldown = {}
+            end
+            nearbyCooldownCount = alive
         end
         nearbyCooldownCount = nearbyCooldownCount + 1
     end
@@ -340,15 +354,6 @@ local function InspectUnit(unit, source, fromTicker, bypassCooldown)
         end
     end
 
-    -- Fail closed against hostile PvP units and secret values (12.x / 16001).
-    if source ~= "group" then
-        local isEnemy = Safe.Value(Safe.Call(UnitIsEnemy, "player", unit))
-        local isFriend = Safe.Value(Safe.Call(UnitIsFriend, "player", unit))
-        if isEnemy == true or isFriend ~= true then
-            return
-        end
-    end
-
     local guid = Safe.String(Safe.Call(UnitGUID, unit))
     local nowClock = (GetTime and GetTime()) or time()
     local isDirectFocus = (unit == "target" or unit == "focus")
@@ -360,19 +365,30 @@ local function InspectUnit(unit, source, fromTicker, bypassCooldown)
             return
         end
     end
+
+    -- Fail closed against hostile PvP units and secret values (12.x / 16001).
+    if source ~= "group" then
+        local isEnemy = Safe.Value(Safe.Call(UnitIsEnemy, "player", unit))
+        local isFriend = Safe.Value(Safe.Call(UnitIsFriend, "player", unit))
+        if isEnemy == true or isFriend ~= true then
+            return
+        end
+    end
+
     if guid then
         RecordCooldown(guid, nowClock + minCooldown)
     end
 
+    local existingRow = guid and nearbyByGuid[guid] or nil
     local existingName = nil
     if guid then
-        local cachedRow = nearbyByGuid[guid]
-        if cachedRow and cachedRow.displayName and cachedRow.displayName:find("%s") then
-            existingName = cachedRow.displayName
-        elseif not cachedRow then
+        if existingRow and existingRow.displayName and existingRow.displayName:find("%s") then
+            existingName = existingRow.displayName
+        elseif not existingRow then
             for _, row in pairs(Store.nearby) do
                 if row.guid == guid then
                     nearbyByGuid[guid] = row
+                    existingRow = row
                     if row.displayName and row.displayName:find("%s") then
                         existingName = row.displayName
                     end
@@ -381,14 +397,25 @@ local function InspectUnit(unit, source, fromTicker, bypassCooldown)
             end
         end
     end
-    local resolved = Compat.ResolveUnitFullName and Compat.ResolveUnitFullName(unit, guid, existingName, fromTicker and existingName ~= nil)
+    local fastResolve = (fromTicker and existingName ~= nil) or ((not uiOpen) and (not isDirectFocus))
+    local resolved = Compat.ResolveUnitFullName and Compat.ResolveUnitFullName(unit, guid, existingName, fastResolve)
     local name = (resolved and resolved.fullName) or Safe.String(Safe.Call(UnitName, unit))
     if not name then return end
 
+    local area = ResolveCachedAreaLabel()
     local _, classFile = Safe.Call(UnitClass, unit)
     classFile = Safe.String(classFile)
     local level = Safe.Number(Safe.Call(UnitLevel, unit))
-    local area = ResolveCachedAreaLabel()
+    if source == "nearby" and (not uiOpen) and (not isDirectFocus) and existingRow then
+        local nowWall = time()
+        if (nowWall - (existingRow.lastSeen or 0)) < 25
+            and existingRow.area == area
+            and (not level or level <= 0 or existingRow.level == level)
+            and (not classFile or existingRow.classFile == classFile)
+        then
+            return
+        end
+    end
     local isPhysicalGroupNear = true
     if source == "group" then
         local isVis = UnitIsVisible and Safe.Value(Safe.Call(UnitIsVisible, unit)) == true
@@ -586,11 +613,18 @@ local function IsOpposingFactionChatSpeaker(cleanGuid, cleanSender)
             end
         end
     end
-    local parsedSender = cleanSender and Compat.ParseCharacterName and Compat.ParseCharacterName(cleanSender) or nil
+    local sLookup, sFirst
+    if cleanSender and Compat.ParseCharacterFields then
+        sLookup, sFirst = Compat.ParseCharacterFields(cleanSender)
+    elseif cleanSender and Compat.ParseCharacterName then
+        local parsedSender = Compat.ParseCharacterName(cleanSender)
+        sLookup = parsedSender and parsedSender.lookupKey or nil
+        sFirst = parsedSender and parsedSender.firstName or nil
+    end
     if not detectedFac and Store then
         local sRow = cleanGuid and Store.socialByGuid and Store.socialByGuid[cleanGuid]
-        if not sRow and parsedSender and parsedSender.lookupKey and Store.socialByLookup then
-            local candidate = Store.socialByLookup[parsedSender.lookupKey]
+        if not sRow and sLookup and Store.socialByLookup then
+            local candidate = Store.socialByLookup[sLookup]
             if candidate and not (cleanGuid and candidate.guid and candidate.guid ~= cleanGuid) then
                 sRow = candidate
             end
@@ -608,8 +642,8 @@ local function IsOpposingFactionChatSpeaker(cleanGuid, cleanSender)
     if not detectedFac and Store and Store.nearby then
         if cleanGuid then
             local nRow = nearbyByGuid[cleanGuid]
-            if not nRow and parsedSender and parsedSender.lookupKey then
-                local candidate = Store.nearby[parsedSender.lookupKey]
+            if not nRow and sLookup then
+                local candidate = Store.nearby[sLookup]
                 if candidate and candidate.guid == cleanGuid then
                     nRow = candidate
                 end
@@ -617,11 +651,11 @@ local function IsOpposingFactionChatSpeaker(cleanGuid, cleanSender)
             if nRow then
                 detectedFac = myFac
             end
-        elseif parsedSender and parsedSender.lookupKey and Store.nearby[parsedSender.lookupKey] then
+        elseif sLookup and Store.nearby[sLookup] then
             detectedFac = myFac
         end
     end
-    if not detectedFac and Compat.IsGuildMember and Compat.IsGuildMember(parsedSender and parsedSender.firstName, cleanGuid, cleanSender) then
+    if not detectedFac and Compat.IsGuildMember and Compat.IsGuildMember(sFirst, cleanGuid, cleanSender) then
         detectedFac = myFac
     end
     if not detectedFac and Compat.IsInMyGroup and Compat.IsInMyGroup(cleanSender, cleanGuid) then
@@ -646,15 +680,15 @@ local function OnChat(_, eventName, text, sender, ...)
     if not cleanSender then return end
     local guid = select(10, ...)
     local cleanGuid = Safe.String(guid)
-    if LOCAL_PROXIMITY_CHAT_EVENTS[eventName] and IsOpposingFactionChatSpeaker(cleanGuid, cleanSender) then
-        return
-    end
     local throttleKey = cleanGuid or ("chat:" .. Compat.LowerUtf8(cleanSender))
     local nowClock = (GetTime and GetTime()) or time()
     if nearbyInspectCooldown[throttleKey] and nowClock < nearbyInspectCooldown[throttleKey] then
         return
     end
     RecordCooldown(throttleKey, nowClock + 3.5)
+    if LOCAL_PROXIMITY_CHAT_EVENTS[eventName] and IsOpposingFactionChatSpeaker(cleanGuid, cleanSender) then
+        return
+    end
 
     if cleanGuid and Compat.CacheForeverFullName then
         Compat.CacheForeverFullName(cleanGuid, cleanSender)
@@ -687,14 +721,22 @@ local function OnChat(_, eventName, text, sender, ...)
         return
     end
 
-    local parsed = Compat.ParseCharacterName(bestName)
-    if not parsed or Compat.IsMe(parsed.displayName, cleanGuid) then
+    local pKey, pFirst, pDisp, pSur
+    if Compat.ParseCharacterFields then
+        pKey, pFirst, pDisp, pSur = Compat.ParseCharacterFields(bestName)
+    elseif Compat.ParseCharacterName then
+        local parsed = Compat.ParseCharacterName(bestName)
+        if parsed then
+            pKey, pFirst, pDisp, pSur = parsed.lookupKey, parsed.firstName, parsed.displayName, parsed.surname
+        end
+    end
+    if not pKey or Compat.IsMe(pDisp, cleanGuid) then
         return
     end
 
     if (not guild or guild == "") and Store then
         local sRow = (cleanGuid and Store.socialByGuid and Store.socialByGuid[cleanGuid])
-            or (Store.socialByLookup and Store.socialByLookup[parsed.lookupKey])
+            or (Store.socialByLookup and Store.socialByLookup[pKey])
         if sRow and sRow.guild and sRow.guild ~= "" then
             guild = sRow.guild
         end
@@ -703,28 +745,28 @@ local function OnChat(_, eventName, text, sender, ...)
     -- Refresh already-recorded Nearby rows without overwriting their real map zone, and notify Watchlist cleanly without a fake zone.
     local existing = nil
     if Store.nearby then
-        existing = (cleanGuid and nearbyByGuid[cleanGuid]) or Store.nearby[parsed.lookupKey]
-        if not existing and parsed.surname and parsed.firstName then
-            local firstLowerKey = Compat.LowerUtf8(parsed.firstName)
+        existing = (cleanGuid and nearbyByGuid[cleanGuid]) or Store.nearby[pKey]
+        if not existing and pSur and pFirst then
+            local firstLowerKey = Compat.LowerUtf8(pFirst)
             local oldRow = Store.nearby[firstLowerKey]
             if oldRow and not (cleanGuid and oldRow.guid and oldRow.guid ~= cleanGuid) then
                 existing = oldRow
             end
         end
     end
-    local notifyName = parsed.displayName
+    local notifyName = pDisp
     if existing then
         local existingHasSurname = type(existing.displayName) == "string" and existing.displayName:find("%s") ~= nil
-        local shouldKeepExistingKey = existingHasSurname and not parsed.surname
+        local shouldKeepExistingKey = existingHasSurname and not pSur
         if not shouldKeepExistingKey then
-            if existing.key and existing.key ~= parsed.lookupKey then
+            if existing.key and existing.key ~= pKey then
                 if Store.nearby[existing.key] == existing then
                     Store.nearby[existing.key] = nil
                     if nearbyCountSynced then
                         nearbyCount = math.max(0, nearbyCount - 1)
                     end
                 end
-                local dupRow = Store.nearby[parsed.lookupKey]
+                local dupRow = Store.nearby[pKey]
                 if dupRow and dupRow ~= existing then
                     if dupRow.guid and nearbyByGuid[dupRow.guid] == dupRow then
                         nearbyByGuid[dupRow.guid] = nil
@@ -734,19 +776,19 @@ local function OnChat(_, eventName, text, sender, ...)
                     if not existing.area then existing.area = dupRow.area end
                     if not existing.guild then existing.guild = dupRow.guild end
                     if not existing.guid then existing.guid = dupRow.guid end
-                elseif nearbyCountSynced and Store.nearby[parsed.lookupKey] == nil then
+                elseif nearbyCountSynced and Store.nearby[pKey] == nil then
                     nearbyCount = nearbyCount + 1
                 end
-                existing.key = parsed.lookupKey
-                Store.nearby[parsed.lookupKey] = existing
+                existing.key = pKey
+                Store.nearby[pKey] = existing
             elseif not existing.key then
-                existing.key = parsed.lookupKey
-                if nearbyCountSynced and Store.nearby[parsed.lookupKey] == nil then
+                existing.key = pKey
+                if nearbyCountSynced and Store.nearby[pKey] == nil then
                     nearbyCount = nearbyCount + 1
                 end
-                Store.nearby[parsed.lookupKey] = existing
+                Store.nearby[pKey] = existing
             end
-            existing.displayName = parsed.displayName
+            existing.displayName = pDisp
         end
         if cleanGuid and cleanGuid ~= "" then
             existing.guid = cleanGuid

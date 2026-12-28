@@ -24,6 +24,9 @@ local UtilityAlerts = {
     _lastInvFullAt = 0,
     _pendingInvFull = false,
     _starterCache = {},
+    _sellPriceCache = {},
+    _sellPriceCacheCount = 0,
+    _bagScanNeedFull = false,
     _questCompletedCache = {},
     _questCompletedCacheCount = 0,
     _recentlyAccepted = {},
@@ -460,6 +463,9 @@ local function ReadWellFedAura()
 end
 
 local function CheckItemStartsQuestOutOfCombat(bag, slot, itemID)
+    if itemID and UtilityAlerts._starterCache[itemID] ~= nil then
+        return UtilityAlerts._starterCache[itemID]
+    end
     if IsInCombatNow() then
         return nil -- defer classification during combat
     end
@@ -494,9 +500,6 @@ local function CheckItemStartsQuestOutOfCombat(bag, slot, itemID)
             UtilityAlerts._starterCache[itemID] = startsQuest
         end
         return startsQuest
-    end
-    if itemID and UtilityAlerts._starterCache[itemID] ~= nil then
-        return UtilityAlerts._starterCache[itemID]
     end
     return nil
 end
@@ -974,9 +977,13 @@ function UtilityAlerts:ScanDurability()
     end
 end
 
-local function ReadBagItemSellPrice(bag, slot, hasNoValue)
+local function ReadBagItemSellPrice(bag, slot, hasNoValue, itemID, stackCount)
     if hasNoValue == true then
         return 0
+    end
+    local qty = math.max(1, tonumber(stackCount) or 1)
+    if itemID and UtilityAlerts._sellPriceCache and UtilityAlerts._sellPriceCache[itemID] ~= nil then
+        return UtilityAlerts._sellPriceCache[itemID] * qty
     end
     if IsInCombatNow() or not (C_TooltipInfo and C_TooltipInfo.GetBagItem) then
         return nil
@@ -997,7 +1004,20 @@ local function ReadBagItemSellPrice(bag, slot, hasNoValue)
             if Safe.Number(ln.type) == sellType then
                 local price = Safe.Number(ln.price)
                 if price and price >= 0 then
-                    return math.floor(price)
+                    local total = math.floor(price)
+                    if itemID and (qty == 1 or (total % qty) == 0) then
+                        local cache = UtilityAlerts._sellPriceCache
+                        if (not cache) or (UtilityAlerts._sellPriceCacheCount or 0) >= 200 then
+                            cache = {}
+                            UtilityAlerts._sellPriceCache = cache
+                            UtilityAlerts._sellPriceCacheCount = 0
+                        end
+                        if cache[itemID] == nil then
+                            UtilityAlerts._sellPriceCacheCount = (UtilityAlerts._sellPriceCacheCount or 0) + 1
+                        end
+                        cache[itemID] = math.floor(total / qty)
+                    end
+                    return total
                 end
             end
         end
@@ -1045,7 +1065,7 @@ local function ScanJunkItemsInNormalBags()
                         if not isQuest then
                             local stackCount = math.max(1, Safe.Number(info.stackCount) or 1)
                             local hasNoValue = Safe.Bool(info.hasNoValue) == true
-                            local totalPrice = ReadBagItemSellPrice(bag, slot, hasNoValue)
+                            local totalPrice = ReadBagItemSellPrice(bag, slot, hasNoValue, itemID, stackCount)
                             local itemName = GetSafeItemName(itemID)
                             local icon = Safe.Value(info.iconFileID) or GetSafeItemIcon(itemID)
                             found[#found + 1] = {
@@ -1358,19 +1378,26 @@ function UtilityAlerts:ScanOrphanQuestItems()
     end
 end
 
-function UtilityAlerts:ScheduleBagScan(delaySec)
+function UtilityAlerts:ScheduleBagScan(delaySec, cooldownOnly)
     CancelTimerField(self, "_bagTimer")
+    if not cooldownOnly then
+        self._bagScanNeedFull = true
+    end
     if not IsMasterEnabled() then return end
     if not (C_Timer and C_Timer.NewTimer) then return end
     local wait = math.max(0.5, tonumber(delaySec) or BAG_SCAN_DEBOUNCE_SEC)
     self._bagTimer = C_Timer.NewTimer(wait, function()
         UtilityAlerts._bagTimer = nil
         if IsInCombatNow() then return end
+        local doFull = (UtilityAlerts._bagScanNeedFull == true)
+        UtilityAlerts._bagScanNeedFull = false
         UtilityAlerts:ScanItemCraftCooldowns()
         UtilityAlerts:ScanBuffPresets()
         UtilityAlerts:ScanWeaponEnchants()
-        UtilityAlerts:ScanBagSpace()
-        UtilityAlerts:ScanOrphanQuestItems()
+        if doFull then
+            UtilityAlerts:ScanBagSpace()
+            UtilityAlerts:ScanOrphanQuestItems()
+        end
         UtilityAlerts:RebuildAlerts(true)
     end)
 end
@@ -2071,7 +2098,7 @@ function UtilityAlerts:Init()
         if s.utilityCraftAlertsEnabled == false and not wantBuffCd then
             return
         end
-        self:ScheduleBagScan(BAG_SCAN_DEBOUNCE_SEC)
+        self:ScheduleBagScan(BAG_SCAN_DEBOUNCE_SEC, true)
     end)
 
     ns.RegisterEvent(self, "UPDATE_INVENTORY_DURABILITY", function()
@@ -2314,6 +2341,10 @@ function UtilityAlerts:TrimRuntimeCaches()
         if sc == 0 then
             self._starterCache = {}
         end
+    end
+    if type(self._sellPriceCache) == "table" and ((self._sellPriceCacheCount or 0) > 200 or next(self._sellPriceCache) == nil) then
+        self._sellPriceCache = {}
+        self._sellPriceCacheCount = 0
     end
     if type(self._sessionDismissed) == "table" and next(self._sessionDismissed) == nil then
         self._sessionDismissed = {}

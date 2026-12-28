@@ -1499,7 +1499,9 @@ function Gather:Init()
             Gather:RefreshSoftInteractNode(Gather.lastEventGuid)
         elseif event == "NAME_PLATE_UNIT_REMOVED" then
             local unitTok = Safe and Safe.String and Safe.String(arg1) or nil
-            if unitTok and C_NamePlate and C_NamePlate.GetNamePlateForUnit and ns.GatherHighlightUI and ns.GatherHighlightUI.HidePlateIfBound then
+            if unitTok and (Gather.activeNode ~= nil or (ns.GatherHighlightUI and ns.GatherHighlightUI.activePlate ~= nil))
+                and C_NamePlate and C_NamePlate.GetNamePlateForUnit and ns.GatherHighlightUI and ns.GatherHighlightUI.HidePlateIfBound
+            then
                 local okPl, pl = pcall(C_NamePlate.GetNamePlateForUnit, unitTok)
                 if okPl and pl then
                     ns.GatherHighlightUI:HidePlateIfBound(pl)
@@ -1514,9 +1516,9 @@ function Gather:Init()
             end
             local unitTok = Safe and Safe.String and Safe.String(arg1) or nil
             if unitTok and ns.db and ns.db.settings and ns.db.settings.gatherHighlightEnabled == true then
+                local activeGuid = Gather.activeNode and Gather.activeNode.guid or nil
                 if unitTok == "softinteract"
-                    or Safe.Value(Safe.Call(UnitIsUnit, unitTok, "softinteract")) == true
-                    or (Gather.activeNode and Gather.activeNode.guid and Safe.String(Safe.Call(UnitGUID, unitTok)) == Gather.activeNode.guid)
+                    or (activeGuid and (Safe.Value(Safe.Call(UnitIsUnit, unitTok, "softinteract")) == true or Safe.String(Safe.Call(UnitGUID, unitTok)) == activeGuid))
                 then
                     Gather:RefreshSoftInteractNode(nil, unitTok, true)
                 end

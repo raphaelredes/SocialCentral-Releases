@@ -9732,20 +9732,23 @@ local function SetupChatThreadDragReorder(threadsScroll, panel)
         panel._dragDropTargetKey = nil
         panel._dragDropAfter = false
         UpdateDropTarget()
+        if not dragWatch._scPinOnUpdateFn then
+            dragWatch._scPinOnUpdateFn = function()
+                if not panel._dragThreadKey then
+                    dragWatch:SetScript("OnUpdate", nil)
+                    dragWatch:Hide()
+                    dropLine:Hide()
+                    return
+                end
+                if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+                    panel._EndPinnedDrag()
+                    return
+                end
+                UpdateDropTarget()
+            end
+        end
         dragWatch:Show()
-        dragWatch:SetScript("OnUpdate", function()
-            if not panel._dragThreadKey then
-                dragWatch:SetScript("OnUpdate", nil)
-                dragWatch:Hide()
-                dropLine:Hide()
-                return
-            end
-            if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
-                panel._EndPinnedDrag()
-                return
-            end
-            UpdateDropTarget()
-        end)
+        dragWatch:SetScript("OnUpdate", dragWatch._scPinOnUpdateFn)
     end
 end
 

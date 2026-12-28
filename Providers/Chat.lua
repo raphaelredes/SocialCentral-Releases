@@ -3819,7 +3819,7 @@ end
 
 local function LookupLevelFromCache(lookupKey, displayName, guid, bnetAccountID, cacheOnly)
     local dispStr = (type(displayName) == "string" and not (Safe.IsSecret and Safe.IsSecret(displayName))) and displayName or nil
-    if dispStr then
+    if dispStr and dispStr:byte(1) == 60 then
         dispStr = dispStr:gsub("^<[^>]+>%s*", "")
     end
     local lk = (type(lookupKey) == "string" and lookupKey ~= "") and lookupKey or nil
@@ -6911,7 +6911,11 @@ end
 Chat._flushOfficialGeneralLinesFn = Chat._flushOfficialGeneralLinesFn or function()
     Chat._pendingOfficialGeneralTimer = nil
     local batch = Chat._pendingOfficialGeneralLines
-    if type(batch) ~= "table" or #batch == 0 then
+    local startIdx = Chat._pendingOfficialGeneralHead or 1
+    local endIdx = Chat._pendingOfficialGeneralTail or 0
+    Chat._pendingOfficialGeneralHead = 1
+    Chat._pendingOfficialGeneralTail = 0
+    if type(batch) ~= "table" or endIdx < startIdx then
         return
     end
     local swap = Chat._pendingOfficialGeneralSwap
@@ -6929,10 +6933,10 @@ Chat._flushOfficialGeneralLinesFn = Chat._flushOfficialGeneralLinesFn or functio
     end
     local anyAdded = false
     local anyGeneralChatAdded = false
-    for i = 1, #batch do
+    for i = 1, endIdx do
         local it = batch[i]
         batch[i] = nil
-        if it then
+        if i >= startIdx and it then
             local didWorld, didGen = Chat:RecordGeneralOfficialFrameLine(it.msg, it.r, it.g, it.b, true, false, it.callerAddon)
             if didWorld then
                 anyAdded = true
@@ -6940,6 +6944,8 @@ Chat._flushOfficialGeneralLinesFn = Chat._flushOfficialGeneralLinesFn or functio
             if didGen then
                 anyGeneralChatAdded = true
             end
+        end
+        if it then
             it.msg, it.r, it.g, it.b, it.callerAddon = nil, nil, nil, nil, nil
             if #pool < 64 then
                 pool[#pool + 1] = it
@@ -6972,9 +6978,14 @@ function Chat:QueueGeneralOfficialFrameLine(rawMsg, r, g, b, callerAddon)
     local pool = self._officialGenLinePool
     local rec = (pool and #pool > 0) and table.remove(pool) or {}
     rec.msg, rec.r, rec.g, rec.b, rec.callerAddon = rawMsg, r, g, b, callerAddon
-    q[#q + 1] = rec
-    if #q > 60 then
-        local dropped = table.remove(q, 1)
+    local tail = (self._pendingOfficialGeneralTail or 0) + 1
+    self._pendingOfficialGeneralTail = tail
+    q[tail] = rec
+    local head = self._pendingOfficialGeneralHead or 1
+    if (tail - head + 1) > 60 then
+        local dropped = q[head]
+        q[head] = nil
+        self._pendingOfficialGeneralHead = head + 1
         if dropped and pool and #pool < 64 then
             dropped.msg, dropped.r, dropped.g, dropped.b, dropped.callerAddon = nil, nil, nil, nil, nil
             pool[#pool + 1] = dropped
@@ -8571,8 +8582,8 @@ function Chat:RecordGeneralOfficialFrameLine(rawMsg, r, g, b, skipEmit, allowCha
     end
     local sFlee = ns.db and ns.db.settings
     if ((not sFlee) or sFlee.monsterFleeBubble ~= false)
-        and (not ns.WorldChatBubbles or not ns.WorldChatBubbles.IsEnemyNameplateDisplayPossible or ns.WorldChatBubbles:IsEnemyNameplateDisplayPossible())
         and self:IsMonsterFleeEmote(msg)
+        and (not ns.WorldChatBubbles or not ns.WorldChatBubbles.IsEnemyNameplateDisplayPossible or ns.WorldChatBubbles:IsEnemyNameplateDisplayPossible())
     then
         return false, false
     end
@@ -9069,8 +9080,8 @@ function Chat:OnWorldNoticeEvent(eventName, msgRaw, authorRaw, ...)
             if eventName == "CHAT_MSG_MONSTER_EMOTE" then
                 local sFlee = ns.db and ns.db.settings
                 if ((not sFlee) or (sFlee.monsterFleeBubble ~= false))
-                    and (not ns.WorldChatBubbles or not ns.WorldChatBubbles.IsEnemyNameplateDisplayPossible or ns.WorldChatBubbles:IsEnemyNameplateDisplayPossible())
                     and self:IsMonsterFleeEmote(emoteLine, hasNpc and author or nil)
+                    and (not ns.WorldChatBubbles or not ns.WorldChatBubbles.IsEnemyNameplateDisplayPossible or ns.WorldChatBubbles:IsEnemyNameplateDisplayPossible())
                 then
                     return
                 end
@@ -9146,14 +9157,24 @@ function Chat:ExtractGroupSessionKey(gid)
     return "s:" .. gid
 end
 
+function Chat:GetTodayYesterdayDateKeys()
+    local nowEpoch = time()
+    local curMin = math.floor(nowEpoch / 60)
+    if self._dateCacheMin ~= curMin or not self._todayDateKey or not self._yesterdayDateKey then
+        self._dateCacheMin = curMin
+        self._todayDateKey = date("%Y-%m-%d", nowEpoch)
+        self._yesterdayDateKey = date("%Y-%m-%d", nowEpoch - 86400)
+    end
+    return self._todayDateKey, self._yesterdayDateKey
+end
+
 function Chat:FormatWhenLabel(ts, includeClock)
     local tVal = tonumber(ts) or 0
     if tVal <= 0 then
         return ""
     end
     local dayKey = date("%Y-%m-%d", tVal)
-    local todayKey = date("%Y-%m-%d")
-    local yesterdayKey = date("%Y-%m-%d", time() - 86400)
+    local todayKey, yesterdayKey = self:GetTodayYesterdayDateKeys()
     local dayPart
     if dayKey == todayKey then
         dayPart = L["Today"]
@@ -21641,20 +21662,6 @@ function Chat:SyncPresenceProbeTicker()
             Chat:StopPresenceProbeTicker()
             return
         end
-        local wAllowed = not (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false)
-        local cAllowed = Chat:IsDirectChatEnabled()
-        local modeNow = Chat:GetWatchlistPresenceMode()
-        local instNow = IsInInstance and Safe.Value(Safe.Call(IsInInstance)) == true
-        local wl = (wAllowed and modeNow ~= "off") and Store and Store.GetWatchlistTable and Store:GetWatchlistTable() or nil
-        local anyWork = (type(wl) == "table" and next(wl) ~= nil)
-            or (cAllowed and Chat:HasOpenChatPresenceWork())
-            or (type(Chat.pendingPresenceProbes) == "table" and next(Chat.pendingPresenceProbes) ~= nil)
-            or (type(Chat.urgentPresenceQueue) == "table" and #Chat.urgentPresenceQueue > 0)
-            or ((modeNow ~= "off") and Chat:HasLoginPriorityWork())
-        if ((not wAllowed) and (not cAllowed)) or (modeNow == "off" and not cAllowed) or instNow or not anyWork then
-            Chat:StopPresenceProbeTicker()
-            return
-        end
         Chat:StepPresenceProbes()
     end)
 end
@@ -21729,6 +21736,7 @@ function Chat:StepPresenceProbes()
     local hasWatchList = (type(list) == "table" and next(list) ~= nil)
     local hasChatWork = chatAllowed and self:HasOpenChatPresenceWork() == true
     if (not hasPending) and (not hasUrgent) and (not hasLoginPrio) and (not hasWatchList) and (not hasChatWork) then
+        self:StopPresenceProbeTicker()
         return false
     end
 
@@ -21740,6 +21748,7 @@ function Chat:StepPresenceProbes()
         or (IsTrialAccount and Safe.Value(Safe.Call(IsTrialAccount)) == true)
     then
         self:AbortPendingPresenceProbes()
+        self:StopPresenceProbeTicker()
         return false
     end
 
@@ -26255,7 +26264,7 @@ local function InstallOfficialChatCaptureHooks()
     for chatId = 1, 10 do
         local cf = _G["ChatFrame" .. tostring(chatId)]
         if cf then
-            if hooksecurefunc and type(cf.AddMessage) == "function" then
+            if (chatId == 1 or chatId == 2) and hooksecurefunc and type(cf.AddMessage) == "function" then
                 local cid = chatId
                 hooksecurefunc(cf, "AddMessage", function(_, msg, r, g, b)
                     CaptureOfficialChatLine(cid, msg, r, g, b)
@@ -26480,22 +26489,30 @@ local function EvaluateShieldDecision(eventName, text, author, guid, lineID, cha
     local s = ns.db and ns.db.settings
     if eventName == "CHAT_MSG_MONSTER_EMOTE" then
         if ((not s) or (s.moduleChatEnabled ~= false and s.monsterFleeBubble ~= false))
-            and (not ns.WorldChatBubbles or not ns.WorldChatBubbles.IsEnemyNameplateDisplayPossible or ns.WorldChatBubbles:IsEnemyNameplateDisplayPossible())
             and Chat:IsMonsterFleeEmote(text, author)
+            and (not ns.WorldChatBubbles or not ns.WorldChatBubbles.IsEnemyNameplateDisplayPossible or ns.WorldChatBubbles:IsEnemyNameplateDisplayPossible())
         then
             return { blocked = true }
         end
         return Chat._SHIELD_CLEAN
     end
-    local parsed = author and Compat.ParseCharacterName and Compat.ParseCharacterName(author)
-    if parsed and (not parsed.surname) and Compat and Compat.LookupForeverFullName then
-        local resolved = Compat.LookupForeverFullName(guid, parsed.firstName, false)
-        if resolved and resolved.parsed and resolved.parsed.lookupKey then
-            parsed = resolved.parsed
+    local lookupKey, firstName, displayName, surname
+    if author and Compat.ParseCharacterFields then
+        lookupKey, firstName, displayName, surname = Compat.ParseCharacterFields(author)
+    elseif author and Compat.ParseCharacterName then
+        local parsed = Compat.ParseCharacterName(author)
+        if parsed then
+            lookupKey, firstName, displayName, surname = parsed.lookupKey, parsed.firstName, parsed.displayName, parsed.surname
         end
     end
-    local lookupKey = parsed and parsed.lookupKey or nil
-    local displayName = (parsed and parsed.displayName) or author or "?"
+    if lookupKey and (not surname) and Compat and Compat.LookupForeverFullName then
+        local resolved = Compat.LookupForeverFullName(guid, firstName, false)
+        if resolved and resolved.parsed and resolved.parsed.lookupKey then
+            lookupKey = resolved.parsed.lookupKey
+            displayName = resolved.parsed.displayName or displayName
+        end
+    end
+    displayName = displayName or author or "?"
     local isMe = (author and Compat.IsMe and Compat.IsMe(displayName, guid)) or false
 
     if not isMe and lookupKey and lookupKey ~= "" then
@@ -27972,19 +27989,25 @@ local function OnChatEvent(event, textRaw, authorRaw, ...)
     if chKey then
         if chKind == "GUILD" or chKind == "OFFICER" then
             Chat._recentGuildChatSeenAt = (GetTime and GetTime()) or 0
-            if Chat.SyncGuildContextChange then
+            if (not Chat._lastKnownInGuild or not Chat._guildHistLoadedScope) and Chat.SyncGuildContextChange then
                 Chat:SyncGuildContextChange(false)
             end
         end
         local isDiscordBridge = (event == "CHAT_MSG_GUILD_DISCORD")
         local author = Safe.String(authorRaw)
         local msgText = (isDiscordBridge and author and author ~= "") and ("|cff7289da[Discord]|r " .. text) or text
-        local parsed = author and Compat.ParseCharacterName(author)
-        local guid = Safe.String(select(10, ...))
-        if guid and parsed and parsed.surname and Compat.CacheForeverFullName then
-            Compat.CacheForeverFullName(guid, parsed.displayName, parsed.firstName)
+        local pLk, pFirst, pDisp, pSur
+        if author and Compat.ParseCharacterFields then
+            pLk, pFirst, pDisp, pSur = Compat.ParseCharacterFields(author)
+        elseif author and Compat.ParseCharacterName then
+            local p = Compat.ParseCharacterName(author)
+            if p then pLk, pFirst, pDisp, pSur = p.lookupKey, p.firstName, p.displayName, p.surname end
         end
-        local isMe = (parsed and Compat.IsMe(parsed.displayName, guid)) or (author and Compat.IsMe(author, guid))
+        local guid = Safe.String(select(10, ...))
+        if guid and pSur and pDisp and pFirst and Compat.CacheForeverFullName then
+            Compat.CacheForeverFullName(guid, pDisp, pFirst)
+        end
+        local isMe = (pDisp and Compat.IsMe(pDisp, guid)) or (author and Compat.IsMe(author, guid))
         local s = ns.db and ns.db.settings
         local mirrorOn = not (s and s.chatMirrorChannels == false)
         local pCat = (chKind == "GUILD" or chKind == "OFFICER") and "GUILD" or "GROUP"
@@ -28019,10 +28042,10 @@ local function OnChatEvent(event, textRaw, authorRaw, ...)
             end
         end
         local meta = STATIC_CHANNEL_ORDER[chKey]
-        local cls = parsed and LookupClassFromCache(parsed.lookupKey, guid)
+        local cls = pLk and LookupClassFromCache(pLk, guid)
         local senderLabel = (isDiscordBridge and (not author or author == ""))
             and "|cff7289daDiscord|r"
-            or ResolveChatSenderDisplay((parsed and parsed.displayName) or author, guid, nil)
+            or ResolveChatSenderDisplay(pDisp or author, guid, nil)
         if isMe and (not isDiscordBridge) and Chat.ClearDraftOnSend then
             Chat:ClearDraftOnSend(chKey, text, {
                 exactMatchOnly = true,
@@ -28063,7 +28086,7 @@ local function OnChatEvent(event, textRaw, authorRaw, ...)
                 Chat:MarkChatLineRecorded(event, lineID)
                 return
             end
-            pcall(Chat.EvaluateIncomingMention, Chat, event, text, senderLabel, parsed and parsed.lookupKey, guid, cls, L[meta.titleKey], chKey)
+            pcall(Chat.EvaluateIncomingMention, Chat, event, text, senderLabel, pLk, guid, cls, L[meta.titleKey], chKey)
         end
         if not mirrorOn and not qrNeedsChan and not previewNeedsChan and not viewingChan and not saveChanHist then
             local tOwn = EnsureThread(chKey, chKind, L[meta.titleKey], { slash = meta.slash })
@@ -28120,21 +28143,27 @@ local function OnChatEvent(event, textRaw, authorRaw, ...)
         Chat:MarkChatLineRecorded(event, lineID)
     elseif event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL" or event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_COMMUNITIES_CHANNEL" then
         local author = Safe.String(authorRaw)
-        local parsed = author and Compat.ParseCharacterName(author)
+        local pLk, _, pDisp
+        if author and Compat.ParseCharacterFields then
+            pLk, _, pDisp = Compat.ParseCharacterFields(author)
+        elseif author and Compat.ParseCharacterName then
+            local p = Compat.ParseCharacterName(author)
+            if p then pLk, pDisp = p.lookupKey, p.displayName end
+        end
         local guid = Safe.String(select(10, ...))
-        local isMe = (parsed and Compat.IsMe(parsed.displayName, guid)) or (author and Compat.IsMe(author, guid))
+        local isMe = (pDisp and Compat.IsMe(pDisp, guid)) or (author and Compat.IsMe(author, guid))
         local isSayOrYell = (event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL")
         local chLabel = Safe.String(select(2, ...)) or Safe.String(select(7, ...))
         local lineID = evLineId or Safe.Number(select(9, ...))
-        local cls = (isMe and Safe.String(select(2, Safe.Call(UnitClass, "player")))) or (parsed and LookupClassFromCache(parsed.lookupKey, guid))
-        local senderLabel = isMe and GetMyInfo() or ResolveChatSenderDisplay((parsed and parsed.displayName) or author, guid, nil)
+        local cls = (isMe and Safe.String(select(2, Safe.Call(UnitClass, "player")))) or (pLk and LookupClassFromCache(pLk, guid))
+        local senderLabel = isMe and GetMyInfo() or ResolveChatSenderDisplay(pDisp or author, guid, nil)
         if not isMe then
             local okBlk, isBlk = pcall(Chat.IsMessageBlockedByShield, Chat, event, text, author, guid, lineID, chLabel)
             if okBlk and isBlk then
                 Chat:MarkChatLineRecorded(event, lineID)
                 return
             end
-            pcall(Chat.EvaluateIncomingMention, Chat, event, text, senderLabel, parsed and parsed.lookupKey, guid, cls, GetShortChannelLabel(event, chLabel), isSayOrYell and "ch:general" or nil)
+            pcall(Chat.EvaluateIncomingMention, Chat, event, text, senderLabel, pLk, guid, cls, GetShortChannelLabel(event, chLabel), isSayOrYell and "ch:general" or nil)
         end
         if isSayOrYell then
             local s = ns.db and ns.db.settings
@@ -28146,7 +28175,7 @@ local function OnChatEvent(event, textRaw, authorRaw, ...)
                     senderCharName = senderLabel,
                 })
                 if (not isMe) and s and s.quickReplyNotifySay == true and not Chat:IsThreadMuted("ch:general") then
-                    pcall(PlayIncomingChime, sayKind, "ch:general", false, (parsed and parsed.lookupKey) or "ch:general")
+                    pcall(PlayIncomingChime, sayKind, "ch:general", false, pLk or "ch:general")
                 end
             end
             if isMe and Chat.ClearDraftOnSend then
@@ -28183,7 +28212,7 @@ local function OnChatEvent(event, textRaw, authorRaw, ...)
                     end
                 end
             end
-            local genSenderKey = Chat:_ExtractGeneralSenderKey((parsed and parsed.displayName) or author, isMe == true)
+            local genSenderKey = Chat:_ExtractGeneralSenderKey(pDisp or author, isMe == true)
             if not Chat:_WasRecentlyRecordedInGeneral(text, genSenderKey) then
                 Chat:RecordGeneralMessage("PUB_CHANNEL", senderLabel, text, isMe, cls, pubTag or L["Channel"], {
                     senderGuid = guid,
