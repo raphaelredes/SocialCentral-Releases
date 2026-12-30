@@ -2387,6 +2387,1005 @@ function SocialPanels:OpenQuickFavoritePicker(anchorBtn)
     end)
 end
 
+local function GetGroupLootMethodLabel(methodKey)
+    if methodKey == "freeforall" then return L["Free for All"]
+    elseif methodKey == "roundrobin" then return L["Round Robin"]
+    elseif methodKey == "master" then return L["Master Looter"]
+    elseif methodKey == "needbeforegreed" then return L["Need Before Greed"]
+    end
+    return L["Group Loot"]
+end
+
+local function PopulateGroupLootMenu(root)
+    if not (root and ns.Group) then return end
+    local inGrp = Compat.IsInGroup and Compat.IsInGroup()
+    local isLead = inGrp and Compat.IsGroupLeader and Compat.IsGroupLeader("player")
+    local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    local canChange = inGrp and isLead and (not inCombat)
+    local lInfo = (ns.Group.GetLootMethodInfo and ns.Group:GetLootMethodInfo()) or { methodKey = "group", threshold = 2 }
+
+    local mlSuffix = (lInfo.methodKey == "master" and lInfo.masterLooterName and lInfo.masterLooterName ~= "")
+        and (" (" .. lInfo.masterLooterName .. ")") or ""
+    root:CreateTitle(L["Loot Method"] .. ": " .. GetGroupLootMethodLabel(lInfo.methodKey) .. mlSuffix)
+    if not inGrp then
+        local infoBtn = root:CreateButton("|cff9da7b5" .. L["You are not in a group."] .. "|r", function() end)
+        if infoBtn and infoBtn.SetEnabled then infoBtn:SetEnabled(false) end
+        return
+    end
+    if inCombat then
+        local cBtn = root:CreateButton("|cffff9b3d" .. L["Locked during combat"] .. "|r", function() end)
+        if cBtn and cBtn.SetEnabled then cBtn:SetEnabled(false) end
+    elseif not isLead then
+        local lBtn = root:CreateButton("|cff9da7b5" .. L["Only the group leader can change loot settings."] .. "|r", function() end)
+        if lBtn and lBtn.SetEnabled then lBtn:SetEnabled(false) end
+    end
+
+    local methods = {
+        { key = "group", label = L["Group Loot"] },
+        { key = "freeforall", label = L["Free for All"] },
+        { key = "roundrobin", label = L["Round Robin"] },
+        { key = "needbeforegreed", label = L["Need Before Greed"] },
+        { key = "master", label = L["Master Looter"] },
+    }
+    for _, md in ipairs(methods) do
+        local mKey = md.key
+        local rBtn = root:CreateRadio(md.label, function()
+            return lInfo.methodKey == mKey
+        end, function()
+            if lInfo.methodKey == mKey then return end
+            if canChange and ns.Group.SetGroupLootMethod then
+                ns.Group:SetGroupLootMethod(mKey, (mKey == "master") and "player" or nil)
+            end
+        end)
+        if (not canChange) and rBtn and rBtn.SetEnabled then
+            rBtn:SetEnabled(false)
+        end
+    end
+
+    root:CreateDivider()
+    root:CreateTitle(L["Loot Threshold"])
+    local thresholds = {
+        { q = 2, label = "|cff1eff00" .. L["Uncommon"] .. "|r" },
+        { q = 3, label = "|cff0070dd" .. L["Rare"] .. "|r" },
+        { q = 4, label = "|cffa335ee" .. L["Epic"] .. "|r" },
+    }
+    for _, td in ipairs(thresholds) do
+        local tq = td.q
+        local qBtn = root:CreateRadio(td.label, function()
+            return (lInfo.threshold or 2) == tq
+        end, function()
+            if canChange and ns.Group.SetGroupLootThreshold then
+                ns.Group:SetGroupLootThreshold(tq)
+            end
+        end)
+        if (not canChange) and qBtn and qBtn.SetEnabled then
+            qBtn:SetEnabled(false)
+        end
+    end
+
+    if isLead then
+        root:CreateDivider()
+        if Compat.IsInRaid and Compat.IsInRaid() then
+            local canParty = (not inCombat) and (Compat.GetNumGroupMembers() <= 5)
+            local cvBtn = root:CreateButton(L["Convert to Party"], function()
+                if ns.Group.ConvertGroupType then
+                    ns.Group:ConvertGroupType(false)
+                end
+            end)
+            if (not canParty) and cvBtn and cvBtn.SetEnabled then
+                cvBtn:SetEnabled(false)
+            end
+        else
+            local cvBtn = root:CreateButton(L["Convert to Raid"], function()
+                if ns.Group.ConvertGroupType then
+                    ns.Group:ConvertGroupType(true)
+                end
+            end)
+            if inCombat and cvBtn and cvBtn.SetEnabled then
+                cvBtn:SetEnabled(false)
+            end
+        end
+    end
+end
+
+local groupFramesPreviewFrame = nil
+local groupFramesPreviewMode = nil
+local groupFramesSizerModal = nil
+
+local PREVIEW_SAMPLE_CLASSES = {
+    { file = "WARRIOR", name = "Tank", role = "TANK", hp = 0.94 },
+    { file = "PRIEST", name = "Healer", role = "HEALER", hp = 0.88 },
+    { file = "MAGE", name = "Mage", role = "DAMAGER", hp = 0.76 },
+    { file = "ROGUE", name = "Rogue", role = "DAMAGER", hp = 0.82 },
+    { file = "HUNTER", name = "Hunter", role = "DAMAGER", hp = 0.69 },
+    { file = "PALADIN", name = "Paladin", role = "HEALER", hp = 0.91 },
+    { file = "WARLOCK", name = "Warlock", role = "DAMAGER", hp = 0.74 },
+    { file = "DRUID", name = "Druid", role = "TANK", hp = 0.96 },
+    { file = "SHAMAN", name = "Shaman", role = "HEALER", hp = 0.85 },
+}
+
+local function BuildOrUpdateGroupFramesPreview()
+    local mode = groupFramesPreviewMode
+    if not mode then
+        if groupFramesPreviewFrame then
+            groupFramesPreviewFrame:Hide()
+        end
+        if SocialPanels.SyncGroupFrameHoverSizer then
+            SocialPanels:SyncGroupFrameHoverSizer()
+        end
+        return
+    end
+    if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+        if groupFramesPreviewFrame then
+            groupFramesPreviewFrame:Hide()
+        end
+        return
+    end
+    if not groupFramesPreviewFrame then
+        local f = CreateFrame("Frame", "SocialCentralGroupFramesPreview", UIParent, "BackdropTemplate")
+        f:Hide()
+        f:SetPoint("LEFT", UIParent, "LEFT", 28, 30)
+        f:SetFrameStrata("MEDIUM")
+        f:SetFrameLevel(50)
+        f:SetClampedToScreen(true)
+        f:EnableMouse(true)
+        Theme:MakeMovable(f, { key = "group_frames_preview" })
+
+        local bg = f:CreateTexture(nil, "BACKGROUND", nil, -8)
+        bg:SetAllPoints()
+        bg:SetTexture(WHITE8X8)
+        bg:SetVertexColor(0.06, 0.06, 0.08, 0.86)
+        f._solidOpaqueBg = bg
+
+        local hdr = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        hdr:SetPoint("TOPLEFT", 8, -6)
+        hdr:SetPoint("TOPRIGHT", -28, -6)
+        hdr:SetJustifyH("LEFT")
+        hdr:SetWordWrap(false)
+        f.hdr = hdr
+
+        local closeX = Theme:CreateCloseButton(f, {
+            size = 18,
+            onClick = function()
+                groupFramesPreviewMode = nil
+                f:Hide()
+                if groupFramesSizerModal and groupFramesSizerModal:IsShown() and groupFramesSizerModal.SyncState then
+                    groupFramesSizerModal:SyncState()
+                end
+            end,
+        })
+        closeX:SetPoint("TOPRIGHT", -4, -4)
+        f.closeX = closeX
+
+        local body = CreateFrame("Frame", nil, f)
+        body:SetPoint("TOPLEFT", 8, -24)
+        f.body = body
+
+        f.cells = {}
+        for i = 1, 40 do
+            local cell = CreateFrame("Frame", nil, body, "BackdropTemplate")
+            cell:SetBackdrop({
+                bgFile = WHITE8X8,
+                edgeFile = WHITE8X8,
+                edgeSize = 1,
+            })
+            cell:SetBackdropColor(0.10, 0.11, 0.14, 0.94)
+            cell:SetBackdropBorderColor(0.02, 0.02, 0.03, 0.95)
+            local bar = cell:CreateTexture(nil, "ARTWORK")
+            bar:SetPoint("TOPLEFT", 1, -1)
+            bar:SetPoint("BOTTOMLEFT", 1, 1)
+            bar:SetTexture(WHITE8X8)
+            cell.bar = bar
+            local nm = cell:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            nm:SetPoint("TOPLEFT", 4, -3)
+            nm:SetPoint("TOPRIGHT", -3, -3)
+            nm:SetJustifyH("LEFT")
+            nm:SetWordWrap(false)
+            cell.nm = nm
+            cell:Hide()
+            f.cells[i] = cell
+        end
+
+        f:RegisterEvent("PLAYER_REGEN_DISABLED")
+        f:RegisterEvent("PLAYER_REGEN_ENABLED")
+        f:SetScript("OnEvent", function(selfF, ev)
+            if ev == "PLAYER_REGEN_DISABLED" then
+                if selfF:IsShown() then
+                    selfF._hiddenForCombat = true
+                    selfF:Hide()
+                end
+            elseif ev == "PLAYER_REGEN_ENABLED" then
+                if selfF._hiddenForCombat then
+                    selfF._hiddenForCombat = nil
+                    if groupFramesPreviewMode
+                        and ((not Compat.IsAddonEnabled) or Compat.IsAddonEnabled())
+                        and ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("group"))
+                    then
+                        BuildOrUpdateGroupFramesPreview()
+                    end
+                end
+            end
+        end)
+
+        f:HookScript("OnHide", function(selfF)
+            if not selfF._hiddenForCombat then
+                groupFramesPreviewMode = nil
+            end
+        end)
+
+        groupFramesPreviewFrame = f
+    end
+
+    local f = groupFramesPreviewFrame
+    local p = Theme:GetPalette()
+    if p then
+        Theme:ApplyBackdrop(f, "surface", p)
+        if f._solidOpaqueBg and p.windowBg then
+            f._solidOpaqueBg:SetVertexColor(p.windowBg[1], p.windowBg[2], p.windowBg[3], 0.92)
+        end
+    end
+    Theme:StyleButton(f.closeX, "default")
+
+    local pScale, rScale = 1.0, 1.0
+    if ns.Group and ns.Group.GetOfficialFrameScales then
+        pScale, rScale = ns.Group:GetOfficialFrameScales()
+    end
+    local isParty = (mode == 5)
+    local scale = isParty and pScale or rScale
+    local baseW = isParty and 144 or 76
+    local baseH = isParty and 50 or 38
+    local cellW = math.floor(baseW * scale + 0.5)
+    local cellH = math.floor(baseH * scale + 0.5)
+    local gap = math.max(2, math.floor(3 * scale + 0.5))
+    local cols = isParty and 1 or math.max(2, math.min(8, math.ceil(mode / 5)))
+    local rows = isParty and 5 or 5
+
+    local bodyW = cols * cellW + (cols - 1) * gap
+    local bodyH = rows * cellH + (rows - 1) * gap
+    f.body:SetSize(bodyW, bodyH)
+    f:SetSize(math.max(190, bodyW + 16), bodyH + 32)
+
+    local pct = math.floor(scale * 100 + 0.5)
+    if isParty then
+        f.hdr:SetText("|cffffd24d" .. L["Preview: Party (5)"] .. "|r  " .. pct .. "%")
+    else
+        f.hdr:SetText("|cffffd24d" .. L["Preview: Raid (%d)"]:format(mode) .. "|r  " .. pct .. "%")
+    end
+
+    for i = 1, 40 do
+        local cell = f.cells[i]
+        if i <= mode then
+            local col = isParty and 0 or math.floor((i - 1) / 5)
+            local row = isParty and (i - 1) or ((i - 1) % 5)
+            cell:ClearAllPoints()
+            cell:SetPoint("TOPLEFT", f.body, "TOPLEFT", col * (cellW + gap), -row * (cellH + gap))
+            cell:SetSize(cellW, cellH)
+            local sample = PREVIEW_SAMPLE_CLASSES[((i - 1) % #PREVIEW_SAMPLE_CLASSES) + 1]
+            local cr, cg, cb = 0.35, 0.72, 0.95
+            if Compat.ClassColor then
+                local c = Compat.ClassColor(sample.file)
+                if type(c) == "table" then
+                    cr, cg, cb = c.r or cr, c.g or cg, c.b or cb
+                end
+            end
+            cell.bar:SetWidth(math.max(8, math.floor((cellW - 2) * sample.hp)))
+            cell.bar:SetVertexColor(cr, cg, cb, 0.85)
+            local shortLbl = isParty and ((L[sample.name] or sample.name) .. " " .. i) or ("G" .. tostring(col + 1) .. "·" .. tostring(row + 1))
+            cell.nm:SetText("|cffffffff" .. shortLbl .. "|r")
+            cell:Show()
+        else
+            cell:Hide()
+        end
+    end
+    f:Show()
+    f:Raise()
+    if SocialPanels.SyncGroupFrameHoverSizer then
+        SocialPanels:SyncGroupFrameHoverSizer()
+    end
+end
+
+local groupFrameHoverSizer = nil
+local groupFrameHoverTicker = nil
+local groupFrameHoverEventFrame = nil
+local groupFrameHoverHideAt = 0
+
+local function IsGroupFrameHoverSizerEnabled()
+    if (Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+        or (Compat and Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group"))
+    then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    return (not s) or (s.groupFrameHoverSizer ~= false)
+end
+
+local function IsSafeReadableFrame(obj)
+    if not obj or (ns.Safe and ns.Safe.IsSecret and ns.Safe.IsSecret(obj)) then return false end
+    if type(obj) ~= "table" then return false end
+    if obj.IsForbidden then
+        local okF, forb = pcall(obj.IsForbidden, obj)
+        if not okF or (ns.Safe and ns.Safe.IsSecret and ns.Safe.IsSecret(forb)) or forb == true then
+            return false
+        end
+    end
+    return true
+end
+
+local function IsFrameShownSafe(obj)
+    if not IsSafeReadableFrame(obj) then return false end
+    if ns.Safe and ns.Safe.MethodBool then
+        return ns.Safe.MethodBool(obj, "IsShown") == true
+    end
+    return false
+end
+
+local function IsTargetHoveredForSizer(obj, topMargin)
+    if not IsFrameShownSafe(obj) then return false end
+    if obj.IsMouseOver then
+        local ok, hov = pcall(obj.IsMouseOver, obj, topMargin or 0, 6, 6, 6)
+        if ok and not (ns.Safe and ns.Safe.IsSecret and ns.Safe.IsSecret(hov)) and hov == true then
+            return true
+        end
+    end
+    return false
+end
+
+local function ResolveHoverSizerTarget()
+    if groupFramesPreviewFrame and IsFrameShownSafe(groupFramesPreviewFrame) then
+        local kind = (groupFramesPreviewMode == 5) and "party" or "raid"
+        return groupFramesPreviewFrame, kind
+    end
+    if Compat and Compat.IsInGroup and Compat.IsInGroup() then
+        if Compat.IsInRaid and Compat.IsInRaid() then
+            local cr = _G.CompactRaidFrameContainer
+            if IsFrameShownSafe(cr) then
+                return cr, "raid"
+            end
+        else
+            local cp = _G.CompactPartyFrame
+            if IsFrameShownSafe(cp) then
+                return cp, "party"
+            end
+            local pf = _G.PartyFrame
+            if IsFrameShownSafe(pf) then
+                return pf, "party"
+            end
+        end
+    end
+    return nil, nil
+end
+
+local function PositionHoverSizerOverTarget(bar, target)
+    if not (bar and target and IsSafeReadableFrame(target)) then return false end
+    local left = ns.Safe and ns.Safe.Number and ns.Safe.Number(ns.Safe.Call(target.GetLeft, target)) or nil
+    local top = ns.Safe and ns.Safe.Number and ns.Safe.Number(ns.Safe.Call(target.GetTop, target)) or nil
+    local bottom = ns.Safe and ns.Safe.Number and ns.Safe.Number(ns.Safe.Call(target.GetBottom, target)) or nil
+    if not (left and top and bottom) then return false end
+    local tScale = (target.GetEffectiveScale and ns.Safe and ns.Safe.Number and ns.Safe.Number(ns.Safe.Call(target.GetEffectiveScale, target))) or 1
+    local uScale = (_G.UIParent and _G.UIParent.GetEffectiveScale and ns.Safe and ns.Safe.Number and ns.Safe.Number(ns.Safe.Call(_G.UIParent.GetEffectiveScale, _G.UIParent))) or 1
+    local uiTop = (_G.UIParent and _G.UIParent.GetTop and ns.Safe and ns.Safe.Number and ns.Safe.Number(ns.Safe.Call(_G.UIParent.GetTop, _G.UIParent))) or 720
+    local uiRight = (_G.UIParent and _G.UIParent.GetRight and ns.Safe and ns.Safe.Number and ns.Safe.Number(ns.Safe.Call(_G.UIParent.GetRight, _G.UIParent))) or 1280
+    if not tScale or tScale <= 0 then tScale = 1 end
+    if not uScale or uScale <= 0 then uScale = 1 end
+    local ratio = tScale / uScale
+    local sx = math.max(2, math.min(left * ratio, math.max(2, uiRight - 45)))
+    local st = top * ratio
+    local sb = bottom * ratio
+    local flipBelow = (st + 24) > uiTop
+    local mode = flipBelow and "below" or "above"
+    local sy = flipBelow and math.max(20, sb - 4) or (st + 4)
+    if bar._lastMode == mode and bar._lastSx and bar._lastSy and math.abs(bar._lastSx - sx) < 0.5 and math.abs(bar._lastSy - sy) < 0.5 then
+        return true
+    end
+    bar._lastMode = mode
+    bar._lastSx = sx
+    bar._lastSy = sy
+    bar:ClearAllPoints()
+    if flipBelow then
+        bar:SetPoint("TOPLEFT", _G.UIParent, "BOTTOMLEFT", sx, sy)
+    else
+        bar:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOMLEFT", sx, sy)
+    end
+    return true
+end
+
+local function EnsureGroupFrameHoverSizer()
+    if groupFrameHoverSizer then return groupFrameHoverSizer end
+    local bar = CreateFrame("Frame", "SocialCentralGroupFrameHoverSizer", UIParent)
+    bar:Hide()
+    bar:SetSize(41, 16)
+    bar:SetFrameStrata("MEDIUM")
+    bar:SetFrameLevel(140)
+    bar:EnableMouse(false)
+
+    local bg = bar:CreateTexture(nil, "BACKGROUND", nil, 0)
+    bg:SetPoint("TOPLEFT", bar, "TOPLEFT", 1, -1)
+    bg:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -1, 1)
+    bg:SetTexture(WHITE8X8)
+    bg:SetVertexColor(0.03, 0.035, 0.045, 0.86)
+
+    local function MakeEdge(a1, a2, w, h, x1, y1, x2, y2)
+        local t = bar:CreateTexture(nil, "BORDER", nil, 0)
+        if w then t:SetWidth(w) end
+        if h then t:SetHeight(h) end
+        t:SetPoint(a1, bar, a1, x1, y1)
+        t:SetPoint(a2, bar, a2, x2, y2)
+        t:SetTexture(WHITE8X8)
+        t:SetVertexColor(0.60, 0.48, 0.25, 0.78)
+        return t
+    end
+    MakeEdge("TOPLEFT", "TOPRIGHT", nil, 1, 0, 0, 0, 0)
+    MakeEdge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1, 0, 0, 0, 0)
+    MakeEdge("TOPLEFT", "BOTTOMLEFT", 1, nil, 0, -1, 0, 1)
+    MakeEdge("TOPRIGHT", "BOTTOMRIGHT", 1, nil, 0, -1, 0, 1)
+
+    local div = bar:CreateTexture(nil, "ARTWORK", nil, 0)
+    div:SetSize(1, 10)
+    div:SetPoint("CENTER", bar, "CENTER", 0, 0)
+    div:SetTexture(WHITE8X8)
+    div:SetVertexColor(0.60, 0.48, 0.25, 0.50)
+
+    local function ShowSizerTip(selfBtn)
+        if not GameTooltip then return end
+        local kind = bar._targetKind or "party"
+        local pS, rS = 1.0, 1.0
+        if ns.Group and ns.Group.GetOfficialFrameScales then
+            pS, rS = ns.Group:GetOfficialFrameScales()
+        end
+        local curPct = math.floor(((kind == "raid") and rS or pS) * 100 + 0.5)
+        local title = (kind == "raid") and L["Raid Frames Scale (on screen)"] or L["Party Frames Scale (on screen)"]
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(title, 1.0, 0.85, 0.25, true)
+        GameTooltip:AddLine(string.format(L["Current scale: %d%%"], curPct), 0.92, 0.94, 0.98)
+        GameTooltip:AddLine(L["Left-click: -/+5% · Shift+Click: -/+10%\nRight-click: reset to 100%."], 0.78, 0.84, 0.92, true)
+        GameTooltip:Show()
+    end
+
+    local function MakeHoverBtn(dir, anchorSide, xOff, glyph, yOff, hitL, hitR)
+        local b = CreateFrame("Button", nil, bar)
+        b:SetSize(19, 14)
+        b:SetPoint(anchorSide, bar, anchorSide, xOff, 0)
+        b:SetFrameLevel(141)
+        b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        if b.SetHitRectInsets then
+            b:SetHitRectInsets(hitL, hitR, -3, -3)
+        end
+        local hl = b:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetTexture(WHITE8X8)
+        hl:SetVertexColor(0.22, 0.19, 0.12, 0.55)
+        local lbl = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        lbl:SetPoint("CENTER", b, "CENTER", 0, yOff)
+        lbl:SetJustifyH("CENTER")
+        lbl:SetText(glyph)
+        lbl:SetTextColor(0.90, 0.82, 0.64, 1.0)
+        b.label = lbl
+        b:SetScript("OnEnter", function(selfBtn)
+            groupFrameHoverHideAt = ((GetTime and GetTime()) or 0) + 1.0
+            lbl:SetTextColor(1.0, 0.95, 0.74, 1.0)
+            ShowSizerTip(selfBtn)
+        end)
+        b:SetScript("OnLeave", function(selfBtn)
+            groupFrameHoverHideAt = ((GetTime and GetTime()) or 0) + 0.45
+            lbl:SetTextColor(0.90, 0.82, 0.64, 1.0)
+            if GameTooltip and ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(GameTooltip, "IsOwned", selfBtn) == true then
+                GameTooltip:Hide()
+            end
+        end)
+        b:SetScript("OnClick", function(selfBtn, mouseBtn)
+            if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+                bar:Hide()
+                return
+            end
+            local kind = bar._targetKind or "party"
+            local pS, rS = 1.0, 1.0
+            if ns.Group and ns.Group.GetOfficialFrameScales then
+                pS, rS = ns.Group:GetOfficialFrameScales()
+            end
+            local cur = (kind == "raid") and rS or pS
+            local nextScale
+            if mouseBtn == "RightButton" then
+                nextScale = 1.0
+            else
+                local step = (IsShiftKeyDown and IsShiftKeyDown()) and 0.10 or 0.05
+                nextScale = cur + (dir * step)
+            end
+            if ns.Group and ns.Group.SetOfficialFrameScale then
+                ns.Group:SetOfficialFrameScale(kind, nextScale)
+            end
+            if groupFramesPreviewMode and IsFrameShownSafe(groupFramesPreviewFrame) then
+                BuildOrUpdateGroupFramesPreview()
+            end
+            if groupFramesSizerModal and groupFramesSizerModal:IsShown() and groupFramesSizerModal.SyncState then
+                groupFramesSizerModal:SyncState()
+            end
+            local curTarget = ResolveHoverSizerTarget()
+            if curTarget then
+                PositionHoverSizerOverTarget(bar, curTarget)
+            end
+            groupFrameHoverHideAt = ((GetTime and GetTime()) or 0) + 1.2
+            ShowSizerTip(selfBtn)
+        end)
+        return b
+    end
+
+    bar.btnMinus = MakeHoverBtn(-1, "LEFT", 1, "-", 1, -3, 0)
+    bar.btnPlus = MakeHoverBtn(1, "RIGHT", -1, "+", 0, 0, -3)
+    bar:HookScript("OnHide", function()
+        if bar.btnMinus and bar.btnMinus.label then
+            bar.btnMinus.label:SetTextColor(0.90, 0.82, 0.64, 1.0)
+        end
+        if bar.btnPlus and bar.btnPlus.label then
+            bar.btnPlus.label:SetTextColor(0.90, 0.82, 0.64, 1.0)
+        end
+    end)
+    groupFrameHoverSizer = bar
+    return bar
+end
+
+local function StepGroupFrameHoverSizer()
+    if not IsGroupFrameHoverSizerEnabled()
+        or (InCombatLockdown and InCombatLockdown())
+        or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    then
+        if groupFrameHoverSizer then groupFrameHoverSizer:Hide() end
+        return
+    end
+    local target, kind = ResolveHoverSizerTarget()
+    if not target then
+        if groupFrameHoverSizer then groupFrameHoverSizer:Hide() end
+        return
+    end
+    local now = (GetTime and GetTime()) or 0
+    local overTarget = IsTargetHoveredForSizer(target, 26)
+    local overBar = groupFrameHoverSizer and groupFrameHoverSizer:IsShown() and (
+        IsTargetHoveredForSizer(groupFrameHoverSizer, 2)
+        or IsTargetHoveredForSizer(groupFrameHoverSizer.btnMinus, 3)
+        or IsTargetHoveredForSizer(groupFrameHoverSizer.btnPlus, 3)
+    )
+    if overTarget or overBar then
+        groupFrameHoverHideAt = now + 0.45
+        local bar = EnsureGroupFrameHoverSizer()
+        bar._targetKind = kind
+        if PositionHoverSizerOverTarget(bar, target) then
+            if not bar:IsShown() then
+                bar:Show()
+                bar:Raise()
+            end
+        end
+    elseif groupFrameHoverSizer and groupFrameHoverSizer:IsShown() and now >= groupFrameHoverHideAt then
+        groupFrameHoverSizer:Hide()
+    end
+end
+
+function SocialPanels:HideGroupFrameHoverSizer()
+    if groupFrameHoverTicker and groupFrameHoverTicker.Cancel then
+        pcall(groupFrameHoverTicker.Cancel, groupFrameHoverTicker)
+    end
+    groupFrameHoverTicker = nil
+    groupFrameHoverHideAt = 0
+    if groupFrameHoverSizer then
+        groupFrameHoverSizer:Hide()
+    end
+end
+
+function SocialPanels:SyncGroupFrameHoverSizer()
+    if not groupFrameHoverEventFrame then
+        local ef = CreateFrame("Frame")
+        ef:RegisterEvent("PLAYER_ENTERING_WORLD")
+        ef:RegisterEvent("GROUP_ROSTER_UPDATE")
+        ef:RegisterEvent("PLAYER_REGEN_DISABLED")
+        ef:RegisterEvent("PLAYER_REGEN_ENABLED")
+        ef:SetScript("OnEvent", function(_, ev)
+            if ev == "PLAYER_REGEN_DISABLED" then
+                SocialPanels:HideGroupFrameHoverSizer()
+            else
+                SocialPanels:SyncGroupFrameHoverSizer()
+            end
+        end)
+        groupFrameHoverEventFrame = ef
+    end
+    local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    local hasCandidate = (groupFramesPreviewFrame and IsFrameShownSafe(groupFramesPreviewFrame))
+        or (Compat and Compat.IsInGroup and Compat.IsInGroup())
+    if (not IsGroupFrameHoverSizerEnabled()) or inCombat or (not hasCandidate) then
+        self:HideGroupFrameHoverSizer()
+        return
+    end
+    if not groupFrameHoverTicker and C_Timer and C_Timer.NewTicker then
+        groupFrameHoverTicker = C_Timer.NewTicker(0.15, StepGroupFrameHoverSizer)
+    end
+    StepGroupFrameHoverSizer()
+end
+
+function SocialPanels:HideGroupFramesPreview()
+    groupFramesPreviewMode = nil
+    if groupFramesPreviewFrame then
+        groupFramesPreviewFrame._hiddenForCombat = nil
+        groupFramesPreviewFrame:Hide()
+    end
+    self:SyncGroupFrameHoverSizer()
+end
+
+function SocialPanels:OpenGroupFramesSizerModal()
+    if not groupFramesSizerModal then
+        local m = CreateFrame("Frame", "SocialCentralGroupFramesSizerModal", UIParent, "BackdropTemplate")
+        m:Hide()
+        m:SetSize(548, 422)
+        m:SetPoint("CENTER")
+        Theme:PrepareTopOverlayModal(m, 845)
+        if m.SetClipsChildren then m:SetClipsChildren(false) end
+        m:EnableMouse(true)
+        Theme:MakeMovable(m, { key = "modal_group_frames_sizer" })
+        table.insert(UISpecialFrames, "SocialCentralGroupFramesSizerModal")
+
+        local solidBg = m:CreateTexture(nil, "BACKGROUND", nil, -8)
+        solidBg:SetAllPoints()
+        solidBg:SetTexture(WHITE8X8)
+        m._solidOpaqueBg = solidBg
+
+        local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", 16, -14)
+        title:SetPoint("TOPRIGHT", -64, -14)
+        title:SetJustifyH("LEFT")
+        title:SetWordWrap(false)
+        title:SetText(L["Group & Raid Frames"])
+        m.title = title
+        if Theme.DecorateSectionHeader then
+            Theme:DecorateSectionHeader(m, title, 458)
+        end
+
+        local closeX = Theme:CreateCloseButton(m, {
+            size = 22,
+            onClick = function()
+                m:Hide()
+            end,
+        })
+        closeX:SetPoint("TOPRIGHT", -8, -8)
+        m.closeX = closeX
+        m.topCloseBtn = closeX
+
+        m.helpBtn = AddHelp(
+            m,
+            closeX,
+            L["Help: Group & Raid Frames"],
+            L["Safely enlarges or shrinks your on-screen Party and Raid frames beyond the default Edit Mode slider limits, previews their size while solo, and sets the Group tab Raid Grid size."],
+            L["Changes to on-screen Party and Raid frames apply automatically outside combat. Pair this with Esc -> Edit Mode -> Use Raid-Style Party Frames to position frames anywhere on screen."],
+            "RIGHT",
+            "LEFT",
+            -6,
+            0,
+            { target = m }
+        )
+
+        local function MakeScaleSection(parent, yTop, labelText, targetKey)
+            local lbl = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            lbl:SetPoint("TOPLEFT", 16, yTop)
+            lbl:SetPoint("TOPRIGHT", -16, yTop)
+            lbl:SetJustifyH("LEFT")
+            lbl:SetText(labelText)
+
+            local minus = Theme:CreateButton(parent, 32, 24, "-", "default")
+            minus:SetPoint("TOPLEFT", 16, yTop - 20)
+
+            local valLbl = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            valLbl:SetPoint("LEFT", minus, "RIGHT", 8, 0)
+            valLbl:SetWidth(64)
+            valLbl:SetJustifyH("CENTER")
+
+            local plus = Theme:CreateButton(parent, 32, 24, "+", "default")
+            plus:SetPoint("LEFT", valLbl, "RIGHT", 8, 0)
+
+            local presets = { 1.0, 1.2, 1.35, 1.5, 1.75 }
+            local pBtns = {}
+            local prev = plus
+            for _, pv in ipairs(presets) do
+                local pctTxt = tostring(math.floor(pv * 100 + 0.5)) .. "%"
+                local pb = Theme:CreateButton(parent, 54, 24, pctTxt, "default")
+                Theme:AutoFitButton(pb, 48, 8, 60)
+                pb:SetPoint("LEFT", prev, "RIGHT", (prev == plus) and 12 or 4, 0)
+                pb._presetVal = pv
+                pb:SetScript("OnClick", function()
+                    if ns.Group and ns.Group.SetOfficialFrameScale then
+                        ns.Group:SetOfficialFrameScale(targetKey, pv)
+                    end
+                    if groupFramesPreviewMode then
+                        BuildOrUpdateGroupFramesPreview()
+                    end
+                    m:SyncState()
+                end)
+                pBtns[#pBtns + 1] = pb
+                prev = pb
+            end
+
+            minus:SetScript("OnClick", function()
+                local pS, rS = 1.0, 1.0
+                if ns.Group and ns.Group.GetOfficialFrameScales then
+                    pS, rS = ns.Group:GetOfficialFrameScales()
+                end
+                local cur = (targetKey == "raid") and rS or pS
+                if ns.Group and ns.Group.SetOfficialFrameScale then
+                    ns.Group:SetOfficialFrameScale(targetKey, math.max(0.70, cur - 0.05))
+                end
+                if groupFramesPreviewMode then
+                    BuildOrUpdateGroupFramesPreview()
+                end
+                m:SyncState()
+            end)
+            plus:SetScript("OnClick", function()
+                local pS, rS = 1.0, 1.0
+                if ns.Group and ns.Group.GetOfficialFrameScales then
+                    pS, rS = ns.Group:GetOfficialFrameScales()
+                end
+                local cur = (targetKey == "raid") and rS or pS
+                if ns.Group and ns.Group.SetOfficialFrameScale then
+                    ns.Group:SetOfficialFrameScale(targetKey, math.min(2.00, cur + 0.05))
+                end
+                if groupFramesPreviewMode then
+                    BuildOrUpdateGroupFramesPreview()
+                end
+                m:SyncState()
+            end)
+
+            local rule = parent:CreateTexture(nil, "ARTWORK", nil, 1)
+            rule:SetHeight(1)
+            rule:SetPoint("TOPLEFT", 16, yTop - 54)
+            rule:SetPoint("TOPRIGHT", -16, yTop - 54)
+            rule:SetColorTexture(0.68, 0.62, 0.48, 0.22)
+
+            return { lbl = lbl, minus = minus, valLbl = valLbl, plus = plus, pBtns = pBtns, rule = rule }
+        end
+
+        m.partySec = MakeScaleSection(m, -48, L["Party Frames Scale (on screen)"], "party")
+        m.raidSec = MakeScaleSection(m, -112, L["Raid Frames Scale (on screen)"], "raid")
+
+        local prevLbl = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        prevLbl:SetPoint("TOPLEFT", 16, -176)
+        prevLbl:SetPoint("TOPRIGHT", -16, -176)
+        prevLbl:SetJustifyH("LEFT")
+        prevLbl:SetText(L["Solo Size Preview on Screen"])
+        m.prevLbl = prevLbl
+
+        local prevDefs = {
+            { mode = nil, label = L["Hide"] },
+            { mode = 5, label = L["Party (5)"] },
+            { mode = 10, label = L["Raid 10"] },
+            { mode = 25, label = L["Raid 25"] },
+            { mode = 40, label = L["Raid 40"] },
+        }
+        m.prevBtns = {}
+        local pAnchor = nil
+        for _, pd in ipairs(prevDefs) do
+            local pb = Theme:CreateButton(m, 86, 24, pd.label, "default")
+            Theme:AutoFitButton(pb, 68, 12, 108)
+            pb._previewMode = pd.mode
+            if not pAnchor then
+                pb:SetPoint("TOPLEFT", 16, -196)
+            else
+                pb:SetPoint("LEFT", pAnchor, "RIGHT", 6, 0)
+            end
+            pb:SetScript("OnClick", function()
+                groupFramesPreviewMode = pd.mode
+                BuildOrUpdateGroupFramesPreview()
+                m:SyncState()
+            end)
+            m.prevBtns[#m.prevBtns + 1] = pb
+            pAnchor = pb
+        end
+
+        local rulePrev = m:CreateTexture(nil, "ARTWORK", nil, 1)
+        rulePrev:SetHeight(1)
+        rulePrev:SetPoint("TOPLEFT", 16, -230)
+        rulePrev:SetPoint("TOPRIGHT", -16, -230)
+        rulePrev:SetColorTexture(0.68, 0.62, 0.48, 0.22)
+        m.rulePrev = rulePrev
+
+        local gridLbl = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        gridLbl:SetPoint("TOPLEFT", 16, -240)
+        gridLbl:SetPoint("TOPRIGHT", -16, -240)
+        gridLbl:SetJustifyH("LEFT")
+        gridLbl:SetText(L["Raid Grid Size (Group Tab)"])
+        m.gridLbl = gridLbl
+
+        local gridDefs = {
+            { key = "compact", label = L["Compact"] },
+            { key = "normal", label = L["Normal"] },
+            { key = "large", label = L["Large"] },
+        }
+        m.gridBtns = {}
+        local gAnchor = nil
+        for _, gd in ipairs(gridDefs) do
+            local gb = Theme:CreateButton(m, 92, 24, gd.label, "default")
+            Theme:AutoFitButton(gb, 78, 14, 118)
+            gb._gridKey = gd.key
+            if not gAnchor then
+                gb:SetPoint("TOPLEFT", 16, -260)
+            else
+                gb:SetPoint("LEFT", gAnchor, "RIGHT", 6, 0)
+            end
+            gb:SetScript("OnClick", function()
+                if ns.Group and ns.Group.SetRaidGridScale then
+                    ns.Group:SetRaidGridScale(gd.key)
+                end
+                m:SyncState()
+            end)
+            m.gridBtns[#m.gridBtns + 1] = gb
+            gAnchor = gb
+        end
+
+        local showAllCb = CreateFrame("CheckButton", nil, m, "UICheckButtonTemplate")
+        showAllCb:SetSize(22, 22)
+        showAllCb:SetPoint("LEFT", gAnchor, "RIGHT", 14, 0)
+        if Theme and Theme.StyleCheckbox then Theme:StyleCheckbox(showAllCb) end
+        showAllCb:SetScript("OnClick", function(selfCb)
+            local checked = selfCb:GetChecked() == true
+            if ns.db and ns.db.settings then
+                ns.db.settings.groupRaidGridShowAll = checked
+            end
+            ns:Emit("GROUP_UPDATED")
+            ns:Emit("SETTINGS_UPDATED")
+        end)
+        local showAllLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        showAllLbl:SetPoint("LEFT", showAllCb, "RIGHT", 4, 0)
+        showAllLbl:SetPoint("RIGHT", m, "RIGHT", -16, 0)
+        showAllLbl:SetJustifyH("LEFT")
+        showAllLbl:SetWordWrap(false)
+        showAllLbl:SetText(L["All G1-G8"])
+        m.showAllCb = showAllCb
+        m.showAllLbl = showAllLbl
+
+        local statusLbl = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        statusLbl:SetPoint("TOPLEFT", 16, -296)
+        statusLbl:SetPoint("RIGHT", m, "RIGHT", -16, 0)
+        statusLbl:SetJustifyH("LEFT")
+        statusLbl:SetWordWrap(true)
+        m.statusLbl = statusLbl
+
+        local noteLbl = m:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        noteLbl:SetPoint("TOPLEFT", statusLbl, "BOTTOMLEFT", 0, -8)
+        noteLbl:SetPoint("RIGHT", m, "RIGHT", -16, 0)
+        noteLbl:SetJustifyH("LEFT")
+        noteLbl:SetWordWrap(true)
+        noteLbl:SetText(L["On-screen frame scales apply only outside combat. To move frames freely, use Esc -> Edit Mode (and enable Raid-Style Party Frames)."])
+        m.noteLbl = noteLbl
+
+        local btnReset = Theme:CreateButton(m, 168, 24, L["Reset to Default (100%)"], "default")
+        Theme:AutoFitButton(btnReset, 146, 16, 248)
+        btnReset:SetPoint("BOTTOMLEFT", 16, 14)
+        btnReset:SetScript("OnClick", function()
+            if ns.Group then
+                if ns.Group.SetOfficialFrameScale then
+                    ns.Group:SetOfficialFrameScale("party", 1.0)
+                    ns.Group:SetOfficialFrameScale("raid", 1.0)
+                end
+                if ns.Group.SetRaidGridScale then
+                    ns.Group:SetRaidGridScale("normal")
+                end
+            end
+            if ns.db and ns.db.settings then
+                ns.db.settings.groupRaidGridShowAll = false
+            end
+            if groupFramesPreviewMode then
+                BuildOrUpdateGroupFramesPreview()
+            end
+            ns:Emit("GROUP_UPDATED")
+            ns:Emit("SETTINGS_UPDATED")
+            m:SyncState()
+        end)
+        m.btnReset = btnReset
+
+        local btnClose = Theme:CreateButton(m, 88, 24, L["Close"], "primary")
+        Theme:AutoFitButton(btnClose, 76, 16, 124)
+        btnClose:SetPoint("BOTTOMRIGHT", -16, 14)
+        btnClose:SetScript("OnClick", function() m:Hide() end)
+        m.btnClose = btnClose
+
+        function m:UpdateLayoutHeight()
+            local stH = math.max(16, (m.statusLbl.GetStringHeight and m.statusLbl:GetStringHeight()) or 16)
+            local ntH = math.max(28, (m.noteLbl.GetStringHeight and m.noteLbl:GetStringHeight()) or 28)
+            local wantH = math.max(422, math.ceil(358 + stH + ntH))
+            if math.abs((m:GetHeight() or 0) - wantH) >= 2 then
+                m:SetHeight(wantH)
+            end
+        end
+
+        function m:SyncState()
+            local p = Theme:GetPalette()
+            Theme:ApplyBackdrop(m, "window", p)
+            if m._solidOpaqueBg and p and p.windowBg then
+                m._solidOpaqueBg:SetVertexColor(p.windowBg[1], p.windowBg[2], p.windowBg[3], 1.0)
+            end
+            local gold = (p and (p.textGold or p.accent)) or { 1.0, 0.82, 0.25 }
+            local txtC = (p and p.text) or { 0.92, 0.92, 0.92 }
+            local mutedC = (p and p.textMuted) or { 0.65, 0.68, 0.74 }
+            local ruleC = (p and (p.surfaceBorder or p.windowBorder)) or { 0.68, 0.62, 0.48 }
+            m.title:SetTextColor(gold[1], gold[2], gold[3])
+            m.prevLbl:SetTextColor(gold[1], gold[2], gold[3])
+            m.gridLbl:SetTextColor(gold[1], gold[2], gold[3])
+            m.showAllLbl:SetTextColor(txtC[1], txtC[2], txtC[3])
+            m.noteLbl:SetTextColor(mutedC[1], mutedC[2], mutedC[3])
+            m.rulePrev:SetColorTexture(ruleC[1], ruleC[2], ruleC[3], 0.28)
+            Theme:StyleButton(m.closeX, "default")
+            if m.helpBtn and m.helpBtn.RefreshTheme then m.helpBtn:RefreshTheme() end
+            Theme:StyleButton(m.btnReset, "default")
+            Theme:StyleButton(m.btnClose, "primary")
+            if Theme and Theme.StyleCheckbox then Theme:StyleCheckbox(m.showAllCb) end
+
+            local pScale, rScale = 1.0, 1.0
+            if ns.Group and ns.Group.GetOfficialFrameScales then
+                pScale, rScale = ns.Group:GetOfficialFrameScales()
+            end
+            local function SyncSec(sec, curScale)
+                local pct = math.floor(curScale * 100 + 0.5)
+                sec.lbl:SetTextColor(gold[1], gold[2], gold[3])
+                sec.valLbl:SetTextColor(txtC[1], txtC[2], txtC[3])
+                sec.valLbl:SetText(tostring(pct) .. "%")
+                sec.rule:SetColorTexture(ruleC[1], ruleC[2], ruleC[3], 0.28)
+                Theme:StyleButton(sec.minus, "default")
+                Theme:StyleButton(sec.plus, "default")
+                sec.minus:SetEnabled(curScale > 0.701)
+                sec.plus:SetEnabled(curScale < 1.999)
+                for _, pb in ipairs(sec.pBtns) do
+                    Theme:StyleButton(pb, "default")
+                    Theme:SetButtonActive(pb, math.abs(curScale - pb._presetVal) < 0.01, "default")
+                end
+            end
+            SyncSec(m.partySec, pScale)
+            SyncSec(m.raidSec, rScale)
+
+            for _, pb in ipairs(m.prevBtns) do
+                Theme:StyleButton(pb, "default")
+                Theme:SetButtonActive(pb, groupFramesPreviewMode == pb._previewMode, "default")
+            end
+
+            local curGrid = (ns.Group and ns.Group.GetRaidGridScale and ns.Group:GetRaidGridScale()) or "normal"
+            for _, gb in ipairs(m.gridBtns) do
+                Theme:StyleButton(gb, "default")
+                Theme:SetButtonActive(gb, curGrid == gb._gridKey, "default")
+            end
+            m.showAllCb:SetChecked(ns.db and ns.db.settings and ns.db.settings.groupRaidGridShowAll == true)
+
+            if ns.Group and ns.Group._pendingFrameScaleApply then
+                m.statusLbl:SetText("|cffff9b3d" .. L["In Combat — scale will apply automatically when combat ends."] .. "|r")
+            elseif math.abs(pScale - 1.0) < 0.005 and math.abs(rScale - 1.0) < 0.005 then
+                m.statusLbl:SetText("|cff9da7b5" .. L["Status: Default game size (100%). On-screen frames are untouched."] .. "|r")
+            else
+                m.statusLbl:SetText("|cff3fb950" .. L["Status: Custom scale active (Party %d%% · Raid %d%%)."]:format(math.floor(pScale * 100 + 0.5), math.floor(rScale * 100 + 0.5)) .. "|r")
+            end
+            m:UpdateLayoutHeight()
+        end
+
+        ns:On("GROUP_FRAME_SCALES_UPDATED", function()
+            if m:IsShown() then m:SyncState() end
+        end)
+        ns:On("SETTINGS_UPDATED", function()
+            if (Compat.IsAddonEnabled and not Compat.IsAddonEnabled())
+                or (Compat.IsModuleEnabled and not Compat.IsModuleEnabled("group"))
+            then
+                SocialPanels:HideGroupFramesPreview()
+                if m:IsShown() then m:Hide() end
+                return
+            end
+            if m:IsShown() then m:SyncState() end
+            if groupFramesPreviewMode then BuildOrUpdateGroupFramesPreview() end
+        end)
+
+        groupFramesSizerModal = m
+        SocialPanels:TrackModal(m, function()
+            if m:IsShown() then m:SyncState() end
+        end)
+    end
+
+    if Theme.PrepareTopOverlayModal then
+        Theme:PrepareTopOverlayModal(groupFramesSizerModal, 845)
+    end
+    groupFramesSizerModal:SyncState()
+    groupFramesSizerModal:Show()
+    groupFramesSizerModal:Raise()
+    groupFramesSizerModal:UpdateLayoutHeight()
+end
+
 local function OpenGroupMemberMenu(anchor, panel, item)
     if not (anchor and item and MenuUtil and MenuUtil.CreateContextMenu) then return end
     local rKey = item.lookupKey or item.displayName
@@ -2396,6 +3395,87 @@ local function OpenGroupMemberMenu(anchor, panel, item)
     local bnetId = item.bnetAccountID or (bInfo and bInfo.bnetAccountID)
     MenuUtil.CreateContextMenu(anchor, function(_, root)
         root:CreateTitle(item.displayName or "")
+        local inRaidNow = Compat.IsInRaid and Compat.IsInRaid()
+        local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+        local canEditRaid = (panel._view == "current") and inRaidNow and ns.Group and ns.Group.CanEditRaidLayout and ns.Group:CanEditRaidLayout()
+        local iAmLeader = Compat.IsGroupLeader and Compat.IsGroupLeader("player")
+        local lInfo = (panel._view == "current" and iAmLeader and ns.Group and ns.Group.GetLootMethodInfo) and ns.Group:GetLootMethodInfo() or nil
+
+        if canEditRaid and item.raidIndex then
+            local sel = panel._raidSelectedMember
+            if sel and sel.lookupKey == item.lookupKey then
+                root:CreateButton(L["Cancel Move/Swap Selection"], function()
+                    panel._raidSelectedMember = nil
+                    panel:Refresh(false)
+                end)
+            elseif sel then
+                local swBtn = root:CreateButton(L["Swap with %s"]:format(sel.displayName or "?"), function()
+                    if ns.Group.SwapRaidMembers and ns.Group:SwapRaidMembers(sel, item) then
+                        panel._raidSelectedMember = nil
+                    end
+                end)
+                if inCombatNow and swBtn and swBtn.SetEnabled then swBtn:SetEnabled(false) end
+            else
+                local selBtn = root:CreateButton(L["Select to Move / Swap"], function()
+                    panel._raidSelectedMember = item
+                    panel:Refresh(false)
+                end)
+                if inCombatNow and selBtn and selBtn.SetEnabled then selBtn:SetEnabled(false) end
+            end
+
+            local subCounts = {}
+            for _, gm in ipairs(ns.Group:GetMembers() or {}) do
+                local sg = gm.subgroup or 1
+                subCounts[sg] = (subCounts[sg] or 0) + 1
+            end
+            local moveSub = root:CreateButton(L["Move to Subgroup"])
+            if moveSub and moveSub.CreateButton then
+                for g = 1, 8 do
+                    local cnt = subCounts[g] or 0
+                    local isCur = (item.subgroup or 1) == g
+                    local isFull = cnt >= 5
+                    local label = L["Subgroup %d"]:format(g) .. " (" .. tostring(cnt) .. "/5)"
+                    local gTarget = g
+                    local gBtn = moveSub:CreateButton(label, function()
+                        if ns.Group.MoveRaidMemberToSubgroup and ns.Group:MoveRaidMemberToSubgroup(item, gTarget) then
+                            panel._raidSelectedMember = nil
+                        end
+                    end)
+                    if (inCombatNow or isCur or isFull) and gBtn and gBtn.SetEnabled then
+                        gBtn:SetEnabled(false)
+                    end
+                end
+            end
+
+            local isMT = (item.raidRole == "MAINTANK")
+            local mtBtn = root:CreateButton(isMT and L["Clear Main Tank (MT)"] or L["Set Main Tank (MT)"], function()
+                if ns.Group.SetRaidRoleAssignment then
+                    ns.Group:SetRaidRoleAssignment("MAINTANK", item, not isMT)
+                end
+            end)
+            if inCombatNow and mtBtn and mtBtn.SetEnabled then mtBtn:SetEnabled(false) end
+
+            local isMA = (item.raidRole == "MAINASSIST")
+            local maBtn = root:CreateButton(isMA and L["Clear Main Assist (MA)"] or L["Set Main Assist (MA)"], function()
+                if ns.Group.SetRaidRoleAssignment then
+                    ns.Group:SetRaidRoleAssignment("MAINASSIST", item, not isMA)
+                end
+            end)
+            if inCombatNow and maBtn and maBtn.SetEnabled then maBtn:SetEnabled(false) end
+
+            root:CreateDivider()
+        end
+
+        if panel._view == "current" and iAmLeader and lInfo and lInfo.methodKey == "master" and (not item.isML) and item.displayName then
+            local mlBtn = root:CreateButton(L["Assign Master Looter"], function()
+                if ns.Group and ns.Group.SetGroupLootMethod then
+                    local masterRef = item.isMe and "player" or item.unit or item.displayName
+                    ns.Group:SetGroupLootMethod("master", masterRef)
+                end
+            end)
+            if inCombatNow and mlBtn and mlBtn.SetEnabled then mlBtn:SetEnabled(false) end
+        end
+
         local radarModOn = (not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("radar")
         if radarModOn and not item.isMe and item.displayName and ns.Spotter and ns.Spotter.TrackPlayer then
             local isTracked = ns.Spotter.IsPlayerTracked and ns.Spotter:IsPlayerTracked(item.displayName, item.guid)
@@ -2460,7 +3540,6 @@ local function OpenGroupMemberMenu(anchor, panel, item)
             end)
         else
             if panel._view == "current" then
-                local iAmLeader = UnitIsGroupLeader and ns.Safe.Value(UnitIsGroupLeader("player")) == true
                 if iAmLeader and not item.isLeader and item.unit then
                     root:CreateButton(L["Promote"], function()
                         if ns.Group then ns.Group:PromoteMember(item.unit) end
@@ -2746,8 +3825,200 @@ local function UpdateGroupCompCard(panel, comp, instStat)
 end
 
 local function CreateRaidGridFrame(listCard, panel)
+    local toolbar = CreateFrame("Frame", nil, listCard, "BackdropTemplate")
+    toolbar:SetPoint("TOPLEFT", 2, -2)
+    toolbar:SetPoint("TOPRIGHT", -2, -2)
+    toolbar:SetHeight(26)
+    toolbar:Hide()
+
+    local sizeBtns = {}
+    local sizeDefs = {
+        { key = "compact", label = L["Compact"] },
+        { key = "normal", label = L["Normal"] },
+        { key = "large", label = L["Large"] },
+    }
+    local prevSizeBtn = nil
+    for _, sd in ipairs(sizeDefs) do
+        local sb = Theme:CreateButton(toolbar, 68, 22, sd.label, "default")
+        Theme:AutoFitButton(sb, 52, 12, 92)
+        sb._sizeKey = sd.key
+        if not prevSizeBtn then
+            sb:SetPoint("LEFT", toolbar, "LEFT", 4, 0)
+        else
+            sb:SetPoint("LEFT", prevSizeBtn, "RIGHT", 4, 0)
+        end
+        sb:SetScript("OnClick", function()
+            if ns.Group and ns.Group.SetRaidGridScale then
+                ns.Group:SetRaidGridScale(sd.key)
+            end
+        end)
+        sizeBtns[#sizeBtns + 1] = sb
+        prevSizeBtn = sb
+    end
+
+    local btnShowAll = Theme:CreateButton(toolbar, 66, 22, L["All G1-G8"], "default")
+    Theme:AutoFitButton(btnShowAll, 58, 12, 98)
+    btnShowAll:SetPoint("LEFT", prevSizeBtn, "RIGHT", 6, 0)
+    local function RenderShowAllTooltip(selfBtn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["Always show all G1-G8 subgroup boxes in Raid Grid"], 1.0, 0.82, 0.0)
+        GameTooltip:AddLine(L["Always renders all 8 subgroup boxes (G1-G8) in the Group tab Raid Grid instead of hiding empty higher subgroups."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end
+    btnShowAll:HookScript("OnEnter", RenderShowAllTooltip)
+    btnShowAll:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    btnShowAll:SetScript("OnClick", function(selfBtn)
+        local cur = ns.db and ns.db.settings and ns.db.settings.groupRaidGridShowAll == true
+        if ns.db and ns.db.settings then
+            ns.db.settings.groupRaidGridShowAll = not cur
+        end
+        ns:Emit("GROUP_UPDATED")
+        ns:Emit("SETTINGS_UPDATED")
+        if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(selfBtn) then
+            RenderShowAllTooltip(selfBtn)
+        end
+    end)
+
+    local btnFrames = Theme:CreateButton(toolbar, 78, 22, L["Frames..."], "default")
+    Theme:AutoFitButton(btnFrames, 62, 12, 114)
+    btnFrames:SetPoint("RIGHT", toolbar, "RIGHT", -4, 0)
+    btnFrames:HookScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine(L["Group & Raid Frames"], 1.0, 0.82, 0.0)
+        GameTooltip:AddLine(L["Opens the compact Group & Raid Frames control panel with quick presets (100%–175%) and a solo screen preview (5 / 10 / 25 / 40)."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    btnFrames:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    btnFrames:SetScript("OnClick", function()
+        SocialPanels:OpenGroupFramesSizerModal()
+    end)
+
+    local btnLoot = Theme:CreateButton(toolbar, 68, 22, L["Loot"], "default")
+    Theme:AutoFitButton(btnLoot, 54, 12, 102)
+    btnLoot:SetPoint("RIGHT", btnFrames, "LEFT", -4, 0)
+    btnLoot:HookScript("OnEnter", function(selfBtn)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+        GameTooltip:ClearLines()
+        local lInfo = (ns.Group and ns.Group.GetLootMethodInfo) and ns.Group:GetLootMethodInfo() or nil
+        local mLbl = GetGroupLootMethodLabel(lInfo and lInfo.methodKey or "group")
+        GameTooltip:AddLine(L["Loot Method"] .. ": " .. mLbl, 1.0, 0.82, 0.0)
+        GameTooltip:AddLine(L["Only the group leader can change loot settings."], 0.88, 0.90, 0.94, true)
+        GameTooltip:Show()
+    end)
+    btnLoot:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    btnLoot:SetScript("OnClick", function(selfBtn)
+        if MenuUtil and MenuUtil.CreateContextMenu then
+            MenuUtil.CreateContextMenu(selfBtn, function(_, root)
+                PopulateGroupLootMenu(root)
+            end)
+        end
+    end)
+
+    toolbar.sizeBtns = sizeBtns
+    toolbar.btnShowAll = btnShowAll
+    toolbar.btnLoot = btnLoot
+    toolbar.btnFrames = btnFrames
+
+    local function LayoutRaidToolbar(_, widthHint)
+        local w = (type(widthHint) == "number" and widthHint > 20) and widthHint or (toolbar:GetWidth() or listCard:GetWidth() or 640)
+        w = math.floor(w + 0.5)
+        local leftW = 8
+        for _, sb in ipairs(sizeBtns) do
+            leftW = leftW + (sb:GetWidth() or 60) + 4
+        end
+        leftW = leftW + (btnShowAll:GetWidth() or 66) + 8
+        local rightW = (btnLoot:GetWidth() or 64) + (btnFrames:GetWidth() or 76) + 12
+        local oneRow = (w >= (leftW + rightW))
+        local sig = w .. ":" .. (oneRow and 1 or 0) .. ":" .. math.floor(btnShowAll:GetWidth() or 0) .. ":" .. math.floor(btnLoot:GetWidth() or 0)
+        if toolbar._scTbSig == sig then return end
+        toolbar._scTbSig = sig
+        if oneRow then
+            toolbar:SetHeight(26)
+            local prev = nil
+            for _, sb in ipairs(sizeBtns) do
+                sb:ClearAllPoints()
+                if not prev then
+                    sb:SetPoint("LEFT", toolbar, "LEFT", 4, 0)
+                else
+                    sb:SetPoint("LEFT", prev, "RIGHT", 4, 0)
+                end
+                prev = sb
+            end
+            btnShowAll:ClearAllPoints()
+            btnShowAll:SetPoint("LEFT", prev, "RIGHT", 6, 0)
+            btnFrames:ClearAllPoints()
+            btnFrames:SetPoint("RIGHT", toolbar, "RIGHT", -4, 0)
+            btnLoot:ClearAllPoints()
+            btnLoot:SetPoint("RIGHT", btnFrames, "LEFT", -4, 0)
+        else
+            local flow = {}
+            for _, sb in ipairs(sizeBtns) do
+                flow[#flow + 1] = sb
+            end
+            flow[#flow + 1] = btnShowAll
+            flow[#flow + 1] = btnLoot
+            flow[#flow + 1] = btnFrames
+            local px, py, rowIdx = 4, -3, 1
+            for _, fb in ipairs(flow) do
+                local bw = math.floor((fb:GetWidth() or 60) + 0.5)
+                if px > 4 and (px + bw) > (w - 4) then
+                    px = 4
+                    py = py - 24
+                    rowIdx = rowIdx + 1
+                end
+                fb:ClearAllPoints()
+                fb:SetPoint("TOPLEFT", toolbar, "TOPLEFT", px, py)
+                px = px + bw + 4
+            end
+            toolbar:SetHeight(rowIdx * 24 + 4)
+        end
+    end
+    toolbar:SetScript("OnSizeChanged", LayoutRaidToolbar)
+    toolbar.LayoutRaidToolbar = LayoutRaidToolbar
+
+    local selBanner = CreateFrame("Frame", nil, listCard, "BackdropTemplate")
+    selBanner:SetPoint("TOPLEFT", toolbar, "BOTTOMLEFT", 0, -2)
+    selBanner:SetPoint("TOPRIGHT", toolbar, "BOTTOMRIGHT", 0, -2)
+    selBanner:SetHeight(28)
+    selBanner:Hide()
+    local selCancel = Theme:CreateButton(selBanner, 74, 18, L["Cancel"], "default")
+    Theme:AutoFitButton(selCancel, 60, 10, 96)
+    selCancel:SetPoint("RIGHT", selBanner, "RIGHT", -4, 0)
+    selCancel:SetScript("OnClick", function()
+        panel._raidSelectedMember = nil
+        panel:Refresh(false)
+    end)
+    local selLbl = selBanner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    selLbl:SetPoint("LEFT", 8, 0)
+    selLbl:SetPoint("RIGHT", selCancel, "LEFT", -6, 0)
+    selLbl:SetJustifyH("LEFT")
+    selLbl:SetWordWrap(true)
+    selBanner.lbl = selLbl
+    selBanner.cancelBtn = selCancel
+    selBanner:RegisterEvent("PLAYER_REGEN_DISABLED")
+    selBanner:RegisterEvent("PLAYER_REGEN_ENABLED")
+    selBanner:SetScript("OnEvent", function()
+        if not (panel._raidSelectedMember and panel.raidGrid and panel.raidGrid:IsShown()) then
+            return
+        end
+        if panel.Refresh then
+            panel:Refresh(false)
+        end
+    end)
+
     local sf = CreateFrame("ScrollFrame", "SocialCentralRaidGridScroll", listCard, "UIPanelScrollFrameTemplate")
-    sf:SetPoint("TOPLEFT", 2, -2)
+    sf:SetPoint("TOPLEFT", toolbar, "BOTTOMLEFT", 0, -4)
     sf:SetPoint("BOTTOMRIGHT", -20, 2)
     sf:Hide()
     if Theme and Theme.StyleScrollFrame then
@@ -2768,21 +4039,67 @@ local function CreateRaidGridFrame(listCard, panel)
     local boxes = {}
     for g = 1, 8 do
         local box = CreateFrame("Frame", nil, child, "BackdropTemplate")
-        box:SetHeight(124)
-        local hdr = box:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        hdr:SetPoint("TOPLEFT", 8, -6)
-        hdr:SetPoint("TOPRIGHT", -8, -6)
+        box:SetHeight(126)
+        box._subgroupIdx = g
+        local hdrBtn = CreateFrame("Button", nil, box)
+        hdrBtn:SetPoint("TOPLEFT", 4, -2)
+        hdrBtn:SetPoint("TOPRIGHT", -4, -2)
+        hdrBtn:SetHeight(20)
+        hdrBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        local hdrHl = hdrBtn:CreateTexture(nil, "HIGHLIGHT")
+        hdrHl:SetAllPoints()
+        hdrHl:SetColorTexture(0.35, 0.78, 1.0, 0.14)
+        local hdr = hdrBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        hdr:SetPoint("LEFT", 4, 0)
+        hdr:SetPoint("RIGHT", -4, 0)
         hdr:SetJustifyH("LEFT")
         hdr:SetWordWrap(false)
+        box.hdrBtn = hdrBtn
         box.hdr = hdr
+
+        local sgIdx = g
+        hdrBtn:SetScript("OnClick", function()
+            local sel = panel._raidSelectedMember
+            if sel and ns.Group and ns.Group.CanEditRaidLayout and ns.Group:CanEditRaidLayout() then
+                if ns.Group.MoveRaidMemberToSubgroup and ns.Group:MoveRaidMemberToSubgroup(sel, sgIdx) then
+                    panel._raidSelectedMember = nil
+                    panel:Refresh(false)
+                end
+            end
+        end)
+        hdrBtn:SetScript("OnEnter", function(selfHdr)
+            local sel = panel._raidSelectedMember
+            if not (sel and GameTooltip and ns.Group and ns.Group.CanEditRaidLayout and ns.Group:CanEditRaidLayout()) then return end
+            if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then return end
+            if (sel.subgroup or 1) == sgIdx then return end
+            local cnt = 0
+            for _, gm in ipairs(ns.Group:GetMembers() or {}) do
+                if (gm.subgroup or 1) == sgIdx then
+                    cnt = cnt + 1
+                end
+            end
+            if cnt >= 5 then return end
+            GameTooltip:SetOwner(selfHdr, "ANCHOR_TOP")
+            GameTooltip:ClearLines()
+            GameTooltip:AddLine(L["Move to G%d"]:format(sgIdx), 0.45, 0.85, 1.0)
+            GameTooltip:Show()
+        end)
+        hdrBtn:SetScript("OnLeave", function()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
 
         local slots = {}
         for s = 1, 5 do
             local btn = CreateFrame("Button", nil, box)
-            btn:SetHeight(19)
-            btn:SetPoint("TOPLEFT", box, "TOPLEFT", 6, -24 - (s - 1) * 19)
-            btn:SetPoint("TOPRIGHT", box, "TOPRIGHT", -6, -24 - (s - 1) * 19)
+            btn:SetHeight(20)
+            btn:SetPoint("TOPLEFT", box, "TOPLEFT", 6, -24 - (s - 1) * 20)
+            btn:SetPoint("TOPRIGHT", box, "TOPRIGHT", -6, -24 - (s - 1) * 20)
             btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+            local selTex = btn:CreateTexture(nil, "BACKGROUND", nil, 1)
+            selTex:SetAllPoints()
+            selTex:SetColorTexture(1.0, 0.80, 0.22, 0.22)
+            selTex:Hide()
+            btn.selTex = selTex
             local hl = btn:CreateTexture(nil, "HIGHLIGHT")
             hl:SetAllPoints()
             hl:SetColorTexture(1, 0.82, 0.25, 0.14)
@@ -2792,13 +4109,37 @@ local function CreateRaidGridFrame(listCard, panel)
             lbl:SetJustifyH("LEFT")
             lbl:SetWordWrap(false)
             btn.lbl = lbl
-            btn:SetScript("OnClick", function(selfBtn)
-                if selfBtn._member then
-                    OpenGroupMemberMenu(selfBtn, panel, selfBtn._member)
+            btn:SetScript("OnClick", function(selfBtn, mouseBtn)
+                local m = selfBtn._member
+                if m then
+                    if mouseBtn == "LeftButton" and panel._raidSelectedMember and ns.Group and ns.Group.CanEditRaidLayout and ns.Group:CanEditRaidLayout() then
+                        local sel = panel._raidSelectedMember
+                        if sel.lookupKey == m.lookupKey then
+                            panel._raidSelectedMember = nil
+                            panel:Refresh(false)
+                        elseif ns.Group.SwapRaidMembers and ns.Group:SwapRaidMembers(sel, m) then
+                            panel._raidSelectedMember = nil
+                        end
+                        return
+                    end
+                    OpenGroupMemberMenu(selfBtn, panel, m)
+                elseif selfBtn._isEmptyMoveSlot and panel._raidSelectedMember and ns.Group and ns.Group.MoveRaidMemberToSubgroup then
+                    if ns.Group:MoveRaidMemberToSubgroup(panel._raidSelectedMember, sgIdx) then
+                        panel._raidSelectedMember = nil
+                        panel:Refresh(false)
+                    end
                 end
             end)
             btn:SetScript("OnEnter", function(selfBtn)
-                if not (selfBtn._member and GameTooltip) then return end
+                if not GameTooltip then return end
+                if selfBtn._isEmptyMoveSlot and panel._raidSelectedMember then
+                    GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
+                    GameTooltip:ClearLines()
+                    GameTooltip:AddLine(L["Move to G%d"]:format(sgIdx), 0.45, 0.85, 1.0)
+                    GameTooltip:Show()
+                    return
+                end
+                if not selfBtn._member then return end
                 local m = selfBtn._member
                 GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
                 GameTooltip:ClearLines()
@@ -2809,6 +4150,16 @@ local function CreateRaidGridFrame(listCard, panel)
                 end
                 if m.instanceUsed ~= nil then
                     GameTooltip:AddLine(L["Instances (1h): %d/%d"]:format(m.instanceUsed, m.instanceMax or 5), 0.88, 0.82, 0.48)
+                end
+                if ns.Group and ns.Group.CanEditRaidLayout and ns.Group:CanEditRaidLayout() then
+                    local inCombatTip = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+                    if not inCombatTip then
+                        if panel._raidSelectedMember and panel._raidSelectedMember.lookupKey ~= m.lookupKey then
+                            GameTooltip:AddLine(L["Click: Swap with %s"]:format(panel._raidSelectedMember.displayName or "?"), 1.0, 0.84, 0.35, true)
+                        else
+                            GameTooltip:AddLine(L["Click: Move, swap, assign MT/MA, or options"], 0.45, 0.85, 1.0, true)
+                        end
+                    end
                 end
                 GameTooltip:Show()
             end)
@@ -2822,6 +4173,8 @@ local function CreateRaidGridFrame(listCard, panel)
         boxes[g] = box
     end
 
+    sf.toolbar = toolbar
+    sf.selBanner = selBanner
     sf.content = child
     sf.boxes = boxes
 
@@ -2829,7 +4182,16 @@ local function CreateRaidGridFrame(listCard, panel)
         local w = math.floor((sf:GetWidth() or listCard:GetWidth() or 640) + 0.5)
         if w <= 40 then w = 640 end
         local activeCount = sf._visibleBoxes or 8
-        local sig = w .. ":" .. activeCount
+        local scaleMode = (ns.Group and ns.Group.GetRaidGridScale and ns.Group:GetRaidGridScale()) or "normal"
+        local boxH, rowH, hdrH, minColW, gap, fontObj
+        if scaleMode == "compact" then
+            boxH, rowH, hdrH, minColW, gap, fontObj = 104, 16, 20, 155, 5, GameFontHighlightSmall
+        elseif scaleMode == "large" then
+            boxH, rowH, hdrH, minColW, gap, fontObj = 166, 26, 28, 285, 8, GameFontHighlight
+        else
+            boxH, rowH, hdrH, minColW, gap, fontObj = 128, 20, 23, 210, 6, GameFontHighlightSmall
+        end
+        local sig = w .. ":" .. activeCount .. ":" .. scaleMode
         if sf._scGridSig == sig then
             return
         end
@@ -2837,8 +4199,7 @@ local function CreateRaidGridFrame(listCard, panel)
         if math.abs((child:GetWidth() or 0) - w) >= 1 then
             child:SetWidth(w)
         end
-        local cols = (w >= 430) and 2 or 1
-        local gap = 6
+        local cols = math.max(1, math.min(scaleMode == "large" and 2 or 4, math.floor((w + gap) / (minColW + gap))))
         local boxW = math.floor((w - (cols - 1) * gap) / cols)
         local rowsNeeded = math.max(1, math.ceil(activeCount / cols))
         for g = 1, 8 do
@@ -2848,13 +4209,30 @@ local function CreateRaidGridFrame(listCard, panel)
                 local col = idx0 % cols
                 local row = math.floor(idx0 / cols)
                 box:ClearAllPoints()
-                box:SetPoint("TOPLEFT", child, "TOPLEFT", col * (boxW + gap), -row * (124 + gap))
+                box:SetPoint("TOPLEFT", child, "TOPLEFT", col * (boxW + gap), -row * (boxH + gap))
                 if math.abs((box:GetWidth() or 0) - boxW) >= 1 then
                     box:SetWidth(boxW)
                 end
+                if math.abs((box:GetHeight() or 0) - boxH) >= 1 then
+                    box:SetHeight(boxH)
+                end
+                box.hdrBtn:SetHeight(hdrH)
+                if fontObj and box.hdr.SetFontObject then
+                    box.hdr:SetFontObject(scaleMode == "large" and GameFontNormal or GameFontNormalSmall)
+                end
+                for s = 1, 5 do
+                    local sBtn = box.slots[s]
+                    sBtn:SetHeight(rowH)
+                    sBtn:ClearAllPoints()
+                    sBtn:SetPoint("TOPLEFT", box, "TOPLEFT", 6, -hdrH - 3 - (s - 1) * rowH)
+                    sBtn:SetPoint("TOPRIGHT", box, "TOPRIGHT", -6, -hdrH - 3 - (s - 1) * rowH)
+                    if fontObj and sBtn.lbl.SetFontObject then
+                        sBtn.lbl:SetFontObject(fontObj)
+                    end
+                end
             end
         end
-        local targetH = rowsNeeded * (124 + gap)
+        local targetH = rowsNeeded * (boxH + gap)
         if math.abs((child:GetHeight() or 0) - targetH) >= 1 then
             child:SetHeight(targetH)
         end
@@ -2862,6 +4240,8 @@ local function CreateRaidGridFrame(listCard, panel)
     sf:SetScript("OnSizeChanged", LayoutGrid)
     sf.LayoutGrid = LayoutGrid
 
+    panel.raidToolbar = toolbar
+    panel.raidSelBanner = selBanner
     panel.raidGrid = sf
     return sf
 end
@@ -2873,7 +4253,67 @@ local function UpdateRaidGridFrame(panel, comp)
     if Theme and Theme.StyleScrollFrame then
         Theme:StyleScrollFrame(sf)
     end
-    local visibleBoxes = math.max(2, comp and comp.maxSubgroup or 2)
+    local toolbar = panel.raidToolbar
+    local selBanner = panel.raidSelBanner
+    local canEdit = ns.Group and ns.Group.CanEditRaidLayout and ns.Group:CanEditRaidLayout()
+    local curScale = (ns.Group and ns.Group.GetRaidGridScale and ns.Group:GetRaidGridScale()) or "normal"
+    local showAll = (ns.db and ns.db.settings and ns.db.settings.groupRaidGridShowAll == true) or (panel._raidSelectedMember ~= nil and canEdit)
+
+    if panel._raidSelectedMember then
+        local stillHere = false
+        for _, gm in ipairs(ns.Group and ns.Group:GetMembers() or {}) do
+            if gm.lookupKey == panel._raidSelectedMember.lookupKey then
+                panel._raidSelectedMember = gm
+                stillHere = true
+                break
+            end
+        end
+        if not stillHere or not canEdit then
+            panel._raidSelectedMember = nil
+        end
+    end
+
+    if toolbar then
+        toolbar:Show()
+        Theme:ApplyBackdrop(toolbar, "surface", pal)
+        for _, sb in ipairs(toolbar.sizeBtns or {}) do
+            Theme:StyleButton(sb, "default")
+            Theme:SetButtonActive(sb, sb._sizeKey == curScale, "default")
+        end
+        Theme:StyleButton(toolbar.btnShowAll, "default")
+        Theme:SetButtonActive(toolbar.btnShowAll, ns.db and ns.db.settings and ns.db.settings.groupRaidGridShowAll == true, "default")
+        Theme:StyleButton(toolbar.btnLoot, "default")
+        Theme:StyleButton(toolbar.btnFrames, "default")
+        if toolbar.LayoutRaidToolbar then
+            toolbar.LayoutRaidToolbar(toolbar)
+        end
+    end
+
+    local hasSel = (panel._raidSelectedMember ~= nil) and canEdit
+    local inCombatGrid = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+    if selBanner then
+        selBanner:SetShown(hasSel)
+        sf:ClearAllPoints()
+        if hasSel then
+            Theme:ApplyBackdrop(selBanner, "inset", pal)
+            Theme:StyleButton(selBanner.cancelBtn, "default")
+            if inCombatGrid then
+                selBanner.lbl:SetText("|cffff9b3d" .. L["Locked during combat"] .. ": " .. (panel._raidSelectedMember.displayName or "?") .. "|r")
+            else
+                selBanner.lbl:SetText("|cffffd24d" .. L["Moving: %s — click a player to swap or an open subgroup slot."]:format(panel._raidSelectedMember.displayName or "?") .. "|r")
+            end
+            local bH = math.max(28, math.ceil(((selBanner.lbl.GetStringHeight and selBanner.lbl:GetStringHeight()) or 14) + 10))
+            if math.abs((selBanner:GetHeight() or 0) - bH) >= 2 then
+                selBanner:SetHeight(bH)
+            end
+            sf:SetPoint("TOPLEFT", selBanner, "BOTTOMLEFT", 0, -4)
+        else
+            sf:SetPoint("TOPLEFT", toolbar, "BOTTOMLEFT", 0, -4)
+        end
+        sf:SetPoint("BOTTOMRIGHT", -20, 2)
+    end
+
+    local visibleBoxes = showAll and 8 or math.max(2, comp and comp.maxSubgroup or 2)
     sf._visibleBoxes = visibleBoxes
     for g = 1, 8 do
         local box = sf.boxes[g]
@@ -2886,11 +4326,16 @@ local function UpdateRaidGridFrame(panel, comp)
             local rh = "|TInterface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES:12:12:0:0:64:64:20:39:1:20|t" .. tostring(sg.HEALER or 0)
             local rd = "|TInterface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES:12:12:0:0:64:64:20:39:22:41|t" .. tostring(sg.DAMAGER or 0)
             box.hdr:SetText(string.format("|cffffd24d%s|r  |cff9da7b5%s %s %s|r%s", L["Subgroup %d"]:format(g), rt, rh, rd, sup))
+            local memberCount = sg.members and #sg.members or 0
+            local showedMoveHint = false
             for s = 1, 5 do
                 local btn = box.slots[s]
                 local m = sg.members and sg.members[s]
+                btn._isEmptyMoveSlot = nil
                 if m then
                     btn._member = m
+                    local isSel = hasSel and panel._raidSelectedMember and panel._raidSelectedMember.lookupKey == m.lookupKey
+                    btn.selTex:SetShown(isSel)
                     local hex = (m.online ~= false and not m.isDead) and Compat.ClassHex(m.classFile) or "|cff8b949e"
                     local rShort = (m.role == "TANK" and "|TInterface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES:12:12:0:0:64:64:0:19:22:41|t ")
                         or (m.role == "HEALER" and "|TInterface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES:12:12:0:0:64:64:20:39:1:20|t ")
@@ -2906,8 +4351,16 @@ local function UpdateRaidGridFrame(panel, comp)
                     elseif m.ready == false then tags = tags .. " |cffff4d4d[NO]|r" end
                     btn.lbl:SetText(rShort .. hex .. (m.displayName or "?") .. "|r" .. tags)
                     btn:Show()
+                elseif hasSel and (not inCombatGrid) and (not showedMoveHint) and memberCount < 5 and (panel._raidSelectedMember.subgroup or 1) ~= g then
+                    showedMoveHint = true
+                    btn._member = nil
+                    btn._isEmptyMoveSlot = true
+                    btn.selTex:Hide()
+                    btn.lbl:SetText("|cff58a6ff+ " .. L["Move to G%d"]:format(g) .. "|r")
+                    btn:Show()
                 else
                     btn._member = nil
+                    btn.selTex:Hide()
                     btn:Hide()
                 end
             end
@@ -4798,7 +6251,7 @@ function SocialPanels:CreateGroupPanel(parent)
                 {
                     title = L["Roster, Comp & Raid Grid"],
                     tag = "4/4 · " .. L["Members"],
-                    text = L["Inspect members, rate Good/Avoid partners, or toggle 10/25/40 Raid Grid."],
+                    text = L["Inspect members, move/swap subgroups, set MT/MA & loot method in Raid Grid (G1-G8), resize the grid (Compact/Normal/Large), or open Group & Raid Frames to scale on-screen frames safely."],
                     target = function() return panel.listCard or panel end,
                 },
             },
@@ -5205,8 +6658,34 @@ function SocialPanels:CreateGroupPanel(parent)
                         panel._raidLayout = "list"
                         panel:Refresh(true)
                     end)
+                    local gSizeMenu = root:CreateButton(L["Raid Grid Size (Group Tab)"])
+                    if gSizeMenu and gSizeMenu.CreateRadio then
+                        for _, gd in ipairs({
+                            { key = "compact", label = L["Compact"] },
+                            { key = "normal", label = L["Normal"] },
+                            { key = "large", label = L["Large"] },
+                        }) do
+                            local gk = gd.key
+                            gSizeMenu:CreateRadio(gd.label, function()
+                                return (ns.Group and ns.Group.GetRaidGridScale and ns.Group:GetRaidGridScale() or "normal") == gk
+                            end, function()
+                                if ns.Group and ns.Group.SetRaidGridScale then
+                                    ns.Group:SetRaidGridScale(gk)
+                                end
+                            end)
+                        end
+                    end
                 end
                 root:CreateDivider()
+                root:CreateButton(L["Group & Raid Frames..."], function()
+                    SocialPanels:OpenGroupFramesSizerModal()
+                end)
+                if Compat.IsInGroup and Compat.IsInGroup() then
+                    local lootMenu = root:CreateButton(L["Loot Method"])
+                    if lootMenu and lootMenu.CreateRadio then
+                        PopulateGroupLootMenu(lootMenu)
+                    end
+                end
                 root:CreateButton(L["Broadcast Group to Clan & Friends"], function()
                     if ns.Clan and ns.Clan.PostSmartGroupFormation then
                         local okPost, reason = ns.Clan:PostSmartGroupFormation()
@@ -5911,8 +7390,18 @@ function SocialPanels:CreateGroupPanel(parent)
         end
 
         local useRaidGrid = (self._view == "current") and (comp and comp.inRaid) and (self._raidLayout ~= "list")
+        local showRaidGrid = (not isRunsView) and (not isBrowseView) and useRaidGrid
+        if not (comp and comp.inRaid) then
+            panel._raidSelectedMember = nil
+        end
+        if panel.raidToolbar then
+            panel.raidToolbar:SetShown(showRaidGrid)
+        end
+        if panel.raidSelBanner and (not showRaidGrid) then
+            panel.raidSelBanner:Hide()
+        end
         if panel.raidGrid then
-            panel.raidGrid:SetShown((not isRunsView) and (not isBrowseView) and useRaidGrid)
+            panel.raidGrid:SetShown(showRaidGrid)
         end
         if panel.runsView then
             panel.runsView:SetShown(isRunsView)
@@ -6082,6 +7571,11 @@ function SocialPanels:CreateGroupPanel(parent)
     ns:On("CLAN_UPDATED", function() QueueBrowseViewSync(true) end)
     ns:On("SOCIAL_UPDATED", function() QueueBrowseViewSync(true) end)
     ns:On("GROUP_UPDATED", function() QueueBrowseViewSync(true) end)
+    ns:On("SETTINGS_UPDATED", function()
+        if panel:IsShown() and panel._view == "current" and panel.raidGrid and panel.raidGrid:IsShown() and ns.Group and ns.Group.GetCompositionAnalysis then
+            UpdateRaidGridFrame(panel, ns.Group:GetCompositionAnalysis())
+        end
+    end)
 
     panel:RefreshTheme()
     return panel
@@ -15923,7 +17417,7 @@ function SocialPanels:CreateChatPanel(parent)
                     local unreadTargetEntry = active.lastReadBannerEntry or active.firstUnreadEntry
                     local unreadTargetTs = active.lastReadBannerTs or active.firstUnreadTs
                     local unreadBannerShown = canIncrementalAppend and (panel._renderedUnreadBannerShown == true) or false
-                    local maxRenderLines = (qFold ~= "") and 1000 or 400
+                    local maxRenderLines = (qFold ~= "") and 400 or 200
                     if cw.msgFrame.SetMaxLines then
                         cw.msgFrame:SetMaxLines(maxRenderLines)
                     end
@@ -16406,7 +17900,7 @@ function SocialPanels:CreateChatPanel(parent)
                     and math.max(0, (cw.msgFrame:GetTotalHeight() or 0) - (panel._pendingRestorePrevTotalH or 0))
                     or 0
                 if canIncrementalAppend and cw.msgFrame._isStreamViewport and cw.msgFrame.TrimOldestItems then
-                    local trimmedHub = cw.msgFrame:TrimOldestItems(360)
+                    local trimmedHub = cw.msgFrame:TrimOldestItems(180)
                     if trimmedHub > 0 and panel._msgTrackState and ns.Chat and ns.Chat.ShiftTrackedSections then
                         ns.Chat:ShiftTrackedSections(panel._msgTrackState, trimmedHub)
                     end
@@ -22621,6 +24115,17 @@ function SocialPanels:OpenFolderBatchModal(initialFolder)
     if folderBatchModal.Raise then folderBatchModal:Raise() end
 end
 
+function SocialPanels:TrimRuntimeCaches(hardTrim)
+    local vp = self._activeChatVp
+    if vp and vp.TrimMemory and ((not vp:IsShown()) or hardTrim) then
+        vp:TrimMemory()
+    end
+    local cp = self._chatPanel
+    if cp and cp.msgFrame and cp.msgFrame.TrimMemory and ((not cp:IsShown()) or hardTrim) then
+        cp.msgFrame:TrimMemory()
+    end
+end
+
 function SocialPanels:FlushActiveChatDraft()
     local panel = self._activeChatHubPanel
     if not (panel and panel._hubReplyInput and ns.Chat and ns.Chat.SetQuickReplyDraft) then
@@ -22667,6 +24172,19 @@ if Theme and Theme.RegisterListener then
                     Theme:SyncSubtreeLayers(m, 8)
                 end
             end
+        end
+    end)
+end
+
+ns:On("SETTINGS_UPDATED", function()
+    if SocialPanels.SyncGroupFrameHoverSizer then
+        SocialPanels:SyncGroupFrameHoverSizer()
+    end
+end)
+if C_Timer and C_Timer.After then
+    C_Timer.After(1.2, function()
+        if SocialPanels.SyncGroupFrameHoverSizer then
+            SocialPanels:SyncGroupFrameHoverSizer()
         end
     end)
 end

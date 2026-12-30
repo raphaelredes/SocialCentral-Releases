@@ -42,6 +42,9 @@ local PAGE_SIZE = 5
 local HUD_TRANSPARENT_ALPHA = 0.35
 
 local STANCE_RGB = {
+    PVP_KOS   = { 0.85, 0.25, 0.96 },
+    PVP_RISK  = { 0.98, 0.22, 0.22 },
+    PVP_ENEMY = { 0.96, 0.68, 0.24 },
     ENEMY     = { 0.96, 0.28, 0.28 },
     BLOCKED   = { 0.88, 0.22, 0.56 },
     WATCHLIST = { 1.00, 0.65, 0.20 },
@@ -50,10 +53,21 @@ local STANCE_RGB = {
     SAME      = { 0.98, 0.80, 0.24 },
 }
 
+local function IsPvpStance(stance)
+    return stance == "PVP_KOS" or stance == "PVP_RISK" or stance == "PVP_ENEMY"
+end
+
+local function GetOppositeFactionLabel()
+    local myFac = Compat and Compat.PlayerFaction and Compat.PlayerFaction() or nil
+    if myFac == "Horde" then return L["Alliance"] end
+    return L["Horde"]
+end
+
 local function GetSpotterTotalCount()
     if ns.Spotter and ns.Spotter.GetCounts then
         local _, _, _, total = ns.Spotter:GetCounts()
-        return total or 0
+        local pvpTot = (ns.Spotter.GetPvpCounts and ns.Spotter:GetPvpCounts()) or 0
+        return (total or 0) + (pvpTot or 0)
     end
     return 0
 end
@@ -433,6 +447,7 @@ local function ResolveSpotterContactState(entry)
     local canInvite = (targetName ~= nil and targetName ~= "")
         and (entry.stance ~= "ENEMY")
         and (entry.stance ~= "BLOCKED")
+        and (not IsPvpStance(entry.stance))
         and (not isMe)
         and (not inGroup)
         and (not isCrossFac)
@@ -449,6 +464,7 @@ local function OpenTargetContextMenu(anchor, entry)
         return
     end
 
+    local isPvpEntry = IsPvpStance(entry.stance)
     local canInvite, targetName, bnetAccId, isCrossFac, _, bnetName = ResolveSpotterContactState(entry)
     SpotterHUD._ownMenuOpen = true
     if SpotterHUD.NoteHudActivity then
@@ -456,7 +472,33 @@ local function OpenTargetContextMenu(anchor, entry)
     end
     MenuUtil.CreateContextMenu(anchor, function(_, root)
         root:CreateTitle(entry.displayName or "?")
-        if entry.stance == "BLOCKED" then
+        if isPvpEntry then
+            local pTag = (entry.stance == "PVP_KOS" and L["Priority (KoS)"])
+                or (entry.stance == "PVP_RISK" and L["High Risk"])
+                or L["PvP Enemy"]
+            root:CreateTitle("|cfff5ae3d" .. pTag .. "|r")
+            if entry.stance == "PVP_KOS" then
+                root:CreateButton(L["Remove Priority (KoS)"], function()
+                    if ns.Spotter and ns.Spotter.RemovePvpKoS then
+                        ns.Spotter:RemovePvpKoS(entry.key)
+                    end
+                    SpotterHUD:Refresh()
+                end)
+            else
+                root:CreateButton("|cffe066ff" .. L["Mark Priority (KoS)"] .. "|r", function()
+                    if ns.Spotter and ns.Spotter.AddPvpKoS then
+                        ns.Spotter:AddPvpKoS(entry.displayName, entry.classFile, entry.level, entry.zone, nil)
+                    end
+                    SpotterHUD:Refresh()
+                end)
+            end
+            root:CreateButton(L["Dismiss Target"], function()
+                if ns.Spotter and ns.Spotter.DismissTarget then
+                    ns.Spotter:DismissTarget(entry.key)
+                end
+                SpotterHUD:Refresh()
+            end)
+        elseif entry.stance == "BLOCKED" then
             local blkHead = (entry.blockSummary and entry.blockSummary ~= "" and entry.blockSummary)
                 or (entry.reason and entry.reason ~= "" and entry.reason)
                 or L["Blocked"]
@@ -477,7 +519,7 @@ local function OpenTargetContextMenu(anchor, entry)
             end)
         end
 
-        if entry.stance ~= "ENEMY" and entry.stance ~= "BLOCKED" and targetName then
+        if (not isPvpEntry) and entry.stance ~= "ENEMY" and entry.stance ~= "BLOCKED" and targetName then
             local chatModOn = (not Compat or not Compat.IsOfficialChatMode or not Compat.IsOfficialChatMode())
                 and (not Compat or not Compat.IsModuleEnabled or Compat.IsModuleEnabled("chat"))
             local scConfirmed = chatModOn and ns.Chat and ns.Chat.IsPlayerAddonConfirmed and ns.Chat:IsPlayerAddonConfirmed(entry.key or targetName, bnetAccId)
@@ -519,6 +561,7 @@ local function OpenTargetContextMenu(anchor, entry)
             end
         end
 
+        if not isPvpEntry then
         if ns.SocialPanels and ns.SocialPanels.PopulatePlayerQuickMenu then
             root:CreateDivider()
             ns.SocialPanels:PopulatePlayerQuickMenu(root, {
@@ -544,6 +587,7 @@ local function OpenTargetContextMenu(anchor, entry)
                     ns.Watchlist:Add(entry.displayName, entry.guild or "")
                 end
             end)
+        end
         end
 
         root:CreateDivider()
@@ -587,7 +631,7 @@ local function OpenTargetContextMenu(anchor, entry)
             end)
         end
 
-        if ns.Spotter and ns.Spotter.IsPlayerTracked then
+        if (not isPvpEntry) and ns.Spotter and ns.Spotter.IsPlayerTracked then
             local isTracked = ns.Spotter:IsPlayerTracked(entry.displayName, entry.guid)
             if isTracked and ns.Spotter.UntrackPlayer then
                 root:CreateButton(L["Stop Tracking on Radar"], function()
@@ -603,9 +647,11 @@ local function OpenTargetContextMenu(anchor, entry)
 
         if ns.Spotter and ns.Spotter.GetCounts then
             local eCnt, aCnt, sCnt, totCnt, _, wCnt, fCnt, bCnt = ns.Spotter:GetCounts()
-            if (totCnt or 0) > 1 or SpotterHUD.filterMode ~= "ALL" then
+            local pvpTot = (ns.Spotter.GetPvpCounts and ns.Spotter:GetPvpCounts()) or 0
+            local combinedTot = (totCnt or 0) + (pvpTot or 0)
+            if combinedTot > 1 or SpotterHUD.filterMode ~= "ALL" then
                 local filterMenu = root:CreateButton(L["Filter Radar"])
-                filterMenu:CreateRadio(string.format("%s (%d)", L["All"], totCnt or 0), function()
+                filterMenu:CreateRadio(string.format("%s (%d)", L["All"], combinedTot), function()
                     return (SpotterHUD.filterMode or "ALL") == "ALL"
                 end, function()
                     SpotterHUD.filterMode = "ALL"
@@ -613,6 +659,7 @@ local function OpenTargetContextMenu(anchor, entry)
                     SpotterHUD:Refresh()
                 end)
                 local catSpecs = {
+                    { "PVP", L["PvP"], pvpTot or 0 },
                     { "ENEMY", L["Enemy Clan"], eCnt or 0 },
                     { "BLOCKED", L["Blocked"], bCnt or 0 },
                     { "WATCHLIST", L["Watchlist"], wCnt or 0 },
@@ -1167,7 +1214,8 @@ local function UpdateSpotterNavBar(f, allTargets, activeIdx, totalCount, p)
 
     if navBar.filterBtn then
         if hasFilter then
-            local fTag = activeFilter == "ENEMY" and L["ENEMY"]
+            local fTag = activeFilter == "PVP" and L["PvP"]
+                or (activeFilter == "ENEMY" and L["ENEMY"])
                 or (activeFilter == "BLOCKED" and L["BLOCKED"])
                 or (activeFilter == "WATCHLIST" and L["WATCHLIST"])
                 or (activeFilter == "FRIEND" and L["FRIEND"])
@@ -1484,8 +1532,8 @@ function SpotterHUD:BuildFrame()
         local helpBtn = Theme:CreateHelpButton(
             f,
             L["Target Radar & Proximity Tracking"],
-            L["The Target Radar detects nearby Watchlist, Friends, Allies, Same-Guild, Enemies, and Blocked players, displays live distance and nameplate tags, and remembers targets you closed for a few minutes before alerting again."],
-            L["Left-click the Radar pill to target and expand quick actions; right-click to Whisper, Invite, check /who, or filter by category; scroll wheel or numbers switch targets. Idle targets turn transparent and auto-hide shortly after (hovering restores opacity). Closing [X] snoozes shown targets immediately."],
+            L["Detects nearby Watchlist, Friends, Allies, Same-Guild, Enemies, Blocked players, and opposite-faction threats on PvP realms (outside dungeons and sanctuaries), showing live range and compact badges. Closing [X] snoozes already shown targets briefly before alerting again."],
+            L["Left-click the Radar pill outside combat to target and open quick actions; right-click for Whisper, /who location check, Diplomacy, Priority (KoS) marks, or Category Filters (press V to toggle enemy nameplates)."],
             19,
             { target = f }
         )
@@ -1510,6 +1558,9 @@ function SpotterHUD:BuildFrame()
                 local e = SpotterHUD._compassEntry
                 local stance = e and e.stance
                 local catMap = {
+                    PVP_KOS = { key = "spotterPvpDetectEnabled", lbl = L["Only World PvP Alerts"] },
+                    PVP_RISK = { key = "spotterPvpDetectEnabled", lbl = L["Only World PvP Alerts"] },
+                    PVP_ENEMY = { key = "spotterPvpDetectEnabled", lbl = L["Only World PvP Alerts"] },
                     ENEMY = { key = "spotterNotifyEnemy", lbl = L["Only Enemy Guild Alerts"] },
                     ALLY = { key = "spotterNotifyAlly", lbl = L["Only Ally Guild Alerts"] },
                     WATCHLIST = { key = "spotterNotifyWatchlist", lbl = L["Only Watchlist Alerts"] },
@@ -1675,7 +1726,7 @@ function SpotterHUD:BuildFrame()
             elseif ns.UI and ns.UI.OpenDiplomacyModal then
                 ns.UI:OpenDiplomacyModal(e.guild, e.stance, nil)
             end
-        elseif e.stance == "BLOCKED" then
+        elseif e.stance == "BLOCKED" or IsPvpStance(e.stance) then
             if ns.Spotter and ns.Spotter.DismissTarget then
                 ns.Spotter:DismissTarget(e.key)
             end
@@ -1696,7 +1747,15 @@ function SpotterHUD:BuildFrame()
         local e = SpotterHUD._compassEntry
         if not e then return end
         local key = e.key or e.displayName
-        if e.stance == "BLOCKED" then
+        if IsPvpStance(e.stance) then
+            if e.stance == "PVP_KOS" then
+                if ns.Spotter and ns.Spotter.RemovePvpKoS then
+                    ns.Spotter:RemovePvpKoS(key)
+                end
+            elseif ns.Spotter and ns.Spotter.AddPvpKoS then
+                ns.Spotter:AddPvpKoS(e.displayName, e.classFile, e.level, e.zone, nil)
+            end
+        elseif e.stance == "BLOCKED" then
             local store = ns.Store
             local blkNow = store and store.GetBlockDetails and store:GetBlockDetails(key, L, e.displayName) or nil
             if (store and store.IsAccountIgnored and store:IsAccountIgnored(key))
@@ -2407,7 +2466,10 @@ local function ApplyHUDEntryIdentity(f, entry)
         f._lastNameLvl = lvlVal
         f._lastNameNick = nickVal
         f._lastNameFav = favVal
-        local stanceTag = stanceVal == "ENEMY" and L["ENEMY"]
+        local stanceTag = stanceVal == "PVP_KOS" and (L["KoS"] or "KoS")
+            or (stanceVal == "PVP_RISK" and "PvP!")
+            or (stanceVal == "PVP_ENEMY" and "PvP")
+            or (stanceVal == "ENEMY" and L["ENEMY"])
             or (stanceVal == "BLOCKED" and L["BLOCKED"])
             or (stanceVal == "WATCHLIST" and L["WATCHLIST"])
             or (stanceVal == "FRIEND" and L["FRIEND"])
@@ -2421,9 +2483,26 @@ local function ApplyHUDEntryIdentity(f, entry)
     end
 
     if f.compassBar.subFs then
-        local guildAndLoc = entry.guild and ("<" .. entry.guild .. ">") or ""
-        if entry.locationText and entry.locationText ~= "" then
-            guildAndLoc = (guildAndLoc ~= "") and (guildAndLoc .. " · " .. entry.locationText) or entry.locationText
+        local guildAndLoc
+        if IsPvpStance(stanceVal) then
+            local _, pvpOnScr = 0, 0
+            if ns.Spotter and ns.Spotter.GetPvpCounts then
+                _, pvpOnScr = ns.Spotter:GetPvpCounts()
+            end
+            local denseThresh = (ns.Spotter and ns.Spotter._pvpDensityThreshold) or 6
+            if (pvpOnScr or 0) >= denseThresh then
+                guildAndLoc = string.format(L["%s nearby: %d"], GetOppositeFactionLabel(), pvpOnScr)
+            else
+                guildAndLoc = (entry.reason and entry.reason ~= "" and entry.reason) or ""
+                if entry.locationText and entry.locationText ~= "" then
+                    guildAndLoc = (guildAndLoc ~= "") and (guildAndLoc .. " · " .. entry.locationText) or entry.locationText
+                end
+            end
+        else
+            guildAndLoc = entry.guild and ("<" .. entry.guild .. ">") or ""
+            if entry.locationText and entry.locationText ~= "" then
+                guildAndLoc = (guildAndLoc ~= "") and (guildAndLoc .. " · " .. entry.locationText) or entry.locationText
+            end
         end
         if f.compassBar._lastSubText ~= guildAndLoc then
             f.compassBar._lastSubText = guildAndLoc
@@ -2441,15 +2520,26 @@ function SpotterHUD:UpdateTargetVisuals()
 
     local spotter = ns.Spotter
     local entriesMap = spotter and spotter.entries
+    local pvpMap = spotter and spotter.pvpEntries
     local prevKey = self._compassEntry and self._compassEntry.key
     local currentTargetGuid, tLookupKey, tFirstName, tSurname = ReadCurrentTargetIdentity()
     local entry = self._compassEntry
     local targetedMatch
-    if (currentTargetGuid or tLookupKey) and entriesMap then
-        for _, cand in pairs(entriesMap) do
-            if IsEntryCurrentlyTargeted(cand, currentTargetGuid, tLookupKey, tFirstName, tSurname) then
-                targetedMatch = cand
-                break
+    if currentTargetGuid or tLookupKey then
+        if entriesMap then
+            for _, cand in pairs(entriesMap) do
+                if IsEntryCurrentlyTargeted(cand, currentTargetGuid, tLookupKey, tFirstName, tSurname) then
+                    targetedMatch = cand
+                    break
+                end
+            end
+        end
+        if not targetedMatch and pvpMap then
+            for _, cand in pairs(pvpMap) do
+                if IsEntryCurrentlyTargeted(cand, currentTargetGuid, tLookupKey, tFirstName, tSurname) then
+                    targetedMatch = cand
+                    break
+                end
             end
         end
     end
@@ -2457,8 +2547,8 @@ function SpotterHUD:UpdateTargetVisuals()
         entry = targetedMatch
         self._compassEntry = targetedMatch
         self.focusedKey = targetedMatch.key
-    elseif entry and entriesMap and entriesMap[entry.key] then
-        entry = entriesMap[entry.key]
+    elseif entry and ((entriesMap and entriesMap[entry.key]) or (pvpMap and pvpMap[entry.key])) then
+        entry = (entriesMap and entriesMap[entry.key]) or (pvpMap and pvpMap[entry.key])
     else
         local allTargets = spotter and spotter:GetActiveTargets(self.filterMode or "ALL") or {}
         entry = allTargets[1]
@@ -2491,7 +2581,10 @@ function SpotterHUD:UpdateTargetVisuals()
                 cf.stanceBar:SetColorTexture(stanceRgb[1], stanceRgb[2], stanceRgb[3], 1)
             end
         end
-        local stanceTag = stanceVal == "ENEMY" and L["ENEMY"]
+        local stanceTag = stanceVal == "PVP_KOS" and (L["KoS"] or "KoS")
+            or (stanceVal == "PVP_RISK" and "PvP!")
+            or (stanceVal == "PVP_ENEMY" and "PvP")
+            or (stanceVal == "ENEMY" and L["ENEMY"])
             or (stanceVal == "BLOCKED" and L["BLOCKED"])
             or (stanceVal == "WATCHLIST" and L["WATCHLIST"])
             or (stanceVal == "FRIEND" and L["FRIEND"])
@@ -2545,7 +2638,9 @@ function SpotterHUD:Refresh()
     local _, _, _, totalAllCount = 0, 0, 0, 0
     local allTargets = {}
     if spotter then
-        _, _, _, totalAllCount = spotter:GetCounts()
+        local _, _, _, socialAll = spotter:GetCounts()
+        local pvpAll = (spotter.GetPvpCounts and spotter:GetPvpCounts()) or 0
+        totalAllCount = (socialAll or 0) + (pvpAll or 0)
         allTargets = spotter:GetActiveTargets(self.filterMode or "ALL")
     end
     local totalCount = #allTargets
@@ -2707,7 +2802,7 @@ function SpotterHUD:Refresh()
             f.actionPanel._lastPromptText = noteStr
             f.actionPanel.promptFs:SetText(noteStr)
         end
-        local baseKey = (stanceVal == "ENEMY" and "ENEMY") or (stanceVal == "BLOCKED" and "BLOCKED") or "DEFAULT"
+        local baseKey = IsPvpStance(stanceVal) and "PVP" or ((stanceVal == "ENEMY" and "ENEMY") or (stanceVal == "BLOCKED" and "BLOCKED") or "DEFAULT")
         local lookupId = compassEntry.key or compassEntry.displayName
         local isWatchedNow = (baseKey == "DEFAULT" and lookupId and ns.Watchlist and ns.Watchlist.IsWatched and ns.Watchlist:IsWatched(lookupId)) == true
         local store = ns.Store
@@ -2715,11 +2810,22 @@ function SpotterHUD:Refresh()
             and ((store.GetResolvedSocialMeta and store:GetResolvedSocialMeta(lookupId)) or (store.GetSocialMeta and store:GetSocialMeta(lookupId)))
             or nil
         local isAvoidNow = (curMetaRadar and curMetaRadar.flag == "AVOID") == true
-        local layoutKey = baseKey .. ":" .. ((baseKey == "ENEMY") and (isAvoidNow and "A" or "N") or ((baseKey == "DEFAULT") and (isWatchedNow and "W" or "N") or "B"))
+        local layoutKey = baseKey .. ":" .. ((baseKey == "PVP") and (stanceVal == "PVP_KOS" and "K" or "P") or ((baseKey == "ENEMY") and (isAvoidNow and "A" or "N") or ((baseKey == "DEFAULT") and (isWatchedNow and "W" or "N") or "B")))
         if f.actionPanel._lastLayoutStance ~= layoutKey then
             f.actionPanel._lastLayoutStance = layoutKey
             local rowBtns = {}
-            if baseKey == "ENEMY" then
+            if baseKey == "PVP" then
+                if f.actionPanel.whisperBtn then f.actionPanel.whisperBtn:Hide() end
+                if f.actionPanel.scoutBtn then f.actionPanel.scoutBtn:Hide() end
+                if f.actionPanel.inviteBtn then
+                    Theme:SetButtonText(f.actionPanel.inviteBtn, L["Dismiss Target"])
+                    rowBtns[#rowBtns + 1] = f.actionPanel.inviteBtn
+                end
+                if f.actionPanel.watchBtn then
+                    Theme:SetButtonText(f.actionPanel.watchBtn, stanceVal == "PVP_KOS" and L["Remove Priority (KoS)"] or L["Mark Priority (KoS)"])
+                    rowBtns[#rowBtns + 1] = f.actionPanel.watchBtn
+                end
+            elseif baseKey == "ENEMY" then
                 if f.actionPanel.whisperBtn then f.actionPanel.whisperBtn:Hide() end
                 if f.actionPanel.scoutBtn then
                     Theme:SetButtonText(f.actionPanel.scoutBtn, L["Scout Alert"])
@@ -2985,15 +3091,15 @@ function SpotterHUD:ShowRadarTutorial(forceShow)
         steps = {
             {
                 title = L["Target Radar"],
-                text = L["Detects nearby Watchlist, Friends, Allies, Same-Guild, Enemies, and Blocked players, showing live range and nameplate badges. Closing [X] snoozes already shown targets for a few minutes before alerting again."],
+                text = L["Detects nearby Watchlist, Friends, Allies, Same-Guild, Enemies, Blocked players, and opposite-faction threats on PvP realms (outside dungeons and sanctuaries), showing live range and compact badges. Closing [X] snoozes already shown targets briefly before alerting again."],
             },
             {
                 title = L["Target Radar Controls"],
-                text = L["Left-click the Radar pill outside combat to target and open quick actions; right-click for Whisper, /who location check, Diplomacy, or Category Filters; scroll wheel or numbers switch targets."],
+                text = L["Left-click the Radar pill outside combat to target and open quick actions; right-click for Whisper, /who location check, Diplomacy, Priority (KoS) marks, or Category Filters (press V to toggle enemy nameplates)."],
             },
             {
-                title = L["Auto Transparency & Hiding"],
-                text = L["Idle targets gently turn transparent and auto-hide shortly after so they never stay stuck on screen. Hover or click anytime to wake them back up."],
+                title = L["Crowd Density & Auto-Hide"],
+                text = L["When 6 or more opposite-faction enemies are visible, common badges collapse into a compact counter so crowds stay readable. Idle targets fade and auto-hide shortly after; hover or click anytime to wake them."],
             },
         },
         onSkip = DisableSpotterRadarWithNotice,

@@ -6472,7 +6472,7 @@ local function AdaptHexColor(hex)
     else
         out = "|cff" .. hex
     end
-    if ADAPTED_HEX_COUNT >= 128 then
+    if ADAPTED_HEX_COUNT >= 64 then
         ADAPTED_HEX_CACHE = {}
         ADAPTED_HEX_COUNT = 0
     end
@@ -13636,13 +13636,13 @@ do
                 if ln then
                     ln.msgIdx, ln.threadKey, ln.ts, ln.text = nil, nil, nil, nil
                     ln.isHeader, ln.isContinuation, ln.xOffset, ln.textWidth, ln.naturalTextW, ln.yOffset, ln.height, ln.wrappedRows = nil, nil, nil, nil, nil, nil, nil, nil
-                    if ePool and #ePool < 120 then
+                    if ePool and #ePool < 48 then
                         ePool[#ePool + 1] = ln
                     end
                     lines[j] = nil
                 end
             end
-            if #vp._linesArrPool < 60 then
+            if #vp._linesArrPool < 24 then
                 vp._linesArrPool[#vp._linesArrPool + 1] = lines
             end
         end
@@ -13650,7 +13650,7 @@ do
         it.text, it.isGroup, it.isUnread, it.isNotice, it.accentRgb, it.r, it.g, it.b = nil, nil, nil, nil, nil, nil, nil, nil
         it.isOtherAddon, it.sourceAddon = nil, nil
         it.yTop, it.yBottom, it.height, it.textHeight, it.bubbleW, it.bubbleTextW = nil, nil, nil, nil, nil, nil
-        if vp._itemPool and #vp._itemPool < 60 then
+        if vp._itemPool and #vp._itemPool < 24 then
             vp._itemPool[#vp._itemPool + 1] = it
         end
     end
@@ -13704,7 +13704,7 @@ do
             local bucket = cacheTbl[cacheBucketKey]
             if not bucket then
                 local bCount = cacheTbl._bucketCount or 0
-                if bCount >= 3 then
+                if bCount >= 2 then
                     for oldKey in pairs(cacheTbl) do
                         cacheTbl[oldKey] = nil
                     end
@@ -13717,7 +13717,7 @@ do
                 cacheTbl._counts[cacheBucketKey] = 0
             end
             local cnt = cacheTbl._counts[cacheBucketKey] or 0
-            if cnt >= 150 then
+            if cnt >= 80 then
                 bucket = {}
                 cacheTbl[cacheBucketKey] = bucket
                 cnt = 0
@@ -14158,6 +14158,8 @@ do
         vp._itemPool = {}
         vp._linesArrPool = {}
         vp._lineEntryPool = {}
+        Theme._streamViewports = Theme._streamViewports or setmetatable({}, { __mode = "k" })
+        Theme._streamViewports[vp] = true
 
         local dragScrollActive = false
         local dragLastY = 0
@@ -16894,6 +16896,194 @@ function Theme:GetBubbleStyleSpec(opts)
     return fr, fg, fb, sr, sg, sb, sheenA
 end
 
+--- Attach a lightweight, uniform parent-alpha idle/hover/combat fade controller (0ms idle CPU).
+function Theme:AttachIdleFadeController(frame, opts)
+    if not (frame and type(opts) == "table") then return nil end
+    if frame._scIdleFadeCtrl then
+        return frame._scIdleFadeCtrl
+    end
+    local ctrl = {
+        frame = frame,
+        driver = CreateFrame("Frame", nil, frame),
+        idleAlpha = tonumber(opts.idleAlpha) or 0.40,
+        delaySec = math.max(0, tonumber(opts.delaySec) or 1.5),
+        fadeInSpeed = tonumber(opts.fadeInSpeed) or 8.0,
+        fadeOutSpeed = tonumber(opts.fadeOutSpeed) or 2.8,
+        curAlpha = 1.0,
+        targetAlpha = 1.0,
+        lastActiveMono = 0,
+        timer = nil,
+    }
+    ctrl.driver:Hide()
+
+    local function SafeIsMenuOpen()
+        local mgr = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager() or nil
+        if mgr and ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(mgr, "IsAnyMenuOpen") == true then
+            return true
+        end
+        return false
+    end
+
+    local function CancelTimer()
+        if ctrl.timer and ctrl.timer.Cancel then
+            pcall(ctrl.timer.Cancel, ctrl.timer)
+        end
+        ctrl.timer = nil
+    end
+
+    local function StopDriver()
+        ctrl.driver:SetScript("OnUpdate", nil)
+        ctrl.driver:Hide()
+    end
+
+    local function IsTargetHovered()
+        if frame._scDragging or frame._scResizing then return true end
+        if ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(frame, "IsMouseOver") == true then
+            return true
+        end
+        return false
+    end
+
+    local function ComputeWantOpaque()
+        local enabled = (type(opts.isEnabled) ~= "function") or (opts.isEnabled() == true)
+        if not enabled then
+            return true, false, false
+        end
+        local menuAnyOpen = SafeIsMenuOpen()
+        if (not menuAnyOpen) and type(opts.clearOwnMenu) == "function" then
+            opts.clearOwnMenu()
+        end
+        local hov = IsTargetHovered()
+        if hov or (opts.keepOpaqueOnMenu ~= false and menuAnyOpen and opts.isOwnMenuOpen and opts.isOwnMenuOpen() == true) then
+            return true, true, hov
+        end
+        if type(opts.shouldStayOpaque) == "function" and opts.shouldStayOpaque() == true then
+            return true, true, false
+        end
+        return false, true, false
+    end
+
+    local function ScheduleCheck(waitSec)
+        CancelTimer()
+        if not (C_Timer and C_Timer.NewTimer) then return end
+        ctrl.timer = C_Timer.NewTimer(math.max(0.08, waitSec), function()
+            ctrl.timer = nil
+            ctrl:Wake(false)
+        end)
+    end
+
+    ctrl._onUpdateFn = function(_, elapsed)
+        if not (frame.IsShown and frame:IsShown()) then
+            StopDriver()
+            CancelTimer()
+            return
+        end
+        local dt = math.min(0.10, math.max(0.001, elapsed or 0.016))
+        local want = ctrl.targetAlpha
+        local cur = ctrl.curAlpha
+        if math.abs(cur - want) <= 0.008 then
+            cur = want
+            ctrl.curAlpha = cur
+            frame:SetAlpha(cur)
+            StopDriver()
+            local _, fadeOn = ComputeWantOpaque()
+            if fadeOn and cur >= 0.999 then
+                ScheduleCheck(0.25)
+            end
+            return
+        end
+        local speed = (cur < want) and ctrl.fadeInSpeed or ctrl.fadeOutSpeed
+        local step = math.min(0.20, math.max(0.008, dt * speed))
+        if cur < want then
+            cur = math.min(want, cur + step)
+        else
+            cur = math.max(want, cur - step)
+        end
+        ctrl.curAlpha = cur
+        frame:SetAlpha(cur)
+    end
+
+    function ctrl:Wake(instant)
+        if not (frame.IsShown and frame:IsShown()) then
+            CancelTimer()
+            StopDriver()
+            return
+        end
+        local now = (GetTime and GetTime()) or 0
+        local wantOpaque, fadeOn, isHov = ComputeWantOpaque()
+        if not fadeOn then
+            CancelTimer()
+            self.targetAlpha = 1.0
+            if instant or math.abs(self.curAlpha - 1.0) <= 0.008 then
+                self.curAlpha = 1.0
+                frame:SetAlpha(1.0)
+                StopDriver()
+            else
+                self.driver:Show()
+                self.driver:SetScript("OnUpdate", self._onUpdateFn)
+            end
+            return
+        end
+        if wantOpaque then
+            self.lastActiveMono = now
+            self.targetAlpha = 1.0
+            if instant or math.abs(self.curAlpha - 1.0) <= 0.008 then
+                self.curAlpha = 1.0
+                frame:SetAlpha(1.0)
+                StopDriver()
+            else
+                self.driver:Show()
+                self.driver:SetScript("OnUpdate", self._onUpdateFn)
+            end
+            ScheduleCheck(isHov and 0.28 or 0.85)
+            return
+        end
+        if self.lastActiveMono <= 0 then
+            self.lastActiveMono = now
+        end
+        local idleFor = math.max(0, now - self.lastActiveMono)
+        local remain = self.delaySec - idleFor
+        if (not instant) and remain > 0.02 then
+            self.targetAlpha = 1.0
+            if math.abs(self.curAlpha - 1.0) > 0.008 then
+                self.driver:Show()
+                self.driver:SetScript("OnUpdate", self._onUpdateFn)
+            end
+            ScheduleCheck(remain)
+            return
+        end
+        CancelTimer()
+        self.targetAlpha = self.idleAlpha
+        if instant or math.abs(self.curAlpha - self.idleAlpha) <= 0.008 then
+            self.curAlpha = self.idleAlpha
+            frame:SetAlpha(self.idleAlpha)
+            StopDriver()
+        else
+            self.driver:Show()
+            self.driver:SetScript("OnUpdate", self._onUpdateFn)
+        end
+    end
+
+    frame:HookScript("OnHide", function()
+        CancelTimer()
+        StopDriver()
+        ctrl.curAlpha = 1.0
+        ctrl.targetAlpha = 1.0
+        ctrl.lastActiveMono = 0
+        if frame.SetAlpha then
+            frame:SetAlpha(1.0)
+        end
+    end)
+
+    frame:HookScript("OnShow", function()
+        ctrl.lastActiveMono = (GetTime and GetTime()) or 0
+        ctrl:Wake(false)
+    end)
+
+    frame._scIdleFadeCtrl = ctrl
+    return ctrl
+end
+
 --- Hide all SocialCentral overlays, HUDs, popups, and official-window UI overlays when the user disables the addon in-game.
 local muteChoiceModal
 
@@ -17156,6 +17346,9 @@ function Theme:HideAllOverlaysForDisable()
         "SocialCentralCommandsModal",
         "SocialCentralGuideFrame",
         "SocialCentralHistoryModal",
+        "SocialCentralGroupFramesPreview",
+        "SocialCentralGroupFrameHoverSizer",
+        "SocialCentralGroupFramesSizerModal",
         "SocialCentralSpotterFrame",
         "SocialCentralSpotterCombatArrow",
         "SocialCentralUtilityAlertsFrame",
@@ -17285,6 +17478,18 @@ function Theme:HideAllOverlaysForDisable()
     if ns.SkillComboUI and ns.SkillComboUI.SyncAll then
         pcall(ns.SkillComboUI.SyncAll, ns.SkillComboUI)
     end
+    if ns.SocialPanels and ns.SocialPanels.HideGroupFramesPreview then
+        pcall(ns.SocialPanels.HideGroupFramesPreview, ns.SocialPanels)
+    end
+    if ns.SocialPanels and ns.SocialPanels.HideGroupFrameHoverSizer then
+        pcall(ns.SocialPanels.HideGroupFrameHoverSizer, ns.SocialPanels)
+    end
+    if ns.Group and ns.Group.ApplyOfficialFrameScales then
+        pcall(ns.Group.ApplyOfficialFrameScales, ns.Group, true)
+    end
+    if ns.Group and ns.Group.SyncQuestTrackerAutoCollapse then
+        pcall(ns.Group.SyncQuestTrackerAutoCollapse, ns.Group, true)
+    end
 end
 
 --- Quarantine and clean up an aborted frame construction so zombie empty windows never persist.
@@ -17340,4 +17545,28 @@ function Theme:BuildAtomicFrame(globalName, createFn, buildFn, rollbackFn)
         pcall(rollbackFn, candidate)
     end
     return nil
+end
+
+function Theme:TrimRuntimeCaches(hardTrim)
+    if ADAPTED_HEX_COUNT > (hardTrim and 1 or 48) then
+        ADAPTED_HEX_CACHE = {}
+        ADAPTED_HEX_COUNT = 0
+    end
+    if hardTrim and type(self._classBarColorCache) == "table" then
+        self._classBarColorCache = {}
+    end
+    if type(self._streamViewports) == "table" then
+        for vp in pairs(self._streamViewports) do
+            if vp and vp.TrimMemory then
+                local shown = false
+                if vp.IsShown then
+                    local okS, sVal = pcall(vp.IsShown, vp)
+                    shown = okS and (sVal == true)
+                end
+                if (not shown) or hardTrim then
+                    vp:TrimMemory()
+                end
+            end
+        end
+    end
 end

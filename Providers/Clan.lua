@@ -17,11 +17,11 @@ local Clan = {
     MIN_SEND_INTERVAL = 5,
     VERSION_MIN_INTERVAL = 60,
     MAX_PAYLOAD_BYTES = 240,
-    MAX_EXTERNAL_LFG = 40,
-    MAX_GLOBAL_CHAT_LFG = 35,
-    MAX_ROSTER_HISTORY = 150,
-    MAX_PASSIVE_PROFS = 100,
-    PASSIVE_PROF_TTL = 6 * 3600,
+    MAX_EXTERNAL_LFG = 25,
+    MAX_GLOBAL_CHAT_LFG = 25,
+    MAX_ROSTER_HISTORY = 60,
+    MAX_PASSIVE_PROFS = 50,
+    PASSIVE_PROF_TTL = 1800,
     lastSyncSentAt = 0,
     lastAlfgSentAt = 0,
     lastAlfgRelayAt = 0,
@@ -5172,7 +5172,7 @@ function Clan:RecordGuildRecipeMatch(lookupKey, displayName, profCode, itemID, s
 
     local totalEntries = 0
     for _ in pairs(bucket.recipesCache) do totalEntries = totalEntries + 1 end
-    if totalEntries >= 220 and not bucket.recipesCache[rKey] then
+    if totalEntries >= 100 and not bucket.recipesCache[rKey] then
         local oldestKey, oldestTs = nil, math.huge
         for k, v in pairs(bucket.recipesCache) do
             local ts = (type(v) == "table" and tonumber(v.updatedAt)) or 0
@@ -13515,14 +13515,14 @@ end
 
 function Clan:GetRosterHistoryLimit()
     local raw = ns.db and ns.db.settings and tonumber(ns.db.settings.clanRosterHistoryLimit)
-    local lim = raw and math.floor(raw) or (Clan.MAX_ROSTER_HISTORY or 150)
-    if lim < 25 then lim = 25 elseif lim > 1000 then lim = 1000 end
+    local lim = raw and math.floor(raw) or (Clan.MAX_ROSTER_HISTORY or 60)
+    if lim < 25 then lim = 25 elseif lim > 200 then lim = 200 end
     return lim
 end
 
 function Clan:SetRosterHistoryLimit(limit)
-    local lim = math.floor(tonumber(limit) or 150)
-    if lim < 25 then lim = 25 elseif lim > 1000 then lim = 1000 end
+    local lim = math.floor(tonumber(limit) or 60)
+    if lim < 25 then lim = 25 elseif lim > 200 then lim = 200 end
     if ns.db and ns.db.settings then
         ns.db.settings.clanRosterHistoryLimit = lim
     end
@@ -13821,8 +13821,9 @@ function Clan:TrimBrowseUiMemory()
     end
 end
 
-function Clan:TrimRuntimeCaches()
+function Clan:TrimRuntimeCaches(hardTrim)
     local nowEpoch = time()
+    local nowMono = (GetTime and GetTime()) or 0
     local uiVisible = IsClanOrLFGVisible()
     if type(self.lfgAlertCooldowns) == "table" then
         for k, ts in pairs(self.lfgAlertCooldowns) do
@@ -13830,7 +13831,7 @@ function Clan:TrimRuntimeCaches()
                 self.lfgAlertCooldowns[k] = nil
             end
         end
-        if next(self.lfgAlertCooldowns) == nil then self.lfgAlertCooldowns = {} end
+        if next(self.lfgAlertCooldowns) == nil or hardTrim then self.lfgAlertCooldowns = {} end
     end
     if type(self.lfgWatcherCooldowns) == "table" then
         for k, ts in pairs(self.lfgWatcherCooldowns) do
@@ -13838,20 +13839,21 @@ function Clan:TrimRuntimeCaches()
                 self.lfgWatcherCooldowns[k] = nil
             end
         end
-        if next(self.lfgWatcherCooldowns) == nil then self.lfgWatcherCooldowns = {} end
+        if next(self.lfgWatcherCooldowns) == nil or hardTrim then self.lfgWatcherCooldowns = {} end
     end
     if type(self.globalChatLFG) == "table" and next(self.globalChatLFG) ~= nil then
-        PruneAndBoundByTimestamp(self.globalChatLFG, self.MAX_GLOBAL_CHAT_LFG or 35, 600, nowEpoch)
+        PruneAndBoundByTimestamp(self.globalChatLFG, hardTrim and 12 or (self.MAX_GLOBAL_CHAT_LFG or 25), hardTrim and 180 or 420, nowEpoch)
     elseif type(self.globalChatLFG) == "table" then
         self.globalChatLFG = {}
     end
     if type(self.externalLFG) == "table" and next(self.externalLFG) ~= nil then
-        PruneAndBoundByTimestamp(self.externalLFG, self.MAX_EXTERNAL_LFG or 40, 1800, nowEpoch)
+        PruneAndBoundByTimestamp(self.externalLFG, hardTrim and 15 or (self.MAX_EXTERNAL_LFG or 25), hardTrim and 600 or 1200, nowEpoch)
     elseif type(self.externalLFG) == "table" then
         self.externalLFG = {}
     end
     if type(self.officialLfgCache) == "table" and next(self.officialLfgCache) ~= nil then
-        PruneAndBoundByTimestamp(self.officialLfgCache, uiVisible and 120 or 80, uiVisible and 240 or 180, nowEpoch)
+        local offCap = (hardTrim and not uiVisible) and 20 or (uiVisible and 100 or 50)
+        PruneAndBoundByTimestamp(self.officialLfgCache, offCap, uiVisible and 240 or 120, nowEpoch)
         if type(self._officialByResId) == "table" then
             for rid, cached in pairs(self._officialByResId) do
                 if type(cached) ~= "table" or self.officialLfgCache[cached.lookupKey] ~= cached then
@@ -13865,7 +13867,8 @@ function Clan:TrimRuntimeCaches()
         self._officialByResId = {}
     end
     if type(self.lfgPlayerInfoByLookup) == "table" and next(self.lfgPlayerInfoByLookup) ~= nil then
-        PruneAndBoundByTimestamp(self.lfgPlayerInfoByLookup, uiVisible and 120 or 60, 900, nowEpoch)
+        local piCap = (hardTrim and not uiVisible) and 20 or (uiVisible and 80 or 40)
+        PruneAndBoundByTimestamp(self.lfgPlayerInfoByLookup, piCap, 600, nowEpoch)
         local recount = 0
         for _ in pairs(self.lfgPlayerInfoByLookup) do recount = recount + 1 end
         self._lfgPlayerInfoCount = recount
@@ -13873,6 +13876,87 @@ function Clan:TrimRuntimeCaches()
     elseif type(self.lfgPlayerInfoByLookup) == "table" then
         self.lfgPlayerInfoByLookup = {}
         self._lfgPlayerInfoCount = 0
+    end
+    if type(self.seenAllianceRelay) == "table" then
+        for k, ts in pairs(self.seenAllianceRelay) do
+            if (nowMono - (tonumber(ts) or 0)) > 180 then
+                self.seenAllianceRelay[k] = nil
+            end
+        end
+        if next(self.seenAllianceRelay) == nil then self.seenAllianceRelay = {} end
+    end
+    if type(self.signupAlertCooldowns) == "table" then
+        for k, ts in pairs(self.signupAlertCooldowns) do
+            if (nowMono - (tonumber(ts) or 0)) > 60 then
+                self.signupAlertCooldowns[k] = nil
+            end
+        end
+        if next(self.signupAlertCooldowns) == nil then self.signupAlertCooldowns = {} end
+    end
+    if type(self.scoutAlertCooldowns) == "table" then
+        for k, ts in pairs(self.scoutAlertCooldowns) do
+            if (nowMono - (tonumber(ts) or 0)) > 60 then
+                self.scoutAlertCooldowns[k] = nil
+            end
+        end
+        if next(self.scoutAlertCooldowns) == nil then self.scoutAlertCooldowns = {} end
+    end
+    if type(self.passiveChatProfs) == "table" then
+        local maxAge = self.PASSIVE_PROF_TTL or 1800
+        local pCnt = 0
+        for k, rec in pairs(self.passiveChatProfs) do
+            if type(rec) ~= "table" or (nowEpoch - (tonumber(rec.ts or rec.updatedAt) or 0)) > maxAge then
+                self.passiveChatProfs[k] = nil
+            else
+                pCnt = pCnt + 1
+            end
+        end
+        if pCnt == 0 or (hardTrim and pCnt > 25) then
+            self.passiveChatProfs = {}
+        end
+    end
+    if type(self.peerVersions) == "table" then
+        local vc = 0
+        for _ in pairs(self.peerVersions) do vc = vc + 1 end
+        if vc > (hardTrim and 100 or 200) then
+            self.peerVersions = {}
+        end
+    end
+    if type(self.peerChatSources) == "table" then
+        local sc = 0
+        for _ in pairs(self.peerChatSources) do sc = sc + 1 end
+        if sc > (hardTrim and 100 or 200) then
+            self.peerChatSources = {}
+        end
+    end
+    local clanRoot = ns.db and ns.db.clan
+    if type(clanRoot) == "table" then
+        local curScope = (Store and Store._clanScopeCached and not Store._clanScopeCached:find("::_noguild", 1, true)) and Store._clanScopeCached or nil
+        if (not curScope or curScope == "") and Compat and Compat.ScopeKey and Compat.Plain and Compat.GuildName then
+            local gNow = Compat.GuildName()
+            if type(gNow) == "string" and gNow ~= "" then
+                curScope = Compat.ScopeKey() .. "::" .. Compat.Plain(gNow)
+            end
+        end
+        local maxHist = self:GetRosterHistoryLimit()
+        for sk, bkt in pairs(clanRoot) do
+            if type(bkt) == "table" then
+                if type(bkt.rosterHistory) == "table" and #bkt.rosterHistory > maxHist then
+                    for i = #bkt.rosterHistory, maxHist + 1, -1 do
+                        bkt.rosterHistory[i] = nil
+                    end
+                end
+                if curScope and sk ~= curScope and type(bkt.rosterSnapshot) == "table" and bkt.rosterSnapshot.packed ~= nil then
+                    bkt.rosterSnapshot.packed = nil
+                    bkt.rosterSnapshot._initialized = nil
+                end
+                if hardTrim and not uiVisible and type(bkt.recipesCache) == "table" then
+                    local rc = 0
+                    for _ in pairs(bkt.recipesCache) do rc = rc + 1 end
+                    if rc > 60 then bkt.recipesCache = {} end
+                end
+            end
+        end
     end
     if not uiVisible then
         self._lfgListCache = nil

@@ -101,6 +101,7 @@ end
 local CATEGORY_SETTING_KEY = {
     BUFF_EXPIRING = "utilityBuffAlertsEnabled",
     WEAPON_ENCHANT = "utilityWeaponEnchantAlertsEnabled",
+    ELIXIR_EXPIRING = "utilityElixirAlertsEnabled",
     CRAFT_CD = "utilityCraftAlertsEnabled",
     QUEST_ITEM = "utilityQuestItemAlertsEnabled",
     QUEST_STARTER = "utilityQuestStarterAlertsEnabled",
@@ -312,9 +313,12 @@ local function StepFade(selfObj, elapsed, instant)
     if math.abs(cur - target) <= 0.02 then
         AttachFadeOnUpdate(selfObj, false)
     else
-        AttachFadeOnUpdate(selfObj, true, function(_, dt)
-            StepFade(selfObj, dt, false)
-        end)
+        if not selfObj._fadeOnUpdateFn then
+            selfObj._fadeOnUpdateFn = function(_, dt)
+                StepFade(selfObj, dt, false)
+            end
+        end
+        AttachFadeOnUpdate(selfObj, true, selfObj._fadeOnUpdateFn)
     end
 end
 
@@ -3593,9 +3597,339 @@ local function HideAllNativeIconAlerts()
     end
 end
 
+local ElixirBarGlow = {
+    overlays = {},
+    activeCount = 0,
+    tickTimer = nil,
+    refreshQueued = false,
+    BARS = {
+        { prefix = "ActionButton", base = 0 },
+        { prefix = "MultiBarBottomLeftButton", base = 60 },
+        { prefix = "MultiBarBottomRightButton", base = 48 },
+        { prefix = "MultiBarRightButton", base = 24 },
+        { prefix = "MultiBarLeftButton", base = 36 },
+        { prefix = "MultiBar5Button", base = 144 },
+        { prefix = "MultiBar6Button", base = 156 },
+        { prefix = "MultiBar7Button", base = 168 },
+    },
+}
+
+local function StopElixirBarGlowTicker()
+    if ElixirBarGlow.tickTimer and ElixirBarGlow.tickTimer.Cancel then
+        pcall(ElixirBarGlow.tickTimer.Cancel, ElixirBarGlow.tickTimer)
+    end
+    ElixirBarGlow.tickTimer = nil
+end
+
+local function ShouldShowElixirBarGlows()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    if s and (s.utilityAlertsEnabled == false or s.utilityElixirAlertsEnabled == false) then
+        return false
+    end
+    return true
+end
+
+local function HideAllElixirBarGlowOverlays()
+    StopElixirBarGlowTicker()
+    ElixirBarGlow.activeCount = 0
+    for i = 1, #ElixirBarGlow.overlays do
+        local ov = ElixirBarGlow.overlays[i]
+        if ov then
+            StopOverlayAnims(ov)
+            ov._rec = nil
+            ov._targetBtn = nil
+            ov._lastStateSig = nil
+            ov._lastBadgeText = nil
+            ov._lastSecInt = nil
+            ov:Hide()
+            ov:ClearAllPoints()
+        end
+    end
+end
+
+local function AcquireElixirBarOverlay(idx)
+    local ov = ElixirBarGlow.overlays[idx]
+    if ov then return ov end
+    ov = CreateFrame("Frame", nil, UIParent)
+    ov:EnableMouse(false)
+    ov:SetFrameStrata("MEDIUM")
+    ov:SetFrameLevel(20)
+
+    local haloFrame = CreateFrame("Frame", nil, ov)
+    haloFrame:EnableMouse(false)
+    haloFrame:SetAllPoints(ov)
+    local haloTop = haloFrame:CreateTexture(nil, "OVERLAY", nil, 4)
+    haloTop:SetTexture(BuffGlow.GLOW_TEX); haloTop:SetBlendMode("ADD")
+    haloTop:SetPoint("BOTTOM", haloFrame, "TOP", 0, -4)
+    local haloBot = haloFrame:CreateTexture(nil, "OVERLAY", nil, 4)
+    haloBot:SetTexture(BuffGlow.GLOW_TEX); haloBot:SetBlendMode("ADD")
+    haloBot:SetPoint("TOP", haloFrame, "BOTTOM", 0, 4)
+    local haloLeft = haloFrame:CreateTexture(nil, "OVERLAY", nil, 4)
+    haloLeft:SetTexture(BuffGlow.GLOW_TEX); haloLeft:SetBlendMode("ADD")
+    haloLeft:SetPoint("RIGHT", haloFrame, "LEFT", 4, 0)
+    local haloRight = haloFrame:CreateTexture(nil, "OVERLAY", nil, 4)
+    haloRight:SetTexture(BuffGlow.GLOW_TEX); haloRight:SetBlendMode("ADD")
+    haloRight:SetPoint("LEFT", haloFrame, "RIGHT", -4, 0)
+
+    local borderFrame = CreateFrame("Frame", nil, ov)
+    borderFrame:EnableMouse(false)
+    borderFrame:SetAllPoints(ov)
+    local bTop = borderFrame:CreateTexture(nil, "OVERLAY", nil, 6)
+    bTop:SetTexture(BuffGlow.WHITE_TEX); bTop:SetHeight(2); bTop:SetPoint("TOPLEFT", 0, 0); bTop:SetPoint("TOPRIGHT", 0, 0)
+    local bBot = borderFrame:CreateTexture(nil, "OVERLAY", nil, 6)
+    bBot:SetTexture(BuffGlow.WHITE_TEX); bBot:SetHeight(2); bBot:SetPoint("BOTTOMLEFT", 0, 0); bBot:SetPoint("BOTTOMRIGHT", 0, 0)
+    local bLeft = borderFrame:CreateTexture(nil, "OVERLAY", nil, 6)
+    bLeft:SetTexture(BuffGlow.WHITE_TEX); bLeft:SetWidth(2); bLeft:SetPoint("TOPLEFT", 0, 0); bLeft:SetPoint("BOTTOMLEFT", 0, 0)
+    local bRight = borderFrame:CreateTexture(nil, "OVERLAY", nil, 6)
+    bRight:SetTexture(BuffGlow.WHITE_TEX); bRight:SetWidth(2); bRight:SetPoint("TOPRIGHT", 0, 0); bRight:SetPoint("BOTTOMRIGHT", 0, 0)
+
+    local iTop = borderFrame:CreateTexture(nil, "OVERLAY", nil, 7)
+    iTop:SetTexture(BuffGlow.WHITE_TEX); iTop:SetHeight(1); iTop:SetPoint("TOPLEFT", 1, -1); iTop:SetPoint("TOPRIGHT", -1, -1)
+    local iBot = borderFrame:CreateTexture(nil, "OVERLAY", nil, 7)
+    iBot:SetTexture(BuffGlow.WHITE_TEX); iBot:SetHeight(1); iBot:SetPoint("BOTTOMLEFT", 1, 1); iBot:SetPoint("BOTTOMRIGHT", -1, 1)
+    local iLeft = borderFrame:CreateTexture(nil, "OVERLAY", nil, 7)
+    iLeft:SetTexture(BuffGlow.WHITE_TEX); iLeft:SetWidth(1); iLeft:SetPoint("TOPLEFT", 1, -1); iLeft:SetPoint("BOTTOMLEFT", 1, 1)
+    local iRight = borderFrame:CreateTexture(nil, "OVERLAY", nil, 7)
+    iRight:SetTexture(BuffGlow.WHITE_TEX); iRight:SetWidth(1); iRight:SetPoint("TOPRIGHT", -1, -1); iRight:SetPoint("BOTTOMRIGHT", -1, 1)
+
+    local pill = CreateFrame("Frame", nil, ov)
+    pill:EnableMouse(false)
+    pill:SetHeight(12)
+    pill:SetPoint("BOTTOM", ov, "TOP", 0, 1)
+    local pillBg = pill:CreateTexture(nil, "BACKGROUND", nil, -6)
+    pillBg:SetTexture(BuffGlow.WHITE_TEX); pillBg:SetAllPoints(pill)
+    pillBg:SetVertexColor(0.05, 0.06, 0.09, 0.96)
+    local pbTop = pill:CreateTexture(nil, "BORDER", nil, 1)
+    pbTop:SetTexture(BuffGlow.WHITE_TEX); pbTop:SetHeight(1); pbTop:SetPoint("TOPLEFT", 0, 0); pbTop:SetPoint("TOPRIGHT", 0, 0)
+    local pbBot = pill:CreateTexture(nil, "BORDER", nil, 1)
+    pbBot:SetTexture(BuffGlow.WHITE_TEX); pbBot:SetHeight(1); pbBot:SetPoint("BOTTOMLEFT", 0, 0); pbBot:SetPoint("BOTTOMRIGHT", 0, 0)
+    local pbLeft = pill:CreateTexture(nil, "BORDER", nil, 1)
+    pbLeft:SetTexture(BuffGlow.WHITE_TEX); pbLeft:SetWidth(1); pbLeft:SetPoint("TOPLEFT", 0, 0); pbLeft:SetPoint("BOTTOMLEFT", 0, 0)
+    local pbRight = pill:CreateTexture(nil, "BORDER", nil, 1)
+    pbRight:SetTexture(BuffGlow.WHITE_TEX); pbRight:SetWidth(1); pbRight:SetPoint("TOPRIGHT", 0, 0); pbRight:SetPoint("BOTTOMRIGHT", 0, 0)
+    local badgeTxt = pill:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    if badgeTxt.SetFont and STANDARD_TEXT_FONT then
+        pcall(badgeTxt.SetFont, badgeTxt, STANDARD_TEXT_FONT, 8, "OUTLINE")
+    end
+    badgeTxt:SetPoint("CENTER", pill, "CENTER", 0, 0)
+    badgeTxt:SetJustifyH("CENTER")
+    badgeTxt:SetWordWrap(false)
+
+    local haloAg, haloAl = CreateGlowAlphaAg(haloFrame, 0.35, 0.95, 0.60, "BOUNCE")
+    local brdAg, brdAl = CreateGlowAlphaAg(borderFrame, 0.50, 1.0, 0.60, "BOUNCE")
+
+    ov.haloFrame = haloFrame
+    ov.haloEdges = { haloTop, haloBot, haloLeft, haloRight }
+    ov.borderFrame = borderFrame
+    ov.borderEdges = { bTop, bBot, bLeft, bRight }
+    ov.rimEdges = { iTop, iBot, iLeft, iRight }
+    ov.pill = pill
+    ov.pillBorders = { pbTop, pbBot, pbLeft, pbRight }
+    ov.badgeTxt = badgeTxt
+    ov.haloAl = haloAl
+    ov.brdAl = brdAl
+    ov._allAnims = { haloAg, brdAg }
+    ov:Hide()
+    ElixirBarGlow.overlays[idx] = ov
+    return ov
+end
+
+local function UpdateElixirBarBadge(ov, rec, nowMono)
+    if not (ov and rec) then return end
+    local isExp = (rec.isExpired == true)
+    local rem = (not isExp and rec.expirationTime) and (rec.expirationTime - nowMono) or 0
+    local urgent = isExp or (rem <= 60)
+    local txt
+    local secInt
+    if isExp then
+        txt = L["Expired"]
+        secInt = -1
+    else
+        secInt = math.max(1, math.floor(rem))
+        if secInt >= 60 then
+            local m = math.floor(secInt / 60)
+            local sc = secInt % 60
+            txt = string.format("%d:%02d", m, sc)
+        else
+            txt = string.format("%ds", secInt)
+        end
+    end
+    local rgb = urgent and BuffGlow.URGENT_RGB or BuffGlow.WARN_RGB
+    local rim = urgent and BuffGlow.URGENT_RIM or BuffGlow.WARN_RIM
+    if ov._lastBadgeText ~= txt or ov._lastSecInt ~= secInt then
+        ov._lastBadgeText = txt
+        ov._lastSecInt = secInt
+        ov.badgeTxt:SetWidth(0)
+        ov.badgeTxt:SetText(txt)
+        local rawW = (ov.badgeTxt.GetStringWidth and Safe.Number(ov.badgeTxt:GetStringWidth())) or 28
+        ov.pill:SetWidth(math.max(28, math.min(68, math.ceil(rawW) + 8)))
+    end
+    local sig = (isExp and "X" or (urgent and "U" or "W"))
+    if ov._lastStateSig ~= sig then
+        ov._lastStateSig = sig
+        for _, t in ipairs(ov.haloEdges) do t:SetVertexColor(rgb[1], rgb[2], rgb[3], isExp and 0.85 or 0.78) end
+        for _, t in ipairs(ov.borderEdges) do t:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0) end
+        for _, t in ipairs(ov.rimEdges) do t:SetVertexColor(rim[1], rim[2], rim[3], 1.0) end
+        for _, t in ipairs(ov.pillBorders) do t:SetVertexColor(rgb[1], rgb[2], rgb[3], 1.0) end
+        ov.badgeTxt:SetTextColor(rim[1], rim[2], rim[3], 1.0)
+        local dur = urgent and 0.42 or 0.65
+        if ov.haloAl and ov.haloAl.SetDuration then ov.haloAl:SetDuration(dur) end
+        if ov.brdAl and ov.brdAl.SetDuration then ov.brdAl:SetDuration(dur) end
+        StopOverlayAnims(ov)
+        for i = 1, #ov._allAnims do
+            local ag = ov._allAnims[i]
+            if ag and ag.Play then pcall(ag.Play, ag) end
+        end
+    end
+end
+
+local function EnsureElixirBarGlowTicker()
+    if ElixirBarGlow.tickTimer or not (C_Timer and C_Timer.NewTicker) then return end
+    ElixirBarGlow.tickTimer = C_Timer.NewTicker(1.0, function()
+        if (ElixirBarGlow.activeCount or 0) <= 0 or not ShouldShowElixirBarGlows() then
+            StopElixirBarGlowTicker()
+            return
+        end
+        local now = (GetTime and GetTime()) or 0
+        for i = 1, ElixirBarGlow.activeCount do
+            local ov = ElixirBarGlow.overlays[i]
+            local rec = ov and ov._rec
+            if ov and ov:IsShown() and rec then
+                if ov._targetBtn and not Safe.MethodBool(ov._targetBtn, "IsVisible") then
+                    if UtilityAlertsHUD and UtilityAlertsHUD.RefreshElixirBarGlows then
+                        UtilityAlertsHUD:RefreshElixirBarGlows()
+                    end
+                    return
+                end
+                if (not rec.isExpired and rec.expirationTime and (rec.expirationTime - now) <= 0)
+                    or (rec.isExpired and rec.expiresShowAt and now >= rec.expiresShowAt)
+                then
+                    if ns.UtilityAlerts and ns.UtilityAlerts.RebuildAlerts then
+                        ns.UtilityAlerts:RebuildAlerts(false)
+                    elseif UtilityAlertsHUD and UtilityAlertsHUD.RefreshElixirBarGlows then
+                        UtilityAlertsHUD:RefreshElixirBarGlows()
+                    end
+                    return
+                end
+                UpdateElixirBarBadge(ov, rec, now)
+            end
+        end
+    end)
+end
+
+function UtilityAlertsHUD:RefreshElixirBarGlows()
+    if not ShouldShowElixirBarGlows() then
+        HideAllElixirBarGlowOverlays()
+        return
+    end
+    local glows = (ns.UtilityAlerts and ns.UtilityAlerts.GetElixirBarGlows) and ns.UtilityAlerts:GetElixirBarGlows() or nil
+    if not glows or (glows.total or 0) <= 0 or not glows.byItemID or not _G.GetActionInfo then
+        HideAllElixirBarGlowOverlays()
+        return
+    end
+    local byItem = glows.byItemID
+    local now = (GetTime and GetTime()) or 0
+    local usedIdx = 0
+    for bIdx = 1, #ElixirBarGlow.BARS do
+        local barSpec = ElixirBarGlow.BARS[bIdx]
+        for slotIdx = 1, 12 do
+            local btn = _G[barSpec.prefix .. slotIdx]
+            if IsBagObjSafe(btn) and Safe.MethodBool(btn, "IsVisible") then
+                local slot = Safe.Number(Safe.Field(btn, "action"))
+                if (not slot or slot <= 0) and btn.GetAttribute then
+                    local okA, rawA = pcall(btn.GetAttribute, btn, "action")
+                    if okA then slot = Safe.Number(rawA) end
+                end
+                if not slot or slot <= 0 then
+                    slot = barSpec.base + slotIdx
+                end
+                local okI, aType, aId = pcall(_G.GetActionInfo, slot)
+                if okI and Safe.String(aType) == "item" then
+                    local iid = Safe.Number(aId)
+                    local rec = iid and byItem[iid] or nil
+                    if rec then
+                        usedIdx = usedIdx + 1
+                        local ov = AcquireElixirBarOverlay(usedIdx)
+                        ov._rec = rec
+                        ov._targetBtn = btn
+                        local okBs, bStrataRaw = pcall(btn.GetFrameStrata, btn)
+                        local bStrata = (okBs and Safe.String(bStrataRaw)) or "MEDIUM"
+                        local okBl, bLvlRaw = pcall(btn.GetFrameLevel, btn)
+                        local bLvl = math.min(9800, ((okBl and Safe.Number(bLvlRaw)) or 10) + 4)
+                        ov:SetFrameStrata(bStrata)
+                        ov:SetFrameLevel(bLvl)
+                        ov.haloFrame:SetFrameLevel(math.max(1, bLvl - 1))
+                        ov.borderFrame:SetFrameLevel(bLvl + 1)
+                        ov.pill:SetFrameLevel(bLvl + 3)
+
+                        local okW, rawW = pcall(btn.GetWidth, btn)
+                        local okH, rawH = pcall(btn.GetHeight, btn)
+                        local bw = (okW and Safe.Number(rawW)) or 36
+                        local bh = (okH and Safe.Number(rawH)) or 36
+                        ov.haloEdges[1]:SetSize(bw + 12, 10)
+                        ov.haloEdges[2]:SetSize(bw + 12, 10)
+                        ov.haloEdges[3]:SetSize(10, bh + 12)
+                        ov.haloEdges[4]:SetSize(10, bh + 12)
+
+                        ov:ClearAllPoints()
+                        ov:SetPoint("TOPLEFT", btn, "TOPLEFT", -2, 2)
+                        ov:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 2, -2)
+                        if not ov:IsShown() then
+                            ov:Show()
+                            ov._lastStateSig = nil
+                        end
+                        UpdateElixirBarBadge(ov, rec, now)
+                    end
+                end
+            end
+        end
+    end
+    ElixirBarGlow.activeCount = usedIdx
+    for i = usedIdx + 1, #ElixirBarGlow.overlays do
+        local ov = ElixirBarGlow.overlays[i]
+        if ov then
+            StopOverlayAnims(ov)
+            ov._rec = nil
+            ov._targetBtn = nil
+            ov._lastStateSig = nil
+            ov._lastBadgeText = nil
+            ov._lastSecInt = nil
+            ov:Hide()
+            ov:ClearAllPoints()
+        end
+    end
+    if usedIdx > 0 then
+        EnsureElixirBarGlowTicker()
+    else
+        StopElixirBarGlowTicker()
+    end
+end
+
+local function ScheduleElixirBarGlowRefresh()
+    if ElixirBarGlow.refreshQueued then return end
+    ElixirBarGlow.refreshQueued = true
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0, function()
+            ElixirBarGlow.refreshQueued = false
+            if UtilityAlertsHUD and UtilityAlertsHUD.RefreshElixirBarGlows then
+                UtilityAlertsHUD:RefreshElixirBarGlows()
+            end
+        end)
+    else
+        ElixirBarGlow.refreshQueued = false
+        if UtilityAlertsHUD and UtilityAlertsHUD.RefreshElixirBarGlows then
+            UtilityAlertsHUD:RefreshElixirBarGlows()
+        end
+    end
+end
+
 function UtilityAlertsHUD:HideAllOverlays()
     HideAllBagOverlays()
     HideAllBuffGlowOverlays()
+    HideAllElixirBarGlowOverlays()
     HideAllNativeIconAlerts()
 end
 
@@ -4164,6 +4498,7 @@ function UtilityAlertsHUD:Init()
             self:Refresh()
         end
         ScheduleBuffGlowRefresh()
+        ScheduleElixirBarGlowRefresh()
         ScheduleNativeIconAlertsRefresh()
     end)
 
@@ -4184,16 +4519,22 @@ function UtilityAlertsHUD:Init()
         InstallDurabilityFrameHooks()
         self:RefreshBagQuestHints()
         ScheduleBuffGlowRefresh()
+        ScheduleElixirBarGlowRefresh()
         ScheduleNativeIconAlertsRefresh()
     end)
     ns.RegisterEvent(self, "UI_SCALE_CHANGED", function()
         ScheduleBuffGlowRefresh()
+        ScheduleElixirBarGlowRefresh()
         ScheduleNativeIconAlertsRefresh()
     end)
     ns.RegisterEvent(self, "DISPLAY_SIZE_CHANGED", function()
         ScheduleBuffGlowRefresh()
+        ScheduleElixirBarGlowRefresh()
         ScheduleNativeIconAlertsRefresh()
     end)
+    ns.RegisterEvent(self, "ACTIONBAR_PAGE_CHANGED", ScheduleElixirBarGlowRefresh)
+    ns.RegisterEvent(self, "UPDATE_BONUS_ACTIONBAR", ScheduleElixirBarGlowRefresh)
+    ns.RegisterEvent(self, "ACTIONBAR_SLOT_CHANGED", ScheduleElixirBarGlowRefresh)
     ns.RegisterEvent(self, "UPDATE_INVENTORY_DURABILITY", ScheduleNativeIconAlertsRefresh)
     ns.RegisterEvent(self, "BAG_UPDATE_DELAYED", function()
         self:RefreshBagQuestHints()
@@ -4208,6 +4549,7 @@ function UtilityAlertsHUD:Init()
         ns:On("SETTINGS_UPDATED", function()
             self:RefreshBagQuestHints()
             ScheduleBuffGlowRefresh()
+            ScheduleElixirBarGlowRefresh()
             ScheduleNativeIconAlertsRefresh()
         end)
     end

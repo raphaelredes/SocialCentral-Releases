@@ -599,8 +599,8 @@ ns.Chat = Chat
 table.insert(ns.modules, Chat)
 
 local PREFIX = "SCentral1"
-local MAX_THREAD_LINES = 300
-local MAX_SAVED_WHISPERS = 2000
+local MAX_THREAD_LINES = 160
+local MAX_SAVED_WHISPERS = 500
 local MAX_ROOM_MEMBERS = 12
 local MAX_PAYLOAD_BYTES = 240
 local ROOM_SEND_COOLDOWN = 1.2
@@ -611,10 +611,10 @@ local NACK_COOLDOWN = 8
 local SOUND_COOLDOWN = 3.0
 local DEFAULT_SOUND_COOLDOWN = 6.0
 local PING_TIMEOUT = 5.0
-local HISTORY_TTL_SECONDS = nil -- keep Conversations history indefinitely unless explicitly cleared by the user
-local MAX_SAVED_THREADS = 2000
-local PEER_TTL_SECONDS = nil    -- preserve verified [SC] peer records across breaks
-local MAX_SAVED_PEERS = 1500
+local HISTORY_TTL_SECONDS = nil -- keep protected/friend/pinned history; hard RAM & count caps prune stale volatile chats
+local MAX_SAVED_THREADS = 250
+local PEER_TTL_SECONDS = nil    -- preserve verified [SC] peer records (bounded by MAX_SAVED_PEERS)
+local MAX_SAVED_PEERS = 400
 local DISCOVERY_PING_INTERVAL = 2.5
 local BNET_CACHE_TTL = 4.0
 local function BuildNotFoundPattern(tmpl)
@@ -697,12 +697,180 @@ local function CountHashKeys(tbl)
     return n
 end
 
+Chat._PACK_ESC = { ["\\"] = "\\\\", ["\t"] = "\\t", ["\r"] = "\\r", ["\n"] = "\\n" }
+Chat._PACK_UNESC = { ["\\"] = "\\", ["t"] = "\t", ["r"] = "\r", ["n"] = "\n" }
+Chat._PACK_FIELDS = {
+    "sender", "text", "classFile", "msgKind",
+    "ownerCharKey", "ownerCharName", "ownerClass", "senderLevel",
+    "generalTag", "officialNoticeKind", "sourceAddon", "channelId",
+    "senderCharName", "senderLookupKey", "senderGuid", "senderFaction",
+    "targetChar", "targetClass", "targetFaction", "sourceThreadKey",
+    "groupRosterId", "rawText", "mentionTerm", "mentionChannel",
+    "mentionType", "deliveryMsgId", "deliveryState", "roomMsgSig",
+    "editedAt", "replyToMsgId", "replyToSender", "replyToSnippet",
+    "guildEventKind", "guildTarget", "guildActor", "guildRank",
+    "noteId", "statusKind",
+}
+
+function Chat:_PackHistoryLine(entry)
+    if type(entry) == "string" then
+        return entry
+    end
+    if type(entry) ~= "table" then
+        return nil
+    end
+    if (type(entry.reactions) == "table" and next(entry.reactions) ~= nil)
+        or type(entry.checklist) == "table"
+        or type(entry.poll) == "table"
+    then
+        return entry
+    end
+    local flags = 0
+    if entry.incoming == true then flags = flags + 1 end
+    if entry.viaAddon == true then flags = flags + 2 end
+    if entry.noSenderColon == true then flags = flags + 4 end
+    if entry.isStatusNotice == true then flags = flags + 8 end
+    if entry.isOtherAddon == true then flags = flags + 16 end
+    if entry.isMention == true then flags = flags + 32 end
+    if entry.deleted == true then flags = flags + 64 end
+    if entry.guildActionSent == true then flags = flags + 128 end
+    if entry.isAddonError == true then flags = flags + 256 end
+
+    local esc = self._PACK_ESC
+    local cols = self._PACK_FIELDS
+    local buf = self._packBufScratch
+    if not buf then
+        buf = {}
+        self._packBufScratch = buf
+    end
+    buf[1] = "SC1"
+    buf[2] = tostring(math.floor(tonumber(entry.ts) or 0))
+    buf[3] = (flags > 0) and tostring(flags) or ""
+    local lastNonEmpty = 3
+    for i = 1, #cols do
+        local v = entry[cols[i]]
+        local s = ""
+        if v ~= nil and v ~= false then
+            s = tostring(v)
+            if s ~= "" then
+                if s:find("[\\\t\r\n]") then
+                    s = s:gsub("([\\\t\r\n])", esc)
+                end
+                lastNonEmpty = i + 3
+            end
+        end
+        buf[i + 3] = s
+    end
+    return table.concat(buf, "\t", 1, lastNonEmpty)
+end
+
+function Chat:_UnpackHistoryLine(raw)
+    if type(raw) == "table" then
+        return raw
+    end
+    if type(raw) ~= "string" or raw:sub(1, 4) ~= "SC1\t" then
+        return nil
+    end
+    local unesc = self._PACK_UNESC
+    local cols = self._PACK_FIELDS
+    local pos = 5
+    local rawLen = #raw
+    local fieldIdx = 2
+    local tsNum = 0
+    local flags = 0
+    local out = {}
+    while pos <= rawLen + 1 do
+        local sep = raw:find("\t", pos, true)
+        local tok
+        if sep then
+            tok = raw:sub(pos, sep - 1)
+            pos = sep + 1
+        else
+            tok = raw:sub(pos)
+            pos = rawLen + 2
+        end
+        if fieldIdx == 2 then
+            tsNum = tonumber(tok) or 0
+        elseif fieldIdx == 3 then
+            flags = tonumber(tok) or 0
+        else
+            local cName = cols[fieldIdx - 3]
+            if cName and tok ~= "" then
+                if tok:find("\\", 1, true) then
+                    tok = tok:gsub("\\([\\trn])", unesc)
+                end
+                if cName == "senderLevel" or cName == "editedAt" then
+                    out[cName] = tonumber(tok)
+                elseif cName == "channelId" then
+                    out[cName] = tonumber(tok) or tok
+                else
+                    out[cName] = tok
+                end
+            end
+        end
+        fieldIdx = fieldIdx + 1
+        if not sep then break end
+    end
+    out.ts = tsNum
+    if flags > 0 then
+        local f = flags
+        if f >= 256 then out.isAddonError = true; f = f - 256 end
+        if f >= 128 then out.guildActionSent = true; f = f - 128 end
+        if f >= 64 then out.deleted = true; f = f - 64 end
+        if f >= 32 then out.isMention = true; f = f - 32 end
+        if f >= 16 then out.isOtherAddon = true; f = f - 16 end
+        if f >= 8 then out.isStatusNotice = true; f = f - 8 end
+        if f >= 4 then out.noSenderColon = true; f = f - 4 end
+        if f >= 2 then out.viaAddon = true; f = f - 2 end
+        if f >= 1 then out.incoming = true end
+    end
+    return out
+end
+
+function Chat:_GetHistoryLineField(raw, fieldIdx)
+    if type(raw) == "table" then
+        if fieldIdx == 2 then return raw.ts end
+        local name = self._PACK_FIELDS[fieldIdx - 3]
+        return name and raw[name] or nil
+    end
+    if type(raw) ~= "string" or raw:sub(1, 4) ~= "SC1\t" then
+        return nil
+    end
+    local pos = 5
+    local cur = 2
+    while true do
+        local sep = raw:find("\t", pos, true)
+        if cur == fieldIdx then
+            local tok = sep and raw:sub(pos, sep - 1) or raw:sub(pos)
+            if tok == "" then return nil end
+            if tok:find("\\", 1, true) then
+                tok = tok:gsub("\\([\\trn])", self._PACK_UNESC)
+            end
+            return tok
+        end
+        if not sep then return nil end
+        pos = sep + 1
+        cur = cur + 1
+    end
+end
+
+function Chat:_GetHistoryLineTs(raw)
+    if type(raw) == "table" then
+        return tonumber(raw.ts) or 0
+    end
+    if type(raw) == "string" and raw:sub(1, 4) == "SC1\t" then
+        local sep = raw:find("\t", 5, true)
+        local tok = sep and raw:sub(5, sep - 1) or raw:sub(5)
+        return tonumber(tok) or 0
+    end
+    return 0
+end
+
 local function GetHistoryStamp(saved)
     local ts = tonumber(saved.updatedAt)
     if ts and ts > 0 then return ts end
     if type(saved.lines) == "table" and #saved.lines > 0 then
-        local lastLine = saved.lines[#saved.lines]
-        return tonumber(type(lastLine) == "table" and lastLine.ts) or 0
+        return Chat:_GetHistoryLineTs(saved.lines[#saved.lines])
     end
     return 0
 end
@@ -786,7 +954,7 @@ local function NonEmptyField(text, maxLen, fallback)
     return s
 end
 
-local MAX_CHAT_SESSION_CACHE = 400
+local MAX_CHAT_SESSION_CACHE = 200
 local knownFullCount = 0
 local knownFactionCount = 0
 
@@ -850,7 +1018,9 @@ function Chat:SeedKnownNamesFromSavedData()
             if type(key) == "string" and key:sub(1, 2) == "w:" and type(saved) == "table" then
                 NoteKnownFullName(saved.targetName or saved.title or key:sub(3), saved.faction or myFac)
                 if type(saved.lines) == "table" then
-                    for _, ln in ipairs(saved.lines) do
+                    local seedStart = math.max(1, #saved.lines - 10)
+                    for si = seedStart, #saved.lines do
+                        local ln = Chat:_UnpackHistoryLine(saved.lines[si])
                         if type(ln) == "table" then
                             NoteKnownFullName(ln.sender, ln.senderFaction)
                             NoteKnownFullName(ln.targetChar, ln.targetFaction)
@@ -2397,24 +2567,24 @@ function Chat:GetGuildHistoryLimit()
         return 0
     end
     local raw = ns.db and ns.db.settings and ns.db.settings.guildChatHistoryLimit
-    local num = tonumber(raw) or 300
+    local num = tonumber(raw) or 200
     if num < 50 then num = 50 end
-    if num > 2000 then num = 2000 end
+    if num > 300 then num = 300 end
     return math.floor(num)
 end
 
 function Chat:GetGeneralHistoryLimit()
     local raw = ns.db and ns.db.settings and ns.db.settings.generalChatHistoryLimit
-    local num = tonumber(raw) or 300
+    local num = tonumber(raw) or 150
     if num < 50 then num = 50 end
-    if num > 2000 then num = 2000 end
+    if num > 200 then num = 200 end
     return math.floor(num)
 end
 
 local function GetChatHistoryLimit()
     local raw = ns.db and ns.db.settings and ns.db.settings.chatHistoryLimit
-    if raw == nil then return 300 end
-    local num = tonumber(raw) or 300
+    if raw == nil then return 200 end
+    local num = tonumber(raw) or 200
     if num > MAX_SAVED_WHISPERS then return MAX_SAVED_WHISPERS end
     return math.max(0, num)
 end
@@ -2439,19 +2609,29 @@ function Chat:ShouldPersistThreadKey(threadKey)
     return self:GetHistoryLimitForKey(threadKey) > 0
 end
 
-Chat._MAX_TEXT_HISTORY_BYTES = 6 * 1024 * 1024
-Chat._TEXT_QUOTA_TARGET_BYTES = 4.5 * 1024 * 1024
+-- Hard REAL-RAM budget for SocialCentralDB.chatHistory (accounts for 64-bit Lua 5.1 table & string overhead).
+Chat._MAX_TEXT_HISTORY_BYTES = 2 * 1024 * 1024
+Chat._TEXT_QUOTA_TARGET_BYTES = 1.4 * 1024 * 1024
 
 function Chat:_EstimateEntryTextBytes(entry)
-    if type(entry) ~= "table" then return 0 end
-    return 24
-        + (type(entry.text) == "string" and #entry.text or 0)
-        + (type(entry.rawText) == "string" and #entry.rawText or 0)
-        + (type(entry.sender) == "string" and #entry.sender or 0)
-        + (type(entry.targetChar) == "string" and #entry.targetChar or 0)
-        + (type(entry.generalTag) == "string" and #entry.generalTag or 0)
-        + (type(entry.senderCharName) == "string" and #entry.senderCharName or 0)
-        + (type(entry.mentionTerm) == "string" and #entry.mentionTerm or 0)
+    local t = type(entry)
+    if t == "string" then
+        return 32 + #entry
+    end
+    if t ~= "table" then
+        return 0
+    end
+    local total = 480
+    for k, v in pairs(entry) do
+        total = total + 48
+        local vt = type(v)
+        if vt == "string" then
+            total = total + #v + 24
+        elseif vt == "table" then
+            total = total + 192
+        end
+    end
+    return total
 end
 
 function Chat:_EstimateThreadRecordBytes(rec)
@@ -2504,13 +2684,13 @@ function Chat:TrimHeadExcess(arr, keepCap)
     return drop
 end
 
-function Chat:_EnforceSavedHistoryTextQuota()
+function Chat:_EnforceSavedHistoryTextQuota(forceTargetBytes)
     local curBytes = tonumber(self._savedTextBytes) or 0
-    local maxBytes = self._MAX_TEXT_HISTORY_BYTES or (6 * 1024 * 1024)
+    local maxBytes = forceTargetBytes or self._MAX_TEXT_HISTORY_BYTES or (2 * 1024 * 1024)
     if curBytes <= maxBytes then
         return
     end
-    local targetBytes = self._TEXT_QUOTA_TARGET_BYTES or (4.5 * 1024 * 1024)
+    local targetBytes = forceTargetBytes and math.floor(forceTargetBytes * 0.75) or (self._TEXT_QUOTA_TARGET_BYTES or (1.4 * 1024 * 1024))
     local histRoot = ns.db and ns.db.chatHistory
     if type(histRoot) ~= "table" then
         return
@@ -2520,11 +2700,17 @@ function Chat:_EnforceSavedHistoryTextQuota()
         if type(scopeTbl) == "table" then
             for tKey, rec in pairs(scopeTbl) do
                 if type(rec) == "table" and type(rec.lines) == "table" and #rec.lines > 0 and tKey ~= "notes:self" then
+                    local isVolatile = (tKey == "ch:general" or tKey == "ch:world" or tKey == "ch:addons"
+                        or tKey == "ch:loot" or tKey == "ch:sc" or tKey == "ch:party"
+                        or tKey == "ch:raid" or tKey == "ch:instance")
+                    local isGuildRec = (type(tKey) == "string" and (tKey:sub(1, 8) == "ch:guild" or tKey:sub(1, 10) == "ch:officer"))
+                    local tier = isVolatile and 0 or (isGuildRec and 1 or (IsProtectedThreadRecord(tKey) and 3 or 2))
                     buckets[#buckets + 1] = {
                         scopeTbl = scopeTbl,
                         key = tKey,
                         rec = rec,
                         ts = GetHistoryStamp(rec),
+                        tier = tier,
                         protected = IsProtectedThreadRecord(tKey) and true or false,
                     }
                 end
@@ -2532,59 +2718,71 @@ function Chat:_EnforceSavedHistoryTextQuota()
         end
     end
     table.sort(buckets, function(a, b)
-        local ap, bp = (a.protected == true), (b.protected == true)
-        if ap ~= bp then
-            return not ap
+        if a.tier ~= b.tier then
+            return a.tier < b.tier
         end
         if a.ts ~= b.ts then
             return a.ts < b.ts
         end
         return tostring(a.key) < tostring(b.key)
     end)
+    -- Pass 1: trim volatile channels down to 40 lines, guild to 60, whispers to 30
     for _, b in ipairs(buckets) do
         if curBytes <= targetBytes then break end
-        if not b.protected then
+        local floorLines = (b.tier == 0) and 40 or ((b.tier == 1) and 60 or 30)
+        local lines = b.rec.lines
+        local totalLines = #lines
+        local drop = 0
+        while (totalLines - drop) > floorLines and curBytes > targetBytes do
+            drop = drop + 1
+            curBytes = math.max(0, curBytes - self:_EstimateEntryTextBytes(lines[drop]))
+        end
+        if drop > 0 then
+            self:TrimHeadExcess(lines, totalLines - drop)
+            local liveT = self.threads and self.threads[b.key]
+            if liveT and liveT._unhydratedPrefixCount then
+                liveT._unhydratedPrefixCount = math.max(0, liveT._unhydratedPrefixCount - drop)
+            end
+        end
+    end
+    -- Pass 2: drop oldest non-protected whispers/volatile records completely if still over cap
+    if curBytes > targetBytes then
+        for _, b in ipairs(buckets) do
+            if curBytes <= targetBytes then break end
+            if b.tier == 0 or (b.tier == 2 and not b.protected) then
+                for i = 1, #b.rec.lines do
+                    curBytes = math.max(0, curBytes - self:_EstimateEntryTextBytes(b.rec.lines[i]))
+                end
+                if b.tier == 0 then
+                    b.rec.lines = {}
+                else
+                    b.scopeTbl[b.key] = nil
+                end
+                local liveT = self.threads and self.threads[b.key]
+                if liveT then
+                    if liveT._hydrated == false then
+                        liveT._savedCount = 0
+                        liveT._savedLastLine = nil
+                        liveT._savedHistKey = nil
+                    end
+                    liveT._unhydratedPrefixCount = nil
+                end
+            end
+        end
+    end
+    -- Pass 3: trim remaining protected channels down to 20 lines only if still exceeding hard budget
+    if curBytes > targetBytes then
+        for _, b in ipairs(buckets) do
+            if curBytes <= targetBytes then break end
             local lines = b.rec.lines
             local totalLines = #lines
             local drop = 0
-            while (totalLines - drop) > 200 and curBytes > targetBytes do
+            while (totalLines - drop) > 20 and curBytes > targetBytes do
                 drop = drop + 1
                 curBytes = math.max(0, curBytes - self:_EstimateEntryTextBytes(lines[drop]))
             end
             if drop > 0 then
                 self:TrimHeadExcess(lines, totalLines - drop)
-            end
-        end
-    end
-    for _, b in ipairs(buckets) do
-        if curBytes <= targetBytes then break end
-        if not b.protected then
-            for i = 1, #b.rec.lines do
-                curBytes = math.max(0, curBytes - self:_EstimateEntryTextBytes(b.rec.lines[i]))
-            end
-            b.scopeTbl[b.key] = nil
-            local liveT = self.threads and self.threads[b.key]
-            if liveT and liveT._hydrated == false then
-                liveT._savedCount = 0
-                liveT._savedLastLine = nil
-                liveT._savedHistKey = nil
-            end
-        end
-    end
-    if curBytes > targetBytes then
-        for _, b in ipairs(buckets) do
-            if curBytes <= targetBytes then break end
-            if b.protected then
-                local lines = b.rec.lines
-                local totalLines = #lines
-                local drop = 0
-                while (totalLines - drop) > 200 and curBytes > targetBytes do
-                    drop = drop + 1
-                    curBytes = math.max(0, curBytes - self:_EstimateEntryTextBytes(lines[drop]))
-                end
-                if drop > 0 then
-                    self:TrimHeadExcess(lines, totalLines - drop)
-                end
             end
         end
     end
@@ -2975,9 +3173,13 @@ local function PersistWhisperLine(threadKey, entry, unreadCount, threadObj)
     then
         local prevTgt = saved.targetName
         for li = 1, #saved.lines do
-            local ln = saved.lines[li]
+            local rawLn = saved.lines[li]
+            local ln = Chat:_UnpackHistoryLine(rawLn)
             if type(ln) == "table" and ln.incoming == true and not ln.sender then
                 ln.sender = prevTgt
+                if type(rawLn) == "string" then
+                    saved.lines[li] = Chat:_PackHistoryLine(ln) or rawLn
+                end
             end
         end
     end
@@ -3072,9 +3274,10 @@ local function PersistWhisperLine(threadKey, entry, unreadCount, threadObj)
         ownerCharName = entry.ownerCharName,
         ownerClass = entry.ownerClass,
     }
-    table.insert(targetLines, newEntry)
+    local storedEntry = (not isNotes) and (Chat:_PackHistoryLine(newEntry) or newEntry) or newEntry
+    table.insert(targetLines, storedEntry)
     if Chat._savedTextBytes ~= nil then
-        Chat._savedTextBytes = Chat._savedTextBytes + Chat:_EstimateEntryTextBytes(newEntry)
+        Chat._savedTextBytes = Chat._savedTextBytes + Chat:_EstimateEntryTextBytes(storedEntry)
     end
     if entry.groupRosterId and threadObj and type(threadObj.groupRosters) == "table" and threadObj.groupRosters[entry.groupRosterId] then
         if type(saved.groupRosters) ~= "table" then saved.groupRosters = {} end
@@ -3083,7 +3286,7 @@ local function PersistWhisperLine(threadKey, entry, unreadCount, threadObj)
     if not isNotes then
         local trimmedRoster = false
         local totalLines = #saved.lines
-        local effCap = isChannelLike and math.max(limit, math.min(limit * 4, 2000)) or limit
+        local effCap = isGuild and math.min(limit, 300) or (isChannelLike and math.min(limit, 200) or limit)
         if isChannelLike and totalLines > limit and Chat.TrimMultiCharHistoryLines then
             local droppedList = Chat:TrimMultiCharHistoryLines(saved.lines, limit, effCap)
             if type(droppedList) == "table" and #droppedList > 0 then
@@ -3092,7 +3295,7 @@ local function PersistWhisperLine(threadKey, entry, unreadCount, threadObj)
                     if Chat._savedTextBytes ~= nil and rem then
                         Chat._savedTextBytes = math.max(0, Chat._savedTextBytes - Chat:_EstimateEntryTextBytes(rem))
                     end
-                    if rem and rem.groupRosterId then
+                    if rem and Chat:_GetHistoryLineField(rem, 24) then
                         trimmedRoster = true
                     end
                 end
@@ -3104,7 +3307,7 @@ local function PersistWhisperLine(threadKey, entry, unreadCount, threadObj)
                 if Chat._savedTextBytes ~= nil and rem then
                     Chat._savedTextBytes = math.max(0, Chat._savedTextBytes - Chat:_EstimateEntryTextBytes(rem))
                 end
-                if rem and rem.groupRosterId then
+                if rem and Chat:_GetHistoryLineField(rem, 24) then
                     trimmedRoster = true
                 end
             end
@@ -3113,8 +3316,9 @@ local function PersistWhisperLine(threadKey, entry, unreadCount, threadObj)
         if trimmedRoster and type(saved.groupRosters) == "table" then
             local keep = {}
             for _, ln in ipairs(saved.lines) do
-                if type(ln) == "table" and ln.groupRosterId then
-                    keep[ln.groupRosterId] = true
+                local rid = Chat:_GetHistoryLineField(ln, 24)
+                if rid then
+                    keep[rid] = true
                 end
             end
             for rk in pairs(saved.groupRosters) do
@@ -3127,12 +3331,12 @@ local function PersistWhisperLine(threadKey, entry, unreadCount, threadObj)
             PruneSavedScopeTable(hist, HISTORY_TTL_SECONDS, MAX_SAVED_THREADS, GetHistoryStamp, IsProtectedThreadRecord)
         end
     end
-    if Chat._savedTextBytes and Chat._savedTextBytes > (Chat._MAX_TEXT_HISTORY_BYTES or (6 * 1024 * 1024)) then
+    if Chat._savedTextBytes and Chat._savedTextBytes > (Chat._MAX_TEXT_HISTORY_BYTES or (2 * 1024 * 1024)) then
         Chat:_EnforceSavedHistoryTextQuota()
     end
 end
 
-Chat._STARTUP_CHANNEL_HYDRATE_CAP = 100
+Chat._STARTUP_CHANNEL_HYDRATE_CAP = 60
 
 local function RewriteThreadHistory(thread)
     if not thread or type(thread.key) ~= "string" then return end
@@ -3152,13 +3356,13 @@ local function RewriteThreadHistory(thread)
     local prevBytes = (Chat._savedTextBytes ~= nil and type(hist[storageKey]) == "table") and Chat:_EstimateThreadRecordBytes(hist[storageKey]) or 0
     local outLines = {}
     local msgs = thread.messages or {}
-    local effRewriteLimit = isChannelLike and math.max(limit, math.min(limit * 4, 2000)) or limit
+    local effRewriteLimit = isGuild and math.min(limit, 300) or (isChannelLike and math.min(limit, 200) or limit)
     local startIdx = isNotes and 1 or math.max(1, #msgs - effRewriteLimit + 1)
     for i = startIdx, #msgs do
         local m = msgs[i]
         local allowNotice = (not m.isStatusNotice) or ((thread.key == "ch:general" or isNotes or isGuild or Chat:IsGroupHistoryKey(thread.key)) and not m.isCatchupNotice)
         if type(m) == "table" and allowNotice and type(m.text) == "string" and m.text ~= "" then
-            outLines[#outLines + 1] = {
+            local recLine = {
                 sender = m.sender,
                 targetChar = m.targetChar,
                 text = m.text,
@@ -3210,14 +3414,16 @@ local function RewriteThreadHistory(thread)
                 ownerCharName = m.ownerCharName,
                 ownerClass = m.ownerClass,
             }
+            outLines[#outLines + 1] = (not isNotes) and (Chat:_PackHistoryLine(recLine) or recLine) or recLine
         end
     end
     local savedRosters = nil
     if type(thread.groupRosters) == "table" then
         for _, ol in ipairs(outLines) do
-            if ol.groupRosterId and thread.groupRosters[ol.groupRosterId] then
+            local rid = Chat:_GetHistoryLineField(ol, 24)
+            if rid and thread.groupRosters[rid] then
                 if not savedRosters then savedRosters = {} end
-                savedRosters[ol.groupRosterId] = thread.groupRosters[ol.groupRosterId]
+                savedRosters[rid] = thread.groupRosters[rid]
             end
         end
     end
@@ -3266,13 +3472,13 @@ local function RewriteThreadHistory(thread)
     if Chat._savedTextBytes ~= nil then
         local newBytes = Chat:_EstimateThreadRecordBytes(hist[storageKey])
         Chat._savedTextBytes = math.max(0, Chat._savedTextBytes - prevBytes + newBytes)
-        if Chat._savedTextBytes > (Chat._MAX_TEXT_HISTORY_BYTES or (6 * 1024 * 1024)) then
+        if Chat._savedTextBytes > (Chat._MAX_TEXT_HISTORY_BYTES or (2 * 1024 * 1024)) then
             Chat:_EnforceSavedHistoryTextQuota()
         end
     end
 end
 
-function Chat:TrimRuntimeMemory()
+function Chat:TrimRuntimeMemory(hardTrim)
     local nowEpoch = time()
     local nowMono = (GetTime and GetTime()) or 0
     local function TrimOrResetHashTable(tbl, cap)
@@ -3378,27 +3584,33 @@ function Chat:TrimRuntimeMemory()
         end
     end
     if type(self.chatPresenceState) == "table" then
+        local maxAge = hardTrim and 600 or 1800
+        local maxKeep = hardTrim and 40 or 80
         local count = 0
         for lk, rec in pairs(self.chatPresenceState) do
-            if type(rec) ~= "table" or (nowEpoch - (tonumber(rec.checkedAt) or 0)) > 21600 then
+            if type(rec) ~= "table" or (nowEpoch - (tonumber(rec.checkedAt) or 0)) > maxAge then
                 self.chatPresenceState[lk] = nil
             else
                 count = count + 1
             end
         end
-        if count > 240 then
+        if count > maxKeep then
             for lk in pairs(self.chatPresenceState) do
                 if not (self.threads and self.threads["w:" .. lk]) then
                     self.chatPresenceState[lk] = nil
                 end
             end
         end
+        if next(self.chatPresenceState) == nil then
+            self.chatPresenceState = {}
+        end
     end
     if type(self._uncensoredLineTexts) == "table" then
         local count = 0
+        local lim = hardTrim and 10 or 50
         for _ in pairs(self._uncensoredLineTexts) do
             count = count + 1
-            if count > 100 then
+            if count > lim then
                 self._uncensoredLineTexts = {}
                 self._censorCheckSeq = {}
                 break
@@ -3408,22 +3620,33 @@ function Chat:TrimRuntimeMemory()
     if self._ResetTransientShieldCaches then
         self:_ResetTransientShieldCaches()
     end
-    if (self._cleanFmtCount or 0) > 40 then
+    if (self._cleanFmtCount or 0) > (hardTrim and 1 or 25) then
         self._cleanFmtSeen = nil
         self._cleanFmtCount = 0
     end
-    if not (ns.QuickReply and ns.QuickReply.IsCombatLogPopupActive and ns.QuickReply:IsCombatLogPopupActive("any")) then
+    local clPopupActive = (ns.QuickReply and ns.QuickReply.IsCombatLogPopupActive and ns.QuickReply:IsCombatLogPopupActive("any")) == true
+    if not clPopupActive then
         if (self._combatLogCount or 0) > 0 or (self._combatLogBuffer and next(self._combatLogBuffer) ~= nil) then
             self._combatLogBuffer = {}
             self._combatLogViewBuf = {}
             self._combatLogHead = 1
             self._combatLogCount = 0
         end
+        if (self._worldLogCount or 0) > 0 or (self._worldLogBuffer and next(self._worldLogBuffer) ~= nil) then
+            self._worldLogBuffer = {}
+            self._worldLogHead = 1
+            self._worldLogCount = 0
+        end
         if self._worldLogViewBuf and next(self._worldLogViewBuf) ~= nil then
             self._worldLogViewBuf = {}
         end
         if self._lootLogViewBuf and next(self._lootLogViewBuf) ~= nil then
             self._lootLogViewBuf = {}
+        end
+        if (self._addonLogCount or 0) > 0 or (self._addonLogBuffer and next(self._addonLogBuffer) ~= nil) then
+            self._addonLogBuffer = {}
+            self._addonLogHead = 1
+            self._addonLogCount = 0
         end
         if self._addonLogViewBuf and next(self._addonLogViewBuf) ~= nil then
             self._addonLogViewBuf = {}
@@ -3435,7 +3658,7 @@ function Chat:TrimRuntimeMemory()
                 self._addonLogDedup[k] = nil
             end
         end
-        self._addonLogDedup = TrimOrResetHashTable(self._addonLogDedup, 40)
+        self._addonLogDedup = TrimOrResetHashTable(self._addonLogDedup, hardTrim and 1 or 40)
         if next(self._addonLogDedup) == nil then
             self._addonLogDedupCount = 0
         end
@@ -3446,14 +3669,14 @@ function Chat:TrimRuntimeMemory()
                 self.seenDirectMsgIds[k] = nil
             end
         end
-        self.seenDirectMsgIds = TrimOrResetHashTable(self.seenDirectMsgIds, 120)
+        self.seenDirectMsgIds = TrimOrResetHashTable(self.seenDirectMsgIds, hardTrim and 20 or 80)
     end
-    if type(self._addonStackProbeAt) == "table" and (self._addonStackProbeCount or 0) > 160 then
+    if type(self._addonStackProbeAt) == "table" and ((self._addonStackProbeCount or 0) > (hardTrim and 20 or 80)) then
         self._addonStackProbeAt = {}
         self._addonSharedProbeTries = {}
         self._addonStackProbeCount = 0
     end
-    if type(self._addonPrefixOwners) == "table" and (self._addonPrefixOwnerCount or 0) > 160 then
+    if type(self._addonPrefixOwners) == "table" and ((self._addonPrefixOwnerCount or 0) > (hardTrim and 20 or 80)) then
         self._addonPrefixOwners = {}
         self._addonPrefixOwnerCount = 0
     end
@@ -3463,17 +3686,75 @@ function Chat:TrimRuntimeMemory()
                 self._recentAddonErrorByPlain[k] = nil
             end
         end
-        self._recentAddonErrorByPlain = TrimOrResetHashTable(self._recentAddonErrorByPlain, 40)
+        self._recentAddonErrorByPlain = TrimOrResetHashTable(self._recentAddonErrorByPlain, hardTrim and 1 or 30)
     end
     if type(self.knownFactionByKey) == "table" and next(self.knownFactionByKey) ~= nil then
-        self.knownFactionByKey = TrimOrResetHashTable(self.knownFactionByKey, MAX_CHAT_SESSION_CACHE)
+        self.knownFactionByKey = TrimOrResetHashTable(self.knownFactionByKey, hardTrim and 40 or MAX_CHAT_SESSION_CACHE)
         if next(self.knownFactionByKey) == nil then
             knownFactionCount = 0
         end
     end
+    if type(self.knownFullByFirst) == "table" and next(self.knownFullByFirst) ~= nil then
+        self.knownFullByFirst = TrimOrResetHashTable(self.knownFullByFirst, hardTrim and 40 or MAX_CHAT_SESSION_CACHE)
+        if next(self.knownFullByFirst) == nil then
+            knownFullCount = 0
+        end
+    end
+    if type(self.pongSentAt) == "table" then
+        for pk, pts in pairs(self.pongSentAt) do
+            if (nowMono - (tonumber(pts) or 0)) > 60 then
+                self.pongSentAt[pk] = nil
+            end
+        end
+        self.pongSentAt = TrimOrResetHashTable(self.pongSentAt, 40)
+    end
+    if type(self.nackSentAt) == "table" then
+        for nk, nts in pairs(self.nackSentAt) do
+            if (nowMono - (tonumber(nts) or 0)) > 60 then
+                self.nackSentAt[nk] = nil
+            end
+        end
+        self.nackSentAt = TrimOrResetHashTable(self.nackSentAt, 40)
+    end
+    if type(self.probeFailures) == "table" then
+        for k in pairs(self.probeFailures) do
+            if not (self.threads and self.threads[k]) then
+                self.probeFailures[k] = nil
+            end
+        end
+        self.probeFailures = TrimOrResetHashTable(self.probeFailures, 60)
+    end
+    if type(self.sessionUnverifiedPeers) == "table" then
+        self.sessionUnverifiedPeers = TrimOrResetHashTable(self.sessionUnverifiedPeers, hardTrim and 20 or 80)
+    end
+    if type(self.sessionBNetPeers) == "table" then
+        self.sessionBNetPeers = TrimOrResetHashTable(self.sessionBNetPeers, hardTrim and 20 or 80)
+    end
+    if type(self._inlineChatWho) == "table" then
+        self._inlineChatWho = TrimOrResetHashTable(self._inlineChatWho, hardTrim and 10 or 60)
+    end
+    if type(self._spoilerTexts) == "table" and (hardTrim or (type(self._spoilerOrder) == "table" and #self._spoilerOrder > 40)) then
+        self._spoilerTexts = {}
+        self._spoilerOrder = {}
+        self._revealedSpoilers = {}
+    end
+    if type(self.filteredChatLog) == "table" and #self.filteredChatLog > (hardTrim and 15 or 30) then
+        for i = #self.filteredChatLog, (hardTrim and 15 or 30) + 1, -1 do
+            self.filteredChatLog[i] = nil
+        end
+    end
+    if self._TrimLateSessionCaches then
+        self:_TrimLateSessionCaches(hardTrim)
+    end
     local hist = GetHistoryScopeTable()
-    if type(hist) == "table" and type(self.threads) == "table" then
+    if type(self.threads) == "table" then
+        local dehydrateIdleW = hardTrim and 30 or 120
+        local trimIdleCh = hardTrim and 30 or 120
+        local chKeep = hardTrim and 10 or 25
+        local totalThreads = 0
+        local evictCandidates = nil
         for key, t in pairs(self.threads) do
+            totalThreads = totalThreads + 1
             if type(key) == "string" and type(t) == "table"
                 and (tonumber(t.unread) or 0) == 0
                 and not (self.IsThreadPinned and self:IsThreadPinned(key))
@@ -3482,8 +3763,9 @@ function Chat:TrimRuntimeMemory()
                 and not (ns.UI and ns.UI.IsChatThreadVisible and ns.UI:IsChatThreadVisible(key))
                 and self.activeThreadKey ~= key
             then
-                if key:sub(1, 2) == "w:" and t._hydrated ~= false and type(t.messages) == "table" and #t.messages > 10
-                    and (nowEpoch - (tonumber(t.lastAt) or 0)) > 240
+                local idleSec = nowEpoch - (tonumber(t.lastAt) or 0)
+                if key:sub(1, 2) == "w:" and t._hydrated ~= false and type(t.messages) == "table" and #t.messages > 0
+                    and idleSec > dehydrateIdleW and type(hist) == "table"
                 then
                     local histKey = t._savedHistKey or key
                     local saved = hist[histKey]
@@ -3492,19 +3774,27 @@ function Chat:TrimRuntimeMemory()
                         t._savedCanonDisp = t.targetName or t.title
                         t._savedCount = math.min(#saved.lines, self:GetHistoryLimitForKey(key))
                         t._savedLastLine = saved.lines[#saved.lines]
+                        t._savedLastPreview = nil
                         t._hydrated = false
                         t.messages = {}
                     end
-                elseif key:sub(1, 3) == "ch:" and type(t.messages) == "table" and #t.messages > 40
-                    and (nowEpoch - (tonumber(t.lastAt) or 0)) > 300
+                elseif (key == "ch:world" or key == "ch:addons" or key == "ch:loot" or key == "ch:sc")
+                    and type(t.messages) == "table" and #t.messages > 0
+                    and (hardTrim or idleSec > 180)
+                then
+                    t.messages = {}
+                    t._visStructRev = (t._visStructRev or 0) + 1
+                    self:_BumpThreadContentRevision(t)
+                elseif key:sub(1, 3) == "ch:" and type(t.messages) == "table" and #t.messages > chKeep
+                    and idleSec > trimIdleCh and type(hist) == "table"
                 then
                     local storageKey = t._unhydratedStorageKey or (self:IsGuildHistoryKey(key) and self:GetGuildStorageKey(key) or key)
                     local saved = storageKey and hist[storageKey]
                     local existingPref = tonumber(t._unhydratedPrefixCount) or 0
                     if type(saved) == "table" and type(saved.lines) == "table" and #saved.lines >= (existingPref + #t.messages) then
-                        local dropCount = #t.messages - 40
+                        local dropCount = #t.messages - chKeep
                         if self.TrimHeadExcess then
-                            self:TrimHeadExcess(t.messages, 40)
+                            self:TrimHeadExcess(t.messages, chKeep)
                         else
                             local trimmed = {}
                             for mi = dropCount + 1, #t.messages do
@@ -3518,8 +3808,29 @@ function Chat:TrimRuntimeMemory()
                         self:_BumpThreadContentRevision(t)
                     end
                 end
+                if (key:sub(1, 2) == "w:" or key:sub(1, 3) == "bn:")
+                    and (t._hydrated == false or (key:sub(1, 3) == "bn:" and (not t.messages or #t.messages == 0)))
+                    and idleSec > (hardTrim and 60 or 300)
+                then
+                    evictCandidates = evictCandidates or {}
+                    evictCandidates[#evictCandidates + 1] = { key = key, ts = tonumber(t.lastAt) or 0 }
+                end
             end
         end
+        local maxLiveThreads = hardTrim and 30 or 60
+        if evictCandidates and totalThreads > maxLiveThreads then
+            table.sort(evictCandidates, function(a, b)
+                if a.ts ~= b.ts then return a.ts < b.ts end
+                return a.key < b.key
+            end)
+            local toDrop = math.min(#evictCandidates, totalThreads - maxLiveThreads)
+            for di = 1, toDrop do
+                self.threads[evictCandidates[di].key] = nil
+            end
+        end
+    end
+    if hardTrim and self._EnforceSavedHistoryTextQuota then
+        self:_EnforceSavedHistoryTextQuota(1.2 * 1024 * 1024)
     end
 end
 
@@ -3785,7 +4096,7 @@ end
 
 local whoLevelCache = {}
 local whoLevelCount = 0
-local MAX_WHO_LEVEL_CACHE = 500
+local MAX_WHO_LEVEL_CACHE = 200
 
 local function ValidLevel(val)
     local n = tonumber(val)
@@ -4558,7 +4869,7 @@ function Chat:_IsSavedMonsterMirrorNotice(lines, curIdx, floorIdx, noticeLine, n
     local hi = math.min(#lines, curIdx + 6)
     for j = lo, hi do
         if j ~= curIdx then
-            local cand = lines[j]
+            local cand = self:_UnpackHistoryLine(lines[j])
             if type(cand) == "table" and (cand.msgKind == "MONSTER" or self:ClassifyGeneralEntry(cand) == "monster") then
                 if math.abs(noticeTs - (tonumber(cand.ts) or 0)) <= 6 then
                     local candBody = self:_NormalizeGeneralDedupText(cand.text)
@@ -5758,7 +6069,8 @@ function Chat:TrimMultiCharHistoryLines(lines, perCharLimit, maxTotal)
     local counts = {}
     for i = 1, total do
         local ln = lines[i]
-        local k = (type(ln) == "table" and type(ln.ownerCharKey) == "string" and ln.ownerCharKey ~= "") and ln.ownerCharKey or "__legacy__"
+        local okOwner = Chat:_GetHistoryLineField(ln, 8)
+        local k = (type(okOwner) == "string" and okOwner ~= "") and okOwner or "__legacy__"
         counts[k] = (counts[k] or 0) + 1
     end
     local needDrop = (total > capTotal)
@@ -5778,7 +6090,8 @@ function Chat:TrimMultiCharHistoryLines(lines, perCharLimit, maxTotal)
     local overTotal = math.max(0, total - capTotal)
     for i = 1, total do
         local ln = lines[i]
-        local k = (type(ln) == "table" and type(ln.ownerCharKey) == "string" and ln.ownerCharKey ~= "") and ln.ownerCharKey or "__legacy__"
+        local okOwner = Chat:_GetHistoryLineField(ln, 8)
+        local k = (type(okOwner) == "string" and okOwner ~= "") and okOwner or "__legacy__"
         local dropThis = false
         if (counts[k] or 0) > capPerChar then
             counts[k] = counts[k] - 1
@@ -6259,7 +6572,7 @@ function Chat:GetThreadCharHistorySummary(threadKey)
         if type(saved) == "table" and type(saved.lines) == "table" then
             local takeEnd = math.min(prefCount, #saved.lines)
             for i = 1, takeEnd do
-                TallyCharHistoryEntry(saved.lines[i])
+                TallyCharHistoryEntry(self:_UnpackHistoryLine(saved.lines[i]))
             end
         end
     end
@@ -6300,7 +6613,8 @@ function Chat:HydrateCurrentCharPrefixIfNeeded(threadKey, maxKeep, visScratch)
     if type(saved) == "table" and type(saved.lines) == "table" then
         local takeEnd = math.min(tonumber(t._unhydratedPrefixCount) or 0, #saved.lines)
         for i = 1, takeEnd do
-            if self:IsThreadEntryVisible(threadKey, saved.lines[i]) then
+            local ul = self:_UnpackHistoryLine(saved.lines[i])
+            if ul and self:IsThreadEntryVisible(threadKey, ul) then
                 foundMatch = true
                 break
             end
@@ -6856,7 +7170,7 @@ function Chat:RecordGeneralMessage(kind, senderDisp, text, isMe, resolvedClass, 
     else
         table.insert(genThread.messages, gEntry)
     end
-    local maxGenLines = math.max(200, math.min(Chat:GetHistoryLimitForKey("ch:general") * 4, 2000), MAX_THREAD_LINES)
+    local maxGenLines = math.max(120, math.min(Chat:GetHistoryLimitForKey("ch:general"), 200), MAX_THREAD_LINES)
     local genMsgs = genThread.messages
     local dropGen = #genMsgs - maxGenLines
     if dropGen > 0 then
@@ -10443,8 +10757,9 @@ local function AppendMessage(thread, senderName, text, incoming, classFile, skip
     end
     if thread.kind ~= "NOTES" then
         local baseLim = Chat:GetHistoryLimitForKey(thread.key)
-        local isChanMem = Chat:IsGuildHistoryKey(thread.key) or Chat:IsGroupHistoryKey(thread.key) or Chat:IsGeneralHistoryKey(thread.key)
-        local maxMem = math.max(MAX_THREAD_LINES, isChanMem and math.min(baseLim * 4, 2000) or baseLim)
+        local isGuildMem = Chat:IsGuildHistoryKey(thread.key)
+        local isChanMem = isGuildMem or Chat:IsGroupHistoryKey(thread.key) or Chat:IsGeneralHistoryKey(thread.key)
+        local maxMem = math.max(MAX_THREAD_LINES, isGuildMem and math.min(baseLim, 300) or (isChanMem and math.min(baseLim, 200) or baseLim))
         local msgs = thread.messages
         local dropMem = #msgs - maxMem
         if dropMem > 0 then
@@ -11041,7 +11356,7 @@ function Chat:EnsureFullHistoryHydrated(threadOrKey)
         local takeEnd = math.min(prefCount, #saved.lines)
         local merged = {}
         for i = 1, takeEnd do
-            local line = saved.lines[i]
+            local line = self:_UnpackHistoryLine(saved.lines[i])
             if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
                 merged[#merged + 1] = self:_BuildHydratedSavedEntry(t, line, t.key)
             end
@@ -11088,7 +11403,8 @@ function Chat:LoadGuildHistoryIfReady()
             local function AddSavedList(savedTbl)
                 if type(savedTbl) ~= "table" or type(savedTbl.lines) ~= "table" then return end
                 local localCounts = {}
-                for _, line in ipairs(savedTbl.lines) do
+                for _, rawLine in ipairs(savedTbl.lines) do
+                    local line = Chat:_UnpackHistoryLine(rawLine)
                     if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
                         if not self:IsSavedGuildNoticeCohesive(gKey, line) then
                             droppedInvalidNotice = true
@@ -11134,8 +11450,8 @@ function Chat:LoadGuildHistoryIfReady()
                 end
                 t.messages = {}
                 t.unread = t.unread or 0
-                local fullGuildCap = math.max(guildLimit, math.min(guildLimit * 4, 2000))
-                local initGuildCap = math.min(fullGuildCap, self._STARTUP_CHANNEL_HYDRATE_CAP or 100)
+                local fullGuildCap = math.min(guildLimit, 300)
+                local initGuildCap = math.min(fullGuildCap, self._STARTUP_CHANNEL_HYDRATE_CAP or 60)
                 local startIdx = math.max(1, #combined - initGuildCap + 1)
                 for i = startIdx, #combined do
                     local line = combined[i]
@@ -11183,6 +11499,9 @@ function Chat:LoadGuildHistoryIfReady()
                 Chat:TrimHeadExcess(t.messages, fullGuildCap)
                 if (curGuild and legacyAllowed and type(scopedSaved) ~= "table") or droppedInvalidNotice then
                     Chat:TrimHeadExcess(combined, fullGuildCap)
+                    for ci = 1, #combined do
+                        combined[ci] = Chat:_PackHistoryLine(combined[ci]) or combined[ci]
+                    end
                     hist[scopedKey] = {
                         title = L[meta.titleKey],
                         guildName = curGuild,
@@ -11325,7 +11644,7 @@ function Chat:EnsureThreadHydrated(threadOrKey)
     end
     local startIdx = math.max(1, #saved.lines - limit + 1)
     for i = startIdx, #saved.lines do
-        local line = saved.lines[i]
+        local line = self:_UnpackHistoryLine(saved.lines[i])
         if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
             local isInc = line.incoming and true or false
             local fallbackWho = (isInc and canonDisp) or GetMyInfo()
@@ -11390,14 +11709,30 @@ end
 function Chat:_CompactSavedHistoryScope(hist)
     if type(hist) ~= "table" then return end
     local myFac = Compat and Compat.PlayerFaction and Compat.PlayerFaction() or nil
+    local genLim = math.min(self:GetGeneralHistoryLimit(), 200)
+    local guildLim = math.min(self:GetGuildHistoryLimit(), 300)
+    local wLim = GetChatHistoryLimit()
     for k, saved in pairs(hist) do
         if type(k) == "string" and type(saved) == "table" then
             local lines = saved.lines
             if type(lines) == "table" then
+                local isNotes = (k == "notes:self")
                 local isW = (k:sub(1, 2) == "w:")
+                local isGuildRec = (k:sub(1, 8) == "ch:guild" or k:sub(1, 10) == "ch:officer")
+                local isChanRec = isGuildRec or (k:sub(1, 3) == "ch:")
                 if isW and #lines == 0 and (tonumber(saved.unread) or 0) == 0 and (tonumber(saved.updatedAt) or 0) == 0 then
                     hist[k] = nil
                 else
+                    -- Enforce hard line caps immediately on load so bloated old SavedVariables shrink right away
+                    if not isNotes then
+                        local cap = isGuildRec and guildLim or (isChanRec and genLim or wLim)
+                        if cap > 0 and #lines > cap then
+                            self:TrimHeadExcess(lines, cap)
+                        elseif cap == 0 and (isW or isChanRec) then
+                            saved.lines = {}
+                            lines = saved.lines
+                        end
+                    end
                     local sTarget = saved.targetName
                     local sFac = saved.faction
                     for i = 1, #lines do
@@ -11418,6 +11753,9 @@ function Chat:_CompactSavedHistoryScope(hist)
                                 if myFac and ln.targetFaction == myFac then
                                     ln.targetFaction = nil
                                 end
+                            end
+                            if not isNotes then
+                                lines[i] = self:_PackHistoryLine(ln) or ln
                             end
                         end
                     end
@@ -11498,13 +11836,13 @@ function Chat:LoadSavedHistory()
     self:SeedKnownNamesFromSavedData()
     local limit = GetChatHistoryLimit()
     local hist = GetHistoryScopeTable()
-    self._savedTextBytes = self:_EstimateAllSavedTextBytes()
-    if self._savedTextBytes > (self._MAX_TEXT_HISTORY_BYTES or (6 * 1024 * 1024)) then
-        self:_EnforceSavedHistoryTextQuota()
-    end
     if hist then
         self:_CompactSavedHistoryScope(hist)
         PruneSavedScopeTable(hist, HISTORY_TTL_SECONDS, MAX_SAVED_THREADS, GetHistoryStamp, IsProtectedThreadRecord)
+    end
+    self._savedTextBytes = self:_EstimateAllSavedTextBytes()
+    if self._savedTextBytes > (self._MAX_TEXT_HISTORY_BYTES or (2 * 1024 * 1024)) then
+        self:_EnforceSavedHistoryTextQuota()
     end
     local savedPeers = GetAddonPeersScopeTable()
     if savedPeers then
@@ -11587,7 +11925,8 @@ function Chat:LoadSavedHistory()
                 local savedUnread = math.max(0, math.floor(tonumber(saved.unread) or 0))
                 if savedUnread > limit then savedUnread = limit end
                 local lineCnt = #saved.lines
-                local lastLine = lineCnt > 0 and saved.lines[lineCnt] or nil
+                local lastRawLine = lineCnt > 0 and saved.lines[lineCnt] or nil
+                local lastLine = lastRawLine and Chat:_UnpackHistoryLine(lastRawLine) or nil
                 if savedUnread > 0 and (not self:IsFriendWhisperThread(t)) and type(lastLine) == "table" then
                     local curCharK = self:GetCurrentOwnerCharInfo()
                     local lastOwnK = lastLine.ownerCharKey
@@ -11611,7 +11950,8 @@ function Chat:LoadSavedHistory()
                     t._savedHistKey = threadKey
                     t._savedCanonDisp = canonParsed.displayName
                     t._savedCount = math.min(lineCnt, limit)
-                    t._savedLastLine = lastLine
+                    t._savedLastLine = lastRawLine
+                    t._savedLastPreview = nil
                 else
                     t._hydrated = true
                 end
@@ -11622,8 +11962,8 @@ function Chat:LoadSavedHistory()
     self:LoadGuildHistoryIfReady()
 
     local genLimit = self:GetGeneralHistoryLimit()
-    local multiGenLoadCap = math.max(genLimit, math.min(genLimit * 4, 2000))
-    local initChanCap = math.min(multiGenLoadCap, self._STARTUP_CHANNEL_HYDRATE_CAP or 100)
+    local multiGenLoadCap = math.min(genLimit, 200)
+    local initChanCap = math.min(multiGenLoadCap, self._STARTUP_CHANNEL_HYDRATE_CAP or 60)
     if hist and genLimit > 0 and self:ShouldSaveGroupHistory() then
         for _, gKey in ipairs({ "ch:party", "ch:instance", "ch:raid" }) do
             local saved = hist[gKey]
@@ -11645,7 +11985,7 @@ function Chat:LoadSavedHistory()
                 t._unhydratedPrefixCount = (startIdx > 1) and (startIdx - 1) or nil
                 t._unhydratedStorageKey = (startIdx > 1) and gKey or nil
                 for i = startIdx, #saved.lines do
-                    local line = saved.lines[i]
+                    local line = Chat:_UnpackHistoryLine(saved.lines[i])
                     if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
                         local sDisp = line.noSenderColon and (line.sender or "?") or ResolveChatSenderDisplay(line.sender or "?", nil, nil)
                         table.insert(t.messages, {
@@ -11690,7 +12030,7 @@ function Chat:LoadSavedHistory()
             local droppedSavedDupes = nil
             local skippedIdx = {}
             for i = startIdx, #genSaved.lines do
-                local line = genSaved.lines[i]
+                local line = Chat:_UnpackHistoryLine(genSaved.lines[i])
                 if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
                     local normTxt = self:_NormalizeGeneralDedupText(line.text)
                     if self:_IsSavedMonsterMirrorNotice(genSaved.lines, i, startIdx, line, normTxt) then
@@ -11803,7 +12143,7 @@ function Chat:LoadSavedHistory()
             t._unhydratedPrefixCount = (startIdx > 1) and (startIdx - 1) or nil
             t._unhydratedStorageKey = (startIdx > 1) and "ch:alliance" or nil
             for i = startIdx, #alSaved.lines do
-                local line = alSaved.lines[i]
+                local line = Chat:_UnpackHistoryLine(alSaved.lines[i])
                 if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
                     table.insert(t.messages, {
                         sender = line.sender or "?",
@@ -11832,7 +12172,7 @@ function Chat:LoadSavedHistory()
                 mt._unhydratedPrefixCount = (startIdx > 1) and (startIdx - 1) or nil
                 mt._unhydratedStorageKey = (startIdx > 1) and "mentions:radar" or nil
                 for i = startIdx, #mSaved.lines do
-                    local line = mSaved.lines[i]
+                    local line = Chat:_UnpackHistoryLine(mSaved.lines[i])
                     if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
                         table.insert(mt.messages, {
                             ts = tonumber(line.ts) or 0,
@@ -11876,7 +12216,7 @@ function Chat:LoadSavedHistory()
                     rt._unhydratedPrefixCount = (startIdx > 1) and (startIdx - 1) or nil
                     rt._unhydratedStorageKey = (startIdx > 1) and rKey or nil
                     for i = startIdx, #rSaved.lines do
-                        local line = rSaved.lines[i]
+                        local line = Chat:_UnpackHistoryLine(rSaved.lines[i])
                         if type(line) == "table" and type(line.text) == "string" and line.text ~= "" then
                             local sDisp = line.noSenderColon and (line.sender or "?") or ResolveChatSenderDisplay(line.sender or "?", nil, nil)
                             table.insert(rt.messages, {
@@ -13809,7 +14149,18 @@ function Chat:GetThreadsList(kindFilter)
         end
 
         if include then
-            local lastMsg = (t._hydrated == false) and t._savedLastLine or (t.messages and t.messages[#t.messages])
+            local lastMsg
+            if t._hydrated == false then
+                if t._savedLastPreview and t._savedLastPreviewSrc == t._savedLastLine then
+                    lastMsg = t._savedLastPreview
+                else
+                    lastMsg = self:_UnpackHistoryLine(t._savedLastLine)
+                    t._savedLastPreview = lastMsg
+                    t._savedLastPreviewSrc = t._savedLastLine
+                end
+            else
+                lastMsg = (t.messages and t.messages[#t.messages])
+            end
             local visibleCount = nil
             if t._hydrated ~= false and type(t.messages) == "table" and (key == "ch:general" or key == "ch:world" or key == "ch:loot" or self:IsCharScopedThread(t)) then
                 lastMsg, visibleCount = self:_GetThreadVisibleSummary(t, key)
@@ -18157,7 +18508,7 @@ function Chat:FormatRichDisplayText(rawText, threadKey, msgIdx, entry)
                     Chat._spoilerOrder = Chat._spoilerOrder or {}
                     if Chat._spoilerTexts[spId] == nil then
                         Chat._spoilerOrder[#Chat._spoilerOrder + 1] = spId
-                        if #Chat._spoilerOrder > 180 then
+                        if #Chat._spoilerOrder > 40 then
                             local oldId = table.remove(Chat._spoilerOrder, 1)
                             if oldId then Chat._spoilerTexts[oldId] = nil end
                         end
@@ -24942,8 +25293,8 @@ Chat._MarkSiblingUnreadThreadsOnReply = MarkSiblingUnreadThreadsOnReply
 --          & Mentions / Custom Keyword Radar
 -- =====================================================================
 
-local MAX_FILTERED_LOG = 60
-local MAX_MENTION_LINES = 80
+local MAX_FILTERED_LOG = 30
+local MAX_MENTION_LINES = 50
 local FILTER_CACHE_MAX = 120
 local FLOOD_WINDOW_SEC = 45
 local MENTION_COOLDOWN_SEC = 10
@@ -25138,12 +25489,49 @@ function Chat:_ResetTransientShieldCaches()
     end
 end
 
-local MAX_OFFICIAL_CAPTURE_LINES = 60
-local MAX_EDITBOX_HISTORY_LINES = 100
+local MAX_OFFICIAL_CAPTURE_LINES = 30
+local MAX_EDITBOX_HISTORY_LINES = 50
 local officialLineBuffers = {}
 local officialChatHooksInstalled = false
 local officialEditBoxHooksInstalled = false
 local restoringEditHistory = false
+
+function Chat:_TrimLateSessionCaches(hardTrim)
+    if whoLevelCount > (hardTrim and 1 or 100) then
+        whoLevelCache = {}
+        whoLevelCount = 0
+    end
+    local monoNow = (GetTime and GetTime()) or 0
+    if bnetCache and (hardTrim or (bnetCache.at and bnetCache.at > 0 and (monoNow - bnetCache.at) > 20.0)) then
+        bnetCache.at = -999
+        bnetCache.byId = {}
+        bnetCache.byGameId = {}
+        bnetCache.byGuid = {}
+        bnetCache.byLookup = {}
+        bnetCache.anyById = {}
+        bnetCache.anyByGameId = {}
+    end
+    if next(officialLineBuffers) ~= nil then
+        for cid, buf in pairs(officialLineBuffers) do
+            if hardTrim or (cid ~= 1) then
+                officialLineBuffers[cid] = nil
+            elseif type(buf) == "table" and #buf > MAX_OFFICIAL_CAPTURE_LINES then
+                self:TrimHeadExcess(buf, MAX_OFFICIAL_CAPTURE_LINES)
+            end
+        end
+        if next(officialLineBuffers) == nil then
+            officialLineBuffers = {}
+        end
+    end
+    if hardTrim and parsedTermsCache then
+        parsedTermsCache.nickRaw = nil
+        parsedTermsCache.nickList = {}
+        parsedTermsCache.kwRaw = nil
+        parsedTermsCache.kwList = {}
+        parsedTermsCache.spamRaw = nil
+        parsedTermsCache.spamList = {}
+    end
+end
 
 local function CleanRenderedChatLine(rawMsg)
     if Safe.IsSecret(rawMsg) or type(rawMsg) ~= "string" then
@@ -25170,7 +25558,7 @@ local function CleanRenderedChatLine(rawMsg)
     return s
 end
 
-Chat._COMBAT_LOG_CAP = 250
+Chat._COMBAT_LOG_CAP = 120
 Chat._combatLogBuffer = Chat._combatLogBuffer or {}
 Chat._combatLogEmitPending = false
 Chat._combatLogEmitFn = Chat._combatLogEmitFn or function()
@@ -25370,7 +25758,7 @@ end
 Chat._worldLogBuffer = Chat._worldLogBuffer or {}
 Chat._worldLogDedup = Chat._worldLogDedup or {}
 
-Chat._WORLD_LOG_CAP = 200
+Chat._WORLD_LOG_CAP = 100
 Chat._WORLD_LOG_HEX_BY_KIND = {
     loot = "|cff47ef66",
     craft = "|cff6ec1e4",
@@ -25427,7 +25815,7 @@ function Chat:RecordWorldChannelMessage(normKind, tagLabel, rawMsg, r, g, b, cus
         _dedupSig = normSig,
     }
     table.insert(msgs, entry)
-    local maxWorld = 250
+    local maxWorld = 80
     local dropCnt = #msgs - maxWorld
     if dropCnt > 0 then
         for k = 1, maxWorld do
@@ -25634,7 +26022,7 @@ function Chat:RecordLootChannelMessage(lootCat, tagLabel, rawMsg, r, g, b, custo
         _dedupSig = normSig,
     }
     table.insert(msgs, entry)
-    local maxLoot = 300
+    local maxLoot = 80
     local dropCnt = #msgs - maxLoot
     if dropCnt > 0 then
         for k = 1, maxLoot do
@@ -25807,7 +26195,7 @@ function Chat:RecordScChannelMessage(rawMsg, r, g, b, customTs, skipEmit, extraO
         _dedupSig = normSig,
     }
     table.insert(msgs, entry)
-    local maxSc = 250
+    local maxSc = 80
     local dropCnt = #msgs - maxSc
     if dropCnt > 0 then
         for k = 1, maxSc do
@@ -25867,7 +26255,7 @@ end
 
 Chat._addonLogBuffer = Chat._addonLogBuffer or {}
 Chat._addonLogDedup = Chat._addonLogDedup or {}
-Chat._ADDON_LOG_CAP = 200
+Chat._ADDON_LOG_CAP = 100
 
 function Chat:RecordAddonLogLine(sourceAddon, rawMsg, kind, r, g, b, customTs, skipEmit)
     if Safe.IsSecret(rawMsg) or type(rawMsg) ~= "string" then
@@ -26039,7 +26427,7 @@ function Chat:RecordAddonsChannelMessage(msgKind, sourceAddon, text, customTag, 
         _dedupSig = normSig,
     }
     table.insert(msgs, entry)
-    local maxAddons = 200
+    local maxAddons = 80
     local dropCnt = #msgs - maxAddons
     if dropCnt > 0 then
         for k = 1, maxAddons do
@@ -28404,7 +28792,7 @@ function Chat:InstallErrorOriginTracker()
             if Safe.IsSecret(prefixRaw) or type(prefixRaw) ~= "string" or prefixRaw == "" then return end
             local p = prefixRaw
             if not Chat._addonPrefixOwners[p] then
-                if (Chat._addonPrefixOwnerCount or 0) >= 250 then
+                if (Chat._addonPrefixOwnerCount or 0) >= 100 then
                     Chat._addonPrefixOwners = {}
                     Chat._addonPrefixOwnerCount = 0
                 end
@@ -28441,7 +28829,7 @@ function Chat:InstallErrorOriginTracker()
             if inCombatNow or (cachedOwner and tries >= 2) or (lastProbe > 0 and (nowMono - lastProbe) < 30.0) then
                 origin = cachedOwner
             else
-                if (Chat._addonStackProbeCount or 0) >= 250 then
+                if (Chat._addonStackProbeCount or 0) >= 100 then
                     Chat._addonStackProbeAt = {}
                     Chat._addonSharedProbeTries = {}
                     Chat._addonStackProbeCount = 0

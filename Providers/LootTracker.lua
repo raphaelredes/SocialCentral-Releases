@@ -42,8 +42,8 @@ local GetContItemID = (C_Container and C_Container.GetContainerItemID) or GetCon
 local GetContItemLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
 
 local ITEM_CLASS_KEY = (Enum and Enum.ItemClass and Enum.ItemClass.Key) or 13
-local MAX_SESSION_ITEMS = 180
-local MAX_PENDING_BUFFER = 24
+local MAX_SESSION_ITEMS = 80
+local MAX_PENDING_BUFFER = 16
 local BAG_SCAN_MIN_INTERVAL = 0.75
 
 -- Curated catalog of split combinable dungeon quest sets & single-holder keys.
@@ -2174,5 +2174,21 @@ function LootTracker:Init()
     end
     if self:IsEnabled() and Compat and Compat.IsInGroup and Compat.IsInGroup() then
         self:ScanOwnBags(true)
+    end
+end
+
+function LootTracker:TrimRuntimeCaches(hardTrim)
+    if type(self._pendingFirstPromptBuffer) == "table" and #self._pendingFirstPromptBuffer > (hardTrim and 0 or MAX_PENDING_BUFFER) then
+        self._pendingFirstPromptBuffer = {}
+    end
+    local sess = self.session
+    if type(sess) == "table" and type(sess.items) == "table" and #sess.items > MAX_SESSION_ITEMS then
+        for i = #sess.items, MAX_SESSION_ITEMS + 1, -1 do
+            local rem = sess.items[i]
+            sess.items[i] = nil
+            if type(rem) == "table" and rem.entryKey and type(sess.byKey) == "table" then
+                sess.byKey[rem.entryKey] = nil
+            end
+        end
     end
 end

@@ -20335,7 +20335,7 @@ local function PushQuickReplyHistory(text)
     local hist = QuickReply.sentHistory
     if hist[#hist] ~= text then
         hist[#hist + 1] = text
-        if #hist > 25 then
+        if #hist > 15 then
             table.remove(hist, 1)
         end
     end
@@ -29127,7 +29127,7 @@ function QuickReply:Refresh()
             and math.max(0, (f.msgFrame:GetTotalHeight() or 0) - prevTotalH)
             or 0
         if canIncrementalAppend and f.msgFrame._isStreamViewport and f.msgFrame.TrimOldestItems then
-            local trimmedQr = f.msgFrame:TrimOldestItems(180)
+            local trimmedQr = f.msgFrame:TrimOldestItems(100)
             if trimmedQr > 0 and trackState and ns.Chat and ns.Chat.ShiftTrackedSections then
                 ns.Chat:ShiftTrackedSections(trackState, trimmedQr)
             end
@@ -32147,3 +32147,28 @@ end
 
 ns.QuickReply = QuickReply
 table.insert(ns.modules, QuickReply)
+
+function QuickReply:TrimRuntimeCaches(hardTrim)
+    local nowMono = (GetTime and GetTime()) or 0
+    if type(self._closedThreadSuppressAt) == "table" then
+        for k, at in pairs(self._closedThreadSuppressAt) do
+            if (nowMono - (tonumber(at) or 0)) > 60.0 then
+                self._closedThreadSuppressAt[k] = nil
+            end
+        end
+        if next(self._closedThreadSuppressAt) == nil then
+            self._closedThreadSuppressAt = {}
+        end
+    end
+    if type(self.sentHistory) == "table" and #self.sentHistory > 15 then
+        local drop = #self.sentHistory - 15
+        for i = 1, 15 do self.sentHistory[i] = self.sentHistory[i + drop] end
+        for i = #self.sentHistory, 16, -1 do self.sentHistory[i] = nil end
+    end
+    local f = self.frame
+    if f and f.msgFrame and f.msgFrame.TrimMemory then
+        if (not f:IsShown()) or hardTrim then
+            f.msgFrame:TrimMemory()
+        end
+    end
+end

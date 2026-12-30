@@ -3746,3 +3746,17 @@ function SkillCombo:Init()
         end
     end)
 end
+
+function SkillCombo:TrimRuntimeCaches(hardTrim)
+    local cache = self._spellMetaCache
+    if type(cache) ~= "table" then return end
+    local lim = hardTrim and 1 or 80
+    local c = 0
+    for _ in pairs(cache) do
+        c = c + 1
+        if c >= lim then
+            self._spellMetaCache = {}
+            break
+        end
+    end
+end

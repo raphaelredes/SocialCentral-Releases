@@ -2942,10 +2942,182 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
         onTrigger = function() openRunsBtn:Click() end,
     })
 
+    local gfHeader = AddSectionHeader(
+        ov,
+        L["Group & Raid Frames"],
+        openRunsRow,
+        -14,
+        L["Help: Group & Raid Frames"],
+        L["Safely enlarges or shrinks your on-screen Party and Raid frames beyond the default Edit Mode slider limits, previews their size while solo, and sets the Group tab Raid Grid size."],
+        L["Changes to on-screen Party and Raid frames apply automatically outside combat. Pair this with Esc -> Edit Mode -> Use Raid-Style Party Frames to position frames anywhere on screen."]
+    )
+    refs.sectionTargets = refs.sectionTargets or {}
+    refs.sectionTargets.groupframes = gfHeader
+
+    local gfPartyLbl = CreateFieldLabel(
+        ov, L["Party Frames Scale (on screen)"], gfHeader, -8,
+        L["Help: Party Frames Scale"],
+        L["Adjusts the proportional scale of your on-screen Party frames from 70 to 200 percent (default 100%)."],
+        L["Applies outside combat and is re-applied automatically after leaving combat or closing Edit Mode. Use 100% to leave Blizzard's frame untouched."]
+    )
+    Search.SetPendingMeta(
+        L["Party Frames Scale (on screen)"],
+        L["Help: Party Frames Scale"],
+        L["Adjusts the proportional scale of your on-screen Party frames from 70 to 200 percent (default 100%)."],
+        L["Applies outside combat and is re-applied automatically after leaving combat or closing Edit Mode. Use 100% to leave Blizzard's frame untouched."],
+        "party group frame scale size resize quadros grupo tamanho escala aumentar"
+    )
+    local gfPartyStep = CreateStepperRow(ov, gfPartyLbl, -6, 70, 200, "%", function()
+        local pS = 1.0
+        if ns.Group and ns.Group.GetOfficialFrameScales then
+            pS = ns.Group:GetOfficialFrameScales()
+        end
+        return math.floor(pS * 100 + 0.5)
+    end, function(val)
+        if ns.Group and ns.Group.SetOfficialFrameScale then
+            ns.Group:SetOfficialFrameScale("party", val / 100)
+        end
+    end, 5, function(val) return tostring(val) .. "%" end)
+
+    local gfRaidLbl = CreateFieldLabel(
+        ov, L["Raid Frames Scale (on screen)"], gfPartyStep, -8,
+        L["Help: Raid Frames Scale"],
+        L["Adjusts the proportional scale of your on-screen Raid frames from 70 to 200 percent (default 100%)."],
+        L["Applies outside combat and is re-applied automatically after leaving combat or closing Edit Mode. Use 100% to leave Blizzard's frame untouched."]
+    )
+    Search.SetPendingMeta(
+        L["Raid Frames Scale (on screen)"],
+        L["Help: Raid Frames Scale"],
+        L["Adjusts the proportional scale of your on-screen Raid frames from 70 to 200 percent (default 100%)."],
+        L["Applies outside combat and is re-applied automatically after leaving combat or closing Edit Mode. Use 100% to leave Blizzard's frame untouched."],
+        "raid frame scale size resize quadros raide banda tamanho escala aumentar"
+    )
+    local gfRaidStep = CreateStepperRow(ov, gfRaidLbl, -6, 70, 200, "%", function()
+        local _, rS = 1.0, 1.0
+        if ns.Group and ns.Group.GetOfficialFrameScales then
+            _, rS = ns.Group:GetOfficialFrameScales()
+        end
+        return math.floor(rS * 100 + 0.5)
+    end, function(val)
+        if ns.Group and ns.Group.SetOfficialFrameScale then
+            ns.Group:SetOfficialFrameScale("raid", val / 100)
+        end
+    end, 5, function(val) return tostring(val) .. "%" end)
+
+    local gfGridLbl = CreateFieldLabel(
+        ov, L["Raid Grid Size (Group Tab)"], gfRaidStep, -8,
+        L["Help: Raid Grid Size"],
+        L["Controls the card size of the interactive G1-G8 Raid Grid inside SocialCentral's Group tab."],
+        L["Choose Compact for maximum overview, Normal for balanced reading, or Large for bigger subgroup cards."]
+    )
+    Search.SetPendingMeta(
+        L["Raid Grid Size (Group Tab)"],
+        L["Help: Raid Grid Size"],
+        L["Controls the card size of the interactive G1-G8 Raid Grid inside SocialCentral's Group tab."],
+        L["Choose Compact for maximum overview, Normal for balanced reading, or Large for bigger subgroup cards."],
+        "raid grid subgroup G1 G8 size compact normal large grade raide subgrupo tamanho"
+    )
+    local gfGridRow = CreateChoiceRow(ov, gfGridLbl, -6, {
+        { value = "compact", label = L["Compact"], width = 100 },
+        { value = "normal", label = L["Normal"], width = 100 },
+        { value = "large", label = L["Large"], width = 100 },
+    }, function()
+        return (ns.Group and ns.Group.GetRaidGridScale and ns.Group:GetRaidGridScale()) or "normal"
+    end, function(val)
+        if ns.Group and ns.Group.SetRaidGridScale then
+            ns.Group:SetRaidGridScale(val)
+        end
+    end)
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "raid grid G1 G8 subgroups all mostrar todos subgrupos")
+    local gfShowAllCb = CreateCheckbox(
+        ov, L["Always show all G1-G8 subgroup boxes in Raid Grid"], gfGridRow, -6,
+        function() return ns.db and ns.db.settings and ns.db.settings.groupRaidGridShowAll == true end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.groupRaidGridShowAll = checked
+            end
+            NotifySettingChanged("GROUP_UPDATED")
+        end,
+        L["Help: All G1-G8 Boxes"],
+        L["Always renders all 8 subgroup boxes (G1-G8) in the Group tab Raid Grid instead of hiding empty higher subgroups."],
+        L["Turn on if you frequently move players into empty subgroups while organizing a raid."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "hover - + party raid frames scale minimalist pill")
+    local gfHoverSizerCb = CreateCheckbox(
+        ov, L["Show minimalist - / + on Party/Raid hover"], gfShowAllCb, -6,
+        function() return (not ns.db) or (not ns.db.settings) or (ns.db.settings.groupFrameHoverSizer ~= false) end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.groupFrameHoverSizer = checked
+            end
+            if ns.SocialPanels and ns.SocialPanels.SyncGroupFrameHoverSizer then
+                ns.SocialPanels:SyncGroupFrameHoverSizer()
+            end
+            NotifySettingChanged("GROUP_UPDATED")
+        end,
+        L["Help: Hover Frame Sizer"],
+        L["Displays a tiny translucent - / + control just above Blizzard's official Party/Raid frames (and solo preview) only while hovering them out of combat."],
+        L["Left-click changes scale by 5% (Shift+Click for 10%), right-click resets to 100%. Automatically hidden during combat and while not hovering."]
+    )
+
+    Search.SetPendingMeta(nil, nil, nil, nil, "quest tracker objective collapse dungeon raid missoes masmorra raide recolher")
+    local gfQuestCollapseCb = CreateCheckbox(
+        ov, L["Auto-collapse Quest Tracker in dungeons & raids"], gfHoverSizerCb, -6,
+        function() return (not ns.db) or (not ns.db.settings) or (ns.db.settings.autoCollapseQuestTracker ~= false) end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.autoCollapseQuestTracker = checked
+            end
+            if ns.Group and ns.Group.SyncQuestTrackerAutoCollapse then
+                ns.Group:SyncQuestTrackerAutoCollapse(true)
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Dungeon Quest Tracker"],
+        L["Automatically collapses Blizzard's Quest Tracker when entering a dungeon or raid (outside combat) to keep the screen clean, and expands it again when you leave."],
+        L["Only restores the tracker if SocialCentral collapsed it; toggling off or disabling the addon restores it immediately outside combat."]
+    )
+
+    local gfActRow = CreateFrame("Frame", nil, ov)
+    gfActRow:SetPoint("TOPLEFT", gfQuestCollapseCb, "BOTTOMLEFT", 0, -6)
+    gfActRow:SetSize(560, 24)
+    local gfOpenBtn = ns.Theme:CreateButton(gfActRow, 224, 22, L["Open Frames & Preview..."], "primary")
+    ns.Theme:AutoFitButton(gfOpenBtn, 178, 18, 320)
+    gfOpenBtn:SetPoint("LEFT", gfActRow, "LEFT", 24, 0)
+    gfOpenBtn:SetScript("OnClick", function()
+        CloseSettingsBeforeJump()
+        if ns.SocialPanels and ns.SocialPanels.OpenGroupFramesSizerModal then
+            ns.SocialPanels:OpenGroupFramesSizerModal()
+        end
+    end)
+    local gfOpenHelp = HelpBtn(
+        gfActRow,
+        gfOpenBtn,
+        L["Help: Group & Raid Frames"],
+        L["Opens the compact Group & Raid Frames control panel with quick presets (100%–175%) and a solo screen preview (5 / 10 / 25 / 40)."],
+        L["You can also open this panel anytime via '/sc raidframes' or from the Raid Grid toolbar and Group tab menu."]
+    )
+    RegisterFlowActionRow(gfActRow, {
+        { btn = gfOpenBtn, help = gfOpenHelp, minW = 178, padX = 18, maxW = 320 },
+    }, ov, 24)
+    Search.Register({
+        kind = "action",
+        title = L["Open Frames & Preview..."],
+        actionLabel = L["Open Frames & Preview..."],
+        extraKeywords = "raidframes frames quadros preview previa solo party raid escala scale resize",
+        widget = gfOpenBtn,
+        helpTitle = L["Help: Group & Raid Frames"],
+        description = L["Opens the compact Group & Raid Frames control panel with quick presets (100%–175%) and a solo screen preview (5 / 10 / 25 / 40)."],
+        howText = L["You can also open this panel anytime via '/sc raidframes' or from the Raid Grid toolbar and Group tab menu."],
+        onTrigger = function() gfOpenBtn:Click() end,
+    })
+
     local qbHeader = AddSectionHeader(
         ov,
         L["Quick Access Bar (5-10 Buttons)"],
-        openRunsRow,
+        gfActRow,
         -14,
         L["Help: Quick Access Bar"],
         L["Lets you pick 5 to 10 1-click buttons and arrange the Quick Access Bar horizontally or vertically anywhere on screen."],
@@ -3007,8 +3179,28 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
         L["Prevents accidental dragging of the Quick Access Bar during combat or camera movement."],
         L["Drag the bar to your favorite corner first, then check this (or right-click the bar to lock/unlock anytime)."]
     )
+    Search.SetPendingMeta(nil, nil, nil, nil, "quickbar bar fade idle transparent opacity transparencia ocioso")
+    local qbFadeCb = CreateCheckbox(
+        ov, L["Fade Quick Access Bar when idle"], qbLockCb, -6,
+        function() return (not ns.db) or (not ns.db.settings) or (ns.db.settings.quickBarIdleFade ~= false) end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.quickBarIdleFade = checked
+            end
+            if SocialCentralDB and SocialCentralDB.settings then
+                SocialCentralDB.settings.quickBarIdleFade = checked
+            end
+            if ns.QuickBar and ns.QuickBar.WakeIdleFade then
+                ns.QuickBar:WakeIdleFade()
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Quick Bar Idle Fade"],
+        L["Smoothly fades the Quick Access Bar to subtle transparency when not hovered, restoring full visibility immediately on hover, drag, or open menu."],
+        L["Uncheck to keep the Quick Access Bar at 100% opacity at all times (also toggleable from the bar's right-click menu)."]
+    )
     local qbActRow = CreateFrame("Frame", nil, ov)
-    qbActRow:SetPoint("TOPLEFT", qbLockCb, "BOTTOMLEFT", 0, -8)
+    qbActRow:SetPoint("TOPLEFT", qbFadeCb, "BOTTOMLEFT", 0, -8)
     qbActRow:SetSize(520, 26)
     local qbCustomBtn = ns.Theme:CreateButton(qbActRow, 200, 24, L["Customize Buttons (5-10)..."], "primary")
     ns.Theme:AutoFitButton(qbCustomBtn, 170, 18, 250)
@@ -3060,10 +3252,10 @@ local function BuildOverviewTab(ov, deps, refs, NotifySettingChanged, CloseSetti
         onTrigger = function() qbResetBtn:Click() end,
     })
 
-    AddDeps(deps.primaryBtns, openRunsBtn, qbCustomBtn)
+    AddDeps(deps.primaryBtns, openRunsBtn, gfOpenBtn, qbCustomBtn)
     AddDeps(deps.defaultBtns, qbResetBtn)
-    AddDeps(deps.group, runLogCb, openRunsBtn)
-    AddDeps(deps.quickbar, qbOrientLbl, qbOrientRow, qbLockCb, qbCustomBtn, qbResetBtn)
+    AddDeps(deps.group, runLogCb, openRunsBtn, gfPartyLbl, gfPartyStep, gfRaidLbl, gfRaidStep, gfGridLbl, gfGridRow, gfShowAllCb, gfHoverSizerCb, gfQuestCollapseCb, gfOpenBtn)
+    AddDeps(deps.quickbar, qbOrientLbl, qbOrientRow, qbLockCb, qbFadeCb, qbCustomBtn, qbResetBtn)
     refs.presetBtns = {
         { mode = "full", btn = presetFullBtn },
         { mode = "social", btn = presetSocialBtn },
@@ -5727,7 +5919,7 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
             NotifySettingChanged()
         end,
         L["Help: Expiring Buff Icon Glow"],
-        L["Shows an eye-catching pulsing glow directly around expiring buff icons (Well Fed, Cozy Sleeping Bag) and temporary weapon enchants on your buff bar — amber-gold while running low, adding a dismissible [X] bouncing arrow alert at 2 minutes remaining and shifting to fast red-orange in the final minute."],
+        L["Shows an eye-catching pulsing glow directly around expiring buff icons (Well Fed, Cozy Sleeping Bag, Elixirs/Flasks) and temporary weapon enchants on your buff bar — amber-gold while running low, adding a dismissible [X] bouncing arrow alert at 2 minutes remaining and shifting to fast red-orange in the final minute."],
         L["Chromie explains this glow once per account on first appearance; afterwards only the animated glow shows. Turn off to disable the buff-bar glow."]
     )
 
@@ -5773,9 +5965,23 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
         L["Uses the same warning minutes setting below."]
     )
 
+    Search.SetPendingMeta(nil, nil, nil, nil, "elixir flask frasco expiring expired vencido caducado action bar barra buff")
+    local utilElixirCb = CreateCheckbox(
+        rd, L["Elixirs & flasks expiring (2m buff glow) and expired (bar glow)"], utilWeaponEncCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityElixirAlertsEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityElixirAlertsEnabled = checked
+            RefreshUtilityAlerts()
+            NotifySettingChanged()
+        end,
+        L["Help: Elixir & Flask Alerts"],
+        L["Lights up active elixir or flask buff icons at 2 minutes remaining (matching expiring buffs) and shows a minimalist pulsing glow on the matching action-bar button while expiring and for 5 minutes after it wears off."],
+        L["Place elixirs or flasks on your action bars for the expired-bar glow. Clears immediately when you drink it again."]
+    )
+
     Search.SetPendingMeta(nil, nil, nil, nil, "utility pill mirror buff well fed sleeping bag weapon enchant pilula alerta")
     local utilBuffPillCb = CreateCheckbox(
-        rd, L["Also show expiring buffs & weapon enchants on the Utility Alerts pill"], utilWeaponEncCb, -6,
+        rd, L["Also show expiring buffs & weapon enchants on the Utility Alerts pill"], utilElixirCb, -6,
         function() return ns.db and ns.db.settings and ns.db.settings.utilityBuffShowInPill == true end,
         function(checked)
             ns.db.settings.utilityBuffShowInPill = checked
@@ -6170,8 +6376,8 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         function() return not ns.db or not ns.db.settings or ns.db.settings.spotterNameplateBadges ~= false end,
         function(checked) ns.db.settings.spotterNameplateBadges = checked; NotifySettingChanged() end,
         L["Help: Nameplate Stance Badges"],
-        L["Adds a lightweight non-forbidden [ENEMY]/[ALLY]/[CLAN] indicator tag above player nameplates when readable."],
-        L["Disable if you already use heavy custom nameplate addons and prefer HUD-only alerts."]
+        L["Adds a lightweight non-forbidden [ENEMY]/[ALLY]/[CLAN] indicator tag above player nameplates when readable, plus compact PvP tags that collapse into a crowd counter when 6+ enemies are visible."],
+        L["Disable if you already use heavy custom nameplate addons and prefer HUD-only alerts. Press V to show or hide enemy nameplates."]
     )
     local spotterTargetHighlightCb = CreateCheckbox(
         rd, L["Highlight selected target name & info above head (eye-catching banner)"], spotterBadgesCb, -6,
@@ -6260,10 +6466,42 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
         L["Highlights and notifies when one of your own guildmates appears on screen."],
         L["Uncheck if you only want notifications for Ally or Enemy guilds."]
     )
+    local spotterPvpDetectCb = CreateCheckbox(
+        rd, L["Detect nearby opposite-faction players on PvP realms"], spotterSameCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.spotterPvpDetectEnabled ~= false end,
+        function(checked) ns.db.settings.spotterPvpDetectEnabled = checked; NotifySettingChanged() end,
+        L["Help: World PvP Enemy Detection"],
+        L["Automatically tracks opposite-faction players in open-world PvP realms using a lightweight temporary list (cleared on zone change). Highlights High Risk threats and manual Priority (KoS) marks."],
+        L["Right-click any detected enemy on the Radar to mark or remove Priority (KoS). Press V in-game to display enemy nameplates."]
+    )
+    local spotterPvpSanctuaryCb = CreateCheckbox(
+        rd, L["Pause World PvP detection inside Sanctuary zones"], spotterPvpDetectCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.spotterPvpHideInSanctuary ~= false end,
+        function(checked) ns.db.settings.spotterPvpHideInSanctuary = checked; NotifySettingChanged() end,
+        L["Help: Pause PvP in Sanctuary"],
+        L["Automatically pauses opposite-faction detection and clears temporary PvP alerts while inside safe Sanctuary zones or instances."],
+        L["Recommended to prevent needless alerts in safe shared hubs."]
+    )
+    local spotterPvpKosSoundCb = CreateCheckbox(
+        rd, L["Play sound for Priority (KoS) and High Risk PvP threats"], spotterPvpSanctuaryCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.spotterPvpKosSound ~= false end,
+        function(checked) ns.db.settings.spotterPvpKosSound = checked; NotifySettingChanged() end,
+        L["Help: PvP Priority Sound"],
+        L["Plays a warning sound when a Priority (KoS), much higher level, or attacking opposite-faction player is detected."],
+        L["Uses a cooldown so crowds never spam audio, and respects Focus/DND."]
+    )
+    local spotterPvpEnemySoundCb = CreateCheckbox(
+        rd, L["Play sound for common opposite-faction PvP players"], spotterPvpKosSoundCb, -6,
+        function() return ns.db and ns.db.settings and ns.db.settings.spotterPvpEnemySound == true end,
+        function(checked) ns.db.settings.spotterPvpEnemySound = checked; NotifySettingChanged() end,
+        L["Help: Common PvP Enemy Sound"],
+        L["Plays a subtle ping when a regular opposite-faction player appears nearby in open-world PvP."],
+        L["Off by default to keep busy PvP zones quiet; Priority (KoS) and High Risk sounds stay separate."]
+    )
 
     local openRadarBtn = ns.Theme:CreateButton(rd, 178, 24, L["Open Target Radar"], "primary")
     ns.Theme:AutoFitButton(openRadarBtn, 150, 18, 240)
-    openRadarBtn:SetPoint("TOPLEFT", spotterSameCb, "BOTTOMLEFT", 0, -12)
+    openRadarBtn:SetPoint("TOPLEFT", spotterPvpEnemySoundCb, "BOTTOMLEFT", 0, -12)
     openRadarBtn:SetScript("OnClick", function()
         if ns.SpotterHUD and ns.SpotterHUD.Toggle then ns.SpotterHUD:Toggle() end
     end)
@@ -6466,6 +6704,10 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
                 s.spotterNotifyFriends = true
                 s.spotterNotifyBlocked = true
                 s.spotterNotifySameClan = false
+                s.spotterPvpDetectEnabled = true
+                s.spotterPvpHideInSanctuary = true
+                s.spotterPvpKosSound = true
+                s.spotterPvpEnemySound = false
                 s.spotterIgnoreGroup = true
                 s.spotterSound = true
                 s.spotterLockHUD = false
@@ -6493,6 +6735,7 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
                 s.utilityBuffAlertsEnabled = true
                 s.utilityWellFedAlertsEnabled = true
                 s.utilityWeaponEnchantAlertsEnabled = true
+                s.utilityElixirAlertsEnabled = true
                 s.utilityBuffGlowEnabled = true
                 s.utilityBuffShowInPill = false
                 s.utilityDurabilityAlertsEnabled = true
@@ -6576,7 +6819,7 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
     AddDeps(deps.defaultBtns, posBeaconBtn, resetRadarTabBtn)
     AddDeps(deps.primaryBtns, openRadarBtn)
     AddDeps(deps.gather, gatherSparkleCb, gatherRangeCb, gatherBeaconCb, gatherSoundCb, gatherQuickBtnCb, posBeaconBtn)
-    AddDeps(deps.radar, spotterAutoHudCb, spotterFadeDelayLbl, spotterFadeDelayStep, spotterDurLbl, spotterDurStep, spotterCooldownLbl, spotterCooldownStep, spotterPlateArrowCb, spotterBadgesCb, spotterTargetHighlightCb, spotterEnemyCb, spotterAllyCb, spotterWatchlistCb, spotterFriendsCb, spotterBlockedCb, spotterSameCb, spotterIgnoreGroupCb, spotterSoundCb, spotterLockCb, openRadarBtn)
+    AddDeps(deps.radar, spotterAutoHudCb, spotterFadeDelayLbl, spotterFadeDelayStep, spotterDurLbl, spotterDurStep, spotterCooldownLbl, spotterCooldownStep, spotterPlateArrowCb, spotterBadgesCb, spotterTargetHighlightCb, spotterEnemyCb, spotterAllyCb, spotterWatchlistCb, spotterFriendsCb, spotterBlockedCb, spotterSameCb, spotterPvpDetectCb, spotterPvpSanctuaryCb, spotterPvpKosSoundCb, spotterPvpEnemySoundCb, spotterIgnoreGroupCb, spotterSoundCb, spotterLockCb, openRadarBtn)
 end
 
 local function BuildOfficialChatSettingsSection(gn, anchorTo, deps, NotifySettingChanged, refs)
@@ -7525,10 +7768,27 @@ local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySetting
         L["Also toggleable anytime using the '+' / '-' button (or collapse to a thin bar with the up/down arrow / double-click) or right-clicking the window header."]
     )
 
+    local trackerFadeCb = CreateCheckbox(
+        gn,
+        L["Fade Who Has What when idle in compact mode"],
+        trackerCompactCb,
+        -4,
+        function() return (not ns.db) or (not ns.db.settings) or (ns.db.settings.lootTrackerIdleFade ~= false) end,
+        function(checked)
+            SetTrackerSetting("lootTrackerIdleFade", checked)
+            if ns.LootTrackerUI and ns.LootTrackerUI.WakeIdleFade then
+                ns.LootTrackerUI:WakeIdleFade()
+            end
+        end,
+        L["Help: Loot Tracker Idle Fade"],
+        L["Smoothly fades the compact or collapsed Who Has What mini-window when idle while keeping full search mode and split-item alerts at 100% opacity."],
+        L["Hover anywhere on the window to brighten it instantly (also toggleable from its right-click header menu)."]
+    )
+
     local trackerToastCb = CreateCheckbox(
         gn,
         L["Show floating alert on split combinable pieces or key drops"],
-        trackerCompactCb,
+        trackerFadeCb,
         -4,
         function() return not ns.db or not ns.db.settings or ns.db.settings.lootTrackerAlertSplitToast ~= false end,
         function(checked)
@@ -7629,7 +7889,7 @@ local function BuildLootTrackerSettingsSection(gn, anchorTo, deps, NotifySetting
         AddDeps(deps.primaryBtns, openTrackerBtn)
     end
     if deps and deps.loottracker then
-        AddDeps(deps.loottracker, trackerFixedHudCb, trackerCompactCb, trackerToastCb, trackerAutoOpenCb, trackerLockCb)
+        AddDeps(deps.loottracker, trackerFixedHudCb, trackerCompactCb, trackerFadeCb, trackerToastCb, trackerAutoOpenCb, trackerLockCb)
     end
     return trackerActRow
 end
@@ -8089,14 +8349,14 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
     local histHeader = CreateFieldLabel(
         gn, L["Character Whisper history per thread (0 = off)"], nearbyRow, -10,
         L["Help: Whisper History Limit"],
-        L["Saves the last N lines per Character Whisper locally (0 to 2000 lines, default 300; capped at 100 MB text across all characters). Battle.net Real IDs and BattleTags are never persisted to disk."],
+        L["Saves the last N lines per Character Whisper in compact format (0 to 500 lines, default 200; hard RAM cap of 2 MB for all chat history). Battle.net Real IDs and BattleTags are never persisted to disk."],
         L["Use '-' and '+' in steps of 50. Set to 0 if you want session-only whispers without SavedVariables history."]
     )
-    local histRow = CreateStepperRow(gn, histHeader, -6, 0, 2000, L["lines"], function()
+    local histRow = CreateStepperRow(gn, histHeader, -6, 0, 500, L["lines"], function()
         if ns.db and ns.db.settings and ns.db.settings.chatHistoryLimit ~= nil then
-            return ns.db.settings.chatHistoryLimit
+            return math.min(500, ns.db.settings.chatHistoryLimit)
         end
-        return 300
+        return 200
     end, function(val)
         ns.db.settings.chatHistoryLimit = val
         ns:Emit("CHAT_UPDATED")
@@ -8117,13 +8377,13 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
     local guildHistHeader = CreateFieldLabel(
         gn, L["Saved Guild & Officer chat lines"], guildHistCb, -6,
         L["Help: Guild Chat History Limit"],
-        L["Defines how many recent messages (50 to 2000 lines, default 300; capped at 100 MB text) are kept saved per Guild and Officer channel across reloads and logins."],
+        L["Defines how many recent messages (50 to 300 lines, default 200; hard RAM cap of 2 MB across all chat history) are kept saved per Guild and Officer channel across reloads and logins."],
         L["Use '-' and '+' in steps of 50. Requires 'Save Guild & Officer chat history across reloads/logins' to be checked."]
     )
-    local guildHistRow = CreateStepperRow(gn, guildHistHeader, -6, 50, 2000, L["lines"], function()
+    local guildHistRow = CreateStepperRow(gn, guildHistHeader, -6, 50, 300, L["lines"], function()
         local raw = ns.db and ns.db.settings and ns.db.settings.guildChatHistoryLimit
-        local num = tonumber(raw) or 300
-        if num < 50 then num = 50 elseif num > 2000 then num = 2000 end
+        local num = tonumber(raw) or 200
+        if num < 50 then num = 50 elseif num > 300 then num = 300 end
         return num
     end, function(val)
         ns.db.settings.guildChatHistoryLimit = val
@@ -8138,8 +8398,8 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
             NotifySettingChanged("CHAT_UPDATED")
         end,
         L["Help: Save General Conversations History"],
-        L["Keeps recent messages from General chat, Private Rooms, Alliance Chat, and the Mentions Radar saved locally across /reload and logins (protected by an automatic 100 MB text quota)."],
-        L["Enabled by default (300 lines). Uncheck if you prefer General, Private Rooms, Alliance, and Mentions to reset each session."]
+        L["Keeps recent messages from General chat, Private Rooms, Alliance Chat, and the Mentions Radar saved in compact format across /reload and logins (protected by a hard 2 MB RAM cap)."],
+        L["Enabled by default (150 lines). Uncheck if you prefer General, Private Rooms, Alliance, and Mentions to reset each session."]
     )
 
     local groupHistCb = CreateCheckbox(
@@ -8169,13 +8429,13 @@ local function BuildExtendedSocialSettingsSection(gn, anchorTo, deps, NotifySett
     local generalHistHeader = CreateFieldLabel(
         gn, L["Saved lines per General, Room, Group, Alliance & Mentions"], groupReconnectCb, -6,
         L["Help: General Conversation History Limit"],
-        L["Controls how many recent messages (50 to 2000 lines, default 300) are stored per General tab, Private Room, Party/Raid/Instance channel, Alliance Chat, and Mentions Radar (up to 2000 conversations and 100 MB text total)."],
+        L["Controls how many recent messages (50 to 200 lines, default 150) are stored in compact format per General tab, Private Room, Party/Raid/Instance channel, Alliance Chat, and Mentions Radar (up to 250 conversations and hard 2 MB RAM cap)."],
         L["Use '-' and '+' in steps of 50. Lower this value only if you want an even smaller SavedVariables file."]
     )
-    local generalHistRow = CreateStepperRow(gn, generalHistHeader, -6, 50, 2000, L["lines"], function()
+    local generalHistRow = CreateStepperRow(gn, generalHistHeader, -6, 50, 200, L["lines"], function()
         local raw = ns.db and ns.db.settings and ns.db.settings.generalChatHistoryLimit
-        local num = tonumber(raw) or 300
-        if num < 50 then num = 50 elseif num > 2000 then num = 2000 end
+        local num = tonumber(raw) or 150
+        if num < 50 then num = 50 elseif num > 200 then num = 200 end
         return num
     end, function(val)
         ns.db.settings.generalChatHistoryLimit = val
@@ -8396,8 +8656,25 @@ local function BuildSkillComboSettingsSection(gn, anchorTo, deps, NotifySettingC
         L["Toggle anytime from here or via the padlock button on the Combo Bar."]
     )
 
+    local scFadeCb = CreateCheckbox(
+        gn, L["Fade Skill Combo Bar out of combat"], scLockCb, -4,
+        function() return (not ns.db) or (not ns.db.settings) or (ns.db.settings.skillComboIdleFade ~= false) end,
+        function(checked)
+            if ns.db and ns.db.settings then
+                ns.db.settings.skillComboIdleFade = checked
+            end
+            if ns.SkillComboUI and ns.SkillComboUI.WakeIdleFade then
+                ns.SkillComboUI:WakeIdleFade()
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Combo Bar Fade"],
+        L["Smoothly fades the Skill Combo Bar outside combat while keeping it at 100% opacity during combat, hover, dragging, or open menus."],
+        L["Hover the bar or enter combat to restore full visibility immediately (also toggleable from the bar's right-click menu)."]
+    )
+
     local scBadgesCb = CreateCheckbox(
-        gn, L["Show combo count corner indicator on linked official action bar slots"], scLockCb, -4,
+        gn, L["Show combo count corner indicator on linked official action bar slots"], scFadeCb, -4,
         function() return not ns.db or not ns.db.settings or ns.db.settings.skillComboShowActionBarBadges ~= false end,
         function(checked)
             if ns.db and ns.db.settings then
@@ -8473,7 +8750,7 @@ local function BuildSkillComboSettingsSection(gn, anchorTo, deps, NotifySettingC
         onTrigger = function() scResetPosBtn:Click() end,
     })
 
-    AddDeps(deps.skillcombo, scDragCb, scModLbl, scModRow, scAutoSuggestCb, scBarCb, scOrientLbl, scOrientRow, scLockCb, scBadgesCb, scResetPosBtn)
+    AddDeps(deps.skillcombo, scDragCb, scModLbl, scModRow, scAutoSuggestCb, scBarCb, scOrientLbl, scOrientRow, scLockCb, scFadeCb, scBadgesCb, scResetPosBtn)
     AddDeps(deps.primaryBtns, scOpenBtn)
     AddDeps(deps.defaultBtns, scResetPosBtn)
     return scBtnRow
@@ -9369,13 +9646,13 @@ local function BuildGeneralTab(gn, deps, NotifySettingChanged, refs)
                 s.watchlistIncludeGameFriends = true
                 s.watchlistPresenceMode = "smart"
                 s.nearbyRetentionMin = 15
-                s.chatHistoryLimit = 300
+                s.chatHistoryLimit = 200
                 s.guildChatHistorySave = true
-                s.guildChatHistoryLimit = 300
+                s.guildChatHistoryLimit = 200
                 s.generalChatHistorySave = true
                 s.groupChatHistorySave = true
                 s.chatGroupReconnectSync = true
-                s.generalChatHistoryLimit = 300
+                s.generalChatHistoryLimit = 150
                 s.uiFontSize = 0
                 s.compactListRows = false
                 s.socialGroupByFolder = true
@@ -9753,10 +10030,10 @@ local function BuildPanelUnsafe()
     scrollFrame:SetScrollChild(content)
 
     local pageHeights = {
-        overview = 1480,
+        overview = 1860,
         notifications = 3800,
-        radar = 2230,
-        general = 4680,
+        radar = 2400,
+        general = 4760,
     }
     local catTabs = {
         { id = "overview", label = L["Summary & Windows"] },

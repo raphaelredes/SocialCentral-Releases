@@ -781,6 +781,21 @@ local function PopulateBarControlsMenu(menuRoot)
             ns:Emit("SETTINGS_UPDATED")
         end
     end)
+    menuRoot:CreateCheckbox(L["Fade when idle"], function()
+        local s = GetSettingsTable()
+        return (not s) or (s.quickBarIdleFade ~= false)
+    end, function()
+        local s = GetSettingsTable()
+        if s then
+            local nxt = not (s.quickBarIdleFade ~= false)
+            s.quickBarIdleFade = nxt
+            if SocialCentralDB and SocialCentralDB.settings then
+                SocialCentralDB.settings.quickBarIdleFade = nxt
+            end
+            QuickBar:WakeIdleFade()
+            ns:Emit("SETTINGS_UPDATED")
+        end
+    end)
     menuRoot:CreateButton(L["Reset Position"], function()
         QuickBar:ResetPosition()
     end)
@@ -1274,6 +1289,14 @@ function QuickBar:OpenContextMenu(anchor, act)
         return
     end
     MenuUtil.CreateContextMenu(anchor, function(_, root)
+        QuickBar._ownMenuOpen = true
+        QuickBar:WakeIdleFade()
+        if root and root.AddMenuClosedCallback then
+            root:AddMenuClosedCallback(function()
+                QuickBar._ownMenuOpen = false
+                QuickBar:WakeIdleFade()
+            end)
+        end
         if act then
             PopulateActionSpecificMenu(root, act)
             root:CreateDivider()
@@ -1358,6 +1381,14 @@ local function OpenChromieButtonMenu(anchor)
         return
     end
     MenuUtil.CreateContextMenu(anchor, function(_, root)
+        QuickBar._ownMenuOpen = true
+        QuickBar:WakeIdleFade()
+        if root and root.AddMenuClosedCallback then
+            root:AddMenuClosedCallback(function()
+                QuickBar._ownMenuOpen = false
+                QuickBar:WakeIdleFade()
+            end)
+        end
         root:CreateTitle(L["Chromie Auto-Tips"])
         root:CreateButton(L["Ask Chromie (Encyclopedia)..."], function()
             if ns and ns.OpenChromieGuide then
@@ -1648,6 +1679,7 @@ local function EnsureActionButton(bar, idx)
     end)
 
     btn:SetScript("OnEnter", function(selfBtn)
+        QuickBar:WakeIdleFade()
         if selfBtn.SetBackdropBorderColor then
             local ac = selfBtn._scHoverCol or COL_CONV
             selfBtn:SetBackdropBorderColor(ac[1], ac[2], ac[3], 1.0)
@@ -1655,6 +1687,7 @@ local function EnsureActionButton(bar, idx)
         RenderQuickBarButtonTooltip(selfBtn)
     end)
     btn:SetScript("OnLeave", function(selfBtn)
+        QuickBar:WakeIdleFade()
         if selfBtn and selfBtn.ico then
             selfBtn.ico:SetPoint("CENTER", selfBtn, "CENTER", 0, 0)
         end
@@ -1724,6 +1757,7 @@ function QuickBar:EnsureBarFrame()
         QuickBar:OpenContextMenu(selfBtn)
     end)
     gripBtn:SetScript("OnEnter", function(selfBtn)
+        QuickBar:WakeIdleFade()
         for _, d in ipairs(selfBtn._dots or {}) do
             d:SetVertexColor(1.0, 0.85, 0.38, 1.0)
         end
@@ -1738,6 +1772,7 @@ function QuickBar:EnsureBarFrame()
         GameTooltip:Show()
     end)
     gripBtn:SetScript("OnLeave", function(selfBtn)
+        QuickBar:WakeIdleFade()
         for _, d in ipairs(selfBtn._dots or {}) do
             d:SetVertexColor(0.62, 0.68, 0.76, 0.85)
         end
@@ -1778,6 +1813,7 @@ function QuickBar:EnsureBarFrame()
         end
     end)
     chromieBtn:SetScript("OnEnter", function(selfBtn)
+        QuickBar:WakeIdleFade()
         if selfBtn.SetBackdropBorderColor then
             local ac = selfBtn._scHoverCol or COL_CHROMIE
             selfBtn:SetBackdropBorderColor(ac[1], ac[2], ac[3], 1.0)
@@ -1785,6 +1821,7 @@ function QuickBar:EnsureBarFrame()
         RenderChromieButtonTooltip(selfBtn)
     end)
     chromieBtn:SetScript("OnLeave", function(selfBtn)
+        QuickBar:WakeIdleFade()
         if selfBtn and selfBtn.ico then
             selfBtn.ico:SetPoint("CENTER", selfBtn, "CENTER", 0, 0)
         end
@@ -1805,8 +1842,37 @@ function QuickBar:EnsureBarFrame()
         onReset = ApplyDefaultBarPlacement,
     })
 
+    if Theme.AttachIdleFadeController then
+        Theme:AttachIdleFadeController(win, {
+            idleAlpha = 0.38,
+            delaySec = 2.0,
+            isEnabled = function()
+                local curS = GetSettingsTable()
+                return (not curS) or (curS.quickBarIdleFade ~= false)
+            end,
+            isOwnMenuOpen = function()
+                return QuickBar._ownMenuOpen == true
+            end,
+            clearOwnMenu = function()
+                QuickBar._ownMenuOpen = false
+            end,
+            shouldStayOpaque = function()
+                return (QuickBar.customModal and QuickBar.customModal:IsShown()) == true
+            end,
+        })
+    end
+    win:HookScript("OnEnter", function() QuickBar:WakeIdleFade() end)
+    win:HookScript("OnLeave", function() QuickBar:WakeIdleFade() end)
+
     self.frame = win
     return win
+end
+
+function QuickBar:WakeIdleFade()
+    local win = self.frame
+    if win and win._scIdleFadeCtrl then
+        win._scIdleFadeCtrl:Wake(false)
+    end
 end
 
 local function IsQuickBarActive()
@@ -2034,6 +2100,7 @@ function QuickBar:Refresh()
     if not win:IsShown() then
         win:Show()
     end
+    self:WakeIdleFade()
 end
 
 function QuickBar:EnsureCustomizeModal()

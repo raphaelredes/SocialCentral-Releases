@@ -10438,7 +10438,7 @@ function UI:OpenGuildRosterHistoryModal()
         Theme:AutoFitButton(limitBtn, 72, 12, 118)
         limitBtn:SetPoint("RIGHT", limitHelp, "LEFT", -3, 0)
         limitBtn:SetScript("OnClick", function(selfBtn)
-            local choices = { 25, 50, 100, 200, 500 }
+            local choices = { 25, 50, 100, 200 }
             local curLim = ns.Clan and ns.Clan.GetRosterHistoryLimit and ns.Clan:GetRosterHistoryLimit() or 50
             if MenuUtil and MenuUtil.CreateContextMenu then
                 MenuUtil.CreateContextMenu(selfBtn, function(_, root)

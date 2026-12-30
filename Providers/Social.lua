@@ -1701,7 +1701,7 @@ function Social:GetPendingBNetInvites()
     return pendingBNetInvites
 end
 
-function Social:TrimRuntimeCaches()
+function Social:TrimRuntimeCaches(hardTrim)
     local now = time()
     local alertCount = 0
     for k, ts in pairs(friendAlertLastAt) do
@@ -1714,17 +1714,20 @@ function Social:TrimRuntimeCaches()
     if alertCount == 0 then
         friendAlertLastAt = {}
     end
-    if next(guildOfflineByLookup) == nil or not (IsInGuild and IsInGuild()) then
+    if next(guildOfflineByLookup) == nil or not (IsInGuild and IsInGuild()) or hardTrim then
         guildOfflineByLookup = {}
     end
     if next(pendingBNetInvites) == nil then
         pendingBNetInvites = {}
     end
-    if next(bnetAccByLookup) == nil then
+    if next(bnetAccByLookup) == nil or hardTrim then
         bnetAccByLookup = {}
     end
-    if next(bnetFactionByLookup) == nil then
+    if next(bnetFactionByLookup) == nil or hardTrim then
         bnetFactionByLookup = {}
+    end
+    if hardTrim and next(bnetInfoByAccId) ~= nil then
+        bnetInfoByAccId = {}
     end
 end
 

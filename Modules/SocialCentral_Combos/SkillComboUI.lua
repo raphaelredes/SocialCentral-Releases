@@ -1026,6 +1026,7 @@ function SkillComboUI:EnsureSecureComboButton(idx)
     end)
 
     btn:SetScript("OnEnter", function(selfBtn)
+        if SkillComboUI.WakeIdleFade then SkillComboUI:WakeIdleFade() end
         local rec = selfBtn._comboData
         if not (rec and GameTooltip) then return end
         GameTooltip:SetOwner(selfBtn, (Theme and Theme.GetResponsiveTooltipAnchor) and Theme:GetResponsiveTooltipAnchor(selfBtn, "vertical") or "ANCHOR_TOP")
@@ -1070,6 +1071,7 @@ function SkillComboUI:EnsureSecureComboButton(idx)
         GameTooltip:Show()
     end)
     btn:SetScript("OnLeave", function()
+        if SkillComboUI.WakeIdleFade then SkillComboUI:WakeIdleFade() end
         if GameTooltip then GameTooltip:Hide() end
     end)
 
@@ -1178,6 +1180,14 @@ function SkillComboUI:OpenBarContextMenu(anchorFrame)
     end
     local s = GetSettings()
     MenuUtil.CreateContextMenu(anchorFrame, function(_, root)
+        SkillComboUI._ownBarMenuOpen = true
+        SkillComboUI:WakeIdleFade()
+        if root and root.AddMenuClosedCallback then
+            root:AddMenuClosedCallback(function()
+                SkillComboUI._ownBarMenuOpen = false
+                SkillComboUI:WakeIdleFade()
+            end)
+        end
         root:CreateTitle(L["Skill Combo Bar"])
         root:CreateButton("+ " .. L["New Combo..."], function()
             SkillComboUI:OpenManager({ tab = "combine", fresh = true })
@@ -1207,6 +1217,18 @@ function SkillComboUI:OpenBarContextMenu(anchorFrame)
             ns:Emit("SETTINGS_UPDATED")
             if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
         end)
+        if root.CreateCheckbox then
+            root:CreateCheckbox(L["Fade out of combat"], function()
+                return (not s) or (s.skillComboIdleFade ~= false)
+            end, function()
+                if s then
+                    s.skillComboIdleFade = not (s.skillComboIdleFade ~= false)
+                end
+                SkillComboUI:WakeIdleFade()
+                ns:Emit("SETTINGS_UPDATED")
+                if ns.Settings and ns.Settings.Refresh then ns.Settings:Refresh() end
+            end)
+        end
         root:CreateButton(L["Hide Combo Bar"], function()
             if s then
                 s.skillComboBarEnabled = false
@@ -1382,16 +1404,54 @@ local function BuildComboBarUnsafe(bar)
         handles = { bar, grip },
     })
 
+    if Theme and Theme.AttachIdleFadeController then
+        Theme:AttachIdleFadeController(bar, {
+            idleAlpha = 0.42,
+            delaySec = 1.5,
+            isEnabled = function()
+                local curS = GetSettings()
+                return (not curS) or (curS.skillComboIdleFade ~= false)
+            end,
+            isOwnMenuOpen = function()
+                return SkillComboUI._ownBarMenuOpen == true
+            end,
+            clearOwnMenu = function()
+                SkillComboUI._ownBarMenuOpen = false
+            end,
+            shouldStayOpaque = function()
+                return IsCombatLocked() or ((SkillComboUI.managerModal and SkillComboUI.managerModal:IsShown()) == true)
+            end,
+        })
+    end
+    bar:HookScript("OnEnter", function() SkillComboUI:WakeIdleFade() end)
+    bar:HookScript("OnLeave", function() SkillComboUI:WakeIdleFade() end)
+    grip:HookScript("OnEnter", function() SkillComboUI:WakeIdleFade() end)
+    grip:HookScript("OnLeave", function() SkillComboUI:WakeIdleFade() end)
+    lockBtn:HookScript("OnEnter", function() SkillComboUI:WakeIdleFade() end)
+    lockBtn:HookScript("OnLeave", function() SkillComboUI:WakeIdleFade() end)
+    addBtn:HookScript("OnEnter", function() SkillComboUI:WakeIdleFade() end)
+    addBtn:HookScript("OnLeave", function() SkillComboUI:WakeIdleFade() end)
+    helpBtn:HookScript("OnEnter", function() SkillComboUI:WakeIdleFade() end)
+    helpBtn:HookScript("OnLeave", function() SkillComboUI:WakeIdleFade() end)
+
     bar:HookScript("OnShow", function()
         if not IsCombatLocked() then
             SkillComboUI:RefreshComboBar()
         end
+        SkillComboUI:WakeIdleFade()
     end)
     bar:HookScript("OnHide", function(selfBar)
         if selfBar.GetScript and selfBar:GetScript("OnUpdate") then
             selfBar:SetScript("OnUpdate", nil)
         end
     end)
+end
+
+function SkillComboUI:WakeIdleFade()
+    local bar = self.comboBar
+    if bar and bar._scIdleFadeCtrl then
+        bar._scIdleFadeCtrl:Wake(false)
+    end
 end
 
 function SkillComboUI:EnsureComboBar()
@@ -1866,6 +1926,7 @@ function SkillComboUI:RefreshComboBar()
         Theme:ClampFrameToScreen(bar, 6)
     end
     self:UpdateComboCooldowns()
+    self:WakeIdleFade()
 end
 
 function SkillComboUI:RefreshActionBarBadges()
@@ -4455,10 +4516,12 @@ function SkillComboUI:Init()
         SkillComboUI:StopKeybindCapture()
         SkillComboUI:FinishComboBarDrag(true)
         SkillComboUI:StopOfficialSlotPick()
+        SkillComboUI:WakeIdleFade()
     end)
 
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
         SkillComboUI._appliedBindSig = nil
+        SkillComboUI:WakeIdleFade()
         local canMutate = not IsCombatLocked()
         for idx, rec in ipairs((ns.SkillCombo and ns.SkillCombo.GetCombos) and ns.SkillCombo:GetCombos() or {}) do
             if rec.id and rec.resetCombat ~= false then

@@ -15,8 +15,8 @@ local LootRoll = {
     lastGroupRollItem = nil,
     unreadResultsCount = 0,
     maxRecent = 40,
-    maxHistory = 80,
-    maxChatRollSessions = 20,
+    maxHistory = 40,
+    maxChatRollSessions = 10,
     _lastWinSoundAt = 0,
     _inDungeonOrRaid = false,
     _postRunVisibleUntil = nil,
@@ -5080,16 +5080,46 @@ function LootRoll:SyncEventRegistration()
     end
 end
 
-function LootRoll:TrimRuntimeCaches()
+function LootRoll:TrimRuntimeCaches(hardTrim)
     local nowMono = (GetTime and GetTime()) or 0
     if type(self._handledStartAt) == "table" then
+        local ttl = hardTrim and 15.0 or 60.0
         for oldRid, oldAt in pairs(self._handledStartAt) do
-            if (nowMono - (tonumber(oldAt) or 0)) > 60.0 then
+            if (nowMono - (tonumber(oldAt) or 0)) > ttl then
                 self._handledStartAt[oldRid] = nil
             end
         end
         if next(self._handledStartAt) == nil then
             self._handledStartAt = {}
+        end
+    end
+    if type(self._boundHistoryKeys) == "table" then
+        local bc = 0
+        for _ in pairs(self._boundHistoryKeys) do
+            bc = bc + 1
+            if bc > (hardTrim and 40 or 80) then
+                self._boundHistoryKeys = {}
+                break
+            end
+        end
+    end
+    local hist = SocialCentralDB and SocialCentralDB.lootRollHistory
+    if type(hist) == "table" and #hist > (self.maxHistory or 40) then
+        for i = #hist, (self.maxHistory or 40) + 1, -1 do
+            hist[i] = nil
+        end
+    end
+    local chatRolls = self.chatRollSessions
+    local maxCr = self.maxChatRollSessions or 10
+    if type(chatRolls) == "table" and #chatRolls > maxCr then
+        for i = #chatRolls, maxCr + 1, -1 do
+            chatRolls[i] = nil
+        end
+    end
+    local savedCr = SocialCentralCharDB and SocialCentralCharDB.chatRollSessions
+    if type(savedCr) == "table" and savedCr ~= chatRolls and #savedCr > maxCr then
+        for i = #savedCr, maxCr + 1, -1 do
+            savedCr[i] = nil
         end
     end
 end

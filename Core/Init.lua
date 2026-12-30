@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.66"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.66" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.67"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.67" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -166,13 +166,14 @@ local DEFAULTS = {
         chatChannelUnread = false,  -- opt-in: allow mirrored WoW channels to increment unread badges
         chatMutedThreads = {},      -- per-conversation mute map [threadKey] = true
         chatMutedThreadRules = {},  -- optional expiry rules for timed/instance tab mutes [threadKey] = { untilTs | untilLeaveInstance }
-        chatHistoryLimit = 300,     -- local lines kept per character conversation thread (0 to 2000)
+        chatHistoryLimit = 200,     -- local lines kept per character conversation thread (0 to 500)
         guildChatHistorySave = true, -- persist Guild & Officer chat history locally across /reload and logins (toggleable)
-        guildChatHistoryLimit = 300, -- saved Guild & Officer lines retained per channel (50 to 2000, default 300)
+        guildChatHistoryLimit = 200, -- saved Guild & Officer lines retained per channel (50 to 300, default 200)
         generalChatHistorySave = true, -- persist General, Private Rooms, Alliance & Mentions history across /reload and logins
         groupChatHistorySave = true, -- persist Party, Raid & Instance chat history across /reload and logins
-        generalChatHistoryLimit = 300, -- saved lines per General, Room, Group, Alliance & Mentions thread (50 to 2000, default 300)
-        historyLimitsExpandedV2Migrated = false, -- one-time upgrade expanding default saved history limits with 100MB account text cap
+        generalChatHistoryLimit = 150, -- saved lines per General, Room, Group, Alliance & Mentions thread (50 to 200, default 150)
+        historyLimitsExpandedV2Migrated = true, -- legacy flag kept for backward compatibility
+        volatileMemCapsV1Migrated = false, -- one-time hard memory cap & volatile retention migration
         addonDirectChat = true,     -- enable verified 1-on-1 SocialCentral direct chat & peer handshake
         loginPriorityPresenceCheck = true, -- prioritize checking online status of current character's most-interacted players on login
         chatDirectOfficialSend = true, -- send official /w, Battle.net, and guild/group replies in 1 click from Conversations (hardware-event only)
@@ -364,6 +365,10 @@ local DEFAULTS = {
         spotterReAlertCooldownMin = 5, -- minutes before re-showing/re-alerting a target after closing Target Radar HUD (1..30)
         spotterPromptAnswered = true, -- keep HUD clutter-free without unsolicited confirmation popups
         spotterLockHUD = false,     -- lock target HUD position against accidental dragging
+        spotterPvpDetectEnabled = true,   -- auto-detect opposite-faction players in PvP / RP-PvP open-world zones (100% volatile)
+        spotterPvpHideInSanctuary = true, -- auto-suppress PvP detection inside Sanctuary zones
+        spotterPvpEnemySound = false,     -- keep common opposite-faction enemies silent by default
+        spotterPvpKosSound = true,        -- play alert chime for manual Priority (KoS) & High-Risk enemies
         utilityAlertsEnabled = true,       -- compact Radar-style pill for crafting CDs, leftover quest items & expiring buffs
         utilityCraftAlertsEnabled = true,  -- alert when profession or item crafting cooldowns are ready
         utilityCraftScope = "pool",        -- "pool" | "char" | "all"
@@ -375,6 +380,7 @@ local DEFAULTS = {
         utilityBuffAlertsEnabled = true,   -- alert before tracked personal buffs (e.g. Cozy Sleeping Bag) expire
         utilityWellFedAlertsEnabled = true, -- alert before Well Fed (+5% XP) expires
         utilityWeaponEnchantAlertsEnabled = true, -- alert before temporary weapon enchants expire
+        utilityElixirAlertsEnabled = true, -- glow elixirs/flasks at <= 2m on BuffFrame & highlight expired elixirs on action bars for 5m
         utilityBuffGlowEnabled = true,     -- show eye-catching pulsing glow directly on expiring buff/weapon-enchant icons
         utilityBuffShowInPill = false,     -- optional mirror to also list expiring buffs/weapon enchants inside the Utility Alerts pill
         utilityDurabilityAlertsEnabled = true, -- alert when equipped gear durability is low (<= 25% / <= 10%)
@@ -483,12 +489,21 @@ local DEFAULTS = {
         dungeonRunLogEnabled = true, -- passively record started dungeon/raid groups, teammates & run duration (zero CLEU)
         dungeonLogPromptShown = false, -- one-time account-wide reminder after finishing the first dungeon or raid
         clanAutoCloseFullLfg = true, -- auto-close own Guild Dungeon LFM when party reaches 5 members
-        clanRosterHistoryLimit = 150, -- max guild roster join/leave/rank entries retained (25..1000)
+        clanRosterHistoryLimit = 60, -- max guild roster join/leave/rank entries retained (25..200)
         socialGroupByFolder = true,  -- organize O -> Social into collapsible colored folder sections
         socialCollapsedSections = {}, -- persisted [tabId] = { [sectionKey] = bool } collapse state (section keys only, zero personal data)
         socialOfficialPopupAlerts = true, -- show warning banner on official Invite, Trade & Duel popups from Ignored/Avoid players
         clanOfficialGreenWall = true, -- mirror Alliance Guild chat into Blizzard Official Chat (ChatFrame1)
         groupReadyCheckAudit = true,  -- show missing Raid/Dungeon buff audit alert on Blizzard Ready Check
+        groupRaidGridScale = "normal", -- "compact" | "normal" | "large" inside Group tab G1-G8 raid grid
+        groupRaidGridShowAll = false, -- always show all 8 subgroup boxes (G1-G8) in Group tab raid grid
+        partyFrameScale = 1.0,        -- safe out-of-combat proportional scale (0.70..2.00) for official Party frames (1.0 = untouched)
+        raidFrameScale = 1.0,         -- safe out-of-combat proportional scale (0.70..2.00) for official Raid frames (1.0 = untouched)
+        groupFrameHoverSizer = true,  -- minimalist - / + hover pill above Party/Raid frames & solo preview (out of combat)
+        autoCollapseQuestTracker = true, -- auto-collapse Blizzard Quest Tracker inside dungeons/raids (restores on exit)
+        quickBarIdleFade = true,      -- smoothly fade Quick Access Bar when idle (1.0 on hover/drag/menu)
+        skillComboIdleFade = true,    -- smoothly fade Skill Combo Bar out of combat (1.0 in combat/hover)
+        lootTrackerIdleFade = true,   -- smoothly fade Who Has What mini-window when idle in compact/collapsed mode
         socialMemoryEnabled = true,   -- passively remember shared dungeons, trades, duels & first-met milestones per player
         tradeHistoryEnabled = true,   -- automatically log completed player-to-player trades (items, enchants & gold)
         tooltipSocialHistory = true,  -- show 1-line shared history summary in player hover tooltips
@@ -517,6 +532,7 @@ local DEFAULTS = {
     accountTutorials = {},           -- [tutorialKey] = true account-wide one-time tutorial completion flags (never repeated on alts)
     accountIgnores = {},             -- [lookupKey] = { name, reason, note, addedAt, expiresAt, hideChat } unlimited account-wide ignores (zero BattleTag/Real ID)
     watchlist = {},                -- [scopeKey] = { [id] = entry }
+    pvpKoS = {},                   -- [scopeKey] = { [lookupKey] = { n, c, l, z, t, note } } capped at 60 per world+faction (zero BattleTag/Real ID)
     watchlistExcluded = {},        -- [scopeKey] = { [lookupKey] = true } per-character opt-out from passive Friend/Favorite Watchlist sync
     alts = {},                     -- [charKey] = snapshot
     itemCatalog = {},              -- [itemID] = "name\ticon\tquality\tclassID\tsubClassID" shared across all alts
@@ -646,6 +662,24 @@ local function SyncRuntimeProfileVisuals()
     end
     if ns.Theme and ns.Theme.SyncOfficialFontScale then
         SafeCallModule(ns.Theme.SyncOfficialFontScale, ns.Theme, true)
+    end
+    if ns.Group and ns.Group.ApplyOfficialFrameScales then
+        SafeCallModule(ns.Group.ApplyOfficialFrameScales, ns.Group, true)
+    end
+    if ns.Group and ns.Group.SyncQuestTrackerAutoCollapse then
+        SafeCallModule(ns.Group.SyncQuestTrackerAutoCollapse, ns.Group, true)
+    end
+    if ns.QuickBar and ns.QuickBar.WakeIdleFade then
+        SafeCallModule(ns.QuickBar.WakeIdleFade, ns.QuickBar)
+    end
+    if ns.SkillComboUI and ns.SkillComboUI.WakeIdleFade then
+        SafeCallModule(ns.SkillComboUI.WakeIdleFade, ns.SkillComboUI)
+    end
+    if ns.LootTrackerUI and ns.LootTrackerUI.WakeIdleFade then
+        SafeCallModule(ns.LootTrackerUI.WakeIdleFade, ns.LootTrackerUI)
+    end
+    if ns.SocialPanels and ns.SocialPanels.SyncGroupFrameHoverSizer then
+        SafeCallModule(ns.SocialPanels.SyncGroupFrameHoverSizer, ns.SocialPanels)
     end
     if ns.QuickReply then
         if ns.QuickReply.ApplyLockState then SafeCallModule(ns.QuickReply.ApplyLockState, ns.QuickReply) end
@@ -788,6 +822,7 @@ ns.SLASH_COMMAND_CATALOG = {
     { cmd = "/sc clan", sub = "clan", aliases = {}, descKey = "Open Clan", mod = "clan", helpCmd = "/sc clan" },
     { cmd = "/sc group", sub = "group", aliases = { "instance" }, descKey = "Open Group", mod = "group", helpCmd = "/sc group" },
     { cmd = "/sc runs", sub = "runs", aliases = { "dungeons", "masmorras", "historico" }, descKey = "Dungeon & Raid Log", mod = "group", helpCmd = "/sc runs" },
+    { cmd = "/sc raidframes", sub = "raidframes", aliases = { "frames", "quadros", "raidgrid" }, descKey = "Group & Raid Frames Size", mod = "group", helpCmd = "/sc raidframes" },
     { cmd = "/sc social", sub = "social", aliases = {}, descKey = "Social", helpCmd = "/sc social" },
     { cmd = "/sc watchlist", sub = "watchlist", aliases = {}, descKey = "Watchlist", mod = "watchlist", helpCmd = "/sc watchlist" },
     { cmd = "/sc nearby", sub = "nearby", aliases = {}, descKey = "Nearby", mod = "nearby", helpCmd = "/sc nearby" },
@@ -824,6 +859,7 @@ ns.SLASH_COMMAND_CATALOG = {
     { cmd = "/sc preview", sub = "preview", aliases = { "msgpreview" }, descKey = "Test Minimap Preview", takesArgs = true, mod = "chat", lowPriority = true, helpCmd = "/sc preview [whisper|bnet|group|guild|room|queue|setup|clear]" },
     { cmd = "/sc demo", sub = "demo", aliases = { "showcase", "cleardemo" }, descKey = "Populate or clear hypothetical demo data across all windows", takesArgs = true, lowPriority = true, helpCmd = "/sc demo [clear]" },
     { cmd = "/sc commands", sub = "commands", aliases = { "comandos", "ajuda" }, descKey = "Commands & Addons Guide", helpCmd = "/sc commands" },
+    { cmd = "/sc mem", sub = "mem", aliases = { "ram", "memclean" }, descKey = "Memory Status & Cleanup", takesArgs = true, helpCmd = "/sc mem [clean]" },
     { cmd = "/sc ask", sub = "ask", aliases = { "guide", "guia", "chromie", "crona", "cromi", "encyclopedia", "enciclopedia" }, descKey = "Ask Chromie (Encyclopedia)", takesArgs = true, helpCmd = "/sc ask [question]" },
     { cmd = "/sc help", sub = "help", aliases = { "?" }, descKey = "Help", helpCmd = "/sc help" },
 }
@@ -1195,6 +1231,16 @@ local function HandleSlash(raw)
         elseif ns.UI and ns.UI.ShowHub then
             ns.UI:ShowHub("group")
         end
+    elseif cmd == "raidframes" or cmd == "frames" or cmd == "quadros" or cmd == "raidgrid" then
+        if ns.Compat and ns.Compat.IsModuleEnabled and not ns.Compat.IsModuleEnabled("group") then
+            ns:PrintDisabledModuleNotice("overview", "windows")
+            return
+        end
+        if ns.SocialPanels and ns.SocialPanels.OpenGroupFramesSizerModal then
+            ns.SocialPanels:OpenGroupFramesSizerModal()
+        elseif ns.UI and ns.UI.ShowHub then
+            ns.UI:ShowHub("group")
+        end
     elseif cmd == "history" or cmd == "memory" or cmd == "memoria" or cmd == "trades" or cmd == "trade" or cmd == "trocas" or cmd == "troca" then
         if ns.SocialMemoryUI and ns.SocialMemoryUI.Open then
             local targetArg = (type(rest) == "string" and rest ~= "") and rest or nil
@@ -1340,6 +1386,28 @@ local function HandleSlash(raw)
     elseif cmd == "commands" or cmd == "comandos" or cmd == "ajuda" then
         if ns.UI and ns.UI.OpenCommandsModal then
             ns.UI:OpenCommandsModal("official")
+        end
+    elseif cmd == "mem" or cmd == "ram" or cmd == "memclean" then
+        local argLow = (type(rest) == "string") and rest:lower():match("^%s*(.-)%s*$") or ""
+        local forceClean = (cmd == "memclean" or argLow == "clean" or argLow == "limpar" or argLow == "trim" or argLow == "gc")
+        if forceClean and ns.RunMemoryMaintenance then
+            ns:RunMemoryMaintenance(120, false, true)
+        end
+        local estKB = (ns.EstimateAddonMemoryKB and ns:EstimateAddonMemoryKB()) or 0
+        local realMB = nil
+        local inCombatNow = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+        if (not inCombatNow) and _G.UpdateAddOnMemoryUsage and _G.GetAddOnMemoryUsage then
+            pcall(_G.UpdateAddOnMemoryUsage)
+            local okM, kb = pcall(_G.GetAddOnMemoryUsage, "SocialCentral")
+            if okM and type(kb) == "number" and kb >= 0 then
+                realMB = kb / 1024
+            end
+        end
+        local chatKB = (ns.Chat and ns.Chat._savedTextBytes and (ns.Chat._savedTextBytes / 1024)) or 0
+        if realMB then
+            ns:Print(L["Memory: %.1f MB total  ·  Data: %.2f MB (Chat: %.2f MB)%s"], realMB, estKB / 1024, chatKB / 1024, forceClean and ("  ·  " .. L["Cleaned"]) or "")
+        else
+            ns:Print(L["Memory Data: %.2f MB (Chat: %.2f MB)%s"], estKB / 1024, chatKB / 1024, forceClean and ("  ·  " .. L["Cleaned"]) or "")
         end
     elseif cmd == "ask" or cmd == "guide" or cmd == "guia" or cmd == "chromie" or cmd == "crona" or cmd == "cromi" or cmd == "encyclopedia" or cmd == "enciclopedia" then
         local q = (type(rest) == "string") and rest:match("^%s*(.-)%s*$") or nil
@@ -1680,20 +1748,22 @@ ns.RegisterEvent(boot, "ADDON_LOADED", function(_, _, loaded)
         end
         SocialCentralDB.settings.lfgFilterCenterRoleResetV1 = true
     end
-    if SocialCentralDB.settings and SocialCentralDB.settings.historyLimitsExpandedV2Migrated ~= true then
-        if SocialCentralDB.settings.chatHistoryLimit == 100 then
-            SocialCentralDB.settings.chatHistoryLimit = 300
+    if SocialCentralDB.settings and SocialCentralDB.settings.volatileMemCapsV1Migrated ~= true then
+        local st = SocialCentralDB.settings
+        if tonumber(st.chatHistoryLimit) and (st.chatHistoryLimit > 500 or st.chatHistoryLimit == 300) then
+            st.chatHistoryLimit = (st.chatHistoryLimit > 500) and 500 or 200
         end
-        if SocialCentralDB.settings.guildChatHistoryLimit == 125 then
-            SocialCentralDB.settings.guildChatHistoryLimit = 300
+        if tonumber(st.guildChatHistoryLimit) and st.guildChatHistoryLimit >= 300 then
+            st.guildChatHistoryLimit = (st.guildChatHistoryLimit > 300) and 300 or 200
         end
-        if SocialCentralDB.settings.generalChatHistoryLimit == 150 then
-            SocialCentralDB.settings.generalChatHistoryLimit = 300
+        if tonumber(st.generalChatHistoryLimit) and st.generalChatHistoryLimit > 200 then
+            st.generalChatHistoryLimit = 150
         end
-        if SocialCentralDB.settings.clanRosterHistoryLimit == 50 then
-            SocialCentralDB.settings.clanRosterHistoryLimit = 150
+        if tonumber(st.clanRosterHistoryLimit) and (st.clanRosterHistoryLimit > 200 or st.clanRosterHistoryLimit == 150) then
+            st.clanRosterHistoryLimit = (st.clanRosterHistoryLimit > 200) and 200 or 60
         end
-        SocialCentralDB.settings.historyLimitsExpandedV2Migrated = true
+        st.historyLimitsExpandedV2Migrated = true
+        st.volatileMemCapsV1Migrated = true
     end
     if SocialCentralDB.settings and SocialCentralDB.settings.lootRollHideOfficialV1Migrated ~= true then
         SocialCentralDB.settings.lootRollHideOfficial = true
@@ -1796,20 +1866,22 @@ ns.RegisterEvent(boot, "ADDON_LOADED", function(_, _, loaded)
                 end
                 SocialCentralCharDB.settings.lfgFilterCenterRoleResetV1 = true
             end
-            if SocialCentralCharDB.settings.historyLimitsExpandedV2Migrated ~= true then
-                if SocialCentralCharDB.settings.chatHistoryLimit == 100 then
-                    SocialCentralCharDB.settings.chatHistoryLimit = 300
+            if SocialCentralCharDB.settings.volatileMemCapsV1Migrated ~= true then
+                local cst = SocialCentralCharDB.settings
+                if tonumber(cst.chatHistoryLimit) and (cst.chatHistoryLimit > 500 or cst.chatHistoryLimit == 300) then
+                    cst.chatHistoryLimit = (cst.chatHistoryLimit > 500) and 500 or 200
                 end
-                if SocialCentralCharDB.settings.guildChatHistoryLimit == 125 then
-                    SocialCentralCharDB.settings.guildChatHistoryLimit = 300
+                if tonumber(cst.guildChatHistoryLimit) and cst.guildChatHistoryLimit >= 300 then
+                    cst.guildChatHistoryLimit = (cst.guildChatHistoryLimit > 300) and 300 or 200
                 end
-                if SocialCentralCharDB.settings.generalChatHistoryLimit == 150 then
-                    SocialCentralCharDB.settings.generalChatHistoryLimit = 300
+                if tonumber(cst.generalChatHistoryLimit) and cst.generalChatHistoryLimit > 200 then
+                    cst.generalChatHistoryLimit = 150
                 end
-                if SocialCentralCharDB.settings.clanRosterHistoryLimit == 50 then
-                    SocialCentralCharDB.settings.clanRosterHistoryLimit = 150
+                if tonumber(cst.clanRosterHistoryLimit) and (cst.clanRosterHistoryLimit > 200 or cst.clanRosterHistoryLimit == 150) then
+                    cst.clanRosterHistoryLimit = (cst.clanRosterHistoryLimit > 200) and 200 or 60
                 end
-                SocialCentralCharDB.settings.historyLimitsExpandedV2Migrated = true
+                cst.historyLimitsExpandedV2Migrated = true
+                cst.volatileMemCapsV1Migrated = true
             end
             if SocialCentralCharDB.settings.lootRollHideOfficialV1Migrated ~= true then
                 SocialCentralCharDB.settings.lootRollHideOfficial = true
@@ -2205,56 +2277,173 @@ local function RunIdleGcBurstSlice()
     end
 end
 
-function ns:RunMemoryMaintenance(stepBudget, skipCacheTrim)
+-- Hard structural memory budget (zero global collectgarbage("count") polling).
+local EST_DATA_SOFT_KB = 6144   -- >= 6 MB estimated addon data triggers aggressive cache/history eviction
+local EST_DATA_HARD_KB = 8192   -- >= 8 MB triggers aggressive eviction + gentle sliced GC burst
+
+function ns:EstimateAddonMemoryKB()
+    local bytes = 0
+    if ns.Chat then
+        bytes = bytes + (tonumber(ns.Chat._savedTextBytes) or 0)
+        if type(ns.Chat.threads) == "table" then
+            for _, t in pairs(ns.Chat.threads) do
+                if type(t) == "table" then
+                    bytes = bytes + 512
+                    if type(t.messages) == "table" then
+                        bytes = bytes + (#t.messages * 900)
+                    end
+                end
+            end
+        end
+        bytes = bytes + ((tonumber(ns.Chat._combatLogCount) or 0) * 600)
+        bytes = bytes + ((tonumber(ns.Chat._worldLogCount) or 0) * 600)
+        bytes = bytes + ((tonumber(ns.Chat._addonLogCount) or 0) * 600)
+        if type(ns.Chat.filteredChatLog) == "table" then
+            bytes = bytes + (#ns.Chat.filteredChatLog * 700)
+        end
+    end
+    local db = SocialCentralDB
+    if type(db) == "table" then
+        if type(db.dungeonHistory) == "table" then
+            bytes = bytes + (#db.dungeonHistory * 14000)
+        end
+        if type(db.lootRollHistory) == "table" then
+            bytes = bytes + (#db.lootRollHistory * 3200)
+        end
+        if type(db.itemCatalog) == "table" then
+            local ic = 0
+            for _ in pairs(db.itemCatalog) do ic = ic + 1 end
+            bytes = bytes + (ic * 160)
+        end
+        if type(db.recipeCatalog) == "table" then
+            local rc = 0
+            for _ in pairs(db.recipeCatalog) do rc = rc + 1 end
+            bytes = bytes + (rc * 220)
+        end
+        if type(db.socialMemory) == "table" then
+            for _, sc in pairs(db.socialMemory) do
+                if type(sc) == "table" then
+                    for _, rec in pairs(sc) do
+                        if type(rec) == "table" then
+                            bytes = bytes + 600 + ((type(rec.events) == "table" and #rec.events or 0) * 480)
+                        end
+                    end
+                end
+            end
+        end
+        if type(db.tradeHistory) == "table" then
+            for _, sc in pairs(db.tradeHistory) do
+                if type(sc) == "table" then
+                    bytes = bytes + (#sc * 1800)
+                end
+            end
+        end
+        if type(db.clan) == "table" then
+            for _, bkt in pairs(db.clan) do
+                if type(bkt) == "table" then
+                    if type(bkt.rosterHistory) == "table" then
+                        bytes = bytes + (#bkt.rosterHistory * 600)
+                    end
+                    if type(bkt.rosterSnapshot) == "table" and type(bkt.rosterSnapshot.packed) == "string" then
+                        bytes = bytes + #bkt.rosterSnapshot.packed + 64
+                    end
+                end
+            end
+        end
+        if type(db.pvpKoS) == "table" then
+            for _, sc in pairs(db.pvpKoS) do
+                if type(sc) == "table" then
+                    for _ in pairs(sc) do
+                        bytes = bytes + 240
+                    end
+                end
+            end
+        end
+    end
+    local cdb = SocialCentralCharDB
+    if type(cdb) == "table" and type(cdb.chatRollSessions) == "table" then
+        bytes = bytes + (#cdb.chatRollSessions * 8000)
+    end
+    return math.floor(bytes / 1024)
+end
+
+function ns:RunMemoryMaintenance(stepBudget, skipCacheTrim, hardTrim)
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
     if inCombat then
         return false
     end
     local monoNow = (GetTime and GetTime()) or 0
-    local shouldTrim = (not skipCacheTrim) and (lastFullCacheTrimAt == 0 or (monoNow - lastFullCacheTrimAt) >= 20.0)
+    local shouldTrim = hardTrim or ((not skipCacheTrim) and (lastFullCacheTrimAt == 0 or (monoNow - lastFullCacheTrimAt) >= 20.0))
+    local estKB = 0
+    local effectiveHard = (hardTrim == true)
     if shouldTrim then
         lastFullCacheTrimAt = monoNow
+        estKB = self:EstimateAddonMemoryKB()
+        if estKB >= EST_DATA_SOFT_KB then
+            effectiveHard = true
+        end
         if ns.Compat and ns.Compat.TrimMemoryCaches then
-            pcall(ns.Compat.TrimMemoryCaches)
+            pcall(ns.Compat.TrimMemoryCaches, effectiveHard)
         end
         if ns.Store and ns.Store.TrimRuntimeCaches then
-            pcall(ns.Store.TrimRuntimeCaches, ns.Store)
+            pcall(ns.Store.TrimRuntimeCaches, ns.Store, effectiveHard)
         end
         if ns.Chat and ns.Chat.TrimRuntimeMemory then
-            pcall(ns.Chat.TrimRuntimeMemory, ns.Chat)
+            pcall(ns.Chat.TrimRuntimeMemory, ns.Chat, effectiveHard)
         end
         if ns.Spotter and ns.Spotter.TrimRuntimeCaches then
-            pcall(ns.Spotter.TrimRuntimeCaches, ns.Spotter)
+            pcall(ns.Spotter.TrimRuntimeCaches, ns.Spotter, effectiveHard)
         end
         if ns.Clan and ns.Clan.TrimRuntimeCaches then
-            pcall(ns.Clan.TrimRuntimeCaches, ns.Clan)
+            pcall(ns.Clan.TrimRuntimeCaches, ns.Clan, effectiveHard)
         end
         if ns.LFGFrameTab and ns.LFGFrameTab.TrimBrowseCaches then
-            pcall(ns.LFGFrameTab.TrimBrowseCaches, ns.LFGFrameTab, false)
+            pcall(ns.LFGFrameTab.TrimBrowseCaches, ns.LFGFrameTab, effectiveHard)
         end
         if ns.Alts and ns.Alts.TrimRuntimeCaches then
-            pcall(ns.Alts.TrimRuntimeCaches, ns.Alts)
+            pcall(ns.Alts.TrimRuntimeCaches, ns.Alts, effectiveHard)
         end
         if ns.Nearby and ns.Nearby.TrimRuntimeCaches then
-            pcall(ns.Nearby.TrimRuntimeCaches, ns.Nearby)
+            pcall(ns.Nearby.TrimRuntimeCaches, ns.Nearby, effectiveHard)
         end
         if ns.WorldChatBubbles and ns.WorldChatBubbles.TrimRuntimeCaches then
-            pcall(ns.WorldChatBubbles.TrimRuntimeCaches, ns.WorldChatBubbles)
+            pcall(ns.WorldChatBubbles.TrimRuntimeCaches, ns.WorldChatBubbles, effectiveHard)
         end
         if ns.Group and ns.Group.TrimRuntimeCaches then
-            pcall(ns.Group.TrimRuntimeCaches, ns.Group)
+            pcall(ns.Group.TrimRuntimeCaches, ns.Group, effectiveHard)
         end
         if ns.LootRoll and ns.LootRoll.TrimRuntimeCaches then
-            pcall(ns.LootRoll.TrimRuntimeCaches, ns.LootRoll)
+            pcall(ns.LootRoll.TrimRuntimeCaches, ns.LootRoll, effectiveHard)
+        end
+        if ns.LootTracker and ns.LootTracker.TrimRuntimeCaches then
+            pcall(ns.LootTracker.TrimRuntimeCaches, ns.LootTracker, effectiveHard)
+        end
+        if ns.SocialMemory and ns.SocialMemory.TrimRuntimeCaches then
+            pcall(ns.SocialMemory.TrimRuntimeCaches, ns.SocialMemory, effectiveHard)
         end
         if ns.UtilityAlerts and ns.UtilityAlerts.TrimRuntimeCaches then
-            pcall(ns.UtilityAlerts.TrimRuntimeCaches, ns.UtilityAlerts)
+            pcall(ns.UtilityAlerts.TrimRuntimeCaches, ns.UtilityAlerts, effectiveHard)
         end
         if ns.Social and ns.Social.TrimRuntimeCaches then
-            pcall(ns.Social.TrimRuntimeCaches, ns.Social)
+            pcall(ns.Social.TrimRuntimeCaches, ns.Social, effectiveHard)
+        end
+        if ns.SkillCombo and ns.SkillCombo.TrimRuntimeCaches then
+            pcall(ns.SkillCombo.TrimRuntimeCaches, ns.SkillCombo, effectiveHard)
+        end
+        if ns.Theme and ns.Theme.TrimRuntimeCaches then
+            pcall(ns.Theme.TrimRuntimeCaches, ns.Theme, effectiveHard)
+        end
+        if ns.QuickReply and ns.QuickReply.TrimRuntimeCaches then
+            pcall(ns.QuickReply.TrimRuntimeCaches, ns.QuickReply, effectiveHard)
+        end
+        if ns.SocialPanels and ns.SocialPanels.TrimRuntimeCaches then
+            pcall(ns.SocialPanels.TrimRuntimeCaches, ns.SocialPanels, effectiveHard)
         end
     end
     local budget = tonumber(stepBudget) or 0
+    if budget <= 0 and estKB >= EST_DATA_HARD_KB then
+        budget = 80
+    end
     if budget > 0 and type(collectgarbage) == "function" and (lastIdleGcAt == 0 or (monoNow - lastIdleGcAt) >= 8.0) then
         lastIdleGcAt = monoNow
         local clampedTotal = math.min(240, budget)
@@ -2319,6 +2508,11 @@ ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
     ns.UnregisterEvent(boot, "PLAYER_ENTERING_WORLD")
     if not idleMaintTimerStarted and C_Timer and C_Timer.NewTicker then
         idleMaintTimerStarted = true
+        if C_Timer.After then
+            C_Timer.After(4.0, function()
+                ns:RunMemoryMaintenance(60, false, false)
+            end)
+        end
         ns._idleMaintTicker = C_Timer.NewTicker(25.0, function()
             if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) then
                 return

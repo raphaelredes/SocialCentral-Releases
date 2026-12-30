@@ -23,9 +23,9 @@ local SocialMemory = {
 ns.SocialMemory = SocialMemory
 table.insert(ns.modules, SocialMemory)
 
-local MAX_MEMORY_PLAYERS = 180
-local MAX_PLAYER_EVENTS = 10
-local MAX_TRADE_HISTORY = 120
+local MAX_MEMORY_PLAYERS = 100
+local MAX_PLAYER_EVENTS = 6
+local MAX_TRADE_HISTORY = 50
 local MAX_TRADE_ITEMS = 7
 local DEFAULT_ITEM_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local ENCHANT_SCROLL_ICON = "Interface\\Icons\\INV_Enchant_EssenceCosmicGreater"
@@ -469,7 +469,7 @@ function SocialMemory:ResolveTradeItemInfo(it)
         _resolvedAt = time(),
         _pendingLoad = needsLoad,
     }
-    if resolvedItemCacheCount > 180 then
+    if resolvedItemCacheCount > 60 then
         resolvedItemCache = {}
         resolvedItemCacheCount = 0
     end
@@ -1765,4 +1765,51 @@ function SocialMemory:Init()
         SocialMemory._seeded = false
         SocialMemory:SeedFromExistingHistory(false)
     end)
+end
+
+function SocialMemory:TrimRuntimeCaches(hardTrim)
+    if resolvedItemCacheCount > (hardTrim and 1 or 40) then
+        resolvedItemCache = {}
+        resolvedItemCacheCount = 0
+    end
+    local memRoot = ns.db and ns.db.socialMemory
+    if type(memRoot) == "table" then
+        for _, scopeTbl in pairs(memRoot) do
+            if type(scopeTbl) == "table" then
+                local cnt = 0
+                local rows = nil
+                for k, rec in pairs(scopeTbl) do
+                    cnt = cnt + 1
+                    if type(rec) == "table" and type(rec.events) == "table" and #rec.events > MAX_PLAYER_EVENTS then
+                        for i = #rec.events, MAX_PLAYER_EVENTS + 1, -1 do
+                            rec.events[i] = nil
+                        end
+                    end
+                end
+                if cnt > MAX_MEMORY_PLAYERS then
+                    rows = {}
+                    for k, rec in pairs(scopeTbl) do
+                        rows[#rows + 1] = { k = k, ts = (type(rec) == "table" and tonumber(rec.lAt)) or 0 }
+                    end
+                    table.sort(rows, function(a, b)
+                        if a.ts ~= b.ts then return a.ts > b.ts end
+                        return tostring(a.k) < tostring(b.k)
+                    end)
+                    for i = MAX_MEMORY_PLAYERS + 1, #rows do
+                        scopeTbl[rows[i].k] = nil
+                    end
+                end
+            end
+        end
+    end
+    local tradeRoot = ns.db and ns.db.tradeHistory
+    if type(tradeRoot) == "table" then
+        for _, bucket in pairs(tradeRoot) do
+            if type(bucket) == "table" and #bucket > MAX_TRADE_HISTORY then
+                for i = #bucket, MAX_TRADE_HISTORY + 1, -1 do
+                    bucket[i] = nil
+                end
+            end
+        end
+    end
 end

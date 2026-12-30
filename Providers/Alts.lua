@@ -1593,19 +1593,26 @@ local function ParseRecipeCatalogRaw(rKey, raw)
     return obj
 end
 
-function Alts:TrimRuntimeCaches()
-    if catalogCacheCount > 120 then
+function Alts:TrimRuntimeCaches(hardTrim)
+    if catalogCacheCount > (hardTrim and 1 or 60) then
         catalogParsedCache = {}
         catalogCacheCount = 0
     end
-    if recipeCatalogCacheCount > 120 then
+    if recipeCatalogCacheCount > (hardTrim and 1 or 60) then
         recipeCatalogCache = {}
         recipeCatalogCacheCount = 0
     end
-    if not (ns.UI and ns.UI.IsMainVisible and ns.UI:IsMainVisible()) then
+    local mainOpen = (ns.UI and ns.UI.IsMainVisible and ns.UI:IsMainVisible()) == true
+    if (not mainOpen) or hardTrim then
         self.itemIndex = nil
         self._recipeIndexCache = nil
         self._recipeIndexSig = nil
+        if self._bagContainerCache and next(self._bagContainerCache) ~= nil then
+            self._bagContainerCache = {}
+        end
+    end
+    if hardTrim and self.CompactSavedAlts then
+        self:CompactSavedAlts()
     end
 end
 

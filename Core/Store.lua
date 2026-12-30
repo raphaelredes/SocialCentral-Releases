@@ -803,7 +803,7 @@ function Store:RecordLiveUnitObservation(rawName, data)
     end
 end
 
-function Store:PruneLiveUnitObservations(nowClock)
+function Store:PruneLiveUnitObservations(nowClock, hardTrim)
     local now = nowClock or (GetTime and GetTime()) or time()
     self._liveUnitObsPruneAt = now
     local tbl = self.liveUnitObs
@@ -811,29 +811,35 @@ function Store:PruneLiveUnitObservations(nowClock)
         self._liveUnitObsCount = 0
         return
     end
+    local maxAge = hardTrim and 180 or 600
     local kept = 0
     for k, rec in pairs(tbl) do
-        if type(rec) ~= "table" or (now - (rec.observedAt or 0)) >= 1800 then
+        if type(rec) ~= "table" or (now - (rec.observedAt or 0)) >= maxAge then
             tbl[k] = nil
         else
             kept = kept + 1
         end
     end
-    if kept == 0 then
+    if kept == 0 or kept > (hardTrim and 60 or 150) then
         self.liveUnitObs = {}
+        kept = 0
     end
     self._liveUnitObsCount = kept
 end
 
-function Store:TrimRuntimeCaches()
-    self:PruneLiveUnitObservations()
+function Store:TrimRuntimeCaches(hardTrim)
+    self:PruneLiveUnitObservations(nil, hardTrim)
     self._resolvedMetaCache = nil
     self._resolvedMetaCacheCount = 0
+    if hardTrim then
+        self._wlLinkedAltIndex = nil
+        self._wlIndexDirty = true
+    end
     if self.GetFriendPresenceTable then
-        self:GetFriendPresenceTable(false)
+        self:GetFriendPresenceTable(hardTrim == true)
     end
     if self.GetRecentCompanionsTable then
-        self:GetRecentCompanionsTable(false)
+        self:GetRecentCompanionsTable(hardTrim == true)
     end
 end
 
@@ -1390,8 +1396,8 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
     end
 end
 
-local MAX_RECENT_COMPANIONS = 250
-local COMPANION_TTL = 365 * 86400
+local MAX_RECENT_COMPANIONS = 120
+local COMPANION_TTL = 180 * 86400
 
 function Store:GetSocialMetaTable()
     return self:EnsureScopedBucket(ns.db and ns.db.socialMeta, "socialMeta")
@@ -2060,7 +2066,7 @@ function Store:GetLinkedAltsForCharacter(rawNameOrKey)
     return self._linkedAltsMap[mainKey]
 end
 
-local MAX_OBSERVED_ALT_KEYS = 200
+local MAX_OBSERVED_ALT_KEYS = 100
 
 function Store:RecordObservedAltPair(nameOrKeyA, nameOrKeyB)
     local kA = NormalizeMetaKey(nameOrKeyA)
@@ -2180,8 +2186,8 @@ function Store:MigrateSocialSurnameRecords(firstName, lookupKey)
     end
 end
 
-local MAX_FRIEND_PRESENCE = 600
-local FRIEND_PRESENCE_TTL = 730 * 86400
+local MAX_FRIEND_PRESENCE = 150
+local FRIEND_PRESENCE_TTL = 180 * 86400
 
 function Store:GetFriendPresenceTable(forcePrune)
     local root = ns.db and ns.db.friendPresence
@@ -2893,6 +2899,9 @@ function Store:SeedCharInteractionsFromHistory(forceReseed)
         if not pParsed or not pParsed.lookupKey or (Compat.IsMe and Compat.IsMe(pParsed.displayName)) then return end
         for i = 1, #lines do
             local m = lines[i]
+            if type(m) == "string" and ns.Chat and ns.Chat._UnpackHistoryLine then
+                m = ns.Chat:_UnpackHistoryLine(m)
+            end
             if type(m) == "table" and m.isStatusNotice ~= true then
                 local msgTs = tonumber(m.ts) or 0
                 if msgTs > 0 then
@@ -3190,28 +3199,36 @@ local function MergeMissingEntries(dst, src, fieldKind)
             if fieldKind == "chatHistory" then
                 if type(v.lines) == "table" and #v.lines > 0 then
                     cur.lines = type(cur.lines) == "table" and cur.lines or {}
+                    local function LineSigAndTs(rawLn)
+                        if type(rawLn) == "table" then
+                            return tostring(rawLn.ts or 0) .. "|" .. tostring(rawLn.sender or "") .. "|" .. tostring(rawLn.text or ""), tonumber(rawLn.ts) or 0
+                        elseif type(rawLn) == "string" and rawLn:sub(1, 4) == "SC1\t" then
+                            local sep = rawLn:find("\t", 5, true)
+                            local tsStr = sep and rawLn:sub(5, sep - 1) or rawLn:sub(5)
+                            return rawLn, tonumber(tsStr) or 0
+                        end
+                        return nil, 0
+                    end
                     local seen = {}
                     for i = 1, #cur.lines do
-                        local ln = cur.lines[i]
-                        if type(ln) == "table" then
-                            seen[tostring(ln.ts or 0) .. "|" .. tostring(ln.sender or "") .. "|" .. tostring(ln.text or "")] = true
-                        end
+                        local sig = LineSigAndTs(cur.lines[i])
+                        if sig then seen[sig] = true end
                     end
                     local added = false
                     for i = 1, #v.lines do
                         local ln = v.lines[i]
-                        if type(ln) == "table" then
-                            local sig = tostring(ln.ts or 0) .. "|" .. tostring(ln.sender or "") .. "|" .. tostring(ln.text or "")
-                            if not seen[sig] then
-                                seen[sig] = true
-                                cur.lines[#cur.lines + 1] = ln
-                                added = true
-                            end
+                        local sig = LineSigAndTs(ln)
+                        if sig and not seen[sig] then
+                            seen[sig] = true
+                            cur.lines[#cur.lines + 1] = ln
+                            added = true
                         end
                     end
                     if added then
                         table.sort(cur.lines, function(a, b)
-                            return (tonumber(a.ts) or 0) < (tonumber(b.ts) or 0)
+                            local _, ta = LineSigAndTs(a)
+                            local _, tb = LineSigAndTs(b)
+                            return ta < tb
                         end)
                     end
                 end

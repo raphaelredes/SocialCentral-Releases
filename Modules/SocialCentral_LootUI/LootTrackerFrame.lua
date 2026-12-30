@@ -206,6 +206,14 @@ end
 local function OpenItemRowContextMenu(owner, rec)
     if not (rec and MenuUtil and MenuUtil.CreateContextMenu) then return end
     MenuUtil.CreateContextMenu(owner, function(_, root)
+        LootTrackerUI._ownHeaderMenuOpen = true
+        LootTrackerUI:WakeIdleFade()
+        if root and root.AddMenuClosedCallback then
+            root:AddMenuClosedCallback(function()
+                LootTrackerUI._ownHeaderMenuOpen = false
+                LootTrackerUI:WakeIdleFade()
+            end)
+        end
         root:CreateTitle(tostring(rec.itemName or "?"))
         if not rec.isSelf and rec.holderName and rec.holderName ~= "" and rec.holderName ~= "?" then
             root:CreateButton(string.format(L["Whisper %s"], rec.holderName), function()
@@ -243,6 +251,14 @@ end
 local function OpenHeaderContextMenu(owner)
     if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
     MenuUtil.CreateContextMenu(owner, function(_, root)
+        LootTrackerUI._ownHeaderMenuOpen = true
+        LootTrackerUI:WakeIdleFade()
+        if root and root.AddMenuClosedCallback then
+            root:AddMenuClosedCallback(function()
+                LootTrackerUI._ownHeaderMenuOpen = false
+                LootTrackerUI:WakeIdleFade()
+            end)
+        end
         local isCollapsed = LootTrackerUI:IsCollapsed()
         local isCompact = LootTrackerUI:IsCompactMode()
         root:CreateTitle(L["Group Loot Tracker"])
@@ -271,6 +287,14 @@ local function OpenHeaderContextMenu(owner)
                 SetTrackerSettingBoth("lootTrackerWindowLock", nextLock)
                 if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
                 LootTrackerUI:Refresh()
+            end)
+            root:CreateCheckbox(L["Fade when idle"], function()
+                return (not ns.db) or (not ns.db.settings) or (ns.db.settings.lootTrackerIdleFade ~= false)
+            end, function()
+                local nextFade = not ((not ns.db) or (not ns.db.settings) or (ns.db.settings.lootTrackerIdleFade ~= false))
+                SetTrackerSettingBoth("lootTrackerIdleFade", nextFade)
+                LootTrackerUI:WakeIdleFade()
+                if ns.Emit then ns:Emit("SETTINGS_UPDATED") end
             end)
         end
         root:CreateDivider()
@@ -1904,7 +1928,41 @@ function LootTrackerUI:EnsureWindow()
         SyncModeHeaderControls(selfF)
         UpdateWindowThemeAndFonts(selfF)
         LootTrackerUI:Refresh()
+        LootTrackerUI:WakeIdleFade()
     end)
+    if Theme and Theme.AttachIdleFadeController then
+        Theme:AttachIdleFadeController(f, {
+            idleAlpha = 0.45,
+            delaySec = 2.0,
+            isEnabled = function()
+                return (not ns.db) or (not ns.db.settings) or (ns.db.settings.lootTrackerIdleFade ~= false)
+            end,
+            isOwnMenuOpen = function()
+                return LootTrackerUI._ownHeaderMenuOpen == true
+            end,
+            clearOwnMenu = function()
+                LootTrackerUI._ownHeaderMenuOpen = false
+            end,
+            shouldStayOpaque = function()
+                if (not LootTrackerUI:IsCompactMode()) and (not LootTrackerUI:IsCollapsed()) then
+                    return true
+                end
+                local stList = LootTrackerUI:IsCollapsed() and f._collapsedStatuses or f._lastStatuses
+                if type(stList) == "table" then
+                    for _, st in ipairs(stList) do
+                        if st.state == "SPLIT" then
+                            return true
+                        end
+                    end
+                end
+                return false
+            end,
+        })
+    end
+    f:HookScript("OnEnter", function() LootTrackerUI:WakeIdleFade() end)
+    f:HookScript("OnLeave", function() LootTrackerUI:WakeIdleFade() end)
+    hdr:HookScript("OnEnter", function() LootTrackerUI:WakeIdleFade() end)
+    hdr:HookScript("OnLeave", function() LootTrackerUI:WakeIdleFade() end)
     end
 
     local built = Theme.BuildAtomicFrame
@@ -1930,6 +1988,13 @@ function LootTrackerUI:EnsureWindow()
         end)
     end
     return built
+end
+
+function LootTrackerUI:WakeIdleFade()
+    local f = self.frame
+    if f and f._scIdleFadeCtrl then
+        f._scIdleFadeCtrl:Wake(false)
+    end
 end
 
 function LootTrackerUI:Refresh(forceResetScroll)
@@ -1985,6 +2050,7 @@ function LootTrackerUI:Refresh(forceResetScroll)
         if not f._scResizing then
             ApplyModeWindowSize(f, 0, 0, 25)
         end
+        self:WakeIdleFade()
         return
     end
 
@@ -2115,6 +2181,7 @@ function LootTrackerUI:Refresh(forceResetScroll)
             f.scroll:SetData(data, "", shouldResetScroll)
         end
     end
+    self:WakeIdleFade()
 end
 
 function LootTrackerUI:OpenWindow(silentAuto, expandIfCollapsed)

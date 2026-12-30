@@ -20,6 +20,17 @@ table.insert(ns.modules, Group)
 
 local scanQueued = false
 
+function Group:QueueScan()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+    if scanQueued then return end
+    scanQueued = true
+    C_Timer.After(0.25, function()
+        scanQueued = false
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
+        Group:Scan()
+    end)
+end
+
 function Group:GetChannelName()
     if not Compat.IsInGroup() then
         return nil
@@ -203,6 +214,11 @@ function Group:Scan()
                 local isML = (rMeta and rMeta.isML == true) or false
                 local isLeader = Compat.IsGroupLeader(unit)
                 local isAssistant = (not isLeader) and (Compat.IsGroupAssistant and Compat.IsGroupAssistant(unit)) or false
+                local raidIndex = nil
+                if inRaid then
+                    local unitIdx = tonumber(unit:match("^raid(%d+)$"))
+                    raidIndex = unitIdx or idx
+                end
                 local capRec = (not isMe) and self.memberInstanceCaps and self.memberInstanceCaps[parsed.lookupKey]
                 local instUsed = isMe and (myInst and myInst.used or 0)
                     or ((capRec and (nowCaps - (capRec.updatedAt or 0)) <= 3600) and capRec.used or nil)
@@ -214,6 +230,7 @@ function Group:Scan()
 
                 local item = {
                     unit = unit,
+                    raidIndex = raidIndex,
                     guid = guid,
                     displayName = parsed.displayName,
                     lookupKey = parsed.lookupKey,
@@ -386,6 +403,11 @@ function Group:Scan()
     end
     if Compat.IsInGroup() and ns.Clan and ns.Clan.BroadcastGroupInstanceCap then
         ns.Clan:BroadcastGroupInstanceCap(myInst and myInst.used or 0, myInst and myInst.max or 5)
+    end
+    if self._appliedPartyScale or self._appliedRaidScale
+        or (ns.db and ns.db.settings and ((ns.db.settings.partyFrameScale or 1.0) ~= 1.0 or (ns.db.settings.raidFrameScale or 1.0) ~= 1.0))
+    then
+        self:ScheduleOfficialFrameScaleApply(0.15)
     end
     ns:Emit("GROUP_UPDATED")
 end
@@ -699,6 +721,624 @@ function Group:LeaveGroup()
     return Compat.LeaveGroup()
 end
 
+local function IsGroupCombatLocked()
+    return (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) or false
+end
+
+local function IsSafeBlizzardFrame(obj)
+    if not obj or (Safe and Safe.IsSecret and Safe.IsSecret(obj)) then return false end
+    if type(obj) ~= "table" then return false end
+    if obj.IsForbidden then
+        local okF, forb = pcall(obj.IsForbidden, obj)
+        if not okF or (Safe and Safe.IsSecret and Safe.IsSecret(forb)) or forb == true then
+            return false
+        end
+    end
+    return true
+end
+
+local function ClampFrameScale(val)
+    local n = tonumber(val)
+    if not n or n ~= n then return 1.0 end
+    if n < 0.70 then n = 0.70 end
+    if n > 2.00 then n = 2.00 end
+    return math.floor(n * 20 + 0.5) / 20
+end
+
+local LOOT_METHOD_NUM_TO_KEY = {
+    [0] = "freeforall",
+    [1] = "roundrobin",
+    [2] = "master",
+    [3] = "group",
+    [4] = "needbeforegreed",
+}
+
+local LOOT_METHOD_KEY_TO_NUM = {
+    freeforall = 0,
+    roundrobin = 1,
+    master = 2,
+    group = 3,
+    needbeforegreed = 4,
+}
+
+function Group:CanEditRaidLayout()
+    if not (Compat.IsInGroup and Compat.IsInGroup() and Compat.IsInRaid and Compat.IsInRaid()) then
+        return false
+    end
+    return (Compat.IsGroupLeader("player") == true) or (Compat.IsGroupAssistant and Compat.IsGroupAssistant("player") == true)
+end
+
+function Group:GetRaidIndexForMember(memberOrIndex)
+    if type(memberOrIndex) == "number" then
+        if memberOrIndex >= 1 and memberOrIndex <= 40 then
+            return math.floor(memberOrIndex)
+        end
+        return nil
+    end
+    if type(memberOrIndex) ~= "table" then return nil end
+    local wantKey = memberOrIndex.lookupKey
+    local function MatchesRosterIndex(rIdx)
+        if not (rIdx and rIdx >= 1 and rIdx <= 40) then return false end
+        if not (wantKey and GetRaidRosterInfo) then return true end
+        local okR, rName = pcall(GetRaidRosterInfo, rIdx)
+        local cleanR = okR and Safe.String(rName) or nil
+        local parsed = cleanR and Compat.ParseCharacterName and Compat.ParseCharacterName(cleanR)
+        return (parsed and parsed.lookupKey == wantKey) == true
+    end
+    if type(memberOrIndex.raidIndex) == "number" and memberOrIndex.raidIndex >= 1 and memberOrIndex.raidIndex <= 40 then
+        local cachedIdx = math.floor(memberOrIndex.raidIndex)
+        if MatchesRosterIndex(cachedIdx) then
+            return cachedIdx
+        end
+    end
+    if type(memberOrIndex.unit) == "string" then
+        local uIdx = tonumber(memberOrIndex.unit:match("^raid(%d+)$"))
+        if uIdx and uIdx >= 1 and uIdx <= 40 and MatchesRosterIndex(uIdx) then
+            return uIdx
+        end
+    end
+    if wantKey and GetRaidRosterInfo then
+        local num = Compat.GetNumGroupMembers()
+        for rIdx = 1, math.min(40, num) do
+            if MatchesRosterIndex(rIdx) then
+                return rIdx
+            end
+        end
+    end
+    return nil
+end
+
+function Group:MoveRaidMemberToSubgroup(memberOrIndex, targetSubgroup)
+    if IsGroupCombatLocked() then
+        ns:Print(L["Cannot change raid groups during combat."])
+        return false
+    end
+    if not self:CanEditRaidLayout() then
+        ns:Print(L["Only the raid leader or assistant can rearrange subgroups."])
+        return false
+    end
+    local rIdx = self:GetRaidIndexForMember(memberOrIndex)
+    local sg = math.floor(tonumber(targetSubgroup) or 0)
+    if not rIdx or sg < 1 or sg > 8 then
+        return false
+    end
+    if not SetRaidSubgroup then
+        ns:Print(L["Moving raid subgroups is not available on this client."])
+        return false
+    end
+    local countInTarget = 0
+    local num = Compat.GetNumGroupMembers()
+    if GetRaidRosterInfo then
+        for i = 1, math.min(40, num) do
+            local okR, _, _, sub = pcall(GetRaidRosterInfo, i)
+            if okR and Safe.Number(sub) == sg then
+                if i == rIdx then
+                    return true
+                end
+                countInTarget = countInTarget + 1
+            end
+        end
+    end
+    if countInTarget >= 5 then
+        ns:Print(L["Subgroup %d is full. Select a player to swap positions instead."]:format(sg))
+        return false
+    end
+    local ok = pcall(SetRaidSubgroup, rIdx, sg)
+    if ok then
+        self:QueueScan()
+        return true
+    end
+    return false
+end
+
+function Group:SwapRaidMembers(memberOrIndexA, memberOrIndexB)
+    if IsGroupCombatLocked() then
+        ns:Print(L["Cannot change raid groups during combat."])
+        return false
+    end
+    if not self:CanEditRaidLayout() then
+        ns:Print(L["Only the raid leader or assistant can rearrange subgroups."])
+        return false
+    end
+    local idxA = self:GetRaidIndexForMember(memberOrIndexA)
+    local idxB = self:GetRaidIndexForMember(memberOrIndexB)
+    if not idxA or not idxB or idxA == idxB then
+        return false
+    end
+    if not SwapRaidSubgroup then
+        ns:Print(L["Swapping raid players is not available on this client."])
+        return false
+    end
+    local ok = pcall(SwapRaidSubgroup, idxA, idxB)
+    if ok then
+        self:QueueScan()
+        return true
+    end
+    return false
+end
+
+function Group:SetRaidRoleAssignment(assignment, memberOrUnit, enable)
+    if IsGroupCombatLocked() then
+        ns:Print(L["Cannot change raid roles during combat."])
+        return false
+    end
+    if not self:CanEditRaidLayout() then
+        ns:Print(L["Only the raid leader or assistant can assign Main Tank or Main Assist."])
+        return false
+    end
+    if assignment ~= "MAINTANK" and assignment ~= "MAINASSIST" then
+        return false
+    end
+    local unitOrName = nil
+    if type(memberOrUnit) == "table" then
+        unitOrName = memberOrUnit.unit or memberOrUnit.displayName
+    elseif type(memberOrUnit) == "string" then
+        unitOrName = memberOrUnit
+    end
+    if not unitOrName or unitOrName == "" then
+        return false
+    end
+    if enable == false then
+        if ClearPartyAssignment then
+            local ok = pcall(ClearPartyAssignment, assignment, unitOrName)
+            if ok then
+                self:QueueScan()
+                return true
+            end
+        end
+        ns:Print(L["Raid role assignment is not available on this client."])
+        return false
+    end
+    if SetPartyAssignment then
+        local ok = pcall(SetPartyAssignment, assignment, unitOrName)
+        if ok then
+            self:QueueScan()
+            return true
+        end
+    end
+    ns:Print(L["Raid role assignment is not available on this client."])
+    return false
+end
+
+function Group:GetLootMethodInfo()
+    local info = {
+        methodKey = "group",
+        masterLooterName = nil,
+        threshold = 2,
+    }
+    if not Compat.IsInGroup() then
+        return info
+    end
+    local rawMethod, mlPartyID, mlRaidID
+    if C_PartyInfo and C_PartyInfo.GetLootMethod then
+        local ok, m, pId, rId = pcall(C_PartyInfo.GetLootMethod)
+        if ok then
+            rawMethod = Safe.Value(m)
+            mlPartyID = Safe.Number(pId)
+            mlRaidID = Safe.Number(rId)
+        end
+    elseif GetLootMethod then
+        local ok, m, pId, rId = pcall(GetLootMethod)
+        if ok then
+            rawMethod = Safe.Value(m)
+            mlPartyID = Safe.Number(pId)
+            mlRaidID = Safe.Number(rId)
+        end
+    end
+    if type(rawMethod) == "string" then
+        local low = rawMethod:lower()
+        if LOOT_METHOD_KEY_TO_NUM[low] ~= nil then
+            info.methodKey = low
+        end
+    elseif type(rawMethod) == "number" then
+        if Enum and Enum.LootMethod then
+            local mlEnum = Enum.LootMethod.Masterlooter
+            if mlEnum == nil then mlEnum = Enum.LootMethod.MasterLooter end
+            if rawMethod == Enum.LootMethod.FreeForAll then info.methodKey = "freeforall"
+            elseif rawMethod == Enum.LootMethod.RoundRobin then info.methodKey = "roundrobin"
+            elseif mlEnum ~= nil and rawMethod == mlEnum then info.methodKey = "master"
+            elseif rawMethod == Enum.LootMethod.Group then info.methodKey = "group"
+            elseif rawMethod == Enum.LootMethod.NeedBeforeGreed then info.methodKey = "needbeforegreed"
+            else info.methodKey = LOOT_METHOD_NUM_TO_KEY[rawMethod] or "group" end
+        else
+            info.methodKey = LOOT_METHOD_NUM_TO_KEY[rawMethod] or "group"
+        end
+    end
+    local mlUnit = nil
+    if mlRaidID and mlRaidID >= 1 and Compat.IsInRaid() then
+        mlUnit = "raid" .. tostring(mlRaidID)
+    elseif mlPartyID ~= nil then
+        mlUnit = (mlPartyID == 0) and "player" or ("party" .. tostring(mlPartyID))
+    end
+    if mlUnit and UnitExists and Safe.Value(UnitExists(mlUnit)) == true then
+        local resolved = Compat.ResolveUnitFullName and Compat.ResolveUnitFullName(mlUnit, nil, nil, true)
+        info.masterLooterName = (resolved and resolved.fullName) or Safe.String(Safe.Call(UnitName, mlUnit))
+    end
+    if GetLootThreshold then
+        local okT, thr = pcall(GetLootThreshold)
+        local nThr = okT and Safe.Number(thr) or nil
+        if nThr and nThr >= 0 and nThr <= 5 then
+            info.threshold = nThr
+        end
+    end
+    return info
+end
+
+function Group:SetGroupLootMethod(methodKey, masterTarget)
+    if IsGroupCombatLocked() then
+        ns:Print(L["Cannot change loot settings during combat."])
+        return false
+    end
+    if not (Compat.IsInGroup() and Compat.IsGroupLeader("player")) then
+        ns:Print(L["Only the group leader can change loot settings."])
+        return false
+    end
+    if LOOT_METHOD_KEY_TO_NUM[methodKey] == nil then
+        return false
+    end
+    local target = masterTarget
+    if methodKey == "master" then
+        if not target or target == "" or target == "player" then
+            target = (UnitName and Safe.String(Safe.Call(UnitName, "player"))) or (Compat.MyFullName and Compat.MyFullName()) or "player"
+        elseif target:match("^party%d+$") or target:match("^raid%d+$") then
+            local uName = UnitName and Safe.String(Safe.Call(UnitName, target)) or nil
+            if uName and uName ~= "" then
+                target = uName
+            end
+        end
+    end
+    local ok = false
+    if C_PartyInfo and C_PartyInfo.SetLootMethod then
+        local enumVal = LOOT_METHOD_KEY_TO_NUM[methodKey]
+        if Enum and Enum.LootMethod then
+            local mlEnum = Enum.LootMethod.Masterlooter
+            if mlEnum == nil then mlEnum = Enum.LootMethod.MasterLooter end
+            if methodKey == "freeforall" and Enum.LootMethod.FreeForAll ~= nil then enumVal = Enum.LootMethod.FreeForAll
+            elseif methodKey == "roundrobin" and Enum.LootMethod.RoundRobin ~= nil then enumVal = Enum.LootMethod.RoundRobin
+            elseif methodKey == "master" and mlEnum ~= nil then enumVal = mlEnum
+            elseif methodKey == "group" and Enum.LootMethod.Group ~= nil then enumVal = Enum.LootMethod.Group
+            elseif methodKey == "needbeforegreed" and Enum.LootMethod.NeedBeforeGreed ~= nil then enumVal = Enum.LootMethod.NeedBeforeGreed end
+        end
+        if methodKey == "master" then
+            ok = pcall(C_PartyInfo.SetLootMethod, enumVal, target)
+        else
+            ok = pcall(C_PartyInfo.SetLootMethod, enumVal)
+        end
+    end
+    if not ok and SetLootMethod then
+        if methodKey == "master" then
+            ok = pcall(SetLootMethod, methodKey, target)
+        else
+            ok = pcall(SetLootMethod, methodKey)
+        end
+    end
+    if ok then
+        self:QueueScan()
+        return true
+    end
+    ns:Print(L["Changing loot method is not available in this group."])
+    return false
+end
+
+function Group:SetGroupLootThreshold(quality)
+    if IsGroupCombatLocked() then
+        ns:Print(L["Cannot change loot settings during combat."])
+        return false
+    end
+    if not (Compat.IsInGroup() and Compat.IsGroupLeader("player")) then
+        ns:Print(L["Only the group leader can change loot settings."])
+        return false
+    end
+    local q = math.floor(tonumber(quality) or -1)
+    if q < 2 or q > 4 then
+        return false
+    end
+    if SetLootThreshold then
+        local ok = pcall(SetLootThreshold, q)
+        if ok then
+            self:QueueScan()
+            return true
+        end
+    end
+    return false
+end
+
+function Group:ConvertGroupType(toRaid)
+    if IsGroupCombatLocked() then
+        ns:Print(L["Cannot convert the group during combat."])
+        return false
+    end
+    if not (Compat.IsInGroup() and Compat.IsGroupLeader("player")) then
+        ns:Print(L["Only the group leader can convert between Party and Raid."])
+        return false
+    end
+    if toRaid then
+        if Compat.IsInRaid() then return true end
+        local ok = false
+        if C_PartyInfo and C_PartyInfo.ConvertToRaid then
+            ok = pcall(C_PartyInfo.ConvertToRaid)
+        elseif ConvertToRaid then
+            ok = pcall(ConvertToRaid)
+        end
+        if ok then
+            self:QueueScan()
+            return true
+        end
+    else
+        if not Compat.IsInRaid() then return true end
+        if Compat.GetNumGroupMembers() > 5 then
+            ns:Print(L["A raid can only be converted back to a party with 5 or fewer members."])
+            return false
+        end
+        local ok = false
+        if C_PartyInfo and C_PartyInfo.ConvertToParty then
+            ok = pcall(C_PartyInfo.ConvertToParty)
+        elseif ConvertToParty then
+            ok = pcall(ConvertToParty)
+        end
+        if ok then
+            self:QueueScan()
+            return true
+        end
+    end
+    return false
+end
+
+function Group:GetOfficialFrameScales()
+    local s = ns.db and ns.db.settings
+    local pScale = ClampFrameScale(s and s.partyFrameScale or 1.0)
+    local rScale = ClampFrameScale(s and s.raidFrameScale or 1.0)
+    return pScale, rScale
+end
+
+function Group:GetRaidGridScale()
+    local s = ns.db and ns.db.settings
+    local mode = s and s.groupRaidGridScale or "normal"
+    if mode ~= "compact" and mode ~= "normal" and mode ~= "large" then
+        mode = "normal"
+    end
+    return mode
+end
+
+function Group:SetRaidGridScale(mode)
+    if mode ~= "compact" and mode ~= "normal" and mode ~= "large" then
+        return
+    end
+    if ns.db and ns.db.settings then
+        ns.db.settings.groupRaidGridScale = mode
+    end
+    ns:Emit("GROUP_UPDATED")
+    ns:Emit("SETTINGS_UPDATED")
+end
+
+function Group:SetOfficialFrameScale(target, rawScale)
+    local scale = ClampFrameScale(rawScale)
+    local key = (target == "raid") and "raidFrameScale" or "partyFrameScale"
+    if ns.db and ns.db.settings then
+        ns.db.settings[key] = scale
+    end
+    local applied = self:ApplyOfficialFrameScales(true)
+    ns:Emit("GROUP_FRAME_SCALES_UPDATED", applied)
+    ns:Emit("SETTINGS_UPDATED")
+    return applied, scale
+end
+
+local function IsFrameDescendantSafe(child, ancestor)
+    if not (child and ancestor and IsSafeBlizzardFrame(child) and IsSafeBlizzardFrame(ancestor)) then
+        return false
+    end
+    local cur = child
+    for _ = 1, 8 do
+        if not (cur and cur.GetParent and IsSafeBlizzardFrame(cur)) then
+            return false
+        end
+        local okP, par = pcall(cur.GetParent, cur)
+        if not okP or not par then
+            return false
+        end
+        if par == ancestor then
+            return true
+        end
+        cur = par
+    end
+    return false
+end
+
+function Group:ApplyOfficialFrameScales(force)
+    local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
+    if not addonOn and not (self._appliedPartyScale or self._appliedRaidScale) then
+        return false
+    end
+    local modOn = addonOn and ((not Compat.IsModuleEnabled) or Compat.IsModuleEnabled("group"))
+    if not modOn and not (self._appliedPartyScale or self._appliedRaidScale) then
+        return false
+    end
+    local pScale, rScale = self:GetOfficialFrameScales()
+    if not modOn then
+        pScale = 1.0
+        rScale = 1.0
+    end
+    local wantTouchParty = (math.abs(pScale - 1.0) >= 0.001) or (self._appliedPartyScale ~= nil)
+    local wantTouchRaid = (math.abs(rScale - 1.0) >= 0.001) or (self._appliedRaidScale ~= nil)
+    if (not wantTouchParty) and (not wantTouchRaid) then
+        self._pendingFrameScaleApply = false
+        return true
+    end
+    if IsGroupCombatLocked() then
+        self._pendingFrameScaleApply = true
+        return false
+    end
+    local function ApplySafeScale(frameObj, scale)
+        if not IsSafeBlizzardFrame(frameObj) then return false end
+        if not frameObj.SetScale then return false end
+        local cur = frameObj.GetScale and Safe.Number(Safe.Call(frameObj.GetScale, frameObj)) or nil
+        if (not force) and cur and math.abs(cur - scale) < 0.005 then
+            return true
+        end
+        local ok = pcall(frameObj.SetScale, frameObj, scale)
+        return ok
+    end
+    local partyOk = false
+    if wantTouchParty then
+        local cParty = _G.CompactPartyFrame
+        local nParty = _G.PartyFrame
+        local compactInsideParty = IsFrameDescendantSafe(cParty, nParty)
+        if compactInsideParty then
+            -- Avoid compounding scale^2 when CompactPartyFrame inherits PartyFrame's scale.
+            ApplySafeScale(cParty, 1.0)
+            partyOk = ApplySafeScale(nParty, pScale)
+        else
+            local didP1 = ApplySafeScale(cParty, pScale)
+            local didP2 = ApplySafeScale(nParty, pScale)
+            partyOk = didP1 or didP2
+        end
+        if math.abs(pScale - 1.0) < 0.001 then
+            if partyOk or (not cParty and not nParty) then
+                self._appliedPartyScale = nil
+            end
+        elseif partyOk then
+            self._appliedPartyScale = pScale
+        end
+    end
+    local raidOk = false
+    if wantTouchRaid then
+        local cRaid = _G.CompactRaidFrameContainer
+        raidOk = ApplySafeScale(cRaid, rScale)
+        if math.abs(rScale - 1.0) < 0.001 then
+            if raidOk or not cRaid then
+                self._appliedRaidScale = nil
+            end
+        elseif raidOk then
+            self._appliedRaidScale = rScale
+        end
+    end
+    self._pendingFrameScaleApply = false
+    return true
+end
+
+function Group:ScheduleOfficialFrameScaleApply(delaySec)
+    if self._scaleApplyTimerPending then return end
+    if C_Timer and C_Timer.After then
+        self._scaleApplyTimerPending = true
+        C_Timer.After(delaySec or 0.15, function()
+            Group._scaleApplyTimerPending = nil
+            Group:ApplyOfficialFrameScales(false)
+        end)
+    else
+        self:ApplyOfficialFrameScales(false)
+    end
+end
+
+function Group:SyncQuestTrackerAutoCollapse(force)
+    local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
+    local s = ns.db and ns.db.settings
+    local featureOn = addonOn and ((not s) or s.autoCollapseQuestTracker ~= false)
+    local ot = _G.ObjectiveTrackerFrame
+    if not IsSafeBlizzardFrame(ot) then
+        return false
+    end
+
+    local inInst, instType = false, nil
+    if IsInInstance then
+        local okI, rIn, rType = pcall(IsInInstance)
+        if okI then
+            inInst = (Safe.Value(rIn) == true)
+            instType = Safe.String(rType)
+        end
+    end
+    local inDungeonOrRaid = inInst and (instType == "party" or instType == "raid")
+
+    local function SetTrackerCollapsedSafe(wantCollapsed)
+        if IsGroupCombatLocked() then
+            self._pendingQuestTrackerSync = true
+            return false
+        end
+        if ot.SetCollapsed then
+            local ok = pcall(ot.SetCollapsed, ot, wantCollapsed == true)
+            if ok then return true end
+        end
+        if wantCollapsed then
+            if _G.ObjectiveTracker_Collapse then
+                return pcall(_G.ObjectiveTracker_Collapse) == true
+            end
+        else
+            if _G.ObjectiveTracker_Expand then
+                return pcall(_G.ObjectiveTracker_Expand) == true
+            end
+        end
+        return false
+    end
+
+    local function IsTrackerCollapsedNow()
+        if ot.IsCollapsed then
+            local c = Safe.MethodBool(ot, "IsCollapsed")
+            if c ~= nil then return c end
+        end
+        local rawFlag = Safe.Field(ot, "isCollapsed")
+        return Safe.Value(rawFlag) == true
+    end
+
+    if (not featureOn) or (not inDungeonOrRaid) then
+        self._questTrackerAppliedInstKey = nil
+        if self._collapsedQuestTrackerByAddon then
+            if IsGroupCombatLocked() then
+                self._pendingQuestTrackerSync = true
+                return false
+            end
+            if IsTrackerCollapsedNow() then
+                SetTrackerCollapsedSafe(false)
+            end
+            self._collapsedQuestTrackerByAddon = nil
+        end
+        self._pendingQuestTrackerSync = false
+        return true
+    end
+
+    local instKey = tostring(instType or "inst")
+    if GetInstanceInfo then
+        local okInfo, iName, _, _, _, _, _, _, iMapId = pcall(GetInstanceInfo)
+        if okInfo then
+            instKey = instKey .. ":" .. tostring(Safe.Number(iMapId) or 0) .. ":" .. tostring(Safe.String(iName) or "")
+        end
+    end
+
+    if (not force) and self._questTrackerAppliedInstKey == instKey then
+        return true
+    end
+    if IsGroupCombatLocked() then
+        self._pendingQuestTrackerSync = true
+        return false
+    end
+    self._pendingQuestTrackerSync = false
+    self._questTrackerAppliedInstKey = instKey
+    if not IsTrackerCollapsedNow() then
+        if SetTrackerCollapsedSafe(true) then
+            self._collapsedQuestTrackerByAddon = true
+        end
+    end
+    return true
+end
+
 local function PruneInstanceRuns(runs, now)
     local kept = {}
     if type(runs) ~= "table" then return kept end
@@ -893,9 +1533,9 @@ end
 -- ============================================================================
 -- Dungeon & Raid Group Run History (Event-Driven, Zero CLEU, Zero Polling)
 -- ============================================================================
-local MAX_DUNGEON_HISTORY = 500
+local MAX_DUNGEON_HISTORY = 80
 local MAX_RUN_MEMBERS = 40
-local MAX_RUN_BOSSES = 15
+local MAX_RUN_BOSSES = 12
 local EXIT_GRACE_SECONDS = 120
 local EXITED_RESUME_WINDOW_SECONDS = 600
 local LEAVE_GRACE_SECONDS = 12
@@ -4301,9 +4941,30 @@ function Group:Init()
     ns.RegisterEvent(self, "PLAYER_ENTERING_WORLD", function()
         QueueScan()
         QueueInstanceEntryCheck()
+        Group:ScheduleOfficialFrameScaleApply(0.35)
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.55, function()
+                Group:SyncQuestTrackerAutoCollapse(false)
+            end)
+        else
+            Group:SyncQuestTrackerAutoCollapse(false)
+        end
     end)
 
-    ns.RegisterEvent(self, "ZONE_CHANGED_NEW_AREA", QueueInstanceEntryCheck)
+    ns.RegisterEvent(self, "EDIT_MODE_LAYOUTS_UPDATED", function()
+        Group:ScheduleOfficialFrameScaleApply(0.15)
+    end)
+
+    ns.RegisterEvent(self, "ZONE_CHANGED_NEW_AREA", function()
+        QueueInstanceEntryCheck()
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.35, function()
+                Group:SyncQuestTrackerAutoCollapse(false)
+            end)
+        else
+            Group:SyncQuestTrackerAutoCollapse(false)
+        end
+    end)
 
     ns.RegisterEvent(self, "PLAYER_REGEN_DISABLED", function()
         Group:OnDungeonRunCombatStart()
@@ -4311,6 +4972,13 @@ function Group:Init()
 
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
         Group:OnDungeonRunCombatEnd()
+        if Group._pendingFrameScaleApply then
+            Group:ApplyOfficialFrameScales(true)
+            ns:Emit("GROUP_FRAME_SCALES_UPDATED", true)
+        end
+        if Group._pendingQuestTrackerSync then
+            Group:SyncQuestTrackerAutoCollapse(false)
+        end
     end)
 
     ns.RegisterEvent(self, "PLAYER_LOGOUT", function()
@@ -4328,6 +4996,8 @@ function Group:Init()
             Group._activeRun = nil
         end
         Group:SyncDungeonRunEvents()
+        Group:ScheduleOfficialFrameScaleApply(0.10)
+        Group:SyncQuestTrackerAutoCollapse(false)
     end)
     self:SyncDungeonRunEvents()
 
@@ -4392,11 +5062,26 @@ function Group:Init()
     C_Timer.After(1.5, QueueScan)
 end
 
-function Group:TrimRuntimeCaches()
+function Group:TrimRuntimeCaches(hardTrim)
     if not (Compat and Compat.IsInGroup and Compat.IsInGroup()) then
         if self._guidNameCache and next(self._guidNameCache) ~= nil then
             self._guidNameCache = {}
             self._guidNameCacheCount = 0
+        end
+        if self.readyStates and next(self.readyStates) ~= nil then
+            self.readyStates = {}
+        end
+        if self.readyStatesByGuid and next(self.readyStatesByGuid) ~= nil then
+            self.readyStatesByGuid = {}
+        end
+    elseif hardTrim and self._guidNameCacheCount and self._guidNameCacheCount > 60 then
+        self._guidNameCache = {}
+        self._guidNameCacheCount = 0
+    end
+    local hist = SocialCentralDB and SocialCentralDB.dungeonHistory
+    if type(hist) == "table" and #hist > MAX_DUNGEON_HISTORY then
+        for i = #hist, MAX_DUNGEON_HISTORY + 1, -1 do
+            hist[i] = nil
         end
     end
 end

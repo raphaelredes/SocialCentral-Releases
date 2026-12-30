@@ -9,6 +9,22 @@ local Spotter = {
     entries = {},        -- [key] = entry
     entryByGuid = {},    -- [guid] = entry
     visibleUnits = {},   -- [unitToken] = key
+    pvpEntries = {},     -- [key] = volatile opposite-faction PvP entry (0 bytes on disk, capped at _pvpMaxTargets)
+    pvpByGuid = {},      -- [guid] = pvp entry
+    pvpVisibleUnits = {}, -- [unitToken] = pvp key
+    pvpAlertCooldowns = {}, -- [key] = monoAt
+    _pvpLastSoundAt = 0,
+    _pvpCount = 0,
+    _pvpOnScreenCount = 0,
+    _pvpKosCount = 0,
+    _pvpRiskCount = 0,
+    _pvpMaxTargets = 18,
+    _pvpDensityThreshold = 6,
+    _pvpExpireSec = 30,
+    _pvpMaxKoS = 60,
+    _pvpZoneAllowed = nil,
+    _pvpZoneCheckedAt = 0,
+    _pvpSortedDirty = true,
     alertCooldowns = {}, -- [key] = timestamp
     dismissedUntil = {}, -- [key] = timestamp when [X] dismiss expires
     toastExpiredUntil = {}, -- [key] = timestamp when auto-expired toast cooldown ends
@@ -91,6 +107,7 @@ local lastMouseoverGuid = nil
 local lastMouseoverAt = 0
 
 local sortedTargetsCache = {}
+local pvpSortedCache = {}
 local sortedTargetsDirty = true
 local countsSynced = false
 local cachedCountEnemy = 0
@@ -188,7 +205,7 @@ local function RecordBystanderCooldown(guid, expiresAt)
     bystanderCooldown[guid] = expiresAt
 end
 
-function Spotter:TrimRuntimeCaches()
+function Spotter:TrimRuntimeCaches(hardTrim)
     local nowClock = (GetTime and GetTime()) or 0
     for k, exp in pairs(bystanderPrev) do
         if (tonumber(exp) or 0) <= nowClock then
@@ -206,8 +223,9 @@ function Spotter:TrimRuntimeCaches()
     local bc = 0
     for _ in pairs(bystanderCooldown) do bc = bc + 1 end
     bystanderCooldownCount = bc
-    if bc == 0 then
+    if bc == 0 or (hardTrim and bc > 120) then
         bystanderCooldown = {}
+        bystanderCooldownCount = 0
         coldGuildRetryUsed = {}
     end
     for k, exp in pairs(chatPrev) do
@@ -226,8 +244,16 @@ function Spotter:TrimRuntimeCaches()
     local cc = 0
     for _ in pairs(chatCooldown) do cc = cc + 1 end
     chatCooldownCount = cc
-    if cc == 0 then
+    if cc == 0 or (hardTrim and cc > 80) then
         chatCooldown = {}
+        chatCooldownCount = 0
+    end
+    if hardTrim and posGuildRawCacheCount and posGuildRawCacheCount > 40 then
+        posGuildRawCache = {}
+        posGuildRawCacheCount = 0
+    end
+    if self.CleanupPvpEntries then
+        self:CleanupPvpEntries(time(), nil, nil, nil, hardTrim == true)
     end
     for uKey in pairs(activePlatesByUnit) do
         if UnitExists and Safe.Bool(Safe.Call(UnitExists, uKey)) ~= true then
@@ -457,6 +483,10 @@ function Spotter:ClearTargetSnooze(key, guid)
         if entry then
             entry._autoToastExpired = nil
         end
+        local pEntry = self.pvpEntries and self.pvpEntries[key]
+        if pEntry then
+            pEntry._autoToastExpired = nil
+        end
     end
     if guid then
         self.snoozedGuids[guid] = nil
@@ -471,14 +501,24 @@ function Spotter:SnoozeActiveTargets(onlyKey, durationSec)
     local changed = false
     if onlyKey then
         local entry = self.entries[onlyKey]
+        local pEntry = self.pvpEntries and self.pvpEntries[onlyKey]
         self.snoozedUntil[onlyKey] = exp
         self.toastExpiredUntil[onlyKey] = exp
-        self:PersistSnooze(onlyKey, exp)
+        if entry or not pEntry then
+            self:PersistSnooze(onlyKey, exp)
+        end
         if entry then
             if entry.guid then
                 self.snoozedGuids[entry.guid] = exp
             end
             entry._autoToastExpired = true
+            changed = true
+        end
+        if pEntry then
+            if pEntry.guid then
+                self.snoozedGuids[pEntry.guid] = exp
+            end
+            pEntry._autoToastExpired = true
             changed = true
         end
     else
@@ -494,8 +534,23 @@ function Spotter:SnoozeActiveTargets(onlyKey, durationSec)
                 changed = true
             end
         end
+        if type(self.pvpEntries) == "table" then
+            for k, pEntry in pairs(self.pvpEntries) do
+                self.snoozedUntil[k] = exp
+                self.toastExpiredUntil[k] = exp
+                if pEntry.guid then
+                    self.snoozedGuids[pEntry.guid] = exp
+                end
+                if not pEntry._autoToastExpired then
+                    pEntry._autoToastExpired = true
+                    changed = true
+                end
+            end
+        end
     end
     if changed then
+        self._pvpSortedDirty = true
+        MarkTargetsDirty()
         self:UpdateFocusedPlateMarker()
     end
 end
@@ -503,12 +558,27 @@ end
 function Spotter:HasUnsnoozedAutoTargets(filterStance)
     local now = time()
     local wantF = filterStance and filterStance:upper() or "ALL"
-    for k, entry in pairs(self.entries) do
-        if (wantF == "ALL" or entry.stance == wantF)
-            and not entry._autoToastExpired
-            and not self:IsEntrySnoozed(k, entry.guid, now)
-        then
-            return true
+    if wantF ~= "PVP" then
+        for k, entry in pairs(self.entries) do
+            if (wantF == "ALL" or entry.stance == wantF)
+                and not entry._autoToastExpired
+                and not self:IsEntrySnoozed(k, entry.guid, now)
+            then
+                return true
+            end
+        end
+    end
+    if (wantF == "ALL" or wantF == "PVP") and type(self.pvpEntries) == "table" and self:IsPvpDetectionActiveNow() then
+        local denseNow = (self._pvpOnScreenCount or 0) >= (self._pvpDensityThreshold or 6)
+        for k, entry in pairs(self.pvpEntries) do
+            local isHigh = (entry.stance == "PVP_KOS" or entry.stance == "PVP_RISK")
+            local showForDense = denseNow and (entry.onScreen == true)
+            if (isHigh or showForDense or wantF == "PVP")
+                and not entry._autoToastExpired
+                and not self:IsEntrySnoozed(k, entry.guid, now)
+            then
+                return true
+            end
         end
     end
     return false
@@ -567,15 +637,21 @@ local ITEM_RANGES = {
 }
 
 local STANCE_PRIORITY = {
+    PVP_KOS = 0,
+    PVP_RISK = 1,
     ENEMY = 1,
     BLOCKED = 2,
     WATCHLIST = 3,
     FRIEND = 4,
     ALLY = 5,
     SAME = 6,
+    PVP_ENEMY = 7,
 }
 
 local STANCE_COLORS = {
+    PVP_KOS   = { r = 0.85, g = 0.25, b = 0.96, hex = "|cffd940f5" },
+    PVP_RISK  = { r = 0.98, g = 0.22, b = 0.22, hex = "|cfffa3838" },
+    PVP_ENEMY = { r = 0.96, g = 0.68, b = 0.24, hex = "|cfff5ad3d" },
     ENEMY     = { r = 0.96, g = 0.28, b = 0.28, hex = "|cfff54747" },
     BLOCKED   = { r = 0.88, g = 0.22, b = 0.56, hex = "|cffe0388f" },
     WATCHLIST = { r = 1.00, g = 0.65, b = 0.20, hex = "|cffffa633" },
@@ -1575,6 +1651,9 @@ local function IsPlateAccessible(plate)
 end
 
 local PLATE_STANCE_LABEL_KEYS = {
+    PVP_KOS = "KoS",
+    PVP_RISK = "PvP!",
+    PVP_ENEMY = "PvP",
     ENEMY = "ENEMY CLAN",
     BLOCKED = "BLOCKED",
     WATCHLIST = "WATCHLIST",
@@ -1843,6 +1922,254 @@ local function ResolveTargetHeaderInfo(unit, entry)
     return mainText, guildName, tr, tg, tb
 end
 
+function Spotter:IsPvpDetectionActiveNow()
+    if not self:IsEnabled() then return false end
+    local s = ns.db and ns.db.settings
+    if s and s.spotterPvpDetectEnabled == false then
+        return false
+    end
+    local nowClock = (GetTime and GetTime()) or 0
+    if self._pvpZoneAllowed ~= nil and (nowClock - (self._pvpZoneCheckedAt or 0)) < 1.5 then
+        return self._pvpZoneAllowed
+    end
+    self._pvpZoneCheckedAt = nowClock
+    if IsInInstanceFast() then
+        self._pvpZoneAllowed = false
+        return false
+    end
+    local wt = (Compat.DetectWorldType and Compat.DetectWorldType()) or nil
+    if wt ~= "PvP" and wt ~= "RP-PvP" then
+        self._pvpZoneAllowed = false
+        return false
+    end
+    if not s or s.spotterPvpHideInSanctuary ~= false then
+        local pvpFn = (C_PvP and C_PvP.GetZonePVPInfo) or GetZonePVPInfo
+        if type(pvpFn) == "function" then
+            local okP, zType = pcall(pvpFn)
+            if okP then
+                local cleanZ = Safe.String(zType)
+                if cleanZ and cleanZ:lower() == "sanctuary" then
+                    self._pvpZoneAllowed = false
+                    return false
+                end
+            end
+        end
+    end
+    self._pvpZoneAllowed = true
+    return true
+end
+
+function Spotter:GetPvpKoSTable()
+    if not (ns.db and Compat and Compat.ScopeKey) then return nil end
+    local scope = Compat.ScopeKey()
+    if not scope or scope == "" then return nil end
+    ns.db.pvpKoS = ns.db.pvpKoS or {}
+    local tbl = ns.db.pvpKoS[scope]
+    if type(tbl) ~= "table" then
+        tbl = {}
+        ns.db.pvpKoS[scope] = tbl
+    end
+    return tbl
+end
+
+function Spotter:GetPvpKoSCount()
+    local tbl = self:GetPvpKoSTable()
+    if not tbl then return 0 end
+    local c = 0
+    for _ in pairs(tbl) do c = c + 1 end
+    return c
+end
+
+function Spotter:IsPvpKoS(key, surname, displayName)
+    local tbl = self:GetPvpKoSTable()
+    if not tbl or next(tbl) == nil then return false, nil end
+    if key and tbl[key] then
+        return true, tbl[key]
+    end
+    -- Strict homonym guard: if caller only has a bare first name (no surname),
+    -- only match KoS entries that also have no surname stored.
+    if (not surname or surname == "") and type(displayName) == "string" and not displayName:find("%s") then
+        local bareLow = NormalizeKeyPart(displayName)
+        local rec = bareLow ~= "" and tbl[bareLow] or nil
+        if rec and (not rec.n or not rec.n:find("%s")) then
+            return true, rec
+        end
+    end
+    return false, nil
+end
+
+function Spotter:AddPvpKoS(displayName, classFile, level, zone, note)
+    local tbl = self:GetPvpKoSTable()
+    if not tbl or type(displayName) ~= "string" or displayName == "" then return false end
+    local key, _, canonDisp = Compat.ParseCharacterFields(displayName)
+    if not key or key == "" then return false end
+    local maxKoS = self._pvpMaxKoS or 60
+    if not tbl[key] then
+        local count = 0
+        local oldestK, oldestTs = nil, math.huge
+        for k, rec in pairs(tbl) do
+            count = count + 1
+            local rts = (type(rec) == "table" and tonumber(rec.t)) or 0
+            if rts < oldestTs then
+                oldestTs = rts
+                oldestK = k
+            end
+        end
+        if count >= maxKoS and oldestK then
+            tbl[oldestK] = nil
+        end
+    end
+    local cleanNote = (type(note) == "string" and note ~= "") and (Compat.CleanInput and Compat.CleanInput(note) or note):sub(1, 64) or nil
+    tbl[key] = {
+        n = canonDisp or displayName,
+        c = (type(classFile) == "string" and classFile ~= "") and classFile or nil,
+        l = (tonumber(level) and tonumber(level) > 0) and math.floor(tonumber(level)) or nil,
+        z = (type(zone) == "string" and zone ~= "") and zone:sub(1, 36) or nil,
+        t = time(),
+        note = cleanNote,
+    }
+    local live = self.pvpEntries and self.pvpEntries[key]
+    if live then
+        live.stance = "PVP_KOS"
+        live._isKoS = true
+        live._autoToastExpired = nil
+        live.reason = cleanNote or L["Priority (KoS)"]
+        live.socialNote = cleanNote
+        self._pvpSortedDirty = true
+        self:RecomputePvpCounts()
+        self:UpdateAllPlateBadges()
+        self:UpdateFocusedPlateMarker()
+    end
+    MarkTargetsDirty()
+    ns:Emit("SPOTTER_UPDATED")
+    return true
+end
+
+function Spotter:RemovePvpKoS(key)
+    local tbl = self:GetPvpKoSTable()
+    if not tbl or not key or not tbl[key] then return false end
+    tbl[key] = nil
+    local live = self.pvpEntries and self.pvpEntries[key]
+    if live then
+        live._isKoS = nil
+        live.stance = live._isHighRisk and "PVP_RISK" or "PVP_ENEMY"
+        live.reason = live._isHighRisk and (live._riskReason or L["High Risk"]) or ""
+        live.socialNote = nil
+        self._pvpSortedDirty = true
+        self:RecomputePvpCounts()
+        self:UpdateAllPlateBadges()
+        self:UpdateFocusedPlateMarker()
+    end
+    MarkTargetsDirty()
+    ns:Emit("SPOTTER_UPDATED")
+    return true
+end
+
+function Spotter:RecomputePvpCounts()
+    local prevOnScr = self._pvpOnScreenCount or 0
+    local tot, onScr, kosC, riskC = 0, 0, 0, 0
+    local pMap = self.pvpEntries
+    if type(pMap) == "table" then
+        for _, entry in pairs(pMap) do
+            tot = tot + 1
+            if entry.onScreen then onScr = onScr + 1 end
+            if entry.stance == "PVP_KOS" then kosC = kosC + 1
+            elseif entry.stance == "PVP_RISK" then riskC = riskC + 1 end
+        end
+    end
+    self._pvpCount = tot
+    self._pvpOnScreenCount = onScr
+    self._pvpKosCount = kosC
+    self._pvpRiskCount = riskC
+    local thresh = self._pvpDensityThreshold or 6
+    if (not self._inDensityRefresh) and ((prevOnScr >= thresh) ~= (onScr >= thresh)) then
+        self._inDensityRefresh = true
+        for uTok, uKey in pairs(self.pvpVisibleUnits) do
+            local pl = activePlatesByUnit[uTok]
+            local pe = uKey and pMap and pMap[uKey] or nil
+            if pl and pe and IsPlateAccessible(pl) and not self.visibleUnits[uTok] then
+                self:UpdatePlateBadge(pl, uTok, pe)
+            end
+        end
+        self._inDensityRefresh = nil
+    end
+end
+
+function Spotter:GetPvpCounts()
+    return self._pvpCount or 0, self._pvpOnScreenCount or 0, self._pvpKosCount or 0, self._pvpRiskCount or 0
+end
+
+function Spotter:TrimExcessPvpTargets(hardTrim)
+    local pMap = self.pvpEntries
+    if type(pMap) ~= "table" then return end
+    local maxKeep = hardTrim and 6 or (self._pvpMaxTargets or 18)
+    local count = 0
+    for _ in pairs(pMap) do count = count + 1 end
+    if count <= maxKeep then
+        self:RecomputePvpCounts()
+        return
+    end
+    local buf = {}
+    local tGuid = self._cachedTargetGuid
+    for k, e in pairs(pMap) do
+        local keepScore = ((e.stance == "PVP_KOS") and 100 or ((e.stance == "PVP_RISK") and 50 or 0))
+            + (e.onScreen and 20 or 0)
+            + ((tGuid and e.guid == tGuid) and 200 or 0)
+        buf[#buf + 1] = { k = k, e = e, sc = keepScore, ts = e.lastSeen or 0 }
+    end
+    table.sort(buf, function(a, b)
+        if a.sc ~= b.sc then return a.sc > b.sc end
+        if a.ts ~= b.ts then return a.ts > b.ts end
+        return a.k < b.k
+    end)
+    for i = maxKeep + 1, #buf do
+        local drop = buf[i]
+        pMap[drop.k] = nil
+        if drop.e.guid and self.pvpByGuid[drop.e.guid] == drop.e then
+            self.pvpByGuid[drop.e.guid] = nil
+        end
+        for uTok, uKey in pairs(self.pvpVisibleUnits) do
+            if uKey == drop.k then
+                self.pvpVisibleUnits[uTok] = nil
+                HidePlateBadge(uTok, nil)
+            end
+        end
+    end
+    self._pvpSortedDirty = true
+    self:RecomputePvpCounts()
+    MarkTargetsDirty()
+end
+
+function Spotter:MaybeTriggerPvpAlert(entry)
+    if not entry or not self:IsEnabled() then return end
+    local stance = entry.stance
+    local isHigh = (stance == "PVP_KOS" or stance == "PVP_RISK")
+    local s = ns.db and ns.db.settings
+    local allowSound = isHigh and ((not s) or s.spotterPvpKosSound ~= false)
+        or (not isHigh and s and s.spotterPvpEnemySound == true)
+    if not allowSound then return end
+    if Compat and Compat.IsFocusSilenced and Compat.IsFocusSilenced(entry.key or entry.displayName) then
+        return
+    end
+    local monoNow = (GetTime and GetTime()) or 0
+    if self._pvpLastSoundAt and (monoNow - self._pvpLastSoundAt) < 5.0 then
+        return
+    end
+    local prev = self.pvpAlertCooldowns[entry.key]
+    if prev and (monoNow - prev) < 20.0 then
+        return
+    end
+    self.pvpAlertCooldowns[entry.key] = monoNow
+    self._pvpLastSoundAt = monoNow
+    if PlaySound then
+        local kit = (stance == "PVP_KOS" and SOUNDKIT and (SOUNDKIT.RAID_WARNING or SOUNDKIT.INTERFACE_SOUND_LOST_TARGET_UNIT))
+            or (stance == "PVP_RISK" and SOUNDKIT and SOUNDKIT.INTERFACE_SOUND_LOST_TARGET_UNIT)
+            or (SOUNDKIT and SOUNDKIT.MAP_PING)
+            or 3175
+        pcall(PlaySound, kit, "Master")
+    end
+end
+
 function Spotter:UpdatePlateBadge(plate, unit, entry)
     if not IsPlateAnchorSafe(plate) then
         if IsPlateAccessible(plate) and Spotter.plateBadges[plate] then
@@ -1959,6 +2286,10 @@ function Spotter:UpdatePlateBadge(plate, unit, entry)
             b.lbl:Show()
 
             if showTargetArrow then
+                if b.targetArrow and b.targetArrow.arrowTex then
+                    b.targetArrow.arrowTex:SetVertexColor(1.0, 0.18, 0.20, 1.0)
+                    b.targetArrow.glow:SetVertexColor(1.0, 0.12, 0.16, 0.80)
+                end
                 b.targetArrow:ClearAllPoints()
                 b.targetArrow:SetPoint("BOTTOM", b, "TOP", 0, 2)
                 b.targetArrow:Show()
@@ -1974,46 +2305,72 @@ function Spotter:UpdatePlateBadge(plate, unit, entry)
     if b.targetHalo then b.targetHalo:Hide() end
 
     if showBadge then
+        local stance = entry.stance or "SAME"
+        local isPvpCommon = (stance == "PVP_ENEMY")
+        local isPvpAny = (stance == "PVP_ENEMY" or stance == "PVP_RISK" or stance == "PVP_KOS")
+        if isPvpCommon and not isTarget and (self._pvpOnScreenCount or 0) >= (self._pvpDensityThreshold or 6) then
+            b:Hide()
+            return
+        end
         ApplyBadgeFontMode(b, false)
         b.lbl:ClearAllPoints()
         b.lbl:SetPoint("CENTER", 2, 0)
-        local stance = entry.stance or "SAME"
         local c = STANCE_COLORS[stance] or STANCE_COLORS.SAME
-        local shortKey = (stance == "ENEMY" and "ENEMY")
-            or (stance == "BLOCKED" and "BLOCKED")
-            or (stance == "WATCHLIST" and "WATCHLIST")
-            or (stance == "FRIEND" and "FRIEND")
-            or (stance == "ALLY" and "ALLY")
-            or "CLAN"
-        local rawLabel = L[shortKey] or shortKey
-        local shortTag = type(rawLabel) == "string" and rawLabel:upper() or rawLabel
-        local whoName = entry.firstName or entry.displayName
-        if whoName and whoName ~= "" and Compat.TruncateUtf8 then
-            whoName = Compat.TruncateUtf8(whoName, 14)
-        end
-        local labelTxt = (whoName and whoName ~= "") and (shortTag .. " · " .. whoName) or shortTag
-        if entry.favorite == true then
-            labelTxt = "* " .. labelTxt
+        local labelTxt
+        if isPvpAny then
+            local pTag = (stance == "PVP_KOS" and (L["KoS"] or "KoS"))
+                or (stance == "PVP_RISK" and "PvP!")
+                or "PvP"
+            local lvlNum = tonumber(entry.level)
+            if lvlNum == -1 then
+                labelTxt = pTag .. " · ??"
+            elseif lvlNum and lvlNum > 0 then
+                labelTxt = pTag .. " · " .. tostring(lvlNum)
+            else
+                labelTxt = pTag
+            end
+        else
+            local shortKey = (stance == "ENEMY" and "ENEMY")
+                or (stance == "BLOCKED" and "BLOCKED")
+                or (stance == "WATCHLIST" and "WATCHLIST")
+                or (stance == "FRIEND" and "FRIEND")
+                or (stance == "ALLY" and "ALLY")
+                or "CLAN"
+            local rawLabel = L[shortKey] or shortKey
+            local shortTag = type(rawLabel) == "string" and rawLabel:upper() or rawLabel
+            local whoName = entry.firstName or entry.displayName
+            if whoName and whoName ~= "" and Compat.TruncateUtf8 then
+                whoName = Compat.TruncateUtf8(whoName, 14)
+            end
+            labelTxt = (whoName and whoName ~= "") and (shortTag .. " · " .. whoName) or shortTag
+            if entry.favorite == true then
+                labelTxt = "* " .. labelTxt
+            end
         end
 
         local badgeSig = tostring(stance) .. ":" .. tostring(labelTxt)
         if b._lastBadgeSig ~= badgeSig then
             b._lastBadgeSig = badgeSig
-            b.bg:SetColorTexture(0.04, 0.05, 0.07, 0.90)
-            b.accent:SetWidth(3)
-            b.accent:SetHeight(18)
+            b.bg:SetColorTexture(0.04, 0.05, 0.07, isPvpCommon and 0.80 or 0.90)
+            b.accent:SetWidth(isPvpCommon and 2 or 3)
+            b.accent:SetHeight(isPvpCommon and 16 or 18)
             b.accent:SetColorTexture(c.r, c.g, c.b, 1.0)
-            b.topLine:SetColorTexture(c.r * 0.65, c.g * 0.65, c.b * 0.65, 0.75)
-            b.botLine:SetColorTexture(c.r * 0.65, c.g * 0.65, c.b * 0.65, 0.75)
-            b.rightLine:SetColorTexture(c.r * 0.65, c.g * 0.65, c.b * 0.65, 0.75)
+            b.topLine:SetColorTexture(c.r * 0.65, c.g * 0.65, c.b * 0.65, isPvpCommon and 0.55 or 0.75)
+            b.botLine:SetColorTexture(c.r * 0.65, c.g * 0.65, c.b * 0.65, isPvpCommon and 0.55 or 0.75)
+            b.rightLine:SetColorTexture(c.r * 0.65, c.g * 0.65, c.b * 0.65, isPvpCommon and 0.55 or 0.75)
             if b._lastLabel ~= labelTxt then
                 b._lastLabel = labelTxt
                 b.lbl:SetText(labelTxt)
             end
             b.lbl:SetTextColor(c.r, c.g, c.b, 1.0)
-            local textW = b.lbl:GetStringWidth() or 60
-            b:SetWidth(math.max(94, math.min(180, textW + 24)))
-            b:SetHeight(18)
+            local textW = b.lbl:GetStringWidth() or 40
+            if isPvpCommon then
+                b:SetWidth(math.max(46, math.min(92, textW + 16)))
+                b:SetHeight(16)
+            else
+                b:SetWidth(math.max(94, math.min(180, textW + 24)))
+                b:SetHeight(18)
+            end
         end
         b.bg:Show()
         b.accent:Show()
@@ -2022,7 +2379,16 @@ function Spotter:UpdatePlateBadge(plate, unit, entry)
         b.rightLine:Show()
         b.lbl:Show()
 
-        if showTargetArrow then
+        if showTargetArrow or (stance == "PVP_KOS" and arrowEnabled) then
+            if b.targetArrow and b.targetArrow.arrowTex then
+                if stance == "PVP_KOS" and not isTarget then
+                    b.targetArrow.arrowTex:SetVertexColor(0.85, 0.25, 0.96, 1.0)
+                    b.targetArrow.glow:SetVertexColor(0.85, 0.25, 0.96, 0.78)
+                else
+                    b.targetArrow.arrowTex:SetVertexColor(1.0, 0.18, 0.20, 1.0)
+                    b.targetArrow.glow:SetVertexColor(1.0, 0.12, 0.16, 0.80)
+                end
+            end
             b.targetArrow:ClearAllPoints()
             b.targetArrow:SetPoint("BOTTOM", b, "TOP", 0, 2)
             b.targetArrow:Show()
@@ -2031,6 +2397,10 @@ function Spotter:UpdatePlateBadge(plate, unit, entry)
         end
     else
         -- Targeted unit with arrow-only mode (no highlight banner)
+        if b.targetArrow and b.targetArrow.arrowTex then
+            b.targetArrow.arrowTex:SetVertexColor(1.0, 0.18, 0.20, 1.0)
+            b.targetArrow.glow:SetVertexColor(1.0, 0.12, 0.16, 0.80)
+        end
         b.bg:Hide()
         b.accent:Hide()
         b.topLine:Hide()
@@ -2057,6 +2427,9 @@ function Spotter:UpdateAllPlateBadges()
         if plate and IsPlateAccessible(plate) then
             local key = self.visibleUnits[unit]
             local entry = key and self.entries[key] or nil
+            if not entry and self.pvpVisibleUnits[unit] then
+                entry = self.pvpEntries[self.pvpVisibleUnits[unit]]
+            end
             updatedPlates[plate] = (entry ~= nil)
             self:UpdatePlateBadge(plate, unit, entry)
         end
@@ -2065,7 +2438,7 @@ function Spotter:UpdateAllPlateBadges()
         local ok, tPlate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
         if ok and tPlate and IsPlateAccessible(tPlate) then
             local tGuid = Safe.String(Safe.Call(UnitGUID, "target"))
-            local tEntry = tGuid and self.entryByGuid[tGuid] or nil
+            local tEntry = tGuid and (self.entryByGuid[tGuid] or self.pvpByGuid[tGuid]) or nil
             if tEntry or not updatedPlates[tPlate] then
                 self:UpdatePlateBadge(tPlate, "target", tEntry)
             end
@@ -2146,6 +2519,9 @@ local function MigrateEntryStateKey(self, oldKey, newKey, entry)
 end
 
 function Spotter:GetStanceLabel(stance)
+    if stance == "PVP_KOS" then return L["Priority (KoS)"] end
+    if stance == "PVP_RISK" then return L["High Risk"] end
+    if stance == "PVP_ENEMY" then return L["PvP Enemy"] end
     if stance == "ENEMY" then return L["Enemy Clan"] end
     if stance == "BLOCKED" then return L["Blocked"] end
     if stance == "WATCHLIST" then return L["Watchlist"] end
@@ -2322,14 +2698,25 @@ local function QuickCandidateGate(unit, guid, rawUnitName)
     if posIndexDirty or socialCacheDirty then
         RebuildPositiveIndex()
     end
-    if guid and Spotter.entryByGuid[guid] then
+    if guid and (Spotter.entryByGuid[guid] or Spotter.pvpByGuid[guid]) then
         return true, true
     end
-    if (not hasAnyPosPeople) and (not hasAnyPosGuilds) then
+    local pvpActive = Spotter:IsPvpDetectionActiveNow()
+    if (not hasAnyPosPeople) and (not hasAnyPosGuilds) and (not pvpActive) then
         return false, true
     end
     local checkedOpp = false
     local isOppositeHostile = false
+    if pvpActive and unit then
+        checkedOpp = true
+        isOppositeHostile = IsUnitOppositeOrHostile(unit, nil)
+        if isOppositeHostile then
+            return true, true
+        end
+    end
+    if (not hasAnyPosPeople) and (not hasAnyPosGuilds) then
+        return false, true
+    end
     if guid and posGuidSet[guid] then
         checkedOpp = true
         isOppositeHostile = IsUnitOppositeOrHostile(unit, nil)
@@ -2729,6 +3116,250 @@ local function ResolvePlateForUnitOrEntry(unit, entry)
     return nil, nil
 end
 
+function Spotter:CleanupPvpEntries(nowTs, tGuid, fGuid, mGuid, hardTrim)
+    local pMap = self.pvpEntries
+    if type(pMap) ~= "table" or next(pMap) == nil then
+        self._pvpCount = 0
+        self._pvpOnScreenCount = 0
+        self._pvpKosCount = 0
+        self._pvpRiskCount = 0
+        return false
+    end
+    if not self:IsPvpDetectionActiveNow() then
+        for uTok in pairs(self.pvpVisibleUnits) do
+            self.pvpVisibleUnits[uTok] = nil
+            if not self.visibleUnits[uTok] then
+                HidePlateBadge(uTok, nil)
+            end
+        end
+        wipe(pMap)
+        wipe(self.pvpByGuid)
+        wipe(pvpSortedCache)
+        self._pvpCount = 0
+        self._pvpOnScreenCount = 0
+        self._pvpKosCount = 0
+        self._pvpRiskCount = 0
+        self._pvpSortedDirty = true
+        MarkTargetsDirty()
+        return true
+    end
+    local now = nowTs or time()
+    local curTargetGuid = tGuid or self._cachedTargetGuid
+    local changed = false
+    for uTok, uKey in pairs(self.pvpVisibleUnits) do
+        local exists = Safe.Value(Safe.Call(UnitExists, uTok))
+        local mapped = uKey and pMap[uKey] or nil
+        if exists ~= true or not mapped or not UnitMatchesEntry(uTok, mapped) then
+            self.pvpVisibleUnits[uTok] = nil
+            if not self.visibleUnits[uTok] then
+                HidePlateBadge(uTok, nil)
+            end
+            changed = true
+        end
+    end
+    local onScreenByKey = {}
+    local unitByPvpKey = {}
+    for uTok, uKey in pairs(self.pvpVisibleUnits) do
+        onScreenByKey[uKey] = true
+        unitByPvpKey[uKey] = uTok
+    end
+    local monoNow = (GetTime and GetTime()) or 0
+    local myLvl = Safe.Number(Safe.Call(UnitLevel, "player")) or 0
+    local baseExp = self._pvpExpireSec or 30
+    local promotedAny = false
+    for key, entry in pairs(pMap) do
+        local onScr = onScreenByKey[key] == true
+        entry.onScreen = onScr
+        local isFocused = (curTargetGuid and entry.guid == curTargetGuid)
+            or (fGuid and entry.guid == fGuid)
+            or (mGuid and entry.guid == mGuid)
+        if onScr or isFocused then
+            entry.lastSeen = now
+            -- Re-evaluate 0.7s combat-targeting threat for visible non-KoS enemies.
+            local uTok = unitByPvpKey[key]
+            if uTok and entry.stance ~= "PVP_KOS" and (not entry.dead) and UnitAffectingCombat and UnitIsUnit then
+                local inC = Safe.Value(Safe.Call(UnitAffectingCombat, uTok)) == true
+                local tMe = Safe.Value(Safe.Call(UnitIsUnit, uTok .. "target", "player")) == true
+                local lvlNow = entry.level
+                local isHighLvl = (lvlNow ~= nil and (lvlNow == -1 or (myLvl > 0 and (lvlNow - myLvl) >= 5)))
+                if inC and tMe then
+                    if not entry._targetMeSince then
+                        entry._targetMeSince = monoNow
+                    elseif (monoNow - entry._targetMeSince) >= 0.7 and entry.stance ~= "PVP_RISK" then
+                        entry._isHighRisk = true
+                        entry._riskReason = L["Targeting you!"]
+                        entry.reason = entry._riskReason
+                        entry.stance = "PVP_RISK"
+                        entry._autoToastExpired = nil
+                        promotedAny = true
+                        changed = true
+                        self:MaybeTriggerPvpAlert(entry)
+                    end
+                else
+                    entry._targetMeSince = nil
+                    if entry.stance == "PVP_RISK" and (not isHighLvl) then
+                        entry._isHighRisk = nil
+                        entry._riskReason = nil
+                        entry.reason = ""
+                        entry.stance = "PVP_ENEMY"
+                        changed = true
+                    end
+                end
+            end
+        end
+        local age = now - (tonumber(entry.lastSeen) or 0)
+        local maxAge = (entry.stance == "PVP_KOS") and (hardTrim and 45 or 120) or (hardTrim and 10 or baseExp)
+        if (hardTrim and (not onScr) and (not isFocused) and entry.stance ~= "PVP_KOS") or ((not onScr) and (not isFocused) and age >= maxAge) then
+            pMap[key] = nil
+            if entry.guid and self.pvpByGuid[entry.guid] == entry then
+                self.pvpByGuid[entry.guid] = nil
+            end
+            changed = true
+        end
+    end
+    for k, at in pairs(self.pvpAlertCooldowns) do
+        if (monoNow - (tonumber(at) or 0)) > 60.0 then
+            self.pvpAlertCooldowns[k] = nil
+        end
+    end
+    if next(self.pvpAlertCooldowns) == nil then
+        self.pvpAlertCooldowns = {}
+    end
+    if changed then
+        self._pvpSortedDirty = true
+        self:RecomputePvpCounts()
+        if promotedAny then
+            self:UpdateAllPlateBadges()
+        end
+        MarkTargetsDirty()
+    end
+    return changed
+end
+
+function Spotter:RecordPvpEnemy(unit, key, guid, displayName, firstName, surname, rawUnitName, rawRealm, unitFaction, isNameplate, skipCooldown, fromChat)
+    if not self:IsPvpDetectionActiveNow() or not key or key == "" then
+        return nil
+    end
+    local now = time()
+    if self.dismissedUntil[key] and now < self.dismissedUntil[key] then
+        return nil
+    end
+    local existing = self.pvpEntries[key] or (guid and self.pvpByGuid[guid]) or nil
+    if existing and existing.key ~= key then
+        self.pvpEntries[existing.key] = nil
+        existing.key = key
+    end
+    local targetMacroName = SanitizeMacroTargetName(displayName or rawUnitName, rawRealm)
+    if not targetMacroName then return nil end
+
+    local classFile, level, isDead, inCombatTargetMe = nil, nil, false, false
+    local pendingTargetMeSince = nil
+    local myLvl = Safe.Number(Safe.Call(UnitLevel, "player")) or 0
+    if unit and Safe.Value(Safe.Call(UnitExists, unit)) == true then
+        local _, rawCls = Safe.Call(UnitClass, unit)
+        classFile = Safe.String(rawCls)
+        level = Safe.Number(Safe.Call(UnitLevel, unit))
+        isDead = (Safe.Value(Safe.Call(UnitIsDeadOrGhost, unit)) == true)
+        if (not isDead) and UnitAffectingCombat and UnitIsUnit then
+            local inC = Safe.Value(Safe.Call(UnitAffectingCombat, unit)) == true
+            local tMe = Safe.Value(Safe.Call(UnitIsUnit, unit .. "target", "player")) == true
+            if inC and tMe then
+                local monoNow = (GetTime and GetTime()) or 0
+                if existing and existing._targetMeSince then
+                    if (monoNow - existing._targetMeSince) >= 0.7 then
+                        inCombatTargetMe = true
+                    end
+                else
+                    inCombatTargetMe = false
+                    pendingTargetMeSince = monoNow
+                    if existing then existing._targetMeSince = monoNow end
+                end
+            elseif existing then
+                existing._targetMeSince = nil
+            end
+        end
+    end
+
+    local isKoS, kosRec = self:IsPvpKoS(key, surname, displayName)
+    local isHighLvl = (not isDead) and level ~= nil and (level == -1 or (myLvl > 0 and (level - myLvl) >= 5))
+    local isHighRisk = (not isDead) and (isHighLvl or inCombatTargetMe)
+    local prevStance = existing and existing.stance or nil
+    local newStance = isKoS and "PVP_KOS" or (isHighRisk and "PVP_RISK" or "PVP_ENEMY")
+    local isNew = (existing == nil) or (prevStance ~= newStance)
+    local isUpgrade = (existing == nil) or ((STANCE_PRIORITY[newStance] or 9) < (STANCE_PRIORITY[prevStance] or 9))
+    local entry = existing
+    if not entry then
+        entry = {
+            key = key,
+            firstSeen = now,
+            toastShownAt = now,
+            _isPvp = true,
+        }
+    end
+    entry.key = key
+    entry.displayName = displayName or entry.displayName or rawUnitName
+    entry.firstName = firstName or entry.firstName or rawUnitName
+    entry.surname = surname or entry.surname
+    entry.unitName = rawUnitName or entry.unitName
+    entry.targetName = targetMacroName
+    entry.classFile = classFile or entry.classFile
+    if level and level ~= 0 then entry.level = level end
+    entry.dead = isDead
+    entry.guid = guid or entry.guid
+    if unitFaction and unitFaction ~= "" then entry.faction = unitFaction end
+    entry.stance = newStance
+    entry._isPvp = true
+    entry._isKoS = isKoS or nil
+    entry._isHighRisk = isHighRisk or nil
+    entry._riskReason = inCombatTargetMe and L["Targeting you!"] or (isHighLvl and L["High Level Threat"] or nil)
+    entry.reason = isKoS and ((kosRec and kosRec.note) or L["Priority (KoS)"]) or (entry._riskReason or (fromChat and L["Nearby Chat"] or ""))
+    entry.socialNote = (kosRec and kosRec.note) or nil
+    if pendingTargetMeSince then entry._targetMeSince = pendingTargetMeSince end
+    local curZ = Compat.CurrentZoneName and Compat.CurrentZoneName() or nil
+    if curZ and curZ ~= "" then entry.zone = curZ end
+    entry.lastSeen = now
+    if unit and Safe.Value(Safe.Call(UnitExists, unit)) == true then
+        entry.unitHint = unit
+        local plate, plateUnit = ResolvePlateForUnitOrEntry(unit, entry)
+        if plateUnit then
+            entry.unitToken = plateUnit
+            self.pvpVisibleUnits[plateUnit] = key
+            entry.onScreen = true
+            if plate then
+                activePlatesByUnit[plateUnit] = plate
+                self:UpdatePlateBadge(plate, plateUnit, entry)
+            end
+        elseif isNameplate then
+            self.pvpVisibleUnits[unit] = key
+            entry.onScreen = true
+        end
+    end
+    self.pvpEntries[key] = entry
+    if entry.guid then self.pvpByGuid[entry.guid] = entry end
+    if isNew then
+        if isUpgrade then
+            entry._autoToastExpired = nil
+        end
+        self._pvpSortedDirty = true
+        self:TrimExcessPvpTargets(false)
+        self:RecomputePvpCounts()
+        MarkTargetsDirty()
+        if isUpgrade then
+            self:MaybeTriggerPvpAlert(entry)
+        end
+        self:EnsurePruneLoop()
+        if skipCooldown then
+            ns:Emit("SPOTTER_UPDATED")
+        else
+            self:QueueBatchEmit(true)
+        end
+    elseif (now - (entry._lastEmitAt or 0)) >= 4 then
+        entry._lastEmitAt = now
+        self:RecomputePvpCounts()
+    end
+    return entry
+end
+
 function Spotter:InspectUnit(unit, isNameplate, fromTicker, skipCooldown, skipSliceLimit, knownGuid)
     if not self:IsEnabled() then
         return nil
@@ -2935,6 +3566,9 @@ function Spotter:InspectUnit(unit, isNameplate, fromTicker, skipCooldown, skipSl
         stance, resolvedReason, gName = ResolveEffectiveStance(rawStance, dipEntry, isMyGuildMember, isWatched, isFriend, isBlocked, watchNote, key, myNormGuild, myGuildName, gName, isOppositeHostile)
     end
     if not stance then
+        if isOppositeHostile and (not isIgnoredGroup) and (not isDismissed) and self:IsPvpDetectionActiveNow() then
+            return self:RecordPvpEnemy(unit, key, guid, pDisplayName or rawName, pFirstName or rawName, pSurname, rawUnitName, rawRealm, unitFaction, isNameplate, skipCooldown, false)
+        end
         local removedStale = false
         if self.entries[key] then
             self.entries[key] = nil
@@ -3174,6 +3808,15 @@ function Spotter:InspectChatSighting(rawSender, rawGuid)
             end
         end
     end
+    if (not mayMatch) and cleanGuid and self:IsPvpDetectionActiveNow() and GetPlayerInfoByGUID and Compat.FactionFromRace then
+        local okG, _, _, locRace, engRace = pcall(GetPlayerInfoByGUID, cleanGuid)
+        if okG then
+            local raceFac = Compat.FactionFromRace(Safe.String(engRace) or Safe.String(locRace))
+            if raceFac and IsUnitOppositeOrHostile(nil, raceFac) then
+                mayMatch = true
+            end
+        end
+    end
     if not mayMatch then
         return nil
     end
@@ -3294,6 +3937,9 @@ function Spotter:InspectChatSighting(rawSender, rawGuid)
     local stance, resolvedReason
     stance, resolvedReason, gName = ResolveEffectiveStance(rawStance, dipEntry, isMyGuildMember, isWatched, isFriend, isBlocked, watchNote, key, myNormGuild, myGuildName, gName, isOppositeHostile)
     if not stance then
+        if isOppositeHostile and self:IsPvpDetectionActiveNow() then
+            return self:RecordPvpEnemy(nil, key, cleanGuid, displayName, firstName, pSurname, cleanSender, nil, chatFac, false, false, true)
+        end
         return nil
     end
 
@@ -3420,7 +4066,13 @@ function Spotter:RefreshVisibleNameplates(fromTicker)
                                     self.visibleUnits[unit] = knownEntry.key
                                     self:UpdatePlateBadge(plate, unit, knownEntry)
                                 else
-                                    HidePlateBadge(unit, plate)
+                                    local knownPvp = pGuid and self.pvpByGuid[pGuid] or nil
+                                    if knownPvp and self.pvpEntries[knownPvp.key] == knownPvp and self:IsPvpDetectionActiveNow() then
+                                        self.pvpVisibleUnits[unit] = knownPvp.key
+                                        self:UpdatePlateBadge(plate, unit, knownPvp)
+                                    else
+                                        HidePlateBadge(unit, plate)
+                                    end
                                 end
                                 local rName = Safe.String(Safe.Call(UnitName, unit))
                                 if rName and rName ~= "Unknown" then
@@ -3654,6 +4306,12 @@ function Spotter:ReclassifyActiveEntries()
         end
     end
 
+    self._pvpZoneAllowed = nil
+    self._pvpZoneCheckedAt = 0
+    if not self:IsPvpDetectionActiveNow() and next(self.pvpEntries) ~= nil then
+        self:CleanupPvpEntries(now, nil, nil, nil, true)
+    end
+
     RecomputeOnScreenFlags()
     MarkTargetsDirty()
     self:RefreshVisibleNameplates()
@@ -3696,6 +4354,18 @@ function Spotter:Clear(silent)
     wipe(self.entries)
     wipe(self.entryByGuid)
     wipe(self.visibleUnits)
+    wipe(self.pvpEntries)
+    wipe(self.pvpByGuid)
+    wipe(self.pvpVisibleUnits)
+    wipe(self.pvpAlertCooldowns)
+    wipe(pvpSortedCache)
+    self._pvpCount = 0
+    self._pvpOnScreenCount = 0
+    self._pvpKosCount = 0
+    self._pvpRiskCount = 0
+    self._pvpZoneAllowed = nil
+    self._pvpZoneCheckedAt = 0
+    self._pvpSortedDirty = true
     wipe(self.alertCooldowns)
     wipe(self.dismissedUntil)
     wipe(self.toastExpiredUntil)
@@ -3735,10 +4405,22 @@ function Spotter:Clear(silent)
 end
 
 function Spotter:ClearTargetsOnLocationChange()
-    local hadEntries = next(self.entries) ~= nil
+    local hadEntries = (next(self.entries) ~= nil) or (next(self.pvpEntries) ~= nil)
     wipe(self.entries)
     wipe(self.entryByGuid)
     wipe(self.visibleUnits)
+    wipe(self.pvpEntries)
+    wipe(self.pvpByGuid)
+    wipe(self.pvpVisibleUnits)
+    wipe(self.pvpAlertCooldowns)
+    wipe(pvpSortedCache)
+    self._pvpCount = 0
+    self._pvpOnScreenCount = 0
+    self._pvpKosCount = 0
+    self._pvpRiskCount = 0
+    self._pvpZoneAllowed = nil
+    self._pvpZoneCheckedAt = 0
+    self._pvpSortedDirty = true
     wipe(self.toastExpiredUntil)
     wipe(self._pendingColdPlates)
     self._coldRetryQueued = false
@@ -3787,7 +4469,30 @@ function Spotter:ClearTargetsOnLocationChange()
 end
 
 function Spotter:DismissTarget(key)
-    if not key or not self.entries[key] then return false end
+    if not key then return false end
+    if self.pvpEntries and self.pvpEntries[key] and not self.entries[key] then
+        local removedPvp = self.pvpEntries[key]
+        if removedPvp.guid and self.pvpByGuid[removedPvp.guid] == removedPvp then
+            self.pvpByGuid[removedPvp.guid] = nil
+        end
+        self.pvpEntries[key] = nil
+        self.dismissedUntil[key] = time() + self:GetReAlertCooldownSeconds()
+        for unit, uKey in pairs(self.pvpVisibleUnits) do
+            if uKey == key then
+                self.pvpVisibleUnits[unit] = nil
+                if not self.visibleUnits[unit] then
+                    HidePlateBadge(unit, nil)
+                end
+            end
+        end
+        self._pvpSortedDirty = true
+        self:RecomputePvpCounts()
+        MarkTargetsDirty()
+        self:UpdateFocusedPlateMarker()
+        ns:Emit("SPOTTER_UPDATED")
+        return true
+    end
+    if not self.entries[key] then return false end
     local removed = self.entries[key]
     local removedGuid = removed and removed.guid
     if removedGuid then
@@ -4168,6 +4873,16 @@ function Spotter:CleanupAbsentTargets(silent)
         end
     end
 
+    if self:CleanupPvpEntries(now, tGuid, fGuid, mGuid, false) then
+        changed = true
+    end
+    if (self._pvpCount or 0) > 0 then
+        hasActiveToast = true
+        if (self._pvpOnScreenCount or 0) > 0 then
+            hasLiveObs = true
+        end
+    end
+
     if changed then
         RecomputeOnScreenFlags()
         MarkTargetsDirty()
@@ -4443,6 +5158,20 @@ local function SortTargetsComparator(a, b)
 end
 
 function Spotter:GetActiveTargets(filterStance)
+    local f = filterStance and filterStance:upper() or "ALL"
+    if f == "PVP" then
+        if self._pvpSortedDirty then
+            wipe(pvpSortedCache)
+            local nowSort = time()
+            for _, entry in pairs(self.pvpEntries) do
+                entry._sortFresh = (not entry._autoToastExpired) and (not self:IsEntrySnoozed(entry.key, entry.guid, nowSort))
+                pvpSortedCache[#pvpSortedCache + 1] = entry
+            end
+            table.sort(pvpSortedCache, SortTargetsComparator)
+            self._pvpSortedDirty = false
+        end
+        return pvpSortedCache
+    end
     if sortedTargetsDirty then
         wipe(sortedTargetsCache)
         local nowSort = time()
@@ -4450,10 +5179,13 @@ function Spotter:GetActiveTargets(filterStance)
             entry._sortFresh = (not entry._autoToastExpired) and (not self:IsEntrySnoozed(entry.key, entry.guid, nowSort))
             sortedTargetsCache[#sortedTargetsCache + 1] = entry
         end
+        for _, entry in pairs(self.pvpEntries) do
+            entry._sortFresh = (not entry._autoToastExpired) and (not self:IsEntrySnoozed(entry.key, entry.guid, nowSort))
+            sortedTargetsCache[#sortedTargetsCache + 1] = entry
+        end
         table.sort(sortedTargetsCache, SortTargetsComparator)
         sortedTargetsDirty = false
     end
-    local f = filterStance and filterStance:upper() or "ALL"
     if f == "ALL" then
         return sortedTargetsCache
     end
@@ -4566,6 +5298,9 @@ local function FlushPendingPlateRechecks()
         if pl then
             local key = Spotter.visibleUnits[capUnit]
             local entry = key and Spotter.entries[key] or nil
+            if not entry and Spotter.pvpVisibleUnits[capUnit] then
+                entry = Spotter.pvpEntries[Spotter.pvpVisibleUnits[capUnit]]
+            end
             if entry or (Safe.Value(Safe.Call(UnitIsUnit, capUnit, "target")) == true) then
                 Spotter:UpdatePlateBadge(pl, capUnit, entry)
                 updatedTarget = true
@@ -4619,10 +5354,16 @@ function Spotter:Init()
                         Spotter.visibleUnits[unit] = knownEntry.key
                         Spotter:UpdatePlateBadge(addedPlate, unit, knownEntry)
                     end
+                elseif not insp and pGuid and Spotter.pvpByGuid[pGuid] and addedPlate and Spotter:IsPvpDetectionActiveNow() then
+                    local knownPvp = Spotter.pvpByGuid[pGuid]
+                    if Spotter.pvpEntries[knownPvp.key] == knownPvp then
+                        Spotter.pvpVisibleUnits[unit] = knownPvp.key
+                        Spotter:UpdatePlateBadge(addedPlate, unit, knownPvp)
+                    end
                 end
                 local maybeTarget = (Spotter._cachedTargetGuid == nil and Safe.Value(Safe.Call(UnitExists, "target")) == true)
                     or (pGuid ~= nil and pGuid == Spotter._cachedTargetGuid)
-                if addedPlate and (insp or Spotter.visibleUnits[unit] or (maybeTarget and Safe.Value(Safe.Call(UnitIsUnit, unit, "target")) == true)) and C_Timer and C_Timer.After then
+                if addedPlate and (insp or Spotter.visibleUnits[unit] or Spotter.pvpVisibleUnits[unit] or (maybeTarget and Safe.Value(Safe.Call(UnitIsUnit, unit, "target")) == true)) and C_Timer and C_Timer.After then
                     pendingPlateUnits[unit] = true
                     if not plateRecheckQueued then
                         plateRecheckQueued = true
@@ -4643,7 +5384,8 @@ function Spotter:Init()
                 if unit then
                     local removedPlate = activePlatesByUnit[unit]
                     local hadVisible = Spotter.visibleUnits[unit] ~= nil
-                    if removedPlate or hadVisible then
+                    local hadPvpVisible = Spotter.pvpVisibleUnits[unit] ~= nil
+                    if removedPlate or hadVisible or hadPvpVisible then
                         if next(activePlateUnitByGuid) ~= nil then
                             local pGuid = Safe.String(Safe.Call(UnitGUID, unit))
                             if pGuid and activePlateUnitByGuid[pGuid] == unit then
@@ -4660,8 +5402,15 @@ function Spotter:Init()
                             Spotter.targetArrowFrame:Hide()
                             Spotter:UpdateFocusedPlateMarker()
                         end
-                        if hadVisible then
-                            Spotter.visibleUnits[unit] = nil
+                        if hadPvpVisible then
+                            Spotter.pvpVisibleUnits[unit] = nil
+                            Spotter:RecomputePvpCounts()
+                            MarkTargetsDirty()
+                        end
+                        if hadVisible or hadPvpVisible then
+                            if hadVisible then
+                                Spotter.visibleUnits[unit] = nil
+                            end
                             Spotter:QueueBatchEmit(true)
                         end
                     end
@@ -4752,6 +5501,8 @@ function Spotter:Init()
                 end
             elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
                 inInstanceCached = nil
+                Spotter._pvpZoneAllowed = nil
+                Spotter._pvpZoneCheckedAt = 0
                 local curZone = Compat.CurrentZoneName and Compat.CurrentZoneName() or ""
                 if event == "PLAYER_ENTERING_WORLD" then
                     Spotter._lastActiveZone = (curZone ~= "" and curZone) or Spotter._lastActiveZone
@@ -4839,6 +5590,8 @@ function Spotter:Init()
         ns:On("SETTINGS_UPDATED", function()
             MarkPositiveIndexDirty()
             InvalidateBystanderCache()
+            Spotter._pvpZoneAllowed = nil
+            Spotter._pvpZoneCheckedAt = 0
             if Spotter:IsEnabled() then
                 Spotter:RegisterEvents()
                 CacheRangeCheckItems()
@@ -4848,6 +5601,10 @@ function Spotter:Init()
                 end
                 if s and s.spotterNameplateArrow == false and Spotter.targetArrowFrame then
                     Spotter.targetArrowFrame:Hide()
+                end
+                if not Spotter:IsPvpDetectionActiveNow() and next(Spotter.pvpEntries) ~= nil then
+                    Spotter:CleanupPvpEntries(time(), nil, nil, nil, true)
+                    ns:Emit("SPOTTER_UPDATED")
                 end
                 if next(Spotter.entries) ~= nil then
                     Spotter:ReclassifyActiveEntries()

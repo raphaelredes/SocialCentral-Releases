@@ -818,7 +818,7 @@ function LFGFrameTab:TrimBrowseCaches(releaseOptions)
         self._deferredBrowseRefresh = false
         self._lastBrowseDataSig = nil
     end
-    if releaseOptions then
+    if releaseOptions or (not browseVisible) then
         browseActivityOptionsCache = {}
         browseActivityOptionsCacheLvl = nil
         self._bullPools = nil

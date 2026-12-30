@@ -620,7 +620,7 @@ local parseCharCache = {}
 local parseCharCacheCount = 0
 local parseForeverCache = {}
 local parseForeverCacheCount = 0
-local PARSE_CACHE_LIMIT = 400
+local PARSE_CACHE_LIMIT = 600
 
 local function IterChildrenVararg(fn, ...)
     local n = select("#", ...)
@@ -1050,7 +1050,7 @@ local unitGuildByGuid = {}
 local unitGuildByGuidCount = 0
 local foreverLookupMissAt = {}
 local foreverLookupMissCount = 0
-local GUID_CACHE_LIMIT = 250
+local GUID_CACHE_LIMIT = 220
 local ROSTER_SYNC_THROTTLE = 15
 local lastRosterSyncAt = nil
 local lastSyncedGuildTotal = -1
@@ -1068,26 +1068,39 @@ local function PutBoundedMap(tbl, curCount, maxCount, key, val)
     return tbl, curCount
 end
 
-function Compat.TrimMemoryCaches()
-    if parseCharCacheCount >= 600 then
+function Compat.TrimMemoryCaches(hardTrim)
+    local parseLim = hardTrim and 120 or 450
+    if parseCharCacheCount >= parseLim then
         parseCharCache = {}
         parseCharCacheCount = 0
     end
-    if parseForeverCacheCount >= 600 then
+    if parseForeverCacheCount >= parseLim then
         parseForeverCache = {}
         parseForeverCacheCount = 0
     end
-    if foreverLookupMissCount > 0 then
+    if foreverLookupMissCount > (hardTrim and 0 or 120) then
         foreverLookupMissAt = {}
         foreverLookupMissCount = 0
     end
-    if unitGuildByGuidCount >= 220 then
+    local guildUnitLim = hardTrim and 60 or 180
+    if unitGuildByGuidCount >= guildUnitLim then
         unitGuildByGuid = {}
         unitGuildByGuidCount = 0
     end
-    if shardLabelCacheCount >= 320 then
+    local shardLim = hardTrim and 120 or 260
+    if shardLabelCacheCount >= shardLim then
         shardLabelCache = {}
         shardLabelCacheCount = 0
+    end
+    if hardTrim then
+        if foreverNameByGuidCount > 90 then
+            foreverNameByGuid = {}
+            foreverNameByGuidCount = 0
+        end
+        if foreverNameByFirstCount > 90 then
+            foreverNameByFirst = {}
+            foreverNameByFirstCount = 0
+        end
     end
 end
 
