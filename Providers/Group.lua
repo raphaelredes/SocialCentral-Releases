@@ -582,13 +582,15 @@ function Group:GetRecentCompanions(query)
         inGroupKeys[m.lookupKey] = true
     end
 
-    local q = type(query) == "string" and query ~= "" and query:lower() or nil
+    local q = (type(query) == "string" and query ~= "") and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(query)) or query:lower()) or nil
     local out = {}
     local seenKeys = {}
     for _, rec in ipairs(all) do
         local isCurrent = inGroupKeys[rec.lookupKey] == true
         if rec.lookupKey then seenKeys[rec.lookupKey] = true end
-        if not q or ((rec.displayName or "") .. " " .. (rec.zone or "")):lower():find(q, 1, true) then
+        local hay = (rec.displayName or "") .. " " .. (rec.zone or "")
+        local hayLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(hay)) or hay:lower()
+        if not q or hayLow:find(q, 1, true) then
             local copy = {}
             for k, v in pairs(rec) do copy[k] = v end
             copy.inCurrentGroup = isCurrent
@@ -1294,8 +1296,8 @@ function Group:SyncQuestTrackerAutoCollapse(force)
             local c = Safe.MethodBool(ot, "IsCollapsed")
             if c ~= nil then return c end
         end
-        local rawFlag = Safe.Field(ot, "isCollapsed")
-        return Safe.Value(rawFlag) == true
+        local okFlag, rawFlag = Safe.Field(ot, "isCollapsed")
+        return okFlag and Safe.Value(rawFlag) == true or false
     end
 
     if (not featureOn) or (not inDungeonOrRaid) then
@@ -1822,7 +1824,7 @@ function Group:AddLeaverToAvoidList(rawTarget, isAuto)
         return false
     end
     local parsed = Compat and Compat.ParseCharacterName and Compat.ParseCharacterName(rawTarget) or nil
-    local key = (parsed and parsed.lookupKey) or rawTarget:lower()
+    local key = (parsed and parsed.lookupKey) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(rawTarget)) or rawTarget:lower())
     if not key or key == "" or (Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(key)) then
         return false
     end
@@ -2294,7 +2296,7 @@ local function ResolveDamageMeterSourceKey(run, src)
             return parsedLk, mem.n or parsedDisp, cls or mem.c, guid
         end
         if run and run.firstToKey and parsedFirst then
-            local fk = run.firstToKey[parsedFirst:lower()]
+            local fk = run.firstToKey[(Compat and Compat.LowerUtf8 and Compat.LowerUtf8(parsedFirst)) or parsedFirst:lower()]
             if fk then
                 local guidConflict = false
                 if guid and guid ~= "" and run.guidToKey then
@@ -2390,7 +2392,7 @@ local function ReconcileDamageMeterKeys(run)
     local function registerFirst(displayName, canonicalKey)
         if not (displayName and canonicalKey and Compat.ParseCharacterName) then return end
         local p = Compat.ParseCharacterName(displayName)
-        local fl = p and p.firstName and p.firstName:lower()
+        local fl = p and p.firstName and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(p.firstName)) or p.firstName:lower())
         if not (fl and fl ~= "") then return end
         local c = (firstCounts[fl] or 0) + 1
         firstCounts[fl] = c
@@ -2763,7 +2765,7 @@ local function ResolveDeathMemberKey(run, u)
         return nil
     end
     local key = (run.membersByKey and run.membersByKey[parsed.lookupKey]) and parsed.lookupKey
-        or (parsed.firstName and run.firstToKey and run.firstToKey[parsed.firstName:lower()])
+        or (parsed.firstName and run.firstToKey and run.firstToKey[(Compat and Compat.LowerUtf8 and Compat.LowerUtf8(parsed.firstName)) or parsed.firstName:lower()])
         or parsed.lookupKey
     if guid and key and run.guidToKey then
         run.guidToKey[guid] = key
@@ -3160,7 +3162,7 @@ function Group:CaptureActiveRunMembers(isInitial, hasUnresolved)
             end
             local parsedMem = m.displayName and Compat.ParseCharacterName and Compat.ParseCharacterName(m.displayName)
             if parsedMem and parsedMem.firstName then
-                local fl = parsedMem.firstName:lower()
+                local fl = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(parsedMem.firstName)) or parsedMem.firstName:lower()
                 if run.firstToKey[fl] == nil then
                     run.firstToKey[fl] = m.lookupKey
                 elseif run.firstToKey[fl] ~= m.lookupKey then
@@ -4684,9 +4686,9 @@ function Group:SyncDungeonRunEvents()
             end
             if sysWho then
                 local parsed = Compat and Compat.ParseCharacterName and Compat.ParseCharacterName(sysWho) or nil
-                local targetKey = (parsed and parsed.lookupKey) or sysWho:lower()
+                local targetKey = (parsed and parsed.lookupKey) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(sysWho)) or sysWho:lower())
                 if run.firstToKey and not (run.membersByKey and run.membersByKey[targetKey]) then
-                    local fLow = (parsed and parsed.firstName and parsed.firstName:lower()) or targetKey
+                    local fLow = (parsed and parsed.firstName and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(parsed.firstName)) or parsed.firstName:lower())) or targetKey
                     if type(run.firstToKey[fLow]) == "string" then
                         targetKey = run.firstToKey[fLow]
                     end

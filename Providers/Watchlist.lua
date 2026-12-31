@@ -73,8 +73,12 @@ local function IsOwnAddonWhoFrame(f)
     if f == _G.UIParent or (ns and ns._eventFrame and f == ns._eventFrame) then
         return true
     end
-    local okName, fName = pcall(f.GetName, f)
-    if okName and type(fName) == "string" and fName:find("^SocialCentral") then
+    if ns and ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(f, "IsForbidden") then
+        return false
+    end
+    local okName, rawName = pcall(f.GetName, f)
+    local fName = okName and ns.Safe and ns.Safe.String(rawName) or nil
+    if fName and fName:find("^SocialCentral") then
         return true
     end
     return false
@@ -1036,11 +1040,11 @@ local function EnsureWatchlistFastIndex(list)
                 if e.id and not idx[e.id] then idx[e.id] = e end
                 if e.lookupKey and not idx[e.lookupKey] then idx[e.lookupKey] = e end
                 if e.displayName then
-                    local dl = e.displayName:lower()
+                    local dl = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(e.displayName)) or e.displayName:lower()
                     if not idx[dl] then idx[dl] = e end
                 end
                 if e.firstName and (not e.surname or e.surname == "") then
-                    local fl = e.firstName:lower()
+                    local fl = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(e.firstName)) or e.firstName:lower()
                     if not idx[fl] then idx[fl] = e end
                 end
             end
@@ -1243,7 +1247,7 @@ function Watchlist:PinToFriends(id)
     return false
 end
 
-local STALE_ONLINE_SECONDS = 300
+local STALE_ONLINE_SECONDS = 360
 local STALE_UNKNOWN_OFFLINE_SECONDS = 900
 local INIT_STALE_ONLINE_SECONDS = 180
 
@@ -1262,9 +1266,6 @@ end
 
 local function IsEntryLiveConfirmed(entry, now)
     if type(entry) ~= "table" then return false end
-    if entry.status == "online" and entry.source == "probe" then
-        return false
-    end
     local socRow = Store and Store.socialByLookup and entry.id and Store.socialByLookup[entry.id]
     if IsRosterConfirmedOnline(socRow) then
         return true
@@ -1313,12 +1314,7 @@ function Watchlist:ExpireStaleOnlineEntries(silentEmit)
     for _, entry in pairs(list) do
         if type(entry) == "table" and not entry.isSessionBNet then
             if entry.status == "online" then
-                if entry.source == "probe" then
-                    entry.status = "unknown"
-                    entry.source = nil
-                    entry._expiredOnline = true
-                    changed = true
-                elseif not IsEntryLiveConfirmed(entry, now) then
+                if not IsEntryLiveConfirmed(entry, now) then
                     local isAuthOff, authSrc = false, nil
                     if Store and Store.IsAuthoritativeOffline then
                         isAuthOff, authSrc = Store:IsAuthoritativeOffline(entry.id, entry.displayName, entry.guid)
@@ -1410,7 +1406,7 @@ local function BuildSyncedFriendAndFavoriteEntries(seenIds, now)
         local rosterOn = (opts.online == true)
             or (dirRow ~= nil and (dirRow.friendOnline == true or dirRow.guildOnline == true or (dirRow.online == true and dirRow.bnetState == "wow_forever" and dirRow.sameFaction ~= false)))
             or (grpConn == true)
-        local isWhoFresh = (whoSess ~= nil and (now - (whoSess.checkedAt or 0)) <= 300)
+        local isWhoFresh = (whoSess ~= nil and (now - (whoSess.checkedAt or 0)) <= 360)
         local isWhoOn = isWhoFresh and (whoSess.online == true)
             and not (Store and Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(lk, whoSess.checkedAt or 0))
         local isWhoOff = isWhoFresh and (whoSess.online == false)
@@ -1710,8 +1706,9 @@ end
 
 local function MatchEntry(entry, candidateParsed)
     if entry.id == candidateParsed.lookupKey then return true end
+    local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
     if (not entry.surname or entry.surname == "") and entry.firstName and candidateParsed.firstName
-        and entry.firstName:lower() == candidateParsed.firstName:lower()
+        and lowerFn(entry.firstName) == lowerFn(candidateParsed.firstName)
     then
         return true
     end
@@ -3020,7 +3017,7 @@ local function AppendPlayerTooltipLines(tooltip, isLegacyHook)
         return
     end
 
-    local lookupKey = (parsed and parsed.lookupKey) or fullName:lower()
+    local lookupKey = (parsed and parsed.lookupKey) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(fullName)) or fullName:lower())
     if not lookupKey or tooltip._scPlayerKey == lookupKey then
         return
     end
@@ -3031,7 +3028,7 @@ local function AppendPlayerTooltipLines(tooltip, isLegacyHook)
         if wl.guid and unitGuid and wl.guid ~= unitGuid then
             wl = nil
         elseif wl.surname and wl.surname ~= "" and parsed and parsed.surname and parsed.surname ~= ""
-            and wl.surname:lower() ~= parsed.surname:lower() then
+            and ((Compat.LowerUtf8 and Compat.LowerUtf8(wl.surname)) or wl.surname:lower()) ~= ((Compat.LowerUtf8 and Compat.LowerUtf8(parsed.surname)) or parsed.surname:lower()) then
             wl = nil
         elseif parsed and parsed.surname and parsed.surname ~= "" and (not wl.surname or wl.surname == "") then
             -- Never match FirstName-only Watchlist rows when tooltip belongs to a different Forever Surname unless GUID confirms.
@@ -3276,7 +3273,7 @@ local function RegisterUnitContextMenus()
         if existingEntry then
             local entryHasSur = existingEntry.surname and existingEntry.surname ~= ""
             local targetHasSur = parsed.surname and parsed.surname ~= ""
-            if entryHasSur and targetHasSur and existingEntry.surname:lower() ~= parsed.surname:lower() then
+            if entryHasSur and targetHasSur and ((Compat.LowerUtf8 and Compat.LowerUtf8(existingEntry.surname)) or existingEntry.surname:lower()) ~= ((Compat.LowerUtf8 and Compat.LowerUtf8(parsed.surname)) or parsed.surname:lower()) then
                 existingEntry = nil
             elseif (entryHasSur ~= targetHasSur) and not (existingEntry.guid and rawGuid and existingEntry.guid == rawGuid) then
                 existingEntry = nil
@@ -3707,27 +3704,20 @@ function Watchlist:NormalizeStoredEntries()
                 entry.truncatedWarning = nil
             end
             if entry.status == "online" then
-                if entry.source == "probe" then
+                local lastConfirm = entry.lastSeen or entry.lastChecked or 0
+                local age = now - lastConfirm
+                if age >= STALE_UNKNOWN_OFFLINE_SECONDS then
+                    entry.status = "offline"
+                    entry._expiredOnline = nil
+                    entry._staleSettled = true
+                    if entry.source == "friend" or entry.source == "guild" or entry.source == "bnet" or entry.source == "probe" then
+                        entry.source = nil
+                    end
+                elseif age >= INIT_STALE_ONLINE_SECONDS then
                     entry.status = "unknown"
                     entry._expiredOnline = true
-                    entry._staleSettled = nil
-                    entry.source = nil
-                else
-                    local lastConfirm = entry.lastSeen or entry.lastChecked or 0
-                    local age = now - lastConfirm
-                    if age >= STALE_UNKNOWN_OFFLINE_SECONDS then
-                        entry.status = "offline"
-                        entry._expiredOnline = nil
-                        entry._staleSettled = true
-                        if entry.source == "friend" or entry.source == "guild" or entry.source == "bnet" then
-                            entry.source = nil
-                        end
-                    elseif age >= INIT_STALE_ONLINE_SECONDS then
-                        entry.status = "unknown"
-                        entry._expiredOnline = true
-                        if entry.source == "friend" or entry.source == "guild" or entry.source == "bnet" then
-                            entry.source = nil
-                        end
+                    if entry.source == "friend" or entry.source == "guild" or entry.source == "bnet" or entry.source == "probe" then
+                        entry.source = nil
                     end
                 end
             elseif entry.status == "offline" then

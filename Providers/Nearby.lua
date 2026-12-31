@@ -89,6 +89,7 @@ local function QueueEmit()
     emitQueued = true
     C_Timer.After(0.5, function()
         emitQueued = false
+        if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
         ns:Emit("NEARBY_UPDATED")
     end)
 end
@@ -872,9 +873,9 @@ function Nearby:TrimRuntimeCaches()
 end
 
 function Nearby:Clear()
-    wipe(Store.nearby)
-    wipe(nearbyByGuid)
-    wipe(nearbyInspectCooldown)
+    Store.nearby = {}
+    nearbyByGuid = {}
+    nearbyInspectCooldown = {}
     nearbyCount = 0
     nearbyCountSynced = true
     nearbyCooldownCount = 0

@@ -52,6 +52,8 @@ local BuffGlow = {
     activeCount = 0,
     firstOverlay = nil,
     firstEntry = nil,
+    alertFirstShownAt = {},
+    alertAutoHidden = {},
     WHITE_TEX = "Interface\\Buttons\\WHITE8X8",
     GLOW_TEX = "Interface\\AddOns\\SocialCentral\\Media\\toast-glow",
     WARN_RGB = { 1.00, 0.72, 0.08 },
@@ -60,6 +62,14 @@ local BuffGlow = {
     URGENT_RIM = { 1.00, 0.88, 0.78 },
     ALERT_LEAD_SEC = 120,
 }
+
+local function GetBuffAlertBoxDurationSec()
+    local s = ns.db and ns.db.settings
+    local raw = s and tonumber(s.utilityBuffAlertBoxDurationSec)
+    if raw == nil then return 10 end
+    if raw <= 0 then return 0 end
+    return math.min(120, math.floor(raw + 0.5))
+end
 
 local function ShouldHideInCombat()
     local s = ns.db and ns.db.settings
@@ -1787,7 +1797,7 @@ function UtilityAlertsHUD:BuildFrame()
             UtilityAlertsHUD:NoteActivity(false)
             if C_Timer and C_Timer.After then
                 C_Timer.After(0, function()
-                    if not IsInCombatNow() then
+                    if not IsInCombatNow() and (not Compat or not Compat.IsAddonEnabled or Compat.IsAddonEnabled()) then
                         UtilityAlertsHUD:Refresh()
                     end
                 end)
@@ -2158,8 +2168,24 @@ local function StopBuffGlowTicker()
     BuffGlow.tickTimer = nil
 end
 
+local function IsPlayerDeadOrGhostNow()
+    if UnitIsDeadOrGhost and Safe.Bool(Safe.Call(UnitIsDeadOrGhost, "player")) == true then
+        return true
+    end
+    if UnitIsDead and Safe.Bool(Safe.Call(UnitIsDead, "player")) == true then
+        return true
+    end
+    if UnitIsGhost and Safe.Bool(Safe.Call(UnitIsGhost, "player")) == true then
+        return true
+    end
+    return false
+end
+
 local function ShouldShowBuffGlows()
     if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    if IsPlayerDeadOrGhostNow() then
         return false
     end
     local s = ns.db and ns.db.settings
@@ -2208,6 +2234,8 @@ local function HideAllBuffGlowOverlays()
     BuffGlow.activeCount = 0
     BuffGlow.firstOverlay = nil
     BuffGlow.firstEntry = nil
+    wipe(BuffGlow.alertFirstShownAt)
+    wipe(BuffGlow.alertAutoHidden)
     for i = 1, #BuffGlow.overlays do
         local ov = BuffGlow.overlays[i]
         if ov then
@@ -2967,13 +2995,36 @@ local function LayoutBuffGlowAlerts(now)
     local uiRight = (UIParent and UIParent.GetRight and Safe.Number(Safe.Call(UIParent.GetRight, UIParent))) or 1280
     local uiScale = (UIParent and UIParent.GetEffectiveScale and Safe.Number(Safe.Call(UIParent.GetEffectiveScale, UIParent))) or 1
     if not uiScale or uiScale <= 0 then uiScale = 1 end
+    local boxDurSec = GetBuffAlertBoxDurationSec()
     local sharedAlertBaseLvl = 20
     for i = 1, (BuffGlow.activeCount or 0) do
         local ov = BuffGlow.overlays[i]
         local entry = ov and ov._entry
         if ov and ov.alertFrame then
             local rem = (entry and entry.expirationTime) and (entry.expirationTime - now) or 999
-            local showAlert = ov:IsShown() and (rem > 0) and (rem <= (BuffGlow.ALERT_LEAD_SEC or 120))
+            local inWindow = ov:IsShown() and (entry ~= nil) and (rem > 0) and (rem <= (BuffGlow.ALERT_LEAD_SEC or 120))
+            local showAlert = false
+            if inWindow then
+                local eid = entry.id
+                local firstAt = eid and BuffGlow.alertFirstShownAt[eid] or nil
+                if boxDurSec <= 0 then
+                    if eid then BuffGlow.alertAutoHidden[eid] = nil end
+                    showAlert = true
+                elseif firstAt then
+                    if (now - firstAt) < boxDurSec then
+                        if eid then BuffGlow.alertAutoHidden[eid] = nil end
+                        showAlert = true
+                    elseif ov._alertCloseHovered then
+                        showAlert = true
+                    else
+                        if eid then BuffGlow.alertAutoHidden[eid] = true end
+                        showAlert = false
+                    end
+                else
+                    if eid then BuffGlow.alertFirstShownAt[eid] = now end
+                    showAlert = true
+                end
+            end
             if showAlert then
                 local isUrg = (rem <= 60)
                 local pillW = UpdateBuffAlertContent(ov, rem, isUrg)
@@ -3163,6 +3214,7 @@ local function EnsureBuffGlowTicker()
             return
         end
         local now = (GetTime and GetTime()) or 0
+        local boxDurSec = GetBuffAlertBoxDurationSec()
         local needAlertLayout = false
         for i = 1, BuffGlow.activeCount do
             local ov = BuffGlow.overlays[i]
@@ -3180,7 +3232,10 @@ local function EnsureBuffGlowTicker()
                     if ov._lastUrgent ~= isUrg then
                         ApplyBuffGlowStyle(ov, isUrg, ov._lastIconW, ov._lastIconH)
                     end
-                    local wantAlert = (rem > 0) and (rem <= (BuffGlow.ALERT_LEAD_SEC or 120))
+                    local eid = entry.id
+                    local firstAt = eid and BuffGlow.alertFirstShownAt[eid] or nil
+                    local autoExpired = (boxDurSec > 0) and (firstAt ~= nil) and ((now - firstAt) >= boxDurSec) and (not ov._alertCloseHovered)
+                    local wantAlert = (rem > 0) and (rem <= (BuffGlow.ALERT_LEAD_SEC or 120)) and (not autoExpired)
                     if wantAlert ~= (ov._alertShown == true) then
                         needAlertLayout = true
                     elseif wantAlert and math.max(1, math.floor(rem)) ~= ov._lastAlertSec then
@@ -3233,7 +3288,7 @@ local function MaybeShowBuffGlowChromie()
             {
                 title = L["Chromie — Expiring Buff Glow"],
                 preferredSide = "below",
-                text = L["See that glowing buff icon? Whenever a tracked buff (like Well Fed, Cozy Sleeping Bag, or a temporary weapon enchant) is about to expire, its icon pulses bright amber-gold — showing a bouncing arrow alert at 2 minutes left (click [X] to dismiss it until refreshed) and turning fast red-orange in the final minute! Refresh it before it runs out. This tip appears only once per account."],
+                text = L["See that glowing buff icon? Whenever a tracked buff (like Well Fed, Cozy Sleeping Bag, Elixirs/Flasks, or a temporary weapon enchant) is about to expire, its icon pulses bright amber-gold — showing a bouncing arrow alert at 2 minutes left (the box auto-hides after 10s or your configured time in Settings while keeping the glow; click [X] to dismiss both until refreshed) and turning fast red-orange in the final minute! Refresh it before it runs out. This tip appears only once per account."],
                 target = function()
                     if BuffGlow.firstOverlay and BuffGlow.firstOverlay:IsShown() then
                         return BuffGlow.firstOverlay
@@ -3625,6 +3680,9 @@ local function ShouldShowElixirBarGlows()
     if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
         return false
     end
+    if IsPlayerDeadOrGhostNow() then
+        return false
+    end
     local s = ns.db and ns.db.settings
     if s and (s.utilityAlertsEnabled == false or s.utilityElixirAlertsEnabled == false) then
         return false
@@ -3838,7 +3896,8 @@ function UtilityAlertsHUD:RefreshElixirBarGlows()
         for slotIdx = 1, 12 do
             local btn = _G[barSpec.prefix .. slotIdx]
             if IsBagObjSafe(btn) and Safe.MethodBool(btn, "IsVisible") then
-                local slot = Safe.Number(Safe.Field(btn, "action"))
+                local okSlot, rawSlot = Safe.Field(btn, "action")
+                local slot = okSlot and Safe.Number(rawSlot) or nil
                 if (not slot or slot <= 0) and btn.GetAttribute then
                     local okA, rawA = pcall(btn.GetAttribute, btn, "action")
                     if okA then slot = Safe.Number(rawA) end
@@ -3926,11 +3985,336 @@ local function ScheduleElixirBarGlowRefresh()
     end
 end
 
+local TargetThreat = {
+    pill = nil,
+    unitEventFrame = nil,
+    hookedFrames = setmetatable({}, { __mode = "k" }),
+    refreshQueued = false,
+    _lastAnchorBar = nil,
+    _lastScaleRatio = nil,
+    _lastStrata = nil,
+    _lastLevel = nil,
+    _lastZoneKey = nil,
+    _lastWidth = nil,
+    WHITE_TEX = "Interface\\Buttons\\WHITE8X8",
+    ZONES = {
+        safe = {
+            bg = { 0.03, 0.12, 0.06, 0.90 },
+            border = { 0.28, 0.86, 0.44, 0.95 },
+            text = { 0.42, 0.96, 0.56 },
+        },
+        warn = {
+            bg = { 0.16, 0.11, 0.02, 0.90 },
+            border = { 0.98, 0.78, 0.18, 0.96 },
+            text = { 1.00, 0.85, 0.28 },
+        },
+        danger = {
+            bg = { 0.18, 0.03, 0.03, 0.92 },
+            border = { 1.00, 0.30, 0.24, 0.98 },
+            text = { 1.00, 0.38, 0.32 },
+        },
+    },
+}
+
+local function HideTargetThreatPill()
+    local p = TargetThreat.pill
+    if p and p:IsShown() then
+        p:Hide()
+    end
+end
+
+local function ShouldShowTargetThreat()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    if IsPlayerDeadOrGhostNow() then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    if s and s.utilityTargetThreatEnabled == false then
+        return false
+    end
+    return true
+end
+
+local function ResolveTargetHealthBar()
+    local tf = _G.TargetFrame
+    if not IsBagObjSafe(tf) then return nil, nil end
+    if Safe.MethodBool(tf, "IsVisible") ~= true then return nil, tf end
+
+    local hb = nil
+    local okContent, content = Safe.Field(tf, "TargetFrameContent")
+    if okContent and IsBagObjSafe(content) then
+        local okMain, main = Safe.Field(content, "TargetFrameContentMain")
+        if okMain and IsBagObjSafe(main) then
+            local okHbc, hbc = Safe.Field(main, "HealthBarsContainer")
+            if okHbc and IsBagObjSafe(hbc) then
+                local okCand, cand = Safe.Field(hbc, "HealthBar")
+                if okCand and IsBagObjSafe(cand) and Safe.MethodBool(cand, "IsVisible") == true then
+                    hb = cand
+                end
+            end
+        end
+    end
+    if not hb then
+        local okCand, cand = Safe.Field(tf, "healthbar")
+        if okCand and IsBagObjSafe(cand) and Safe.MethodBool(cand, "IsVisible") == true then
+            hb = cand
+        end
+    end
+    if not hb then
+        local cand = _G.TargetFrameHealthBar
+        if IsBagObjSafe(cand) and Safe.MethodBool(cand, "IsVisible") == true then
+            hb = cand
+        end
+    end
+    if not hb then return nil, tf end
+
+    local okW, rw = pcall(hb.GetWidth, hb)
+    local okH, rh = pcall(hb.GetHeight, hb)
+    local w = okW and Safe.Number(rw) or 0
+    local h = okH and Safe.Number(rh) or 0
+    if w < 40 or h < 8 then return nil, tf end
+    return hb, tf
+end
+
+local function AcquireTargetThreatPill()
+    if TargetThreat.pill then return TargetThreat.pill end
+    local pill = CreateFrame("Frame", "SocialCentralTargetThreatPill", UIParent)
+    pill:SetSize(42, 15)
+    pill:EnableMouse(false)
+    if pill.SetMouseClickEnabled then pcall(pill.SetMouseClickEnabled, pill, false) end
+    if pill.SetMouseMotionEnabled then pcall(pill.SetMouseMotionEnabled, pill, false) end
+    pill:Hide()
+
+    local bg = pill:CreateTexture(nil, "BACKGROUND", nil, -8)
+    bg:SetAllPoints(pill)
+    bg:SetTexture(TargetThreat.WHITE_TEX)
+    pill.bg = bg
+
+    local bTop = pill:CreateTexture(nil, "BORDER", nil, 2)
+    bTop:SetTexture(TargetThreat.WHITE_TEX); bTop:SetHeight(1); bTop:SetPoint("TOPLEFT", 0, 0); bTop:SetPoint("TOPRIGHT", 0, 0)
+    local bBot = pill:CreateTexture(nil, "BORDER", nil, 2)
+    bBot:SetTexture(TargetThreat.WHITE_TEX); bBot:SetHeight(1); bBot:SetPoint("BOTTOMLEFT", 0, 0); bBot:SetPoint("BOTTOMRIGHT", 0, 0)
+    local bLeft = pill:CreateTexture(nil, "BORDER", nil, 2)
+    bLeft:SetTexture(TargetThreat.WHITE_TEX); bLeft:SetWidth(1); bLeft:SetPoint("TOPLEFT", 0, 0); bLeft:SetPoint("BOTTOMLEFT", 0, 0)
+    local bRight = pill:CreateTexture(nil, "BORDER", nil, 2)
+    bRight:SetTexture(TargetThreat.WHITE_TEX); bRight:SetWidth(1); bRight:SetPoint("TOPRIGHT", 0, 0); bRight:SetPoint("BOTTOMRIGHT", 0, 0)
+    pill.borders = { bTop, bBot, bLeft, bRight }
+
+    local pip = pill:CreateTexture(nil, "ARTWORK", nil, 2)
+    pip:SetTexture(TargetThreat.WHITE_TEX)
+    pip:SetWidth(2)
+    pip:SetPoint("TOPLEFT", pill, "TOPLEFT", 1, -2)
+    pip:SetPoint("BOTTOMLEFT", pill, "BOTTOMLEFT", 1, 2)
+    pill.pip = pip
+
+    local fs = pill:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local fontPath = nil
+    if GameFontHighlightSmall and GameFontHighlightSmall.GetFont then
+        local okF, fp = pcall(GameFontHighlightSmall.GetFont, GameFontHighlightSmall)
+        if okF then fontPath = Safe.String(fp) end
+    end
+    fontPath = fontPath or STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+    pcall(fs.SetFont, fs, fontPath, 10, "OUTLINE")
+    fs:SetPoint("CENTER", pill, "CENTER", 1, 0)
+    fs:SetJustifyH("CENTER")
+    fs:SetWordWrap(false)
+    fs:SetShadowOffset(1, -1)
+    pill.textFs = fs
+
+    TargetThreat.pill = pill
+    return pill
+end
+
+local function ApplyTargetThreatZone(pill, zoneKey)
+    if TargetThreat._lastZoneKey == zoneKey then return end
+    TargetThreat._lastZoneKey = zoneKey
+    local z = TargetThreat.ZONES[zoneKey] or TargetThreat.ZONES.warn
+    pill.bg:SetVertexColor(z.bg[1], z.bg[2], z.bg[3], z.bg[4])
+    for i = 1, #pill.borders do
+        pill.borders[i]:SetVertexColor(z.border[1], z.border[2], z.border[3], z.border[4])
+    end
+    pill.pip:SetVertexColor(z.border[1], z.border[2], z.border[3], 1.0)
+    pill.textFs:SetTextColor(z.text[1], z.text[2], z.text[3], 1.0)
+end
+
+local function SyncTargetThreatAnchor(pill, hb)
+    local okS, bStrataRaw = pcall(hb.GetFrameStrata, hb)
+    local bStrata = (okS and Safe.String(bStrataRaw)) or "LOW"
+    local okL, bLvlRaw = pcall(hb.GetFrameLevel, hb)
+    local bLvl = math.min(9750, ((okL and Safe.Number(bLvlRaw)) or 10) + 10)
+
+    local uiScale = (UIParent and UIParent.GetEffectiveScale and Safe.Number(Safe.Call(UIParent.GetEffectiveScale, UIParent))) or 1
+    if not uiScale or uiScale <= 0 then uiScale = 1 end
+    local hbScale = (hb.GetEffectiveScale and Safe.Number(Safe.Call(hb.GetEffectiveScale, hb))) or uiScale
+    if not hbScale or hbScale <= 0 then hbScale = uiScale end
+    local ratio = math.max(0.6, math.min(2.0, hbScale / uiScale))
+
+    if TargetThreat._lastScaleRatio == nil or math.abs(ratio - TargetThreat._lastScaleRatio) > 0.01 then
+        TargetThreat._lastScaleRatio = ratio
+        pill:SetScale(ratio)
+    end
+    if TargetThreat._lastStrata ~= bStrata then
+        TargetThreat._lastStrata = bStrata
+        pill:SetFrameStrata(bStrata)
+    end
+    if TargetThreat._lastLevel ~= bLvl then
+        TargetThreat._lastLevel = bLvl
+        pill:SetFrameLevel(bLvl)
+    end
+    if TargetThreat._lastAnchorBar ~= hb then
+        TargetThreat._lastAnchorBar = hb
+        pill:ClearAllPoints()
+        pill:SetPoint("CENTER", hb, "CENTER", 0, 0)
+    end
+end
+
+local function ScheduleTargetThreatRefresh()
+    if TargetThreat.refreshQueued then return end
+    TargetThreat.refreshQueued = true
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.05, function()
+            TargetThreat.refreshQueued = false
+            if UtilityAlertsHUD and UtilityAlertsHUD.RefreshTargetThreat then
+                UtilityAlertsHUD:RefreshTargetThreat()
+            end
+        end)
+    else
+        TargetThreat.refreshQueued = false
+        if UtilityAlertsHUD and UtilityAlertsHUD.RefreshTargetThreat then
+            UtilityAlertsHUD:RefreshTargetThreat()
+        end
+    end
+end
+
+local function EnsureTargetFrameHooks(tf)
+    if not IsBagObjSafe(tf) or TargetThreat.hookedFrames[tf] then return end
+    if not tf.HookScript then return end
+    TargetThreat.hookedFrames[tf] = true
+    pcall(tf.HookScript, tf, "OnShow", ScheduleTargetThreatRefresh)
+    pcall(tf.HookScript, tf, "OnHide", HideTargetThreatPill)
+end
+
+function UtilityAlertsHUD:RefreshTargetThreat()
+    if not ShouldShowTargetThreat() then
+        HideTargetThreatPill()
+        return
+    end
+    if not UnitDetailedThreatSituation then
+        HideTargetThreatPill()
+        return
+    end
+    if not UnitExists or Safe.Bool(Safe.Call(UnitExists, "target")) ~= true then
+        HideTargetThreatPill()
+        return
+    end
+    if UnitIsDeadOrGhost and Safe.Bool(Safe.Call(UnitIsDeadOrGhost, "target")) == true then
+        HideTargetThreatPill()
+        return
+    end
+    if UnitIsPlayer and Safe.Bool(Safe.Call(UnitIsPlayer, "target")) == true then
+        HideTargetThreatPill()
+        return
+    end
+    if UnitIsFriend and Safe.Bool(Safe.Call(UnitIsFriend, "player", "target")) == true then
+        HideTargetThreatPill()
+        return
+    end
+    if UnitCanAttack and Safe.Bool(Safe.Call(UnitCanAttack, "player", "target")) ~= true then
+        HideTargetThreatPill()
+        return
+    end
+
+    local hb, tf = ResolveTargetHealthBar()
+    if tf then EnsureTargetFrameHooks(tf) end
+    if not hb then
+        HideTargetThreatPill()
+        return
+    end
+
+    -- 5-value pcall: Safe.Call truncates to 3 returns, and threat values may be secret in Forever 16001.
+    local ok, isTankingRaw, statusRaw, threatPctRaw, rawThreatPctRaw = pcall(UnitDetailedThreatSituation, "player", "target")
+    if not ok then
+        HideTargetThreatPill()
+        return
+    end
+
+    local isTanking = Safe.Bool(isTankingRaw)
+    local status = Safe.Number(statusRaw)
+    local pctNum = Safe.Number(threatPctRaw)
+    local rawPctNum = Safe.Number(rawThreatPctRaw)
+    local pctSecret = Safe.IsSecret(threatPctRaw)
+    local rawPctSecret = Safe.IsSecret(rawThreatPctRaw)
+    local inPlayerCombat = UnitAffectingCombat and Safe.Bool(Safe.Call(UnitAffectingCombat, "player")) == true or false
+    local inPetCombat = (UnitExists and Safe.Bool(Safe.Call(UnitExists, "pet")) == true)
+        and (UnitAffectingCombat and Safe.Bool(Safe.Call(UnitAffectingCombat, "pet")) == true) or false
+    local inMyFight = inPlayerCombat or inPetCombat
+
+    local pill = AcquireTargetThreatPill()
+    local isSecretRender = false
+    local zoneKey = "safe"
+
+    if pctNum ~= nil or rawPctNum ~= nil then
+        local displayPct = (pctNum ~= nil) and pctNum or rawPctNum
+        if displayPct <= 0 and isTanking ~= true and (not status or status <= 0) and not inMyFight then
+            HideTargetThreatPill()
+            return
+        end
+        local pct = math.max(0, math.min(999, math.floor(displayPct + 0.5)))
+        if isTanking == true or status == 3 or pct >= 100 then
+            zoneKey = "danger"
+        elseif status == 2 or status == 1 or pct >= 80 then
+            zoneKey = "warn"
+        else
+            zoneKey = "safe"
+        end
+        pill.textFs:SetText(string.format("%d%%", pct))
+    elseif pctSecret or rawPctSecret then
+        if not inMyFight then
+            HideTargetThreatPill()
+            return
+        end
+        local secretVal = pctSecret and threatPctRaw or rawThreatPctRaw
+        local okFmt = pcall(pill.textFs.SetFormattedText, pill.textFs, "%.0f%%", secretVal)
+        if not okFmt then
+            HideTargetThreatPill()
+            return
+        end
+        isSecretRender = true
+        if isTanking == true or status == 3 then
+            zoneKey = "danger"
+        elseif status == 2 or status == 1 then
+            zoneKey = "warn"
+        elseif status == 0 then
+            zoneKey = "safe"
+        else
+            zoneKey = "warn"
+        end
+    else
+        HideTargetThreatPill()
+        return
+    end
+
+    ApplyTargetThreatZone(pill, zoneKey)
+    local txtW = isSecretRender and nil or Safe.Number(Safe.Call(pill.textFs.GetStringWidth, pill.textFs))
+    local desiredW = txtW and math.max(38, math.min(62, math.floor(txtW + 16))) or 46
+    if TargetThreat._lastWidth ~= desiredW then
+        TargetThreat._lastWidth = desiredW
+        pill:SetWidth(desiredW)
+    end
+    SyncTargetThreatAnchor(pill, hb)
+    if not pill:IsShown() then
+        pill:Show()
+    end
+end
+
 function UtilityAlertsHUD:HideAllOverlays()
     HideAllBagOverlays()
     HideAllBuffGlowOverlays()
     HideAllElixirBarGlowOverlays()
     HideAllNativeIconAlerts()
+    HideTargetThreatPill()
 end
 
 function UtilityAlertsHUD:RefreshNativeIconAlerts()
@@ -4182,13 +4566,18 @@ function UtilityAlertsHUD:RefreshNativeIconAlerts()
 
                 local ov = rec.ov
                 local stemH = 7 + (rowIdx * 25)
-                ov.alertFrame:SetFrameStrata(rec.strata or "MEDIUM")
-                ov.alertFrame:SetFrameLevel(sharedBaseLvl)
-                ov.alertBounce:SetFrameLevel(sharedBaseLvl)
-                ov.alertTipClip:SetFrameLevel(sharedBaseLvl + 1)
-                ov.alertStemFrame:SetFrameLevel(sharedBaseLvl + 2)
-                ov.alertPill:SetFrameLevel(sharedBaseLvl + 10)
-                ov.alertCloseBtn:SetFrameLevel(sharedBaseLvl + 12)
+                local pillStrata = rec.strata
+                if not pillStrata or pillStrata == "BACKGROUND" or pillStrata == "LOW" then
+                    pillStrata = "MEDIUM"
+                end
+                local pillBaseLvl = math.max(sharedBaseLvl, 40)
+                ov.alertFrame:SetFrameStrata(pillStrata)
+                ov.alertFrame:SetFrameLevel(pillBaseLvl)
+                ov.alertBounce:SetFrameLevel(pillBaseLvl)
+                ov.alertTipClip:SetFrameLevel(pillBaseLvl + 1)
+                ov.alertStemFrame:SetFrameLevel(pillBaseLvl + 2)
+                ov.alertPill:SetFrameLevel(pillBaseLvl + 10)
+                ov.alertCloseBtn:SetFrameLevel(pillBaseLvl + 12)
 
                 ov.alertFrame:ClearAllPoints()
                 ov.alertTipClip:ClearAllPoints()
@@ -4405,6 +4794,23 @@ function UtilityAlertsHUD:RefreshExpiringBuffGlows()
     end
 
     if usedIdx > 0 then
+        local validIds = BuffGlow._validIdsScratch
+        if not validIds then
+            validIds = {}
+            BuffGlow._validIdsScratch = validIds
+        else
+            wipe(validIds)
+        end
+        for i = 1, #glows.list do
+            local ge = glows.list[i]
+            if ge and ge.id then validIds[ge.id] = true end
+        end
+        for id in pairs(BuffGlow.alertFirstShownAt) do
+            if not validIds[id] then BuffGlow.alertFirstShownAt[id] = nil end
+        end
+        for id in pairs(BuffGlow.alertAutoHidden) do
+            if not validIds[id] then BuffGlow.alertAutoHidden[id] = nil end
+        end
         LayoutBuffGlowAlerts(now)
         EnsureBuffGlowTicker()
         MaybeShowBuffGlowChromie()
@@ -4489,6 +4895,7 @@ function UtilityAlertsHUD:Init()
         if shrunk and ns.NotificationToast and ns.NotificationToast.LayoutStack then
             ns.NotificationToast:LayoutStack()
         end
+        ScheduleTargetThreatRefresh()
     end)
 
     ns.RegisterEvent(self, "PLAYER_REGEN_ENABLED", function()
@@ -4500,6 +4907,7 @@ function UtilityAlertsHUD:Init()
         ScheduleBuffGlowRefresh()
         ScheduleElixirBarGlowRefresh()
         ScheduleNativeIconAlertsRefresh()
+        ScheduleTargetThreatRefresh()
     end)
 
     if Theme and Theme.RegisterListener then
@@ -4517,20 +4925,25 @@ function UtilityAlertsHUD:Init()
         EnsureBagFrameHooks()
         InstallBuffFrameHooks()
         InstallDurabilityFrameHooks()
+        local tf = _G.TargetFrame
+        if tf then EnsureTargetFrameHooks(tf) end
         self:RefreshBagQuestHints()
         ScheduleBuffGlowRefresh()
         ScheduleElixirBarGlowRefresh()
         ScheduleNativeIconAlertsRefresh()
+        ScheduleTargetThreatRefresh()
     end)
     ns.RegisterEvent(self, "UI_SCALE_CHANGED", function()
         ScheduleBuffGlowRefresh()
         ScheduleElixirBarGlowRefresh()
         ScheduleNativeIconAlertsRefresh()
+        ScheduleTargetThreatRefresh()
     end)
     ns.RegisterEvent(self, "DISPLAY_SIZE_CHANGED", function()
         ScheduleBuffGlowRefresh()
         ScheduleElixirBarGlowRefresh()
         ScheduleNativeIconAlertsRefresh()
+        ScheduleTargetThreatRefresh()
     end)
     ns.RegisterEvent(self, "ACTIONBAR_PAGE_CHANGED", ScheduleElixirBarGlowRefresh)
     ns.RegisterEvent(self, "UPDATE_BONUS_ACTIONBAR", ScheduleElixirBarGlowRefresh)
@@ -4545,12 +4958,72 @@ function UtilityAlertsHUD:Init()
     ns.RegisterEvent(self, "TRAIT_TREE_CURRENCY_INFO_UPDATED", ScheduleNativeIconAlertsRefresh)
     ns.RegisterEvent(self, "PLAYER_LEVEL_UP", ScheduleNativeIconAlertsRefresh)
     ns.RegisterEvent(self, "MINIMAP_UPDATE_TRACKING", ScheduleNativeIconAlertsRefresh)
+    ns.RegisterEvent(self, "PLAYER_DEAD", function()
+        HideAllBuffGlowOverlays()
+        HideAllElixirBarGlowOverlays()
+        HideTargetThreatPill()
+        ScheduleNativeIconAlertsRefresh()
+    end)
+    ns.RegisterEvent(self, "PLAYER_ALIVE", function()
+        ScheduleBuffGlowRefresh()
+        ScheduleElixirBarGlowRefresh()
+        ScheduleNativeIconAlertsRefresh()
+        ScheduleTargetThreatRefresh()
+    end)
+    ns.RegisterEvent(self, "PLAYER_UNGHOST", function()
+        ScheduleBuffGlowRefresh()
+        ScheduleElixirBarGlowRefresh()
+        ScheduleNativeIconAlertsRefresh()
+        ScheduleTargetThreatRefresh()
+    end)
+    ns.RegisterEvent(self, "PLAYER_TARGET_CHANGED", function()
+        self:RefreshTargetThreat()
+    end)
+    if not TargetThreat.unitEventFrame then
+        local uf = CreateFrame("Frame")
+        TargetThreat.unitEventFrame = uf
+        if uf.RegisterUnitEvent then
+            pcall(uf.RegisterUnitEvent, uf, "UNIT_THREAT_SITUATION_UPDATE", "player", "target")
+            pcall(uf.RegisterUnitEvent, uf, "UNIT_THREAT_LIST_UPDATE", "target")
+            pcall(uf.RegisterUnitEvent, uf, "UNIT_FLAGS", "target")
+            pcall(uf.RegisterUnitEvent, uf, "UNIT_FACTION", "target")
+            uf:SetScript("OnEvent", function()
+                if ShouldShowTargetThreat() then
+                    ScheduleTargetThreatRefresh()
+                end
+            end)
+        else
+            ns.RegisterEvent(self, "UNIT_THREAT_SITUATION_UPDATE", function(_, _, unit)
+                local u = Safe.String(unit)
+                if u == nil or u == "player" or u == "target" then
+                    ScheduleTargetThreatRefresh()
+                end
+            end)
+            ns.RegisterEvent(self, "UNIT_THREAT_LIST_UPDATE", function(_, _, unit)
+                local u = Safe.String(unit)
+                if u == nil or u == "target" then
+                    ScheduleTargetThreatRefresh()
+                end
+            end)
+            ns.RegisterEvent(self, "UNIT_FLAGS", function(_, _, unit)
+                if Safe.String(unit) == "target" then
+                    ScheduleTargetThreatRefresh()
+                end
+            end)
+            ns.RegisterEvent(self, "UNIT_FACTION", function(_, _, unit)
+                if Safe.String(unit) == "target" then
+                    ScheduleTargetThreatRefresh()
+                end
+            end)
+        end
+    end
     if ns.On then
         ns:On("SETTINGS_UPDATED", function()
             self:RefreshBagQuestHints()
             ScheduleBuffGlowRefresh()
             ScheduleElixirBarGlowRefresh()
             ScheduleNativeIconAlertsRefresh()
+            ScheduleTargetThreatRefresh()
         end)
     end
 end

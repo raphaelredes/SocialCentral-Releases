@@ -8,7 +8,29 @@ local LootTrackerUIProxy = {}
 ns.LootRollUI = LootRollUIProxy
 ns.LootTrackerUI = LootTrackerUIProxy
 
+local function IsLootFeatureActive()
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
+    if Compat and Compat.IsAddonModuleLoaded and not (Compat.IsAddonModuleLoaded("lootroll") or Compat.IsAddonModuleLoaded("loottracker")) then
+        return false
+    end
+    local s = ns.db and ns.db.settings
+    if not s then
+        return true
+    end
+    if s.lootRollHelperEnabled == true or s.lootTrackerEnabled == true or s.lootRollTrackChatRolls ~= false then
+        return true
+    end
+    local answered = (ns.IsAccountTutorialShown and ns:IsAccountTutorialShown("lootRollPromptAnswered"))
+        or (s.lootRollPromptAnswered == true)
+    return not answered
+end
+
 local function IsLootRelevantNow()
+    if not IsLootFeatureActive() then
+        return false
+    end
     if Compat and Compat.IsInGroup and Compat.IsInGroup() then
         return true
     end
@@ -24,12 +46,15 @@ local function IsLootRelevantNow()
     return false
 end
 
-local function LoadLootUI(cb, silent)
+local function LoadLootUI(cb, silent, queueSuffix)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if ns.IsLoDPackLoaded and ns:IsLoDPackLoaded(LOD_FOLDER) then
         if type(cb) == "function" then cb() end
         return true
     end
-    return ns:LoadOnDemandModule(LOD_FOLDER, cb, { silent = silent == true, queueKey = ":loot" })
+    return ns:LoadOnDemandModule(LOD_FOLDER, cb, { silent = silent == true, queueKey = ":loot" .. (queueSuffix or "") })
 end
 
 function LootRollUIProxy:OpenResultsWindow(arg)
@@ -37,7 +62,7 @@ function LootRollUIProxy:OpenResultsWindow(arg)
         if ns.LootRollUI and ns.LootRollUI ~= LootRollUIProxy and ns.LootRollUI.OpenResultsWindow then
             ns.LootRollUI:OpenResultsWindow(arg)
         end
-    end)
+    end, false, ":results")
 end
 
 function LootRollUIProxy:ToggleResultsWindow(arg)
@@ -45,7 +70,7 @@ function LootRollUIProxy:ToggleResultsWindow(arg)
         if ns.LootRollUI and ns.LootRollUI ~= LootRollUIProxy and ns.LootRollUI.ToggleResultsWindow then
             ns.LootRollUI:ToggleResultsWindow(arg)
         end
-    end)
+    end, false, ":toggle")
 end
 
 function LootRollUIProxy:ShowActiveRollCard(arg)
@@ -53,12 +78,12 @@ function LootRollUIProxy:ShowActiveRollCard(arg)
         if ns.LootRollUI and ns.LootRollUI ~= LootRollUIProxy and ns.LootRollUI.ShowActiveRollCard then
             ns.LootRollUI:ShowActiveRollCard(arg)
         end
-    end, true)
+    end, true, ":card")
 end
 
 function LootRollUIProxy:SyncResultsButton()
     if IsLootRelevantNow() then
-        LoadLootUI(nil, true)
+        LoadLootUI(nil, true, ":preload")
     end
 end
 
@@ -68,7 +93,7 @@ end
 
 function LootRollUIProxy:SyncOfficialRollBarVisibility()
     if IsLootRelevantNow() then
-        LoadLootUI(nil, true)
+        LoadLootUI(nil, true, ":preload")
     end
 end
 
@@ -77,7 +102,7 @@ function LootRollUIProxy:ToggleResultsButtonVisibility()
         if ns.LootRollUI and ns.LootRollUI ~= LootRollUIProxy and ns.LootRollUI.ToggleResultsButtonVisibility then
             ns.LootRollUI:ToggleResultsButtonVisibility()
         end
-    end)
+    end, false, ":results_btn")
 end
 
 function LootTrackerUIProxy:OpenWindow()
@@ -85,7 +110,7 @@ function LootTrackerUIProxy:OpenWindow()
         if ns.LootTrackerUI and ns.LootTrackerUI ~= LootTrackerUIProxy and ns.LootTrackerUI.OpenWindow then
             ns.LootTrackerUI:OpenWindow()
         end
-    end)
+    end, false, ":tracker_open")
 end
 
 function LootTrackerUIProxy:CloseWindow()
@@ -97,7 +122,7 @@ function LootTrackerUIProxy:ToggleWindow()
         if ns.LootTrackerUI and ns.LootTrackerUI ~= LootTrackerUIProxy and ns.LootTrackerUI.ToggleWindow then
             ns.LootTrackerUI:ToggleWindow()
         end
-    end)
+    end, false, ":tracker_toggle")
 end
 
 function LootTrackerUIProxy:Refresh(arg)
@@ -106,7 +131,7 @@ function LootTrackerUIProxy:Refresh(arg)
             if ns.LootTrackerUI and ns.LootTrackerUI ~= LootTrackerUIProxy and ns.LootTrackerUI.Refresh then
                 ns.LootTrackerUI:Refresh(arg)
             end
-        end, true)
+        end, true, ":tracker_refresh")
     end
 end
 
@@ -115,12 +140,12 @@ function LootTrackerUIProxy:SetCompactMode(arg)
         if ns.LootTrackerUI and ns.LootTrackerUI ~= LootTrackerUIProxy and ns.LootTrackerUI.SetCompactMode then
             ns.LootTrackerUI:SetCompactMode(arg)
         end
-    end, true)
+    end, true, ":tracker_compact")
 end
 
 function LootTrackerUIProxy:SyncAutoVisibility()
     if IsLootRelevantNow() then
-        LoadLootUI(nil, true)
+        LoadLootUI(nil, true, ":preload")
     end
 end
 
@@ -139,7 +164,7 @@ local function MaybePreload()
         return
     end
     if IsLootRelevantNow() then
-        LoadLootUI(nil, true)
+        LoadLootUI(nil, true, ":preload")
     end
 end
 

@@ -13,12 +13,15 @@ local function HasSavedCombos()
     return false
 end
 
-local function LoadCombosUI(cb, silent)
+local function LoadCombosUI(cb, silent, queueSuffix)
+    if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+        return false
+    end
     if ns.IsLoDPackLoaded and ns:IsLoDPackLoaded(LOD_FOLDER) then
         if type(cb) == "function" then cb() end
         return true
     end
-    return ns:LoadOnDemandModule(LOD_FOLDER, cb, { silent = silent == true, queueKey = ":combos" })
+    return ns:LoadOnDemandModule(LOD_FOLDER, cb, { silent = silent == true, queueKey = ":combos" .. (queueSuffix or "") })
 end
 
 function SkillComboUIProxy:OpenManager(opts)
@@ -26,7 +29,7 @@ function SkillComboUIProxy:OpenManager(opts)
         if ns.SkillComboUI and ns.SkillComboUI ~= SkillComboUIProxy and ns.SkillComboUI.OpenManager then
             ns.SkillComboUI:OpenManager(opts)
         end
-    end)
+    end, false, ":mgr")
 end
 
 function SkillComboUIProxy:RefreshComboBar()
@@ -35,7 +38,7 @@ function SkillComboUIProxy:RefreshComboBar()
             if ns.SkillComboUI and ns.SkillComboUI ~= SkillComboUIProxy and ns.SkillComboUI.RefreshComboBar then
                 ns.SkillComboUI:RefreshComboBar()
             end
-        end, true)
+        end, true, ":bar")
     end
 end
 
@@ -45,7 +48,7 @@ function SkillComboUIProxy:SyncAll()
             if ns.SkillComboUI and ns.SkillComboUI ~= SkillComboUIProxy and ns.SkillComboUI.SyncAll then
                 ns.SkillComboUI:SyncAll()
             end
-        end, true)
+        end, true, ":sync")
     end
 end
 
@@ -60,12 +63,18 @@ ns.RegisterEvent(bootOwner, "PLAYER_ENTERING_WORLD", function()
     end
     if HasSavedCombos() and C_Timer and C_Timer.After then
         C_Timer.After(3.5, function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                return
+            end
+            if Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("skillcombo") then
+                return
+            end
             if HasSavedCombos() then
                 LoadCombosUI(function()
                     if ns.SkillComboUI and ns.SkillComboUI ~= SkillComboUIProxy and ns.SkillComboUI.SyncAll then
                         ns.SkillComboUI:SyncAll()
                     end
-                end, true)
+                end, true, ":sync")
             end
         end)
     end

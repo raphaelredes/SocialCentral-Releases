@@ -664,7 +664,7 @@ local function NormalizeKeyPart(value)
     local s = Safe.String(value)
     if not s or s == "" then return "" end
     s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-    return s:lower()
+    return (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(s)) or s:lower()
 end
 
 local function ExtractFastFirstLower(raw)
@@ -680,7 +680,7 @@ local function ExtractFastFirstLower(raw)
         s = s:sub(1, sp - 1)
     end
     if s == "" then return nil end
-    return s:lower()
+    return (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(s)) or s:lower()
 end
 
 local function AddPositiveCandidate(rawNameOrKey, guid, extraKeyMap, extraFirstMap, includeInGate, knownLookupKey)
@@ -704,7 +704,7 @@ local function AddPositiveCandidate(rawNameOrKey, guid, extraKeyMap, extraFirstM
         pFirst = parsed and parsed.firstName
     end
     lKey = (lKey and lKey ~= "" and lKey) or NormalizeKeyPart(rawNameOrKey)
-    local fLower = (pFirst and pFirst ~= "" and pFirst:lower()) or ExtractFastFirstLower(rawNameOrKey)
+    local fLower = (pFirst and pFirst ~= "" and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(pFirst)) or pFirst:lower())) or ExtractFastFirstLower(rawNameOrKey)
     if lKey and lKey ~= "" then
         if extraKeyMap then extraKeyMap[lKey] = true end
         if addGate then
@@ -874,7 +874,7 @@ local function RebuildPositiveIndex()
                             lKey, pFirst = Compat.ParseCharacterFields(cleanGName)
                         end
                         lKey = (lKey and lKey ~= "" and lKey) or NormalizeKeyPart(cleanGName)
-                        local fLower = (pFirst and pFirst ~= "" and pFirst:lower()) or ExtractFastFirstLower(cleanGName)
+                        local fLower = (pFirst and pFirst ~= "" and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(pFirst)) or pFirst:lower())) or ExtractFastFirstLower(cleanGName)
                         if lKey and lKey ~= "" then guildPosKeySet[lKey] = true end
                         if fLower and fLower ~= "" then guildPosFirstSet[fLower] = true end
                     end
@@ -949,7 +949,7 @@ local function SanitizeMacroTargetName(rawName, rawRealm)
     end
 
     if #clean > 48 then
-        clean = clean:sub(1, 48)
+        clean = (Compat.TruncateUtf8 and Compat.TruncateUtf8(clean, 48)) or clean:sub(1, 48)
     end
     return clean
 end
@@ -1018,7 +1018,7 @@ end
 
 local function LookupKnownPlayerGuildOrMembership(firstName, fullName, guid)
     local cleanGuid = Safe.String(guid)
-    local firstLower = (firstName and firstName ~= "") and firstName:lower() or nil
+    local firstLower = (firstName and firstName ~= "") and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(firstName)) or firstName:lower()) or nil
     local lookupKey, parsedSurname
     if Compat.ParseCharacterFields then
         local lk, _, _, pSur = Compat.ParseCharacterFields(fullName or firstName)
@@ -2019,12 +2019,13 @@ function Spotter:AddPvpKoS(displayName, classFile, level, zone, note)
             tbl[oldestK] = nil
         end
     end
-    local cleanNote = (type(note) == "string" and note ~= "") and (Compat.CleanInput and Compat.CleanInput(note) or note):sub(1, 64) or nil
+    local rawCleanNote = (type(note) == "string" and note ~= "") and (Compat.CleanInput and Compat.CleanInput(note) or note) or nil
+    local cleanNote = (rawCleanNote and rawCleanNote ~= "") and ((Compat.TruncateUtf8 and Compat.TruncateUtf8(rawCleanNote, 64)) or rawCleanNote:sub(1, 64)) or nil
     tbl[key] = {
         n = canonDisp or displayName,
         c = (type(classFile) == "string" and classFile ~= "") and classFile or nil,
         l = (tonumber(level) and tonumber(level) > 0) and math.floor(tonumber(level)) or nil,
-        z = (type(zone) == "string" and zone ~= "") and zone:sub(1, 36) or nil,
+        z = (type(zone) == "string" and zone ~= "") and ((Compat.TruncateUtf8 and Compat.TruncateUtf8(zone, 36)) or zone:sub(1, 36)) or nil,
         t = time(),
         note = cleanNote,
     }
@@ -3132,9 +3133,9 @@ function Spotter:CleanupPvpEntries(nowTs, tGuid, fGuid, mGuid, hardTrim)
                 HidePlateBadge(uTok, nil)
             end
         end
-        wipe(pMap)
-        wipe(self.pvpByGuid)
-        wipe(pvpSortedCache)
+        self.pvpEntries = {}
+        self.pvpByGuid = {}
+        pvpSortedCache = {}
         self._pvpCount = 0
         self._pvpOnScreenCount = 0
         self._pvpKosCount = 0
@@ -4351,14 +4352,14 @@ function Spotter:OnGuildChanged()
 end
 
 function Spotter:Clear(silent)
-    wipe(self.entries)
-    wipe(self.entryByGuid)
-    wipe(self.visibleUnits)
-    wipe(self.pvpEntries)
-    wipe(self.pvpByGuid)
-    wipe(self.pvpVisibleUnits)
-    wipe(self.pvpAlertCooldowns)
-    wipe(pvpSortedCache)
+    self.entries = {}
+    self.entryByGuid = {}
+    self.visibleUnits = {}
+    self.pvpEntries = {}
+    self.pvpByGuid = {}
+    self.pvpVisibleUnits = {}
+    self.pvpAlertCooldowns = {}
+    pvpSortedCache = {}
     self._pvpCount = 0
     self._pvpOnScreenCount = 0
     self._pvpKosCount = 0
@@ -4366,29 +4367,29 @@ function Spotter:Clear(silent)
     self._pvpZoneAllowed = nil
     self._pvpZoneCheckedAt = 0
     self._pvpSortedDirty = true
-    wipe(self.alertCooldowns)
-    wipe(self.dismissedUntil)
-    wipe(self.toastExpiredUntil)
-    wipe(self.snoozedUntil)
-    wipe(self.snoozedGuids)
-    wipe(self._pendingColdPlates)
+    self.alertCooldowns = {}
+    self.dismissedUntil = {}
+    self.toastExpiredUntil = {}
+    self.snoozedUntil = {}
+    self.snoozedGuids = {}
+    self._pendingColdPlates = {}
     self._coldRetryQueued = false
     if type(SocialCentralCharDB) == "table" and type(SocialCentralCharDB.spotterSnoozed) == "table" then
-        wipe(SocialCentralCharDB.spotterSnoozed)
+        SocialCentralCharDB.spotterSnoozed = {}
     end
-    wipe(self.manualTracked)
-    wipe(self.manualTrackedStance)
-    wipe(chatCooldown)
-    wipe(chatPrev)
+    self.manualTracked = {}
+    self.manualTrackedStance = {}
+    chatCooldown = {}
+    chatPrev = {}
     chatCooldownCount = 0
-    wipe(inspectQUnit)
-    wipe(inspectQPlate)
-    wipe(inspectQTicker)
-    wipe(inspectQueuedSet)
+    inspectQUnit = {}
+    inspectQPlate = {}
+    inspectQTicker = {}
+    inspectQueuedSet = {}
     inspectQueueHead = 1
     inspectQueueTail = 0
     inspectQueueTimerActive = false
-    wipe(unknownRetryUnits)
+    unknownRetryUnits = {}
     unknownRetryCount = 0
     InvalidateBystanderCache()
     MarkPositiveIndexDirty()
@@ -4406,14 +4407,14 @@ end
 
 function Spotter:ClearTargetsOnLocationChange()
     local hadEntries = (next(self.entries) ~= nil) or (next(self.pvpEntries) ~= nil)
-    wipe(self.entries)
-    wipe(self.entryByGuid)
-    wipe(self.visibleUnits)
-    wipe(self.pvpEntries)
-    wipe(self.pvpByGuid)
-    wipe(self.pvpVisibleUnits)
-    wipe(self.pvpAlertCooldowns)
-    wipe(pvpSortedCache)
+    self.entries = {}
+    self.entryByGuid = {}
+    self.visibleUnits = {}
+    self.pvpEntries = {}
+    self.pvpByGuid = {}
+    self.pvpVisibleUnits = {}
+    self.pvpAlertCooldowns = {}
+    pvpSortedCache = {}
     self._pvpCount = 0
     self._pvpOnScreenCount = 0
     self._pvpKosCount = 0
@@ -4421,28 +4422,26 @@ function Spotter:ClearTargetsOnLocationChange()
     self._pvpZoneAllowed = nil
     self._pvpZoneCheckedAt = 0
     self._pvpSortedDirty = true
-    wipe(self.toastExpiredUntil)
-    wipe(self._pendingColdPlates)
+    self.toastExpiredUntil = {}
+    self._pendingColdPlates = {}
     self._coldRetryQueued = false
-    wipe(self.manualTracked)
-    wipe(self.manualTrackedStance)
-    wipe(activePlatesByUnit)
-    wipe(activePlateUnitByGuid)
-    wipe(self._pendingColdPlates)
-    self._coldRetryQueued = false
+    self.manualTracked = {}
+    self.manualTrackedStance = {}
+    activePlatesByUnit = {}
+    activePlateUnitByGuid = {}
     activePlateCount = 0
-    wipe(pendingPlateUnits)
-    wipe(chatCooldown)
-    wipe(chatPrev)
+    pendingPlateUnits = {}
+    chatCooldown = {}
+    chatPrev = {}
     chatCooldownCount = 0
-    wipe(inspectQUnit)
-    wipe(inspectQPlate)
-    wipe(inspectQTicker)
-    wipe(inspectQueuedSet)
+    inspectQUnit = {}
+    inspectQPlate = {}
+    inspectQTicker = {}
+    inspectQueuedSet = {}
     inspectQueueHead = 1
     inspectQueueTail = 0
     inspectQueueTimerActive = false
-    wipe(unknownRetryUnits)
+    unknownRetryUnits = {}
     unknownRetryCount = 0
     InvalidateBystanderCache()
     MarkTargetsDirty()

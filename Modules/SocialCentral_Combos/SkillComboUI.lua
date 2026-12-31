@@ -770,14 +770,17 @@ function SkillComboUI:StartDragComboToOfficialBar(rec)
     if g.tag then
         g.tag:SetText(tostring(math.max(2, #steps)) .. "x")
     end
-    g:SetScript("OnUpdate", function(selfG)
-        if not GetCursorPosition then return end
-        local cx, cy = GetCursorPosition()
-        local scale = UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or 1
-        if scale <= 0 then scale = 1 end
-        selfG:ClearAllPoints()
-        selfG:SetPoint("CENTER", UIParent, "BOTTOMLEFT", (cx or 0) / scale, (cy or 0) / scale)
-    end)
+    if not self._dragGhostOnUpdateFn then
+        self._dragGhostOnUpdateFn = function(selfG)
+            if not GetCursorPosition then return end
+            local cx, cy = GetCursorPosition()
+            local scale = UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or 1
+            if scale <= 0 then scale = 1 end
+            selfG:ClearAllPoints()
+            selfG:SetPoint("CENTER", UIParent, "BOTTOMLEFT", (cx or 0) / scale, (cy or 0) / scale)
+        end
+    end
+    g:SetScript("OnUpdate", self._dragGhostOnUpdateFn)
     g:Show()
 end
 
@@ -1791,7 +1794,7 @@ function SkillComboUI:RefreshComboBar()
         Theme:ApplyBackdrop(bar, "window", p)
     end
     local gc = (p and (p.textGold or p.accent)) or { 0.96, 0.78, 0.28 }
-    local bc = (p and p.border) or { 0.28, 0.30, 0.36, 1.0 }
+    local bc = (p and p.surfaceBorder) or { 0.28, 0.30, 0.36, 1.0 }
     if bar.grip then
         local dotAlpha = isLocked and 0.30 or 0.85
         bar.grip.d1:SetVertexColor(gc[1], gc[2], gc[3], dotAlpha)

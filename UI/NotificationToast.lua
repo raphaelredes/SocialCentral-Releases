@@ -618,7 +618,7 @@ local function DrainToastQueueAndResetElapsed(removedActive)
 end
 
 local function PrepareToastDragStart(f)
-    if GameTooltip and GameTooltip.GetOwner and GameTooltip:GetOwner() == f then
+    if GameTooltip and (not ns.Safe or ns.Safe.MethodBool(GameTooltip, "IsForbidden") ~= true) and GameTooltip.GetOwner and GameTooltip:GetOwner() == f then
         GameTooltip:Hide()
     end
     local anchor = Toast.anchorFrame
@@ -1442,7 +1442,7 @@ function Toast:EnsureFrame(index)
     end)
 
     f:HookScript("OnHide", function(self)
-        if GameTooltip and GameTooltip.GetOwner and GameTooltip:GetOwner() == self then
+        if GameTooltip and (not ns.Safe or ns.Safe.MethodBool(GameTooltip, "IsForbidden") ~= true) and GameTooltip.GetOwner and GameTooltip:GetOwner() == self then
             GameTooltip:Hide()
         end
     end)

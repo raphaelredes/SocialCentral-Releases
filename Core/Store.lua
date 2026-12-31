@@ -640,7 +640,7 @@ function Store:NotifyWatchlistOnline(entry, opts)
 
     local shownSender = entry.activeAltName or entry.displayName or "?"
     local shownClass = entry.activeAltClass or entry.classFile
-    local shownLookup = entry.activeAltLookup or entry.id or (entry.displayName and entry.displayName:lower()) or nil
+    local shownLookup = entry.activeAltLookup or entry.id or (entry.displayName and ((Compat.LowerUtf8 and Compat.LowerUtf8(entry.displayName)) or entry.displayName:lower())) or nil
     local L = ns.L or {}
     local textSuffix = (entry.area and entry.area ~= "")
         and ((L["Online"] or "Online") .. " · " .. entry.area)
@@ -714,7 +714,7 @@ function Store:RecordLiveUnitObservation(rawName, data)
         lookupKey = parsed and parsed.lookupKey
     end
     if not lookupKey or lookupKey == "" then
-        lookupKey = rawName:lower()
+        lookupKey = (Compat.LowerUtf8 and Compat.LowerUtf8(rawName)) or rawName:lower()
     end
     if not lookupKey or lookupKey == "" then return end
 
@@ -942,7 +942,7 @@ function Store:RecordSessionOnline(rawNameOrKey, info)
     local nowWall = time()
     info = type(info) == "table" and info or {}
     local src = info.source or "online"
-    if src == "probe" then
+    if src == "probe" and info.verifiedTwoPass ~= true then
         return false
     end
 
@@ -951,12 +951,12 @@ function Store:RecordSessionOnline(rawNameOrKey, info)
     end
     if type(self.nearby) == "table" and type(self.nearby[lk]) == "table" then
         self.nearby[lk].offlineAt = nil
-        if src == "who" or src == "target" or src == "group" or src == "chat" or src == "addon" then
+        if src == "who" or src == "target" or src == "group" or src == "chat" or src == "addon" or src == "probe" then
             self.nearby[lk].online = true
         end
     end
 
-    if src == "who" or src == "chat_who" or src == "addon" or src == "target" or src == "group" or src == "friend" or src == "guild" or src == "bnet" then
+    if src == "who" or src == "chat_who" or src == "addon" or src == "target" or src == "group" or src == "friend" or src == "guild" or src == "bnet" or src == "probe" or src == "chat" or src == "friend_online" or src == "guild_online" or src == "bnet_online" then
         self._sessionWhoPresence = self._sessionWhoPresence or {}
         local prev = self._sessionWhoPresence[lk]
         self._sessionWhoPresence[lk] = {
@@ -982,7 +982,7 @@ function Store:GetSessionWhoPresence(rawNameOrKey)
         lk = Compat.ParseCharacterFields(rawNameOrKey)
     end
     if not lk or lk == "" then
-        lk = rawNameOrKey:lower()
+        lk = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(rawNameOrKey)) or rawNameOrKey:lower()
     end
     local rec = self._sessionWhoPresence[lk]
     if type(rec) ~= "table" then return nil end
@@ -1033,7 +1033,7 @@ function Store:IsAuthoritativeOffline(lookupKey, displayName, guid)
             return true, "friend"
         end
         local bInfo = ns.Social and ns.Social.GetBNetLinkInfo and ns.Social:GetBNetLinkInfo(lk)
-        if bInfo and bInfo.isBNet and bInfo.online == true and bInfo.activeLookupKey and bInfo.activeLookupKey ~= lk then
+        if bInfo and bInfo.isBNet and bInfo.isDirectSessionBNetChar == true and bInfo.online == true and bInfo.activeLookupKey and bInfo.activeLookupKey ~= lk then
             local isAct = (bInfo.activeLookupKeys and bInfo.activeLookupKeys[lk] == true)
             if not isAct then
                 return true, "bnet"
@@ -1059,7 +1059,7 @@ local function EnsureWatchlistIndex(storeObj, list)
                     bucket[#bucket + 1] = idKey
                 end
                 if not entry.surname and entry.firstName and entry.firstName ~= "" then
-                    local fl = entry.firstName:lower()
+                    local fl = (Compat.LowerUtf8 and Compat.LowerUtf8(entry.firstName)) or entry.firstName:lower()
                     local fBucket = byFirst[fl]
                     if not fBucket then
                         fBucket = {}
@@ -1099,7 +1099,7 @@ function Store:IsWatchlistRelevant(lookupKey, firstName)
     if list[lookupKey] or (self._wlIdMatches and self._wlIdMatches[lookupKey]) or (self._wlLinkedAltIndex and self._wlLinkedAltIndex[lookupKey]) then
         return true
     end
-    local firstLower = (type(firstName) == "string" and firstName ~= "") and firstName:lower() or nil
+    local firstLower = (type(firstName) == "string" and firstName ~= "") and ((Compat.LowerUtf8 and Compat.LowerUtf8(firstName)) or firstName:lower()) or nil
     if firstLower and self._wlNoSurnameByFirst and self._wlNoSurnameByFirst[firstLower] then
         return true
     end
@@ -1125,7 +1125,7 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
 
     EnsureWatchlistIndex(self, list)
 
-    local firstLower = pFirst and pFirst:lower() or nil
+    local firstLower = pFirst and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(pFirst)) or pFirst:lower()) or nil
     local directEntry = list[pLookup]
     local idMatches = self._wlIdMatches and self._wlIdMatches[pLookup]
     local firstMatches = firstLower and self._wlNoSurnameByFirst and self._wlNoSurnameByFirst[firstLower]
@@ -1152,7 +1152,7 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
         if type(entry) ~= "table" or processedKeys[idKey] then return end
         processedKeys[idKey] = true
         local exactMatch = (idKey == parsed.lookupKey) or (entry.id == parsed.lookupKey)
-        local firstMatch = (not isLinkedAltTarget) and firstLower and (not entry.surname or entry.surname == "") and entry.firstName and entry.firstName:lower() == firstLower
+        local firstMatch = (not isLinkedAltTarget) and firstLower and (not entry.surname or entry.surname == "") and entry.firstName and ((Compat.LowerUtf8 and Compat.LowerUtf8(entry.firstName)) or entry.firstName:lower()) == firstLower
         if not (exactMatch or firstMatch or isLinkedAltTarget) then return end
         if isLinkedAltTarget and not exactMatch then
             local obsOn = data.online
@@ -1208,8 +1208,8 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
         local prevStatus = entry.status
         local obsOnline = data.online
         if obsOnline == true then
-            -- Never mark a player online from silent probe timeouts; only positive confirmation is trusted.
-            if data.source == "probe" then
+            -- Only accept confirmed 2-pass silent probes (verifiedTwoPass == true), never single-pass or unverified timeouts.
+            if data.source == "probe" and data.verifiedTwoPass ~= true then
                 return
             end
             if Compat.GetMyGroupMemberConnection and Compat.GetMyGroupMemberConnection(parsed.displayName, data.guid) == false then
@@ -1222,7 +1222,7 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
                     then
                         return
                     end
-                elseif data.source == "chat" then
+                elseif data.source == "chat" or data.source == "probe" then
                     if self:IsAuthoritativeOffline(parsed.lookupKey, parsed.displayName, data.guid)
                         or self:IsSessionOfflineAfter(parsed.lookupKey, now - 5)
                     then
@@ -1244,7 +1244,7 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
             and ns.Social and ns.Social.GetBNetLinkInfo
         then
             local bLink = ns.Social:GetBNetLinkInfo(parsed.lookupKey)
-            if bLink and bLink.isBNet and bLink.online and bLink.activeLookupKey then
+            if bLink and bLink.isBNet and bLink.isDirectSessionBNetChar == true and bLink.online and bLink.activeLookupKey then
                 local isActiveOnBNet = (bLink.activeLookupKeys and bLink.activeLookupKeys[parsed.lookupKey] == true)
                     or (bLink.activeLookupKey == parsed.lookupKey)
                 if not isActiveOnBNet then
@@ -1321,7 +1321,7 @@ function Store:SyncWatchlistObservation(rawName, data, opts)
                 entry.observedCandidate = parsed.displayName
             end
         elseif trustedSurnameSource and parsed.displayName and parsed.displayName ~= "" and entry.displayName
-            and entry.displayName ~= parsed.displayName and entry.displayName:lower() == parsed.displayName:lower()
+            and entry.displayName ~= parsed.displayName and ((Compat.LowerUtf8 and Compat.LowerUtf8(entry.displayName)) or entry.displayName:lower()) == ((Compat.LowerUtf8 and Compat.LowerUtf8(parsed.displayName)) or parsed.displayName:lower())
         then
             entry.firstName = parsed.firstName or entry.firstName
             entry.surname = parsed.surname or entry.surname
@@ -1420,7 +1420,7 @@ local function NormalizeMetaKey(rawNameOrKey)
         return lookupKey
     end
     local parsed = Compat.ParseCharacterName(rawNameOrKey)
-    local out = (parsed and parsed.lookupKey) or rawNameOrKey:lower()
+    local out = (parsed and parsed.lookupKey) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(rawNameOrKey)) or rawNameOrKey:lower())
     if Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(out) then
         return nil
     end
@@ -1604,9 +1604,11 @@ function Store:FlagPlayerAvoid(rawNameOrKey, noteText, displayName)
         local cleanNote = Compat.CleanInput(noteText)
         if cleanNote and cleanNote ~= "" then
             local prevNote = cur and type(cur.note) == "string" and cur.note or ""
+            local prevLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(prevNote)) or prevNote:lower()
+            local cleanLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(cleanNote)) or cleanNote:lower()
             if prevNote == "" then
                 patch.note = cleanNote
-            elseif not prevNote:lower():find(cleanNote:lower(), 1, true) then
+            elseif not prevLow:find(cleanLow, 1, true) then
                 local combined = cleanNote .. " · " .. prevNote
                 if #combined > 160 then
                     combined = (Compat.TruncateUtf8 and Compat.TruncateUtf8(combined, 160)) or combined:sub(1, 160)
@@ -2165,7 +2167,7 @@ function Store:MigrateSocialSurnameRecords(firstName, lookupKey)
     if type(firstName) ~= "string" or firstName == "" or type(lookupKey) ~= "string" or lookupKey == "" then
         return
     end
-    local firstLower = firstName:lower()
+    local firstLower = (Compat.LowerUtf8 and Compat.LowerUtf8(firstName)) or firstName:lower()
     if firstLower == lookupKey then return end
 
     local metaTbl = self:GetSocialMetaTable()
@@ -2520,11 +2522,12 @@ function Store:RecordCompanion(info)
     local parsed = Compat.ParseCharacterName(info.displayName)
     if not parsed then return end
     local tbl = self:GetRecentCompanionsTable()
-    if parsed.surname and tbl[parsed.firstName:lower()] then
-        local old = tbl[parsed.firstName:lower()]
+    local firstLowKey = parsed.firstName and ((Compat.LowerUtf8 and Compat.LowerUtf8(parsed.firstName)) or parsed.firstName:lower()) or nil
+    if parsed.surname and firstLowKey and tbl[firstLowKey] then
+        local old = tbl[firstLowKey]
         if not info.classFile and old.classFile then info.classFile = old.classFile end
         if (not info.level or info.level <= 0) and old.level then info.level = old.level end
-        tbl[parsed.firstName:lower()] = nil
+        tbl[firstLowKey] = nil
     end
     local existing = tbl[parsed.lookupKey] or {}
     local now = time()
@@ -2747,7 +2750,7 @@ function Store:RecordCharacterInteraction(rawNameOrKey, kind, opts)
 
     -- Upgrade single-firstName bucket cleanly when exact FirstName Surname becomes known.
     if parsed and parsed.surname and parsed.surname ~= "" and parsed.firstName then
-        local shortLk = parsed.firstName:lower()
+        local shortLk = (Compat.LowerUtf8 and Compat.LowerUtf8(parsed.firstName)) or parsed.firstName:lower()
         if shortLk ~= key and type(tbl[shortLk]) == "table" then
             local old = tbl[shortLk]
             local dst = tbl[key]
@@ -2847,8 +2850,9 @@ function Store:SeedCharInteractionsFromHistory(forceReseed)
         return false
     end
     local meParsed = Compat.ParseCharacterName and Compat.ParseCharacterName(meFull) or nil
-    local meLk = (meParsed and meParsed.lookupKey) or meFull:lower()
-    local meFirstLow = (meParsed and meParsed.firstName and meParsed.firstName:lower()) or meLk
+    local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
+    local meLk = (meParsed and meParsed.lookupKey) or lowerFn(meFull)
+    local meFirstLow = (meParsed and meParsed.firstName and lowerFn(meParsed.firstName)) or meLk
 
     local samePoolAltCount, multiSameFirst = 0, false
     local altsTbl = ns.db and ns.db.alts
@@ -2860,7 +2864,7 @@ function Store:SeedCharInteractionsFromHistory(forceReseed)
                 if not curFac or not alt.faction or alt.faction == curFac then
                     samePoolAltCount = samePoolAltCount + 1
                     local aParsed = alt.fullName and Compat.ParseCharacterName and Compat.ParseCharacterName(alt.fullName) or nil
-                    local aFirst = aParsed and aParsed.firstName and aParsed.firstName:lower() or nil
+                    local aFirst = aParsed and aParsed.firstName and lowerFn(aParsed.firstName) or nil
                     if aFirst and aFirst == meFirstLow then
                         sameFirstCnt = sameFirstCnt + 1
                     end

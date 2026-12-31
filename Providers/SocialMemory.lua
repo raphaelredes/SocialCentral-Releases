@@ -1088,7 +1088,7 @@ local function TradeMatchesFilterMode(self, tr, filterMode)
     elseif filterMode == "gold" then
         return ((tonumber(tr.mg) or 0) > 0) or ((tonumber(tr.mr) or 0) > 0)
     elseif filterMode == "enchant" then
-        for _, side in ipairs({ tr.g, tr.r }) do
+        local function SideHasEnchant(side)
             if type(side) == "table" then
                 for _, it in ipairs(side) do
                     if type(it) == "table" and type(it.enc) == "string" and it.enc ~= "" then
@@ -1096,8 +1096,9 @@ local function TradeMatchesFilterMode(self, tr, filterMode)
                     end
                 end
             end
+            return false
         end
-        return false
+        return SideHasEnchant(tr.g) or SideHasEnchant(tr.r)
     end
     return true
 end
@@ -1116,7 +1117,7 @@ function SocialMemory:TradeMatchesQuery(tr, qFold)
             return true
         end
     end
-    for _, side in ipairs({ tr.g, tr.r }) do
+    local function SideMatchesQuery(side)
         if type(side) == "table" then
             for _, it in ipairs(side) do
                 if type(it) == "table" then
@@ -1129,6 +1130,10 @@ function SocialMemory:TradeMatchesQuery(tr, qFold)
                 end
             end
         end
+        return false
+    end
+    if SideMatchesQuery(tr.g) or SideMatchesQuery(tr.r) then
+        return true
     end
     return false
 end

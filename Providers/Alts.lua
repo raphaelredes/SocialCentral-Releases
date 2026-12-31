@@ -62,7 +62,8 @@ local function ApplyAuthorSurname(author, guid)
     if not rec then return end
 
     local parsed = Compat.ParseForeverFullName(cleanAuthor)
-    if parsed and parsed.surname and parsed.firstName:lower() == (rec.firstName or rec.name or ""):lower() then
+    local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
+    if parsed and parsed.surname and lowerFn(parsed.firstName) == lowerFn(rec.firstName or rec.name or "") then
         if rec.surname ~= parsed.surname or rec.fullName ~= parsed.fullName then
             rec.firstName = parsed.firstName
             rec.surname = parsed.surname
@@ -1093,8 +1094,9 @@ function Alts:Snapshot(includeBank, force)
     local realmPool = Compat.RealmPool(realmNorm)
     local resolvedFirst = (resolved and resolved.firstName) or (type(prev) == "table" and prev.firstName) or name
     local resolvedSurname = (resolved and resolved.surname)
+    local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
     if (not resolvedSurname or resolvedSurname == "") and type(prev) == "table" and type(prev.surname) == "string" and prev.surname ~= ""
-        and type(prev.firstName or prev.name) == "string" and (prev.firstName or prev.name):lower() == tostring(resolvedFirst or name):lower()
+        and type(prev.firstName or prev.name) == "string" and lowerFn(prev.firstName or prev.name) == lowerFn(tostring(resolvedFirst or name))
     then
         resolvedSurname = prev.surname
     end
@@ -2823,7 +2825,7 @@ end
 --- Search items across recorded characters on the current realm pool (or all Forever worlds).
 function Alts:SearchAllItems(queryText, excludeAltKey, sourceFilter, factionFilter, worldScope, opts)
     local q = Compat.Trim and Compat.Trim(queryText or "") or tostring(queryText or "")
-    local qLow = q:lower()
+    local qLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(q)) or q:lower()
     local src = sourceFilter or "all"
     local alts = ns.Store and ns.Store.GetAltsList and ns.Store:GetAltsList(worldScope) or {}
     local curKey = CurrentAltKey()
@@ -2845,7 +2847,8 @@ function Alts:SearchAllItems(queryText, excludeAltKey, sourceFilter, factionFilt
         end
         if qLow ~= "" then
             local nm = (name and name ~= "") and name or (id and ("Item #" .. tostring(id)) or "")
-            if not nm:lower():find(qLow, 1, true) then
+            local nmLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(nm)) or nm:lower()
+            if not nmLow:find(qLow, 1, true) then
                 return false
             end
         end
@@ -3342,11 +3345,11 @@ local function SyncMailPickerBar(mailComposeFrame)
         ns.Theme:ApplyBackdrop(mailPickerBar, "window", pal)
     end
     if mailPickerBar._solidOpaqueBg then
-        local cbg = (pal and (pal.cardBg or pal.windowBg)) or { 0.08, 0.075, 0.07 }
+        local cbg = (pal and (pal.surfaceBg or pal.windowBg)) or { 0.08, 0.075, 0.07 }
         mailPickerBar._solidOpaqueBg:SetVertexColor(cbg[1] or 0.08, cbg[2] or 0.075, cbg[3] or 0.07, 1.0)
     end
     if mailPickerBar.SetBackdropBorderColor and pal and not (ns.Theme and ns.Theme.IsBlizzard and ns.Theme:IsBlizzard(pal)) then
-        local bc = pal.accentBorder or pal.border or { 0.55, 0.45, 0.25 }
+        local bc = pal.accentBorder or pal.surfaceBorder or { 0.55, 0.45, 0.25 }
         mailPickerBar:SetBackdropBorderColor(bc[1], bc[2], bc[3], 0.95)
     end
 
@@ -4189,6 +4192,7 @@ function Alts:VerifyAccountAltsExistence(opts)
         if type(opts) == "table" and opts.retryIfEmpty and not self._verifyRetryScheduled and C_Timer and C_Timer.After then
             self._verifyRetryScheduled = true
             C_Timer.After(5.0, function()
+                if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
                 Alts:VerifyAccountAltsExistence({ force = true })
             end)
         end

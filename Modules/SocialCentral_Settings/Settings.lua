@@ -1059,10 +1059,10 @@ local function MeasureFlowContainerHeight(container, minHeight)
     local cTop = container.GetTop and container:GetTop()
     local maxH = minHeight or 24
     if container.GetChildren then
-        local n = select("#", container:GetChildren())
+        local kids = { container:GetChildren() }
         local sumFallback = 0
-        for i = 1, n do
-            local kid = select(i, container:GetChildren())
+        for i = 1, #kids do
+            local kid = kids[i]
             if kid and (not kid.IsShown or kid:IsShown()) then
                 local extra = tonumber(kid._scExtraBottom) or 0
                 local kH = (kid.GetHeight and kid:GetHeight()) or 24
@@ -5919,7 +5919,7 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
             NotifySettingChanged()
         end,
         L["Help: Expiring Buff Icon Glow"],
-        L["Shows an eye-catching pulsing glow directly around expiring buff icons (Well Fed, Cozy Sleeping Bag, Elixirs/Flasks) and temporary weapon enchants on your buff bar — amber-gold while running low, adding a dismissible [X] bouncing arrow alert at 2 minutes remaining and shifting to fast red-orange in the final minute."],
+        L["Shows an eye-catching pulsing glow directly around expiring buff icons (Well Fed, Cozy Sleeping Bag, Elixirs/Flasks) and temporary weapon enchants on your buff bar — amber-gold while running low, adding a bouncing arrow alert with [X] at 2 minutes remaining (auto-hides after 10s by default while keeping the glow; configurable below) and shifting to fast red-orange in the final minute."],
         L["Chromie explains this glow once per account on first appearance; afterwards only the animated glow shows. Turn off to disable the buff-bar glow."]
     )
 
@@ -6014,9 +6014,37 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
         end
     )
 
+    Search.SetPendingMeta(nil, nil, nil, nil, "buff alert box callout arrow auto hide duration seconds tempo caixinha alerta recuadro")
+    local utilBuffBoxDurLbl = CreateFieldLabel(
+        rd, L["Seconds before buff alert box auto-hides (0 = stay visible):"], utilBuffMinStep, -6,
+        L["Help: Buff Alert Box Duration"],
+        L["Controls how many seconds the arrow and [X] callout box stays visible under expiring buffs, elixirs, flasks, and weapon enchants (10 seconds by default)."],
+        L["Adjust from 0 to 120 seconds in steps of 5. Set 0 to keep the box visible until dismissed or refreshed. The pulsing icon glow remains after auto-hide; click [X] to dismiss both until refreshed."]
+    )
+    local utilBuffBoxDurStep = CreateStepperRow(
+        rd, utilBuffBoxDurLbl, -4, 0, 120, "s",
+        function()
+            local v = ns.db and ns.db.settings and tonumber(ns.db.settings.utilityBuffAlertBoxDurationSec)
+            if v == nil then return 10 end
+            if v <= 0 then return 0 end
+            return math.min(120, math.floor(v + 0.5))
+        end,
+        function(val)
+            if ns.db and ns.db.settings then
+                local n = math.max(0, math.min(120, math.floor(tonumber(val) or 10)))
+                ns.db.settings.utilityBuffAlertBoxDurationSec = n
+                if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshExpiringBuffGlows then
+                    ns.UtilityAlertsHUD:RefreshExpiringBuffGlows()
+                end
+                NotifySettingChanged()
+            end
+        end,
+        5
+    )
+
     Search.SetPendingMeta(nil, nil, nil, nil, "durability repair broken gear equip durabilidade reparar broken")
     local utilDurabilityCb = CreateCheckbox(
-        rd, L["Alert when equipped gear durability is low (25% / 10%)"], utilBuffMinStep, -8,
+        rd, L["Alert when equipped gear durability is low (25% / 10%)"], utilBuffBoxDurStep, -8,
         function() return not ns.db or not ns.db.settings or ns.db.settings.utilityDurabilityAlertsEnabled ~= false end,
         function(checked)
             ns.db.settings.utilityDurabilityAlertsEnabled = checked
@@ -6154,8 +6182,24 @@ local function BuildUtilityAlertsSettingsSection(rd, anchorTo, deps, NotifySetti
         L["Quest markers take priority if an item matches both."]
     )
 
+    Search.SetPendingMeta(nil, nil, nil, nil, "aggro threat percentage target health bar agro ameaca amenaza porcentagem vida alvo inimigo")
+    local utilTargetThreatCb = CreateCheckbox(
+        rd, L["Show aggro percentage centered on enemy target health bar"], utilCraftBagGlowCb, -6,
+        function() return not ns.db or not ns.db.settings or ns.db.settings.utilityTargetThreatEnabled ~= false end,
+        function(checked)
+            ns.db.settings.utilityTargetThreatEnabled = checked
+            if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshTargetThreat then
+                ns.UtilityAlertsHUD:RefreshTargetThreat()
+            end
+            NotifySettingChanged()
+        end,
+        L["Help: Target Aggro Percentage"],
+        L["Displays a compact color-coded badge with your aggro percentage centered inside an enemy target's health bar (green safe under 80%, amber warning at 80%-99%, red at 100%+ or tanking). Hidden on friendly, dead, or player targets and when you have no threat."],
+        L["Non-interactive overlay that never blocks clicking or targeting. In restricted dungeon or raid combat where the game hides exact threat numbers, colors or percentage may be limited by the client."]
+    )
+
     local utilSoundCb = CreateCheckbox(
-        rd, L["Play subtle sound on new utility alert"], utilCraftBagGlowCb, -8,
+        rd, L["Play subtle sound on new utility alert"], utilTargetThreatCb, -8,
         function() return not ns.db or not ns.db.settings or ns.db.settings.utilityAlertsSound ~= false end,
         function(checked)
             ns.db.settings.utilityAlertsSound = checked
@@ -6748,7 +6792,9 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
                 s.utilityTalentGlowEnabled = true
                 s.utilityTrackingGlowEnabled = true
                 s.utilityCraftBagGlowEnabled = true
+                s.utilityTargetThreatEnabled = true
                 s.utilityBuffWarnMin = 5
+                s.utilityBuffAlertBoxDurationSec = 10
                 s.utilityAlertsSound = true
                 s.utilityAlertsLockHUD = false
                 s.utilityAlertsHideInCombat = true
@@ -6758,6 +6804,9 @@ local function BuildRadarTab(rd, deps, NotifySettingChanged, CloseSettingsBefore
                 end
                 if ns.UtilityAlerts and ns.UtilityAlerts.RefreshNow then
                     ns.UtilityAlerts:RefreshNow(false)
+                end
+                if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshTargetThreat then
+                    ns.UtilityAlertsHUD:RefreshTargetThreat()
                 end
                 if ns.Theme and ns.Theme.ResetWindowPosition then
                     ns.Theme:ResetWindowPosition("keep_tracking_btn", true)
@@ -10032,7 +10081,7 @@ local function BuildPanelUnsafe()
     local pageHeights = {
         overview = 1860,
         notifications = 3800,
-        radar = 2400,
+        radar = 2520,
         general = 4760,
     }
     local catTabs = {
@@ -10938,20 +10987,25 @@ function SettingsMod:Toggle()
         ns:Print("%s", L["In Combat"])
         return
     end
-    local isShown = (_G.SettingsPanel and _G.SettingsPanel.IsShown and _G.SettingsPanel:IsShown())
-        or (_G.InterfaceOptionsFrame and _G.InterfaceOptionsFrame.IsShown and _G.InterfaceOptionsFrame:IsShown())
+    local sp = _G.SettingsPanel
+    local iof = _G.InterfaceOptionsFrame
+    local isShown = (sp ~= nil and ns.Safe.MethodBool(sp, "IsForbidden") ~= true and ns.Safe.MethodBool(sp, "IsShown") == true)
+        or (iof ~= nil and ns.Safe.MethodBool(iof, "IsForbidden") ~= true and ns.Safe.MethodBool(iof, "IsShown") == true)
     local panelVisible = (panel and panel.IsVisible and panel:IsVisible())
         or (rootContainer and rootContainer.IsVisible and rootContainer:IsVisible())
     if isShown and panelVisible then
-        for _, sp in ipairs({ _G.SettingsPanel, _G.InterfaceOptionsFrame }) do
-            if sp and sp.IsShown and sp:IsShown() then
-                local forb = sp.IsForbidden and select(2, pcall(sp.IsForbidden, sp))
-                local prot = sp.IsProtected and select(2, pcall(sp.IsProtected, sp))
-                if not forb and not prot and sp.Hide then
-                    pcall(sp.Hide, sp)
-                end
+        local function HideSettingsHost(sp)
+            if not sp then return end
+            local forb = sp.IsForbidden and select(2, pcall(sp.IsForbidden, sp))
+            if forb then return end
+            local prot = sp.IsProtected and select(2, pcall(sp.IsProtected, sp))
+            if prot then return end
+            if sp.IsShown and sp.Hide and sp:IsShown() then
+                pcall(sp.Hide, sp)
             end
         end
+        HideSettingsHost(_G.SettingsPanel)
+        HideSettingsHost(_G.InterfaceOptionsFrame)
         return
     end
     self:Open()

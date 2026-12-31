@@ -98,6 +98,7 @@ end
 local function ScanTrackingSpells()
     local list = {}
     local count = 0
+    local anyActiveSpell = nil
     local numTypes = 0
     if C_Minimap and C_Minimap.GetNumTrackingTypes then
         local okN, n = pcall(C_Minimap.GetNumTrackingTypes)
@@ -114,7 +115,7 @@ local function ScanTrackingSpells()
     for idx = 1, numTypes do
         local infoTbl
         if C_Minimap and C_Minimap.GetTrackingInfo then
-            local okI, r1, r2, r3, r4 = pcall(C_Minimap.GetTrackingInfo, idx)
+            local okI, r1, r2, r3, r4, r5, r6 = pcall(C_Minimap.GetTrackingInfo, idx)
             if okI then
                 if type(r1) == "table" then
                     infoTbl = r1
@@ -124,17 +125,22 @@ local function ScanTrackingSpells()
                         texture = r2,
                         active = r3,
                         category = r4,
+                        subType = r5,
+                        spellID = r6,
                     }
                 end
             end
         elseif GetTrackingInfo then
-            local okI, name, tex, active, cat = pcall(GetTrackingInfo, idx)
-            if okI and type(name) == "string" then
+            local okI, rawName, tex, active, cat, subType, spId = pcall(GetTrackingInfo, idx)
+            local name = okI and Safe.String(rawName) or nil
+            if name then
                 infoTbl = {
                     name = name,
                     texture = tex,
                     active = active,
                     category = cat,
+                    subType = subType,
+                    spellID = spId,
                 }
             end
         end
@@ -147,10 +153,12 @@ local function ScanTrackingSpells()
                     spellID = Safe.Number(filterTbl.spellID)
                 end
             end
+            local rawName = Safe.String(infoTbl.name) or (spellID and ("#" .. tostring(spellID)) or "")
+            local rawTex = Safe.Value(infoTbl.texture) or ICON_QUESTION
+            local isActive = (Safe.Value(infoTbl.active) == true)
+            local rawCat = Safe.String(infoTbl.category) or Safe.String(infoTbl.type) or ""
+            local isSpellTrack = (spellID ~= nil and spellID > 0) or (rawCat:lower() == "spell")
             if spellID and spellID > 0 then
-                local rawName = Safe.String(infoTbl.name) or ("#" .. tostring(spellID))
-                local rawTex = Safe.Value(infoTbl.texture) or ICON_QUESTION
-                local isActive = (Safe.Value(infoTbl.active) == true)
                 list[spellID] = {
                     index = idx,
                     spellID = spellID,
@@ -160,9 +168,18 @@ local function ScanTrackingSpells()
                 }
                 count = count + 1
             end
+            if isActive and isSpellTrack and not anyActiveSpell then
+                anyActiveSpell = {
+                    index = idx,
+                    spellID = (spellID and spellID > 0) and spellID or nil,
+                    name = rawName,
+                    texture = rawTex,
+                    active = true,
+                }
+            end
         end
     end
-    return list, count
+    return list, count, anyActiveSpell
 end
 
 local function SortedSpellIDs(list)
@@ -192,8 +209,21 @@ local function FirstMissingSpellID(list, kept)
     return found
 end
 
+local function IsPlayerDeadOrGhostNow()
+    if UnitIsDeadOrGhost and Safe.Bool(Safe.Call(UnitIsDeadOrGhost, "player")) == true then
+        return true
+    end
+    if UnitIsDead and Safe.Bool(Safe.Call(UnitIsDead, "player")) == true then
+        return true
+    end
+    if UnitIsGhost and Safe.Bool(Safe.Call(UnitIsGhost, "player")) == true then
+        return true
+    end
+    return false
+end
+
 local function CanCastTracking()
-    if UnitIsDeadOrGhost and Safe.Value(UnitIsDeadOrGhost("player")) == true then
+    if IsPlayerDeadOrGhostNow() then
         return false
     end
     if IsInCombatNow() then
@@ -283,7 +313,13 @@ function KeepTracking:SetSpellKept(spellID, spellName)
     end
     kt.kept[spellID] = spellName or nil
     self.tries = 0
-    if not spellName then
+    self.lastCall = nil
+    if spellName then
+        self.explicitSpellID = spellID
+    else
+        if self.explicitSpellID == spellID then
+            self.explicitSpellID = nil
+        end
         self.ours[spellID] = nil
     end
     self:Evaluate()
@@ -517,7 +553,8 @@ local function MaybeShowKeepTrackingPickerChromie(win)
 end
 
 local function ShowRecoveryButton(entry, spellID)
-    if IsInCombatNow() then
+    if IsInCombatNow() or IsPlayerDeadOrGhostNow() then
+        HideRecoveryButton()
         return
     end
     local btn = EnsureRecoveryButton()
@@ -585,7 +622,14 @@ function KeepTracking:Evaluate()
     if not kt then
         return
     end
-    local list, count = ScanTrackingSpells()
+    if IsPlayerDeadOrGhostNow() then
+        HideRecoveryButton()
+        if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshNativeIconAlerts then
+            ns.UtilityAlertsHUD:RefreshNativeIconAlerts()
+        end
+        return
+    end
+    local list, count, anyActiveSpell = ScanTrackingSpells()
     if count == 0 then
         HideRecoveryButton()
         if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshNativeIconAlerts then
@@ -616,6 +660,7 @@ function KeepTracking:Evaluate()
                 end
             end
             self.lastCall = nil
+            self.explicitSpellID = nil
             self:RefreshPicker()
         end
     end
@@ -630,13 +675,68 @@ function KeepTracking:Evaluate()
         end
     end
 
-    local missing = FirstMissingSpellID(list, kt.kept)
-    if missing then
-        RestoreMissingTracking(list, missing)
-    else
+    local explicitId = self.explicitSpellID
+    if explicitId then
+        if kt.kept[explicitId] and list[explicitId] and not list[explicitId].active then
+            if not CanCastTracking() then
+                -- Keep explicit picker selection pending until combat/casting/taxi ends
+                -- so Evaluate() doesn't overwrite it with the previously active tracking spell.
+                if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshNativeIconAlerts then
+                    ns.UtilityAlertsHUD:RefreshNativeIconAlerts()
+                end
+                return
+            end
+            self.explicitSpellID = nil
+            RestoreMissingTracking(list, explicitId)
+            if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshNativeIconAlerts then
+                ns.UtilityAlertsHUD:RefreshNativeIconAlerts()
+            end
+            return
+        end
+        self.explicitSpellID = nil
+    end
+
+    local activeKeptId = nil
+    for spellID in pairs(kt.kept) do
+        if list[spellID] and list[spellID].active then
+            activeKeptId = spellID
+            break
+        end
+    end
+
+    if activeKeptId then
         self.tries = 0
         wipe(self.ours)
         HideRecoveryButton()
+    elseif anyActiveSpell then
+        -- Player manually switched to another spell-based tracking (e.g. Track Humanoids):
+        -- never overwrite it or nag with "Off"; follow the player's manual selection cleanly.
+        self.tries = 0
+        wipe(self.ours)
+        self.lastCall = nil
+        HideRecoveryButton()
+        if next(kt.kept) ~= nil and anyActiveSpell.spellID and anyActiveSpell.spellID > 0 and not kt.kept[anyActiveSpell.spellID] then
+            local replacedNames = {}
+            for oldId, oldName in pairs(kt.kept) do
+                if oldId ~= anyActiveSpell.spellID then
+                    replacedNames[#replacedNames + 1] = tostring((list[oldId] and list[oldId].name) or oldName or ("#" .. tostring(oldId)))
+                end
+            end
+            kt.kept = { [anyActiveSpell.spellID] = anyActiveSpell.name }
+            self:RefreshPicker()
+            if self:IsAnnounceEnabled() and #replacedNames > 0 and ns.Print then
+                ns:Print("%s", (L["Tracking switched to %s (replacing %s)."]):format(anyActiveSpell.name, table.concat(replacedNames, ", ")))
+            end
+        end
+    else
+        local missing = FirstMissingSpellID(list, kt.kept)
+        if missing then
+            RestoreMissingTracking(list, missing)
+        else
+            self.tries = 0
+            wipe(self.ours)
+            HideRecoveryButton()
+        end
     end
     if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshNativeIconAlerts then
         ns.UtilityAlertsHUD:RefreshNativeIconAlerts()
@@ -647,15 +747,19 @@ function KeepTracking:GetMissingFavoriteTracking()
     if self.loading or not self.initialized then
         return nil
     end
-    if not self:IsEnabled() or self:IsExternalAddonLoaded() then
+    if not self:IsEnabled() or self:IsExternalAddonLoaded() or IsPlayerDeadOrGhostNow() then
         return nil
     end
     local kt = self:GetCharData()
     if not (kt and kt.kept and next(kt.kept) ~= nil) then
         return nil
     end
-    local list, count = ScanTrackingSpells()
+    local list, count, anyActiveSpell = ScanTrackingSpells()
     if count == 0 then
+        return nil
+    end
+    -- Never show "X · Off" alert when the player actively has another tracking spell turned on.
+    if anyActiveSpell then
         return nil
     end
     local missing = FirstMissingSpellID(list, kt.kept)
@@ -1271,6 +1375,14 @@ function KeepTracking:Init()
             if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then return end
             ScheduleEvaluate(0.45)
             KeepTracking:RefreshPicker()
+        end)
+        ns.RegisterEvent(eventHost, "PLAYER_DEAD", function()
+            KeepTracking.timerToken = (KeepTracking.timerToken or 0) + 1
+            KeepTracking.tries = 0
+            HideRecoveryButton()
+            if ns.UtilityAlertsHUD and ns.UtilityAlertsHUD.RefreshNativeIconAlerts then
+                ns.UtilityAlertsHUD:RefreshNativeIconAlerts()
+            end
         end)
         ns.RegisterEvent(eventHost, "PLAYER_ALIVE", function()
             KeepTracking.tries = 0

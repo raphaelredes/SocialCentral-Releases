@@ -750,7 +750,7 @@ function Clan:CheckInviteLockoutWarning(inviterName)
                     local recLk = rec.lookupKey
                     local recDisp = rec.displayName or rec.sender
                     local recFirst = recDisp and select(2, Compat.ParseCharacterFields(recDisp))
-                    if (recLk and recLk == invLk) or ((not invHasSurname) and invFirst and recFirst and recFirst:lower() == invFirst:lower()) then
+                    if (recLk and recLk == invLk) or ((not invHasSurname) and invFirst and recFirst and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(recFirst)) or recFirst:lower()) == ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(invFirst)) or invFirst:lower())) then
                         matchedRec = rec
                         break
                     end
@@ -877,8 +877,8 @@ local function TrackSilentWhisperTarget(targetName)
         end
     end
     local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(targetName)
-    local lk = parsed and parsed.lookupKey or targetName:lower()
     local lowRaw = (Compat.LowerUtf8 and Compat.LowerUtf8(targetName)) or targetName:lower()
+    local lk = parsed and parsed.lookupKey or lowRaw
     local lowSpaced = (lowRaw:gsub("%-", " "))
     local exp = monoNow + 8.0
     silentWhisperTargets[lowRaw] = { expiresAt = exp, lookupKey = lk, displayName = parsed and parsed.displayName or targetName, syncedOffline = false }
@@ -3754,14 +3754,15 @@ function Clan:SignupEvent(eventId, role)
         if evt.creator and not Compat.IsMe(evt.creator) then
             local target = (Compat.FormatForeverTarget and Compat.FormatForeverTarget(evt.creator)) or evt.creator
             if target and target ~= "" then
-                sentSet[target:lower()] = true
+                sentSet[(Compat and Compat.LowerUtf8 and Compat.LowerUtf8(target)) or target:lower()] = true
                 SendExternalLFGPacket(self, sigPayload, "WHISPER", target)
             end
         end
         if evt.originGuild and evt.originGuild ~= "" then
             for _, recipient in ipairs(CollectAlliedGuildOnlineTargets(self, evt.originGuild, 2)) do
-                if not sentSet[recipient:lower()] then
-                    sentSet[recipient:lower()] = true
+                local recLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(recipient)) or recipient:lower()
+                if not sentSet[recLow] then
+                    sentSet[recLow] = true
                     SendExternalLFGPacket(self, sigPayload, "WHISPER", recipient)
                 end
             end
@@ -4483,8 +4484,9 @@ local function CollectLiveCharacterProfessions()
                 if slots[idx] then
                     local ok, name, _, rank, maxRank = pcall(GetProfessionInfo, slots[idx])
                     name = ok and Safe.String(name) or nil
-                    if name and name ~= "" and not seen[name:lower()] then
-                        seen[name:lower()] = true
+                    local nameLow = name and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(name)) or name:lower()) or ""
+                    if name and name ~= "" and not seen[nameLow] then
+                        seen[nameLow] = true
                         list[#list + 1] = {
                             name = name,
                             rank = Safe.Number(rank) or 0,
@@ -5048,8 +5050,8 @@ function Clan:GetProfessionsList(query, profFilter, sourceFilter)
                             if type(aRec) == "table" and (not Store or not Store.AltMatchesWorldScope or Store:AltMatchesWorldScope(aRec, "pool")) then
                                 local aLk = Compat.ParseCharacterFields and Compat.ParseCharacterFields(aRec.fullName or aRec.name)
                                 if (aLk and aLk == entry.lookupKey)
-                                    or (aRec.fullName and aRec.fullName:lower() == entry.lookupKey)
-                                    or (aRec.name and aRec.name:lower() == entry.lookupKey)
+                                    or (aRec.fullName and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(aRec.fullName)) or aRec.fullName:lower()) == entry.lookupKey)
+                                    or (aRec.name and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(aRec.name)) or aRec.name:lower()) == entry.lookupKey)
                                 then
                                     foundAlt = aRec
                                     break
@@ -5101,11 +5103,13 @@ function Clan:GetProfessionsList(query, profFilter, sourceFilter)
                             local altGroups = ns.Alts:SearchAllRecipes(query, nil, Compat.PlayerFaction and Compat.PlayerFaction() or nil, "pool")
                             for _, ag in ipairs(altGroups or {}) do
                                 if ag.displayName and type(ag.items) == "table" and #ag.items > 0 then
-                                    altRecipesByDisp[ag.displayName:lower()] = ag.items
+                                    local dispLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(ag.displayName)) or ag.displayName:lower()
+                                    altRecipesByDisp[dispLow] = ag.items
                                 end
                             end
                         end
-                        local altItems = entry.displayName and altRecipesByDisp[entry.displayName:lower()]
+                        local eDispLow = entry.displayName and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(entry.displayName)) or entry.displayName:lower()) or nil
+                        local altItems = eDispLow and altRecipesByDisp[eDispLow]
                         if type(altItems) == "table" then
                             for _, it in ipairs(altItems) do
                                 if it and (not pf or it._profCode == pf) then
@@ -5488,7 +5492,7 @@ function Clan:MaybeTriggerLfgWatcher(item, sourceType)
     if not self:HasActiveLfgWatchers() then
         return false
     end
-    local lookupKey = item.lookupKey or (item.displayName and item.displayName:lower())
+    local lookupKey = item.lookupKey or (item.displayName and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(item.displayName)) or item.displayName:lower()))
     local displayName = item.displayName or item.lookupKey
     if not lookupKey or not displayName or displayName == "" or (Compat.IsMe and Compat.IsMe(displayName, item.guid)) then
         return false
@@ -6147,7 +6151,8 @@ function Clan:GetMotdEventSuggestion()
     if type(events) == "table" then
         for _, evt in pairs(events) do
             if type(evt) == "table" and evt.isOpen ~= false and type(evt.title) == "string" and #evt.title >= 5 then
-                if low:find(evt.title:lower(), 1, true) then
+                local eTitleLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(evt.title)) or evt.title:lower()
+                if low:find(eTitleLow, 1, true) then
                     return nil
                 end
             end
@@ -6202,12 +6207,12 @@ function Clan:GetCombinedEventsList(filterId)
         local seenTitles = {}
         for i = 1, #evts do
             if type(evts[i].title) == "string" then
-                seenTitles[evts[i].title:lower()] = true
+                seenTitles[(Compat and Compat.LowerUtf8 and Compat.LowerUtf8(evts[i].title)) or evts[i].title:lower()] = true
             end
         end
         for i = 1, #cals do
             local rawC = cals[i]
-            local tLow = type(rawC.title) == "string" and rawC.title:lower() or ""
+            local tLow = type(rawC.title) == "string" and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(rawC.title)) or rawC.title:lower()) or ""
             if tLow ~= "" and not seenTitles[tLow] then
                 seenTitles[tLow] = true
                 local c = {}
@@ -7009,7 +7014,8 @@ function Clan:GetCachedOfficialActivityInfo(aid)
     end
     local raw = Safe.Call(C_LFGList.GetActivityInfoTable, numId)
     if (self._officialActInfoCount or 0) >= 400 then
-        wipe(cache)
+        cache = {}
+        self._officialActInfoCache = cache
         self._officialActInfoCount = 0
     end
     if type(raw) ~= "table" then
@@ -9258,7 +9264,7 @@ function Clan:GetPlayerRelationshipFlags(lookupKey, rawName, guid, rawGuild)
 
     if Store.GetWatchlistTable and key then
         local wl = Store:GetWatchlistTable()
-        local firstLower = (type(firstName) == "string" and firstName ~= "") and firstName:lower() or nil
+        local firstLower = (type(firstName) == "string" and firstName ~= "") and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(firstName)) or firstName:lower()) or nil
         local wRow = wl and (wl[key] or (not hasSurname and firstLower and wl[firstLower]))
         if type(wRow) == "table" and not (cleanGuid and wRow.guid and wRow.guid ~= cleanGuid) then
             isWatchlist = true
@@ -9580,7 +9586,7 @@ function Clan:GetClanLFGList(query, dungeonsOnly, sourceFilter, roleFilter)
     if cleanRoleFilter ~= "TANK" and cleanRoleFilter ~= "HEALER" and cleanRoleFilter ~= "DPS" and cleanRoleFilter ~= "MINE" then
         cleanRoleFilter = "ALL"
     end
-    local q = (type(query) == "string" and query ~= "") and query:lower() or nil
+    local q = (type(query) == "string" and query ~= "") and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(query)) or query:lower()) or nil
     local inGrp = (Compat.IsInGroup and Compat.IsInGroup()) == true
     local curRev = self._lfgListRev or 0
     local nowClock = (GetTime and GetTime()) or 0
@@ -10213,7 +10219,7 @@ end
 
 function Clan:GetMergedGuildMembers(query, opts)
     local bucket = Store:GetClanScopeData()
-    local q = (type(query) == "string" and query ~= "") and query:lower() or nil
+    local q = (type(query) == "string" and query ~= "") and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(query)) or query:lower()) or nil
     opts = type(opts) == "table" and opts or {}
     local statusFilter = opts.statusFilter or "all"
     local rankFilter = opts.rankFilter
@@ -10638,8 +10644,7 @@ local function RecordHeardGuildEvtRelay(relayKey)
         end
     end
     if count > 120 then
-        wipe(Clan._heardGuildEvtSig)
-        Clan._heardGuildEvtSig[relayKey] = nowMono
+        Clan._heardGuildEvtSig = { [relayKey] = nowMono }
     end
 end
 
@@ -11857,7 +11862,7 @@ local function OnAddonMessage(_, _, prefix, text, chatType, sender)
         if targetName ~= "" then
             local s = ns.db and ns.db.settings
             if not s or s.spotterScoutAlert ~= false then
-                local sctKey = targetName:lower()
+                local sctKey = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(targetName)) or targetName:lower()
                 local monoSct = (GetTime and GetTime()) or time()
                 Clan.scoutAlertCooldowns = Clan.scoutAlertCooldowns or {}
                 for sk, sAt in pairs(Clan.scoutAlertCooldowns) do
@@ -11953,7 +11958,7 @@ local function OnAddonMessage(_, _, prefix, text, chatType, sender)
             Clan._heardRecipeReplies[reqId] = (Clan._heardRecipeReplies[reqId] or 0) + 1
             local rCount = 0
             for _ in pairs(Clan._heardRecipeReplies) do rCount = rCount + 1 end
-            if rCount > 40 then wipe(Clan._heardRecipeReplies) end
+            if rCount > 40 then Clan._heardRecipeReplies = {} end
         end
         if type(packedList) == "string" and packedList ~= "" then
             local recorded = 0
@@ -12250,10 +12255,11 @@ local function OnGuildChatPassive(_, _, text, sender)
     end
     local gNowTs = time()
     local prevGuildListedAt = nil
+    local shortGuildMsg = (Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanMsg, 120)) or cleanMsg:sub(1, 120)
     for i = #Clan.guildChatLFG, 1, -1 do
         local oldG = Clan.guildChatLFG[i]
         if oldG.lookupKey == parsed.lookupKey then
-            if oldG.text == cleanMsg:sub(1, 120) and (gNowTs - (oldG.listedAt or oldG.timestamp or 0)) < 180 then
+            if oldG.text == shortGuildMsg and (gNowTs - (oldG.listedAt or oldG.timestamp or 0)) < 180 then
                 prevGuildListedAt = oldG.listedAt or oldG.timestamp
             end
             table.remove(Clan.guildChatLFG, i)
@@ -12275,7 +12281,7 @@ local function OnGuildChatPassive(_, _, text, sender)
         needT = chatMeta and chatMeta.needT or nil,
         needH = chatMeta and chatMeta.needH or nil,
         needD = chatMeta and chatMeta.needD or nil,
-        text = cleanMsg:sub(1, 120),
+        text = shortGuildMsg,
         isDungeon = isDng,
         listedAt = prevGuildListedAt or gNowTs,
         timestamp = gNowTs,
@@ -12287,7 +12293,7 @@ local function OnGuildChatPassive(_, _, text, sender)
     end
     if not Compat.IsMe(parsed.displayName) then
         local actNote = (chatMeta and chatMeta.activityName) or ""
-        Clan:MaybeNotifyClanLFG(parsed.lookupKey, parsed.displayName, nil, cleanMsg:sub(1, 120), actNote, isDng, "GCHAT")
+        Clan:MaybeNotifyClanLFG(parsed.lookupKey, parsed.displayName, nil, shortGuildMsg, actNote, isDng, "GCHAT")
         Clan:MaybeTriggerLfgWatcher(gRow, "GCHAT")
     end
     QueueClanEmit(0.6)
@@ -12894,7 +12900,7 @@ function Clan:HandlePotentialLfgApplicantWhisper(text, sender, rawGuid, bnPresen
         bnetName = (bnRec and bnRec.accName) or fallbackSender
         if bnRec and bnRec.fullChar and bnRec.fullChar ~= "" then
             senderDisp = bnRec.fullChar
-            senderLk = bnRec.lookupKey or (Compat.ParseCharacterFields and Compat.ParseCharacterFields(bnRec.fullChar)) or bnRec.fullChar:lower()
+            senderLk = bnRec.lookupKey or (Compat.ParseCharacterFields and Compat.ParseCharacterFields(bnRec.fullChar)) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(bnRec.fullChar)) or bnRec.fullChar:lower())
             resolvedLvl = bnRec.charLevel
         elseif fallbackSender and fallbackSender ~= "" then
             senderDisp = fallbackSender
@@ -13649,7 +13655,7 @@ local function UpdateGuildRosterHistory()
         if rawZone and rawZone ~= "" then
             local cleanZone = rawZone:gsub("[\t\r\n]", " ")
             if cleanZone ~= "" then
-                entry.zone = cleanZone:sub(1, 36)
+                entry.zone = (Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanZone, 36)) or cleanZone:sub(1, 36)
             end
         end
         table.insert(bucket.rosterHistory, 1, entry)
@@ -13761,7 +13767,7 @@ function Clan:SyncExternalChatEvents()
     end
 end
 
-function Clan:TrimBrowseUiMemory()
+function Clan:TrimBrowseUiMemory(skipGc)
     self._allSweepGen = (self._allSweepGen or 0) + 1
     self._allSweepQueue = nil
     self._lfgListCache = nil
@@ -13816,7 +13822,7 @@ function Clan:TrimBrowseUiMemory()
             self._lfgPlayerInfoCount = recount
         end
     end
-    if ns.RequestIdleGcStep then
+    if (not skipGc) and ns.RequestIdleGcStep then
         ns:RequestIdleGcStep(120, 0.8)
     end
 end
@@ -13825,6 +13831,9 @@ function Clan:TrimRuntimeCaches(hardTrim)
     local nowEpoch = time()
     local nowMono = (GetTime and GetTime()) or 0
     local uiVisible = IsClanOrLFGVisible()
+    if (not uiVisible) and (self._lfgListCache ~= nil or self._lfgWrapperPool ~= nil or self._tooltipMembersCache ~= nil or self._scanPreSlotsScratch ~= nil) then
+        self:TrimBrowseUiMemory(true)
+    end
     if type(self.lfgAlertCooldowns) == "table" then
         for k, ts in pairs(self.lfgAlertCooldowns) do
             if (nowEpoch - (tonumber(ts) or 0)) >= 240 then

@@ -1456,7 +1456,7 @@ end
 
 local function HideAllFleeFloatingTexts()
     if WorldChatBubbles._activeFleeFloats then
-        wipe(WorldChatBubbles._activeFleeFloats)
+        WorldChatBubbles._activeFleeFloats = {}
     end
     if WorldChatBubbles._fleeFloatPool then
         for _, ff in ipairs(WorldChatBubbles._fleeFloatPool) do
@@ -1474,10 +1474,10 @@ local function HideAllFleeFloatingTexts()
 end
 
 local function ClearAllFleeBubbles()
-    wipe(fleePlateByUnit)
-    wipe(fleePlateLastFloatAt)
+    fleePlateByUnit = {}
+    fleePlateLastFloatAt = {}
     if WorldChatBubbles._activeFlees then
-        wipe(WorldChatBubbles._activeFlees)
+        WorldChatBubbles._activeFlees = {}
     end
     if WorldChatBubbles._plateFlees then
         for _, pf in pairs(WorldChatBubbles._plateFlees) do
@@ -1912,7 +1912,7 @@ function WorldChatBubbles:ShowMonsterFleeBubble(npcName, msgText, guid)
                 end
             end
             if c > 30 then
-                wipe(fleeFloatLastAt)
+                fleeFloatLastAt = {}
             end
             fleeFloatLastAt[cleanGuid] = nowMono
         end
@@ -2903,7 +2903,7 @@ function WorldChatBubbles:Init()
     end)
 
     ns.RegisterEvent(WorldChatBubbles, "PLAYER_ENTERING_WORLD", function()
-        wipe(fleeFloatLastAt)
+        fleeFloatLastAt = {}
         ClearAllFleeBubbles()
         RestoreAllBubbles()
         recentSpeech = {}

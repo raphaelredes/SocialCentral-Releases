@@ -1604,8 +1604,9 @@ function Compat.ResolveUnitFullName(unit, guidHint, existingFullName, fastOnly)
 
     if not fastOnly then
         if UnitPVPName then
-            local okPvp, pvpName = pcall(UnitPVPName, unit)
-            if okPvp and type(pvpName) == "string" and pvpName ~= "" then
+            local okPvp, rawPvp = pcall(UnitPVPName, unit)
+            local pvpName = okPvp and Safe.String(rawPvp) or nil
+            if pvpName and pvpName ~= "" then
                 local pParsed = ExtractForeverNameFromLine(pvpName, baseParsed.firstName)
                 if pParsed and pParsed.surname then
                     local saved = SaveResolved(pParsed)

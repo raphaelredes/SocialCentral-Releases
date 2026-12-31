@@ -2,8 +2,8 @@ local ADDON_NAME, ns = ...
 
 local L = ns.L
 ns.name = ADDON_NAME
-ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.67"
-if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.67" end
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "0.2.68"
+if ns.version == "" or ns.version:find("^@") then ns.version = "0.2.68" end
 ns.sessionStartedAt = ns.sessionStartedAt or time()
 ns.RELEASE_REPO = "raphaelredes/SocialCentral-Releases"
 ns.RELEASE_URL = "https://github.com/" .. ns.RELEASE_REPO .. "/releases/latest"
@@ -393,7 +393,9 @@ local DEFAULTS = {
         utilityTalentGlowEnabled = true,   -- subtle golden glow + arrow alert on Talents button when points are unspent
         utilityTrackingGlowEnabled = true, -- subtle amber glow + arrow alert on minimap Tracking button when a favorite is off
         utilityCraftBagGlowEnabled = true, -- emerald-gold glow on ready cooldown items inside open bags
+        utilityTargetThreatEnabled = true, -- centered color-coded aggro % badge inside enemy TargetFrame health bar
         utilityBuffWarnMin = 5,            -- minutes before buff expires to alert (default 5m)
+        utilityBuffAlertBoxDurationSec = 10, -- seconds before expiring-buff arrow/[X] callout box auto-hides (0 = stay visible; glow continues)
         utilityAlertsSound = true,         -- subtle chime on new utility alert (under anti-spam cooldown)
         utilityAlertsLockHUD = false,      -- lock utility alerts pill position
         utilityAlertsHideInCombat = true,  -- hide utility alerts pill completely during combat, restore after
@@ -1391,7 +1393,7 @@ local function HandleSlash(raw)
         local argLow = (type(rest) == "string") and rest:lower():match("^%s*(.-)%s*$") or ""
         local forceClean = (cmd == "memclean" or argLow == "clean" or argLow == "limpar" or argLow == "trim" or argLow == "gc")
         if forceClean and ns.RunMemoryMaintenance then
-            ns:RunMemoryMaintenance(120, false, true)
+            ns:RunMemoryMaintenance(240, false, true)
         end
         local estKB = (ns.EstimateAddonMemoryKB and ns:EstimateAddonMemoryKB()) or 0
         local realMB = nil
@@ -2510,7 +2512,7 @@ ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
         idleMaintTimerStarted = true
         if C_Timer.After then
             C_Timer.After(4.0, function()
-                ns:RunMemoryMaintenance(60, false, false)
+                ns:RunMemoryMaintenance(240, false, false)
             end)
         end
         ns._idleMaintTicker = C_Timer.NewTicker(25.0, function()
@@ -2547,10 +2549,12 @@ ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
             ns.db.settings.watchlistFalseProbeFixedV1 = true
             local wlTbl = ns.Store and ns.Store.GetWatchlistTable and ns.Store:GetWatchlistTable()
             if type(wlTbl) == "table" then
+                local nowCutoff = time() - 360
                 for _, entry in pairs(wlTbl) do
                     if type(entry) == "table" and not entry.isSessionBNet then
                         entry._needsWhoEnrich = nil
-                        if entry.source == "probe" and entry.status == "online" then
+                        local lastChk = tonumber(entry.lastCheckedAt) or tonumber(entry.checkedAt) or 0
+                        if entry.source == "probe" and entry.status == "online" and lastChk <= nowCutoff then
                             entry.status = "unknown"
                             entry._expiredOnline = nil
                             entry._staleSettled = nil
@@ -2564,10 +2568,12 @@ ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
             ns.db.settings.watchlistFalseProbeFixedV2 = true
             local wlTbl = ns.Store and ns.Store.GetWatchlistTable and ns.Store:GetWatchlistTable()
             if type(wlTbl) == "table" then
+                local nowCutoff = time() - 360
                 for _, entry in pairs(wlTbl) do
                     if type(entry) == "table" and not entry.isSessionBNet then
                         entry._needsWhoEnrich = nil
-                        if entry.source == "probe" and entry.status == "online" then
+                        local lastChk = tonumber(entry.lastCheckedAt) or tonumber(entry.checkedAt) or 0
+                        if entry.source == "probe" and entry.status == "online" and lastChk <= nowCutoff then
                             entry.status = "unknown"
                             entry._expiredOnline = nil
                             entry._staleSettled = nil
@@ -2583,17 +2589,6 @@ ns.RegisterEvent(boot, "PLAYER_ENTERING_WORLD", function()
     end
     if ns.Compat and ns.Compat.SyncRosterForeverNames then
         ns.Compat.SyncRosterForeverNames(false, true)
-    end
-    if C_Timer and C_Timer.After and type(collectgarbage) == "function" then
-        C_Timer.After(9.0, function()
-            if ns.Compat and ns.Compat.IsAddonEnabled and not ns.Compat.IsAddonEnabled() then
-                return
-            end
-            if not (InCombatLockdown and InCombatLockdown()) then
-                lastIdleGcAt = (GetTime and GetTime()) or 0
-                pcall(collectgarbage, "step", 40)
-            end
-        end)
     end
     if not (ns.Compat and ns.Compat.IsAddonEnabled) or ns.Compat.IsAddonEnabled() then
         if ns.Theme and ns.Theme.RunFirstLoadOnboarding then

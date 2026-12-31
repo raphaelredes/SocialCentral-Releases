@@ -1,0 +1,23 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Group Finder UI (On-Demand)|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Interface de Grupos (Sob Demanda)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Interfaz de Grupos (Bajo Demanda)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Interfaz de Grupos (Bajo Demanda)|r
+## Notes: Loads the Group Finder browser, bulletin board, and listing panel on demand to reduce login memory.
+## Notes-ptBR: Carrega o navegador de grupos, mural e painel de anúncios sob demanda para reduzir a memória no login.
+## Notes-esES: Carga el buscador de grupos, tablón y panel de anuncios bajo demanda para reducir la memoria al iniciar.
+## Notes-esMX: Carga el buscador de grupos, tablón y panel de anuncios bajo demanda para reducir la memoria al iniciar.
+## Author: raphaelredes
+## Version: 0.2.68
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## LoadOnDemand: 1
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+LFGPanel.lua

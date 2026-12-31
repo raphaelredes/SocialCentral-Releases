@@ -965,7 +965,7 @@ local function NoteKnownFullName(rawName, factionHint)
     local lk, firstName, disp, surname = Compat.ParseCharacterFields(rawName)
     if not lk then return end
     if surname and surname ~= "" and firstName and firstName ~= "" then
-        local firstLow = firstName:lower()
+        local firstLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(firstName)) or firstName:lower()
         Chat.knownFullByFirst = Chat.knownFullByFirst or {}
         local cur = Chat.knownFullByFirst[firstLow]
         if cur == nil then
@@ -1087,13 +1087,14 @@ local function LookupFullAltByFirst(firstName)
     if type(firstName) ~= "string" or firstName == "" then return nil end
     local altsTbl = ns.db and ns.db.alts
     if type(altsTbl) ~= "table" then return nil end
-    local wantLow = firstName:lower()
+    local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
+    local wantLow = lowerFn(firstName)
     local count, foundDisp = 0, nil
     for _, alt in pairs(altsTbl) do
         if type(alt) == "table" and type(alt.fullName) == "string" and alt.fullName ~= "" then
             if not Store or not Store.AltMatchesWorldScope or Store:AltMatchesWorldScope(alt, "pool") then
                 local _, fn, disp, sn = Compat.ParseCharacterFields(alt.fullName)
-                if fn and sn and sn ~= "" and fn:lower() == wantLow then
+                if fn and sn and sn ~= "" and lowerFn(fn) == wantLow then
                     count = count + 1
                     foundDisp = disp
                     if count > 1 then return nil end
@@ -1118,7 +1119,7 @@ local function GetMyInfo()
         if fullAlt then
             p = Compat.ParseCharacterName(fullAlt) or p
         else
-            local kf = Chat.knownFullByFirst and Chat.knownFullByFirst[p.firstName:lower()]
+            local kf = Chat.knownFullByFirst and Chat.knownFullByFirst[(Compat and Compat.LowerUtf8 and Compat.LowerUtf8(p.firstName)) or p.firstName:lower()]
             if type(kf) == "table" and kf.displayName then
                 p = Compat.ParseCharacterName(kf.displayName) or p
             end
@@ -1144,8 +1145,10 @@ local function ResolveChatSenderDisplay(rawAuthor, guidHint, fallbackDisplay)
         return parsed.displayName
     end
     if parsed and parsed.firstName then
+        local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
+        local parsedFirstLow = lowerFn(parsed.firstName)
         local fbParsed = (type(fallbackDisplay) == "string" and fallbackDisplay ~= "") and Compat.ParseCharacterName and Compat.ParseCharacterName(fallbackDisplay) or nil
-        if fbParsed and fbParsed.surname and fbParsed.surname ~= "" and fbParsed.firstName:lower() == parsed.firstName:lower() then
+        if fbParsed and fbParsed.surname and fbParsed.surname ~= "" and lowerFn(fbParsed.firstName) == parsedFirstLow then
             NoteKnownFullName(fbParsed.displayName)
             return fbParsed.displayName
         end
@@ -1162,12 +1165,11 @@ local function ResolveChatSenderDisplay(rawAuthor, guidHint, fallbackDisplay)
             return altFull
         end
         if Store and type(Store.guildRosterRanks) == "table" then
-            local wantFirst = parsed.firstName:lower()
             local matchCount, matchDisp = 0, nil
             for _, rk in pairs(Store.guildRosterRanks) do
                 if type(rk) == "table" and rk.displayName and not rk.isSelf then
                     local _, fn, _, sn = Compat.ParseCharacterFields(rk.displayName)
-                    if fn and sn and sn ~= "" and fn:lower() == wantFirst then
+                    if fn and sn and sn ~= "" and lowerFn(fn) == parsedFirstLow then
                         matchCount = matchCount + 1
                         matchDisp = rk.displayName
                         if matchCount > 1 then break end
@@ -1179,7 +1181,7 @@ local function ResolveChatSenderDisplay(rawAuthor, guidHint, fallbackDisplay)
                 return matchDisp
             end
         end
-        local kf = Chat.knownFullByFirst and Chat.knownFullByFirst[parsed.firstName:lower()]
+        local kf = Chat.knownFullByFirst and Chat.knownFullByFirst[parsedFirstLow]
         if type(kf) == "table" and kf.displayName then
             return kf.displayName
         end
@@ -2391,7 +2393,8 @@ local function RecordMessageChimeStamp(monoNow, senderKey)
         end
         if not map[senderKey] then
             if (Chat._lastChimeSenderCount or 0) >= 200 then
-                wipe(map)
+                map = {}
+                Chat.lastChimeBySender = map
                 Chat._lastChimeSenderCount = 0
             end
             Chat._lastChimeSenderCount = (Chat._lastChimeSenderCount or 0) + 1
@@ -4021,7 +4024,7 @@ local function LookupClassFromCache(lookupKey, guid)
     local altsTbl = ns.db and ns.db.alts
     if lookupKey and type(altsTbl) == "table" then
         local qLk, qFirst, _, qSurname = Compat.ParseCharacterFields(lookupKey)
-        local fLow = qFirst and qFirst:lower() or nil
+        local fLow = qFirst and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(qFirst)) or qFirst:lower()) or nil
         local fCount, fClass = 0, nil
         for _, alt in pairs(altsTbl) do
             if type(alt) == "table" and alt.classFile and not (guid and alt.guid and alt.guid ~= guid) then
@@ -4029,7 +4032,7 @@ local function LookupClassFromCache(lookupKey, guid)
                     local aLk, aFirst = Compat.ParseCharacterFields(alt.fullName or alt.name or "")
                     if qLk and aLk == qLk then
                         return alt.classFile
-                    elseif (not qSurname or qSurname == "") and fLow and aFirst and aFirst:lower() == fLow then
+                    elseif (not qSurname or qSurname == "") and fLow and aFirst and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(aFirst)) or aFirst:lower()) == fLow then
                         fCount = fCount + 1
                         fClass = alt.classFile
                     end
@@ -4119,7 +4122,7 @@ local function MatchUnitTokenLevel(unit, lk, firstLow, hasSurname, guid)
         if resolved then
             if lk and resolved.lookupKey == lk then
                 matched = true
-            elseif (not hasSurname) and firstLow and resolved.firstName and resolved.firstName:lower() == firstLow then
+            elseif (not hasSurname) and firstLow and resolved.firstName and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(resolved.firstName)) or resolved.firstName:lower()) == firstLow then
                 matched = true
             end
         end
@@ -4372,7 +4375,8 @@ do
         for _ in pairs(store) do
             count = count + 1
             if count >= 120 then
-                wipe(store)
+                store = {}
+                Chat._inlineChatWho = store
                 break
             end
         end
@@ -7329,7 +7333,7 @@ function Chat:RegisterSilentNotFoundTarget(targetName, durationSec)
         end
     end
     if count > 80 then
-        wipe(self.silentNotFoundLedger)
+        self.silentNotFoundLedger = {}
     end
     local parsed = Compat.ParseCharacterName and Compat.ParseCharacterName(targetName)
     local lk = parsed and parsed.lookupKey or nil
@@ -9627,7 +9631,7 @@ function Chat:ResolveOutgoingSenderDisplay(rawSender)
         local pRaw = Compat.ParseCharacterName(raw)
         local pMe = myDisp and Compat.ParseCharacterName(myDisp) or nil
         if pRaw and (not pRaw.surname or pRaw.surname == "") and pRaw.firstName then
-            if pMe and pMe.surname and pMe.surname ~= "" and pMe.firstName and pRaw.firstName:lower() == pMe.firstName:lower() then
+            if pMe and pMe.surname and pMe.surname ~= "" and pMe.firstName and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(pRaw.firstName)) or pRaw.firstName:lower()) == ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(pMe.firstName)) or pMe.firstName:lower()) then
                 return pMe.displayName
             end
             local fullAlt = LookupFullAltByFirst(pRaw.firstName)
@@ -9762,7 +9766,7 @@ function Chat:AreGroupRostersSameSession(membersA, membersB, gapSec, myLk)
             for _, mem in ipairs(src) do
                 local lk = (type(mem) == "table" and (mem.lk or mem.n)) or (type(mem) == "string" and mem) or nil
                 if lk and lk ~= "" then
-                    local norm = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(lk)) or lk:lower()
+                    local norm = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(lk)) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(lk)) or lk:lower())
                     if norm ~= "" and norm ~= myLk and not set[norm] then
                         set[norm] = true
                         cnt = cnt + 1
@@ -9936,8 +9940,9 @@ function Chat:CaptureCurrentGroupSnapshot(thread, ts, extraFields)
                     local _, cls = Safe.Call(_G.UnitClass, uTok)
                     local roleStr = nil
                     if _G.UnitGroupRolesAssigned then
-                        local okR, rVal = pcall(_G.UnitGroupRolesAssigned, uTok)
-                        if okR and type(rVal) == "string" and (rVal == "TANK" or rVal == "HEALER" or rVal == "DAMAGER") then
+                        local okR, rawR = pcall(_G.UnitGroupRolesAssigned, uTok)
+                        local rVal = okR and Safe.String(rawR) or nil
+                        if rVal == "TANK" or rVal == "HEALER" or rVal == "DAMAGER" then
                             roleStr = rVal
                         end
                     end
@@ -10611,16 +10616,16 @@ local function AppendMessage(thread, senderName, text, incoming, classFile, skip
         if myDisp and myDisp ~= Chat._cachedMyDispForMention then
             Chat._cachedMyDispForMention = myDisp
             local myParsed = Compat.ParseCharacterName and Compat.ParseCharacterName(myDisp)
-            local rawFn = myParsed and myParsed.firstName and myParsed.firstName:lower() or nil
+            local rawFn = myParsed and myParsed.firstName and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(myParsed.firstName)) or myParsed.firstName:lower()) or nil
             Chat._cachedMyFirstLower = (rawFn and #rawFn >= 2) and rawFn or false
         end
         local fnLow = Chat._cachedMyFirstLower
         if fnLow and fnLow ~= false then
             local rawStr = tostring(text)
-            local rawLow = rawStr:lower()
+            local rawLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(rawStr)) or rawStr:lower()
             if rawLow:find(fnLow, 1, true) then
                 local plainLow = rawStr:find("|", 1, true)
-                    and rawStr:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower()
+                    and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(rawStr:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))) or rawStr:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower())
                     or rawLow
                 local padded = " " .. plainLow:gsub("[%p]", " ") .. " "
                 if padded:find(" " .. fnLow .. " ", 1, true) or plainLow:find("@" .. fnLow, 1, true) then
@@ -13899,8 +13904,9 @@ local function SyncActiveCharacterOnThread(t, activeDisp, activeClass, activeFac
     local p = Compat.ParseCharacterName(activeDisp)
     if not p or not p.lookupKey then return false end
     local curTarget = t.targetName and Compat.ParseCharacterName(t.targetName) or nil
+    local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
     if curTarget and curTarget.surname and curTarget.surname ~= "" and (not p.surname or p.surname == "")
-        and curTarget.firstName and p.firstName and curTarget.firstName:lower() == p.firstName:lower()
+        and curTarget.firstName and p.firstName and lowerFn(curTarget.firstName) == lowerFn(p.firstName)
     then
         return false
     end
@@ -14426,7 +14432,8 @@ local function FindLinkedDirectThread(parsed, bnetAccountID)
             end
             if (not parsed.surname) and rec.targetDisplay and parsed.firstName then
                 local _, rFirst = Compat.ParseCharacterFields(rec.targetDisplay)
-                if rFirst and rFirst:lower() == parsed.firstName:lower() then
+                local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
+                if rFirst and lowerFn(rFirst) == lowerFn(parsed.firstName) then
                     return recThread
                 end
             end
@@ -14451,7 +14458,7 @@ local function FindLinkedDirectThread(parsed, bnetAccountID)
         local wThread = Chat.threads["w:" .. parsed.lookupKey]
         if wThread then return wThread end
 
-        local firstLow = parsed.firstName and parsed.firstName:lower()
+        local firstLow = parsed.firstName and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(parsed.firstName)) or parsed.firstName:lower()) or nil
         if (not parsed.surname) and firstLow and Chat.knownFullByFirst then
             local kf = Chat.knownFullByFirst[firstLow]
             if type(kf) == "table" and kf.lookupKey then
@@ -14517,7 +14524,7 @@ local function FindLinkedDirectThread(parsed, bnetAccountID)
                     if tLk == parsed.lookupKey then
                         return t
                     end
-                    if (not parsed.surname or not tSurname) and firstLow and tFirst and tFirst:lower() == firstLow then
+                    if (not parsed.surname or not tSurname) and firstLow and tFirst and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(tFirst)) or tFirst:lower()) == firstLow then
                         firstCount = firstCount + 1
                         firstThread = t
                         if (t.unread or 0) > 0 then
@@ -14709,7 +14716,7 @@ end
 
 local function MergeSingleFirstThreadInto(canonThread, firstName)
     if not (canonThread and firstName and firstName ~= "") then return end
-    local oldKey = "w:" .. firstName:lower()
+    local oldKey = "w:" .. ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(firstName)) or firstName:lower())
     if oldKey == canonThread.key then return end
     local oldThread = Chat.threads[oldKey]
     if oldThread and oldThread ~= canonThread and oldThread.kind == "WHISPER" then
@@ -14801,7 +14808,7 @@ function Chat:ConsolidatePlayerThreads(silent)
         metaByKey[k] = {
             parsed = p,
             lookupKey = lk,
-            firstLow = p and p.firstName and p.firstName:lower() or nil,
+            firstLow = p and p.firstName and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(p.firstName)) or p.firstName:lower()) or nil,
             hasSurname = (p and p.surname ~= nil and p.surname ~= "") == true,
             bnetId = effBnetId,
         }
@@ -15183,13 +15190,13 @@ function Chat:EnsureBNetWhisperThreadByTarget(rawTarget)
     if not clean then return nil end
     clean = clean:gsub("[%c]", ""):gsub("^%s*(.-)%s*$", "%1")
     if clean == "" then return nil end
-    local wantLow = clean:lower()
+    local wantLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(clean)) or clean:lower()
     if type(self.threads) == "table" then
         for tKey, tr in pairs(self.threads) do
             if type(tr) == "table" and tr.kind == "BN_WHISPER" then
-                local t1 = type(tr.title) == "string" and tr.title:lower() or ""
-                local t2 = type(tr.targetName) == "string" and tr.targetName:lower() or ""
-                local t3 = type(tr.bnetName) == "string" and tr.bnetName:lower() or ""
+                local t1 = type(tr.title) == "string" and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(tr.title)) or tr.title:lower()) or ""
+                local t2 = type(tr.targetName) == "string" and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(tr.targetName)) or tr.targetName:lower()) or ""
+                local t3 = type(tr.bnetName) == "string" and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(tr.bnetName)) or tr.bnetName:lower()) or ""
                 if t1 == wantLow or t2 == wantLow or t3 == wantLow then
                     return tKey
                 end
@@ -15201,8 +15208,8 @@ function Chat:EnsureBNetWhisperThreadByTarget(rawTarget)
     local matchedRec = nil
     for _, rec in pairs(cache.anyById) do
         if type(rec) == "table" then
-            local aName = type(rec.accName) == "string" and rec.accName:lower() or ""
-            local fChar = type(rec.fullChar) == "string" and rec.fullChar:lower() or ""
+            local aName = type(rec.accName) == "string" and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(rec.accName)) or rec.accName:lower()) or ""
+            local fChar = type(rec.fullChar) == "string" and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(rec.fullChar)) or rec.fullChar:lower()) or ""
             if aName == wantLow
                 or tostring(rec.accId or "") == clean
                 or (fChar ~= "" and fChar == wantLow)
@@ -15364,11 +15371,12 @@ local function RemoveRoomMemberFromState(roomId, room, memParsed, parsedSender, 
 
     -- Handle bare FirstName replies on Forever when the room holds a single "FirstName Surname" entry.
     if memParsed and (not memParsed.surname) and memParsed.firstName and type(room.members) == "table" and not removedKeys[memParsed.lookupKey] then
-        local wantFirst = memParsed.firstName:lower()
+        local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
+        local wantFirst = lowerFn(memParsed.firstName)
         local matchKey, matchCount = nil, 0
         for mk, mDisp in pairs(room.members) do
             local _, mFirst = Compat.ParseCharacterFields(mDisp or mk)
-            if mFirst and mFirst:lower() == wantFirst then
+            if mFirst and lowerFn(mFirst) == wantFirst then
                 matchKey = mk
                 matchCount = matchCount + 1
                 if matchCount > 1 then break end
@@ -15610,8 +15618,9 @@ function Chat:BuildThreadCopyText(threadKey, includePairHeaders)
                     if Compat.ParseCharacterFields then
                         sLk, sFirst = Compat.ParseCharacterFields(entry.sender)
                     end
-                    sLk = sLk or tostring(entry.sender):lower()
-                    local tLk = tostring(entry.targetChar):lower()
+                    local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
+                    sLk = sLk or lowerFn(tostring(entry.sender))
+                    local tLk = lowerFn(tostring(entry.targetChar))
                     if Compat.ParseCharacterFields then
                         local tRes = Compat.ParseCharacterFields(entry.targetChar)
                         if tRes and tRes ~= "" then
@@ -15924,7 +15933,8 @@ function Chat:EnsureWhisperThread(rawTarget, classFile)
     local targetForEnsure = parsed.displayName
     if existing and existing.targetName and existing.targetName ~= "" then
         local eLk, eFirst, _, eSur = Compat.ParseCharacterFields(existing.targetName)
-        if eLk == parsed.lookupKey or (eFirst and parsed.firstName and eFirst:lower() == parsed.firstName:lower() and parsed.surname and not eSur) then
+        local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
+        if eLk == parsed.lookupKey or (eFirst and parsed.firstName and lowerFn(eFirst) == lowerFn(parsed.firstName) and parsed.surname and not eSur) then
             targetForEnsure = parsed.displayName
         else
             targetForEnsure = existing.targetName
@@ -16149,7 +16159,7 @@ local function RecordResolvedWhisperTarget(lookupKey, rawSender)
     for _ in pairs(Chat.resolvedWhisperTargets) do
         count = count + 1
         if count >= 400 then
-            wipe(Chat.resolvedWhisperTargets)
+            Chat.resolvedWhisperTargets = {}
             break
         end
     end
@@ -16250,7 +16260,7 @@ local function TrackSentWhisperCandidates(trackKey, lookupKey, sentList, monoNow
         end
     end
     if wcCount >= 80 then
-        wipe(Chat.lastWhisperCandidates)
+        Chat.lastWhisperCandidates = {}
     end
     Chat.lastWhisperCandidates[trackKey] = {
         candidates = sentList,
@@ -16268,7 +16278,7 @@ local function TrackSentWhisperCandidates(trackKey, lookupKey, sentList, monoNow
             end
         end
         if count > 80 then
-            wipe(Chat.silentNotFoundLedger)
+            Chat.silentNotFoundLedger = {}
         end
         local isWatchProbe = (type(trackKey) == "string" and trackKey:sub(1, 7) == "wprobe:")
         local exp = now + ((isWatchProbe or isSilentAddonPacket) and 45.0 or 12.0)
@@ -18003,7 +18013,7 @@ function Chat:ScheduleMessage(opts)
         threadKey = threadKey,
         targetDisplay = Chat._ext.SanitizeQuoteSingleLine(targetDisp or threadKey, 40),
         targetLookupKey = targetLk,
-        text = cleanText:sub(1, 240),
+        text = (Compat.TruncateUtf8 and Compat.TruncateUtf8(cleanText, 240)) or cleanText:sub(1, 240),
         createdAt = time(),
         dueAt = dueAt,
         triggerType = triggerType,
@@ -18181,7 +18191,8 @@ function Chat:UpdateScheduledMessage(schedId, newText, newDueAt, newRepeatRule, 
     local rec = self:_FindScheduledRecord(schedId)
     if not rec then return false end
     if type(newText) == "string" and Compat.Trim(newText) ~= "" then
-        rec.text = Compat.Trim(newText):sub(1, 240)
+        local trimmedNew = Compat.Trim(newText)
+        rec.text = (Compat.TruncateUtf8 and Compat.TruncateUtf8(trimmedNew, 240)) or trimmedNew:sub(1, 240)
     end
     local optsTbl = type(newOpts) == "table" and newOpts or nil
     if optsTbl and type(optsTbl.triggerType) == "string" and optsTbl.triggerType ~= "" then
@@ -18306,19 +18317,19 @@ function Chat:SyncScheduleTimer()
     if not (C_Timer and C_Timer.NewTimer) then return end
     local earliestDue = nil
     local nowTs = time()
-    local lists = { Chat._ext.GetScopedArray("chatScheduled"), self._sessionScheduled }
-    for _, list in ipairs(lists) do
-        if type(list) == "table" then
-            for _, rec in ipairs(list) do
-                if type(rec) == "table" and rec.status == "pending" and rec.triggerType == "time" then
-                    local d = tonumber(rec.dueAt) or 0
-                    if d > 0 and ((not earliestDue) or d < earliestDue) then
-                        earliestDue = d
-                    end
+    local function ScanScheduledList(list)
+        if type(list) ~= "table" then return end
+        for _, rec in ipairs(list) do
+            if type(rec) == "table" and rec.status == "pending" and rec.triggerType == "time" then
+                local d = tonumber(rec.dueAt) or 0
+                if d > 0 and ((not earliestDue) or d < earliestDue) then
+                    earliestDue = d
                 end
             end
         end
     end
+    ScanScheduledList(Chat._ext.GetScopedArray("chatScheduled"))
+    ScanScheduledList(self._sessionScheduled)
     if earliestDue then
         local delay = math.max(0.5, math.min(3600, earliestDue - nowTs + 0.25))
         self._scheduleTimer = C_Timer.NewTimer(delay, function()
@@ -19079,11 +19090,11 @@ function Chat:ClearTemporaryOffline(threadKey)
     return cleared
 end
 
-function Chat:RecordCharacterPresence(lookupKey, isOnline, sourceTag, displayName)
-    if isOnline == true and sourceTag == "probe" then
+function Chat:RecordCharacterPresence(lookupKey, isOnline, sourceTag, displayName, verifiedTwoPass)
+    if isOnline == true and sourceTag == "probe" and verifiedTwoPass ~= true then
         return false
     end
-    local lk = (type(lookupKey) == "string" and lookupKey ~= "") and lookupKey:lower() or nil
+    local lk = (type(lookupKey) == "string" and lookupKey ~= "") and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(lookupKey)) or lookupKey:lower()) or nil
     if not lk and type(displayName) == "string" and displayName ~= "" and Compat.ParseCharacterFields then
         lk = Compat.ParseCharacterFields(displayName)
     end
@@ -19108,7 +19119,10 @@ function Chat:RecordCharacterPresence(lookupKey, isOnline, sourceTag, displayNam
             self.sessionOfflineChars[lk] = nil
         end
         if Store and Store.RecordSessionOnline then
-            Store:RecordSessionOnline(displayName or lk, { source = sourceTag or "chat" })
+            Store:RecordSessionOnline(displayName or lk, {
+                source = sourceTag or "chat",
+                verifiedTwoPass = (verifiedTwoPass == true),
+            })
         end
     else
         if self.seenOnlineChars then
@@ -19367,7 +19381,7 @@ function Chat:GetThreadPresenceStatus(threadKey)
 
     local isGuildOff = Store and Store.guildOfflineByLookup and Store.guildOfflineByLookup[lk] == true
     local isFriendOff = dirRow and dirRow.sources and dirRow.sources.friend == true and dirRow.friendOnline ~= true
-    local liveChatAt = (type(chatRec) == "table" and chatRec.online == true and chatRec.source ~= "probe") and chatAt or 0
+    local liveChatAt = (type(chatRec) == "table" and chatRec.online == true) and chatAt or 0
     if (isGuildOff or isFriendOff)
         and (not seenAt or (nowEpoch - seenAt) > 25)
         and (liveChatAt <= 0 or (nowEpoch - liveChatAt) > 25)
@@ -19384,7 +19398,8 @@ function Chat:GetThreadPresenceStatus(threadKey)
         local wlEntry = wl and wl[lk]
         if wlEntry then
             local wlChecked = tonumber(wlEntry.lastChecked or wlEntry.lastSeen or 0) or 0
-            if wlEntry.status == "online" and wlEntry.source ~= "probe" and wlChecked >= liveChatAt
+            if wlEntry.status == "online" and wlChecked >= liveChatAt
+                and (wlEntry.source ~= "probe" or (nowEpoch - wlChecked) <= 360)
                 and not isSessionOffNow
                 and not (Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(lk, wlChecked))
             then
@@ -19408,10 +19423,12 @@ function Chat:GetThreadPresenceStatus(threadKey)
     local peerRec = self.sessionPeers and self.sessionPeers[lk]
     local peerVerifiedAt = (type(peerRec) == "table" and tonumber(peerRec.verifiedAt)) or 0
     local bestOnAt = math.max(liveChatAt, seenAt or 0, peerVerifiedAt)
-    if bestOnAt > 0 and (nowEpoch - bestOnAt) <= 180
+    if bestOnAt > 0 and (nowEpoch - bestOnAt) <= 360
         and not (Store and Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(lk, bestOnAt))
     then
-        local onSrc = (peerVerifiedAt >= math.max(liveChatAt, seenAt or 0) and L["Live check"]) or L["Whisper"]
+        local onSrc = (type(chatRec) == "table" and chatRec.online == true and chatRec.source == "probe" and L["Periodic check"])
+            or (peerVerifiedAt >= math.max(liveChatAt, seenAt or 0) and L["Live check"])
+            or L["Whisper"]
         return Chat:_MakePresenceResult(ResolveOnlineStatusKey(), onSrc, bestOnAt, isProbingNow, true, false)
     end
 
@@ -19485,7 +19502,7 @@ function Chat:GetCharacterPresenceStatus(rawNameOrKey)
 
     local isGuildOff = Store and Store.guildOfflineByLookup and Store.guildOfflineByLookup[lk] == true
     local isFriendOff = dirRow and dirRow.sources and dirRow.sources.friend == true and dirRow.friendOnline ~= true
-    local liveChatAt = (type(chatRec) == "table" and chatRec.online == true and chatRec.source ~= "probe") and chatAt or 0
+    local liveChatAt = (type(chatRec) == "table" and chatRec.online == true) and chatAt or 0
     if (isGuildOff or isFriendOff)
         and (not seenAt or (nowEpoch - seenAt) > 25)
         and (liveChatAt <= 0 or (nowEpoch - liveChatAt) > 25)
@@ -19502,7 +19519,8 @@ function Chat:GetCharacterPresenceStatus(rawNameOrKey)
         local wlEntry = wl and wl[lk]
         if wlEntry then
             local wlChecked = tonumber(wlEntry.lastChecked or wlEntry.lastSeen or 0) or 0
-            if wlEntry.status == "online" and wlEntry.source ~= "probe" and wlChecked >= liveChatAt
+            if wlEntry.status == "online" and wlChecked >= liveChatAt
+                and (wlEntry.source ~= "probe" or (nowEpoch - wlChecked) <= 360)
                 and not isSessionOffNow
                 and not (Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(lk, wlChecked))
             then
@@ -19526,10 +19544,12 @@ function Chat:GetCharacterPresenceStatus(rawNameOrKey)
     local peerRec = self.sessionPeers and self.sessionPeers[lk]
     local peerVerifiedAt = (type(peerRec) == "table" and tonumber(peerRec.verifiedAt)) or 0
     local bestOnAt = math.max(liveChatAt, seenAt or 0, peerVerifiedAt)
-    if bestOnAt > 0 and (nowEpoch - bestOnAt) <= 180
+    if bestOnAt > 0 and (nowEpoch - bestOnAt) <= 360
         and not (Store and Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(lk, bestOnAt))
     then
-        local onSrc = (peerVerifiedAt >= math.max(liveChatAt, seenAt or 0) and L["Live check"]) or L["Whisper"]
+        local onSrc = (type(chatRec) == "table" and chatRec.online == true and chatRec.source == "probe" and L["Periodic check"])
+            or (peerVerifiedAt >= math.max(liveChatAt, seenAt or 0) and L["Live check"])
+            or L["Whisper"]
         return Chat:_MakePresenceResult("online", onSrc, bestOnAt, isProbingNow, true, false)
     end
 
@@ -19562,11 +19582,12 @@ function Chat:MarkPeerVerified(targetChar, bnetGameAccId, versionStr, sourceTag,
         -- Reconcile Forever "FirstName" addon replies against open/recently probed "FirstName Surname" threads
         -- (both WHISPER and BN_WHISPER threads).
         if not parsed.surname then
-            local firstLower = parsed.firstName:lower()
+            local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
+            local firstLower = lowerFn(parsed.firstName)
             for tKey, t in pairs(self.threads) do
                 if type(t) == "table" and (t.kind == "WHISPER" or t.kind == "BN_WHISPER") then
                     local tParsed = Compat.ParseCharacterName(t.targetName or (t.kind == "WHISPER" and t.title) or "")
-                    if tParsed and tParsed.lookupKey ~= parsed.lookupKey and tParsed.firstName:lower() == firstLower then
+                    if tParsed and tParsed.lookupKey ~= parsed.lookupKey and lowerFn(tParsed.firstName) == firstLower then
                         local recentProbe = self.probeSentAt and self.probeSentAt[tKey] and ((monoNow - self.probeSentAt[tKey]) <= 25)
                         if (self.pendingProbes and self.pendingProbes[tKey]) or (self.pendingOfficialOpen and self.pendingOfficialOpen[tKey]) or self.activeThreadKey == tKey or recentProbe then
                             if not seenKeys[tParsed.lookupKey] then
@@ -20170,7 +20191,7 @@ function Chat:IsPlayerAddonConfirmed(targetOrKey, bnetAccountID)
             normKey = Compat.ParseCharacterFields(targetOrKey)
         end
         if not normKey or normKey == "" then
-            normKey = targetOrKey:lower()
+            normKey = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(targetOrKey)) or targetOrKey:lower()
         end
         local isSessUnverified = (self.sessionUnverifiedPeers and self.sessionUnverifiedPeers[normKey] == true)
         if self:IsLookupKeyVerified(normKey) or ((not isSessUnverified) and self:GetSavedPeerRecord(normKey) ~= nil) then
@@ -20200,7 +20221,7 @@ function Chat:GetKnownAddonPeersList()
 
     local function UpsertPeer(rawKey, rawName, ver, lastSeenAt, verifiedNow, sourceTag, classHint)
         local parsed = (Compat and Compat.ParseCharacterName) and Compat.ParseCharacterName(rawName or rawKey) or nil
-        local lk = (parsed and parsed.lookupKey) or (type(rawKey) == "string" and rawKey:lower()) or nil
+        local lk = (parsed and parsed.lookupKey) or (type(rawKey) == "string" and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(rawKey)) or rawKey:lower())) or nil
         if not lk or lk == "" then return end
         local disp = (parsed and parsed.displayName and parsed.displayName ~= "" and parsed.displayName) or rawName or rawKey
         if not disp or disp == "" or (Compat and Compat.IsPlaceholderUnitName and Compat.IsPlaceholderUnitName(disp)) then
@@ -20546,6 +20567,12 @@ local function TryDirectOfficialSend(self, t, threadKey, cleanText, isHardwareEv
     if not cleanText or cleanText == "" then
         return false
     end
+    if self.IsEmoteSlashText and self:IsEmoteSlashText(cleanText) then
+        return false
+    end
+    if self.IsCustomEmoteSlashText and self:IsCustomEmoteSlashText(cleanText) then
+        return false
+    end
     if not CanRunDirectOfficialSend(isHardwareEvent) then
         return false
     end
@@ -20820,6 +20847,9 @@ function Chat:OpenOfficialChatForThread(threadKey, optionalDraft, isHardwareEven
     local clean = (Compat.CleanChatMessage and Compat.CleanChatMessage(optionalDraft)) or Compat.CleanInput(optionalDraft) or ""
     if clean ~= "" and self.StripRichFormattingForOfficial then
         clean = self:StripRichFormattingForOfficial(clean)
+    end
+    if clean ~= "" and ((self.IsEmoteSlashText and self:IsEmoteSlashText(clean)) or (self.IsCustomEmoteSlashText and self:IsCustomEmoteSlashText(clean))) then
+        return self:ExecuteSlashCommand(clean, isHardwareEvent)
     end
     if clean ~= "" and TryDirectOfficialSend(self, t, threadKey, clean, isHardwareEvent) then
         return true, "sent"
@@ -21150,7 +21180,7 @@ function Chat:ProbePeerAddon(threadKey, force)
             end
         end
         if pcCount >= 80 then
-            wipe(self.lastProbeCandidate)
+            self.lastProbeCandidate = {}
         end
         self.lastProbeCandidate[threadKey] = { candidate = errOrCand, at = monoNow }
     end
@@ -21354,6 +21384,7 @@ function Chat:QueueLoginBNetDiscovery()
 end
 
 function Chat:AbortPendingPresenceProbes()
+    self._presenceProbeEpoch = (self._presenceProbeEpoch or 0) + 1
     if self.pendingPresenceProbes then
         wipe(self.pendingPresenceProbes)
     end
@@ -21373,7 +21404,7 @@ function Chat:HasChatThreadForLookup(lookupKey)
     if self.threads["w:" .. lookupKey] then
         return true
     end
-    for _, key in ipairs({ ns.QuickReply and ns.QuickReply.activeKey, self.activeThreadKey }) do
+    local function MatchesThreadLookup(key)
         local t = key and self.threads[key]
         if type(t) == "table" and (t.kind == "WHISPER" or t.kind == "BN_WHISPER") then
             local raw = t.targetName or t.title
@@ -21384,6 +21415,13 @@ function Chat:HasChatThreadForLookup(lookupKey)
                 end
             end
         end
+        return false
+    end
+    if MatchesThreadLookup(ns.QuickReply and ns.QuickReply.activeKey) then
+        return true
+    end
+    if MatchesThreadLookup(self.activeThreadKey) then
+        return true
     end
     return false
 end
@@ -21696,9 +21734,10 @@ function Chat:IsPeerConfirmedOnline(lookupKey, maxAgeSec)
     if peerRec and peerRec.verifiedAt and (nowEpoch - peerRec.verifiedAt) <= window then
         return true
     end
-    if type(chatRec) == "table" and chatRec.online == true and chatRec.source ~= "probe" then
+    if type(chatRec) == "table" and chatRec.online == true then
         local cAt = tonumber(chatRec.checkedAt) or 0
-        if cAt > 0 and (nowEpoch - cAt) <= window then
+        local probeWin = (chatRec.source == "probe") and math.min(window, 360) or window
+        if cAt > 0 and (nowEpoch - cAt) <= probeWin then
             return true
         end
     end
@@ -21997,11 +22036,34 @@ function Chat:SyncPresenceProbeTicker()
     end
     local list = (watchAllowed and pMode ~= "off") and Store and Store.GetWatchlistTable and Store:GetWatchlistTable() or nil
     local hasList = (type(list) == "table" and next(list) ~= nil)
+    local hasSavedFavs = false
+    if (not hasList) and watchAllowed and pMode ~= "off" and Store and (not ns.db or not ns.db.settings or ns.db.settings.watchlistIncludeGameFriends ~= false) then
+        local smTbl = Store.GetSocialMetaTable and Store:GetSocialMetaTable() or nil
+        if type(smTbl) == "table" then
+            for _, rec in pairs(smTbl) do
+                if type(rec) == "table" and rec.favorite == true then
+                    hasSavedFavs = true
+                    break
+                end
+            end
+        end
+        if not hasSavedFavs then
+            local fpTbl = Store.GetFriendPresenceTable and Store:GetFriendPresenceTable() or nil
+            if type(fpTbl) == "table" then
+                for _, rec in pairs(fpTbl) do
+                    if type(rec) == "table" and rec.favorite == true then
+                        hasSavedFavs = true
+                        break
+                    end
+                end
+            end
+        end
+    end
     local hasChat = chatAllowed and self:HasOpenChatPresenceWork()
     local hasPending = (type(self.pendingPresenceProbes) == "table" and next(self.pendingPresenceProbes) ~= nil)
     local hasUrgent = (type(self.urgentPresenceQueue) == "table" and #self.urgentPresenceQueue > 0)
     local hasLoginPrio = (pMode ~= "off") and self:HasLoginPriorityWork()
-    if not (hasList or hasChat or hasPending or hasUrgent or hasLoginPrio) then
+    if not (hasList or hasSavedFavs or hasChat or hasPending or hasUrgent or hasLoginPrio) then
         self:StopPresenceProbeTicker()
         return
     end
@@ -22085,8 +22147,32 @@ function Chat:StepPresenceProbes()
 
     local list = (watchAllowed and pMode ~= "off") and Store and Store.GetWatchlistTable and Store:GetWatchlistTable() or nil
     local hasWatchList = (type(list) == "table" and next(list) ~= nil)
+    local includeSavedFavs = (watchAllowed and pMode ~= "off") and (not ns.db or not ns.db.settings or ns.db.settings.watchlistIncludeGameFriends ~= false)
+    local hasSavedFavs = false
+    if includeSavedFavs and Store then
+        local smTbl = Store.GetSocialMetaTable and Store:GetSocialMetaTable() or nil
+        if type(smTbl) == "table" then
+            for _, rec in pairs(smTbl) do
+                if type(rec) == "table" and rec.favorite == true then
+                    hasSavedFavs = true
+                    break
+                end
+            end
+        end
+        if not hasSavedFavs then
+            local fpTbl = Store.GetFriendPresenceTable and Store:GetFriendPresenceTable() or nil
+            if type(fpTbl) == "table" then
+                for _, rec in pairs(fpTbl) do
+                    if type(rec) == "table" and rec.favorite == true then
+                        hasSavedFavs = true
+                        break
+                    end
+                end
+            end
+        end
+    end
     local hasChatWork = chatAllowed and self:HasOpenChatPresenceWork() == true
-    if (not hasPending) and (not hasUrgent) and (not hasLoginPrio) and (not hasWatchList) and (not hasChatWork) then
+    if (not hasPending) and (not hasUrgent) and (not hasLoginPrio) and (not hasWatchList) and (not hasSavedFavs) and (not hasChatWork) then
         self:StopPresenceProbeTicker()
         return false
     end
@@ -22115,7 +22201,7 @@ function Chat:StepPresenceProbes()
             return true, "group"
         end
         local bInfo = ns.Social and ns.Social.GetBNetLinkInfo and ns.Social:GetBNetLinkInfo(lk)
-        if bInfo and bInfo.isBNet and bInfo.online == true and bInfo.activeLookupKey and bInfo.activeLookupKey ~= lk then
+        if bInfo and bInfo.isBNet and bInfo.isDirectSessionBNetChar == true and bInfo.online == true and bInfo.activeLookupKey and bInfo.activeLookupKey ~= lk then
             local isAct = (bInfo.activeLookupKeys and bInfo.activeLookupKeys[lk] == true)
             if not isAct then
                 return true, "bnet"
@@ -22124,6 +22210,8 @@ function Chat:StepPresenceProbes()
         return false, nil
     end
 
+    local curProbeEpoch = self._presenceProbeEpoch or 0
+    local curThrottleCount = (ns.Clan and ns.Clan.throttledCount) or 0
     for lk, pRec in pairs(self.pendingPresenceProbes) do
         if type(pRec) == "table" then
             if pRec.bnetOnly == true then
@@ -22133,6 +22221,8 @@ function Chat:StepPresenceProbes()
             else
                 local isAuthOff, authOffSrc = IsAuthoritativeOffline(lk, pRec.displayName)
                 local wlOpts = (pRec.suppressAlert == true) and { suppressAlert = true } or nil
+                local epochOk = (pRec.probeEpoch == curProbeEpoch)
+                local noThrottleHit = (curThrottleCount == (pRec.startThrottleCount or curThrottleCount))
                 if isAuthOff then
                     self.pendingPresenceProbes[lk] = nil
                     local presChanged = self:RecordCharacterPresence(lk, false, authOffSrc or "probe", pRec.displayName)
@@ -22145,48 +22235,94 @@ function Chat:StepPresenceProbes()
                     if presChanged or pRec.isChat or self:HasChatThreadForLookup(lk) then
                         ns:Emit("CHAT_UPDATED")
                     end
+                    if watchAllowed then
+                        ns:Emit("WATCHLIST_UPDATED")
+                    end
                     if ns.Social and ns.Social.QueueScan then
                         ns.Social:QueueScan(0.25)
                     end
-                elseif (pRec.pass or 1) == 1 and (monoNow - (pRec.sentAt or 0)) >= 4.2 then
-                    if pMode == "smart" or pRec.isChat or pRec.isKnownAddonPeer then
-                        pRec.pass = 2
-                        pRec.passSentAt = monoNow
+                elseif pRec.abortedByNotFound or pRec.notifiedOffline or not epochOk or not noThrottleHit then
+                    self.pendingPresenceProbes[lk] = nil
+                elseif (pRec.pass or 1) == 1 and (monoNow - (pRec.sentAt or 0)) >= 5.5 then
+                    if pMode == "smart" and pRec.pass1SentOk == true then
                         local payload2 = self:BuildDirectPresencePayload("DPING")
-                        SendRoomPacket(pRec.displayName, nil, payload2, 0, {
+                        local ok2 = SendRoomPacket(pRec.displayName, nil, payload2, 0, {
                             allowBNet = false,
                             sendAllCandidates = false,
                             forceAllCandidates = false,
                             trackCandidateKey = "wprobe:" .. lk,
                         })
+                        if ok2 then
+                            pRec.pass = 2
+                            pRec.pass2SentOk = true
+                            pRec.passSentAt = monoNow
+                            self.lastPresenceProbeSentAt = monoNow
+                            lastOut = monoNow
+                            if not pRec.isChat and not pRec.bnetOnly then
+                                self.lastWatchProbeSentAt = monoNow
+                            end
+                            if C_Timer and C_Timer.After then
+                                local pRef = pRec
+                                local pLk = lk
+                                C_Timer.After(8.7, function()
+                                    if Chat.pendingPresenceProbes and Chat.pendingPresenceProbes[pLk] == pRef then
+                                        Chat:StepPresenceProbes()
+                                    end
+                                end)
+                            end
+                        else
+                            self.pendingPresenceProbes[lk] = nil
+                        end
                     else
                         self.pendingPresenceProbes[lk] = nil
                     end
-                elseif (pRec.pass or 1) >= 2 and (monoNow - (pRec.passSentAt or pRec.sentAt or 0)) >= 7.3 then
+                elseif (pRec.pass or 1) >= 2 and (monoNow - (pRec.passSentAt or pRec.sentAt or 0)) >= 8.5 then
                     self.pendingPresenceProbes[lk] = nil
-                    -- Never mark online from a silent probe timeout (missing "No player named" may be server rate-limit or lost error).
-                    -- Only DPONG/addon replies or positive roster//who confirmations establish online status.
-                    local presChanged = false
-                    if self.chatPresenceState and self.chatPresenceState[lk]
-                        and self.chatPresenceState[lk].online == true
-                        and self.chatPresenceState[lk].source == "probe"
-                    then
-                        self.chatPresenceState[lk] = nil
-                        presChanged = true
-                    end
-                    local wlTbl = (watchAllowed and Store and Store.GetWatchlistTable) and Store:GetWatchlistTable() or nil
-                    local curEntry = wlTbl and wlTbl[lk]
-                    if curEntry and curEntry.status == "online" and curEntry.source == "probe" and Store.SyncWatchlistObservation then
-                        Store:SyncWatchlistObservation(pRec.displayName, {
-                            status = "unknown",
-                            source = nil,
-                        }, { suppressAlert = true })
-                    end
-                    if presChanged or pRec.isChat or self:HasChatThreadForLookup(lk) then
-                        ns:Emit("CHAT_UPDATED")
-                    end
-                    if ns.Social and ns.Social.QueueScan then
-                        ns.Social:QueueScan(0.25)
+                    local sessOffSince = Store and Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(lk, pRec.sentWallAt or 0)
+                    local canConfirmOnline = (pMode == "smart")
+                        and (pRec.pass1SentOk == true)
+                        and (pRec.pass2SentOk == true)
+                        and (not pRec.notifiedOffline)
+                        and (not pRec.abortedByNotFound)
+                        and epochOk
+                        and noThrottleHit
+                        and (not sessOffSince)
+                    if canConfirmOnline then
+                        local presChanged = self:RecordCharacterPresence(lk, true, "probe", pRec.displayName, true)
+                        if Store and Store.TouchFriendPresence then
+                            Store:TouchFriendPresence(lk, { seenNow = true })
+                        end
+                        if watchAllowed and Store and Store.SyncWatchlistObservation then
+                            Store:SyncWatchlistObservation(pRec.displayName, {
+                                online = true,
+                                source = "probe",
+                                verifiedTwoPass = true,
+                            }, wlOpts)
+                        end
+                        if presChanged or pRec.isChat or self:HasChatThreadForLookup(lk) then
+                            ns:Emit("CHAT_UPDATED")
+                        end
+                        if watchAllowed then
+                            ns:Emit("WATCHLIST_UPDATED")
+                        end
+                        if ns.Social and ns.Social.QueueScan then
+                            ns.Social:QueueScan(0.25)
+                        end
+                    else
+                        local presChanged = false
+                        if self.chatPresenceState and self.chatPresenceState[lk]
+                            and self.chatPresenceState[lk].online == true
+                            and self.chatPresenceState[lk].source == "probe"
+                        then
+                            self.chatPresenceState[lk] = nil
+                            presChanged = true
+                        end
+                        if presChanged or pRec.isChat or self:HasChatThreadForLookup(lk) then
+                            ns:Emit("CHAT_UPDATED")
+                        end
+                        if ns.Social and ns.Social.QueueScan then
+                            ns.Social:QueueScan(0.25)
+                        end
                     end
                 end
             end
@@ -22199,7 +22335,7 @@ function Chat:StepPresenceProbes()
         return false
     end
 
-    if (not hasUrgent) and (not hasLoginPrio) and (not hasWatchList) and (not hasChatWork) then
+    if (not hasUrgent) and (not hasLoginPrio) and (not hasWatchList) and (not hasSavedFavs) and (not hasChatWork) then
         return false
     end
 
@@ -22354,7 +22490,7 @@ function Chat:StepPresenceProbes()
                     tier = 1
                 end
             elseif not lastAt or statusStr == "unknown" or isStaleSettled then
-                if not lastAt or (monoNow - lastAt) >= 180 then
+                if not lastAt or (monoNow - lastAt) >= 120 then
                     tier = 1
                 end
             elseif statusStr == "online" then
@@ -22362,7 +22498,7 @@ function Chat:StepPresenceProbes()
                     tier = 2
                 end
             else
-                if (monoNow - lastAt) >= 300 then
+                if (monoNow - lastAt) >= (isFav and 90 or 150) then
                     tier = 3
                 end
             end
@@ -22423,6 +22559,38 @@ function Chat:StepPresenceProbes()
             end
         end
 
+        if hasSavedFavs and Store then
+            local seenFav = {}
+            local function considerFavBucket(tbl)
+                if type(tbl) ~= "table" then return end
+                for rawKey, rec in pairs(tbl) do
+                    if type(rawKey) == "string" and rawKey ~= "" and type(rec) == "table" and rec.favorite == true then
+                        local cand = rec.displayName or rec.fullName or rawKey
+                        local pParsed = Compat.ParseCharacterName and Compat.ParseCharacterName(cand) or nil
+                        local fLk = pParsed and pParsed.lookupKey
+                        local fDir = (fLk and Store.socialDirectoryByLookup) and Store.socialDirectoryByLookup[fLk] or nil
+                        if fLk and not seenFav[fLk] and not (list and list[fLk])
+                            and pParsed.surname and pParsed.surname ~= ""
+                            and not (fDir and fDir.samePool == false)
+                            and not (Store.IsWatchlistExcluded and Store:IsWatchlistExcluded(fLk))
+                            and not (Store.IsAccountIgnored and Store:IsAccountIgnored(fLk))
+                            and (Store.IsSocialFavorite and Store:IsSocialFavorite(fLk))
+                        then
+                            seenFav[fLk] = true
+                            local metaF = Store.GetResolvedSocialMeta and Store:GetResolvedSocialMeta(fLk) or nil
+                            if not (metaF and metaF.flag == "AVOID") and not IsRosterConfirmed(fLk, pParsed.displayName) then
+                                local whoF = Store.GetSessionWhoPresence and Store:GetSessionWhoPresence(fLk) or nil
+                                local fSt = (whoF and (time() - (whoF.checkedAt or 0)) <= 360 and (whoF.online and "online" or "offline")) or "unknown"
+                                considerCand(fLk, pParsed.displayName, true, fSt, fSt == "unknown", nil, nil, false)
+                            end
+                        end
+                    end
+                end
+            end
+            if Store.GetSocialMetaTable then considerFavBucket(Store:GetSocialMetaTable()) end
+            if Store.GetFriendPresenceTable then considerFavBucket(Store:GetFriendPresenceTable()) end
+        end
+
         for _, sRec in ipairs(Chat._ext.GetScopedArray("chatScheduled")) do
             if type(sRec) == "table" and sRec.status == "pending" and sRec.triggerType == "online" then
                 local rawTarget = sRec.targetDisplay or (type(sRec.threadKey) == "string" and sRec.threadKey:sub(1, 2) == "w:" and sRec.threadKey:sub(3)) or nil
@@ -22449,7 +22617,12 @@ function Chat:StepPresenceProbes()
         lookupKey = chosenLk,
         displayName = chosenDisp,
         sentAt = monoNow,
+        sentWallAt = time(),
+        startThrottleCount = curThrottleCount,
+        probeEpoch = curProbeEpoch,
         pass = 1,
+        pass1SentOk = false,
+        pass2SentOk = false,
         passSentAt = monoNow,
         bnetGameAccId = chosenBnGameId,
         bnetOnly = isBNetOnlyProbe,
@@ -22474,20 +22647,15 @@ function Chat:StepPresenceProbes()
     })
     if not sentOk then
         self.pendingPresenceProbes[chosenLk] = nil
+        self.lastPresenceProbedAt[chosenLk] = monoNow - 60
         return false
     end
+    probeRec.pass1SentOk = true
 
     if C_Timer and C_Timer.After then
-        C_Timer.After(4.4, function()
+        C_Timer.After(5.7, function()
             if Chat.pendingPresenceProbes and Chat.pendingPresenceProbes[chosenLk] == probeRec then
                 Chat:StepPresenceProbes()
-                if Chat.pendingPresenceProbes and Chat.pendingPresenceProbes[chosenLk] == probeRec and not isBNetOnlyProbe then
-                    C_Timer.After(7.6, function()
-                        if Chat.pendingPresenceProbes and Chat.pendingPresenceProbes[chosenLk] == probeRec then
-                            Chat:StepPresenceProbes()
-                        end
-                    end)
-                end
             end
         end)
     end
@@ -22576,15 +22744,18 @@ function Chat:CloseBlizzardFriendsHostIfOpen()
     end
     local inC = (_G.InCombatLockdown and _G.InCombatLockdown()) or (_G.UnitAffectingCombat and _G.UnitAffectingCombat("player"))
     if inC then return end
-    for _, host in ipairs({ _G.FriendsFrame, _G.SocialUIFrame }) do
-        if host and host.IsShown and host:IsShown()
-            and not (host.IsForbidden and host:IsForbidden())
-            and not (host.IsProtected and host:IsProtected())
-            and host.Hide
-        then
+    local function HideIfSafeHost(host)
+        if not host then return end
+        local isForb = host.IsForbidden and select(2, pcall(host.IsForbidden, host))
+        if isForb then return end
+        local isProt = host.IsProtected and select(2, pcall(host.IsProtected, host))
+        if isProt then return end
+        if host.IsShown and host.Hide and host:IsShown() then
             pcall(host.Hide, host)
         end
     end
+    HideIfSafeHost(_G.FriendsFrame)
+    HideIfSafeHost(_G.SocialUIFrame)
 end
 
 function Chat:ResolveTargetOnlineStatus(opts)
@@ -22820,12 +22991,13 @@ function Chat:QueueOfflineMail(opts)
     if type(bodyClean) ~= "string" or bodyClean == "" then
         return nil, "empty"
     end
-    bodyClean = bodyClean:sub(1, 1500)
+    bodyClean = (Compat.TruncateUtf8 and Compat.TruncateUtf8(bodyClean, 1500)) or bodyClean:sub(1, 1500)
     local rawSubj = type(opts.subject) == "string" and opts.subject or ""
     local subjClean = (Compat.CleanInput and Compat.CleanInput(rawSubj, 64)) or (Compat.Trim and Compat.Trim(rawSubj)) or rawSubj
     if type(subjClean) ~= "string" or subjClean == "" then
-        subjClean = bodyClean:gsub("[\r\n]+", " "):sub(1, 44)
-        if #bodyClean > 44 then
+        local flatBody = bodyClean:gsub("[\r\n]+", " ")
+        subjClean = (Compat.TruncateUtf8 and Compat.TruncateUtf8(flatBody, 44)) or flatBody:sub(1, 44)
+        if #flatBody > 44 then
             subjClean = subjClean .. "..."
         end
         if subjClean == "" then
@@ -22860,10 +23032,10 @@ function Chat:QueueOfflineMail(opts)
     self._mailSeq = (self._mailSeq or 0) + 1
     local rec = {
         id = "mail_" .. tostring(time()) .. "_" .. tostring(self._mailSeq) .. "_" .. tostring(math.random(100, 999)),
-        targetDisplay = normTarget:sub(1, 48),
+        targetDisplay = (Compat.TruncateUtf8 and Compat.TruncateUtf8(normTarget, 48)) or normTarget:sub(1, 48),
         targetLookupKey = normLk,
         threadKey = (type(tKey) == "string" and tKey:sub(1, 2) == "w:") and tKey or nil,
-        subject = subjClean:sub(1, 64),
+        subject = (Compat.TruncateUtf8 and Compat.TruncateUtf8(subjClean, 64)) or subjClean:sub(1, 64),
         body = bodyClean,
         createdAt = time(),
     }
@@ -22871,8 +23043,9 @@ function Chat:QueueOfflineMail(opts)
     if rec.threadKey and opts.logToThread ~= false then
         local thr = self.threads and self.threads[rec.threadKey]
         if thr then
-            local snip = bodyClean:gsub("[\r\n]+", " "):sub(1, 70)
-            if #bodyClean > 70 then snip = snip .. "..." end
+            local flatSnip = bodyClean:gsub("[\r\n]+", " ")
+            local snip = (Compat.TruncateUtf8 and Compat.TruncateUtf8(flatSnip, 70)) or flatSnip:sub(1, 70)
+            if #flatSnip > 70 then snip = snip .. "..." end
             AppendMessage(thr, L["System"], string.format(L["Saved for Mailbox (%s): \"%s\""], rec.targetDisplay, snip), false, nil, true, true, {
                 isStatusNotice = true,
             })
@@ -22942,7 +23115,7 @@ function Chat:RecordOutboxMailSubmit(recipient, subject, body)
     local cleanBody = (type(body) == "string" and not (Safe.IsSecret and Safe.IsSecret(body))) and body or (Safe.String and Safe.String(body)) or ""
     self._pendingSendMailAttempt = {
         recipient = cleanRec,
-        lookupKey = Compat.ParseCharacterFields and Compat.ParseCharacterFields(cleanRec) or cleanRec:lower(),
+        lookupKey = (Compat.ParseCharacterFields and Compat.ParseCharacterFields(cleanRec)) or ((Compat.LowerUtf8 and Compat.LowerUtf8(cleanRec)) or cleanRec:lower()),
         subject = cleanSubj,
         body = cleanBody,
         outboxId = self._armedOutboxMail and self._armedOutboxMail.id or nil,
@@ -22967,7 +23140,7 @@ function Chat:ConfirmPendingOutboxMailSent()
         if rec and ((att.outboxId and rec.id == att.outboxId)
             or ((att.body ~= "" and rec.body == att.body) and (
                 (rec.targetLookupKey and att.lookupKey and rec.targetLookupKey == att.lookupKey)
-                or (rec.targetDisplay and att.recipient and rec.targetDisplay:lower() == att.recipient:lower())
+                or (rec.targetDisplay and att.recipient and ((Compat.LowerUtf8 and Compat.LowerUtf8(rec.targetDisplay)) or rec.targetDisplay:lower()) == ((Compat.LowerUtf8 and Compat.LowerUtf8(att.recipient)) or att.recipient:lower()))
             )))
         then
             matchedRec = rec
@@ -23478,26 +23651,52 @@ function Chat:_FoldEmoteKey(raw)
 end
 
 function Chat:_GetEmoteTokenLookup()
-    if self._emoteTokenLookup then
+    local hashTbl = _G.hash_EmoteTokenList
+    local hashSafe = (type(hashTbl) == "table" and not Safe.IsSecret(hashTbl))
+    local hashReady = false
+    if hashSafe then
+        local okN, firstK = pcall(next, hashTbl)
+        hashReady = okN and firstK ~= nil
+    end
+    if self._emoteTokenLookup and (self._emoteLookupHadHash or not hashReady) then
         return self._emoteTokenLookup
     end
     local map = {}
+    local fallbacks = {}
     local function Put(slash, tok)
-        if type(slash) ~= "string" or slash == "" or type(tok) ~= "string" or tok == "" then
+        local sStr = Safe.String(slash)
+        local tStr = Safe.String(tok)
+        if not sStr or not tStr then
             return
         end
-        local k = self:_FoldEmoteKey(slash)
+        local k = self:_FoldEmoteKey(sStr)
         if k:sub(1, 1) ~= "/" then
             k = "/" .. k
         end
+        local upTok = tStr:upper()
         if not map[k] then
-            map[k] = tok:upper()
+            map[k] = upTok
+        end
+        local list = fallbacks[k]
+        if not list then
+            fallbacks[k] = { upTok }
+        else
+            local exists = false
+            for idx = 1, #list do
+                if list[idx] == upTok then
+                    exists = true
+                    break
+                end
+            end
+            if not exists then
+                list[#list + 1] = upTok
+            end
         end
     end
 
     -- 1. Live Blizzard hash_EmoteTokenList (when populated)
-    if type(_G.hash_EmoteTokenList) == "table" then
-        for slash, tok in pairs(_G.hash_EmoteTokenList) do
+    if hashReady then
+        for slash, tok in pairs(hashTbl) do
             Put(slash, tok)
         end
     end
@@ -23505,19 +23704,21 @@ function Chat:_GetEmoteTokenLookup()
     -- 2. Live Blizzard EMOTE<n>_TOKEN / EMOTE<n>_CMD<m> globals (locale-native source of truth)
     local missStreak = 0
     for i = 1, 700 do
-        local tok = _G["EMOTE" .. tostring(i) .. "_TOKEN"]
-        if type(tok) == "string" and tok ~= "" then
+        local okT, rawTok = Safe.Field(_G, "EMOTE" .. tostring(i) .. "_TOKEN")
+        local tok = okT and Safe.String(rawTok) or nil
+        if tok then
             missStreak = 0
             for j = 1, 8 do
-                local cmd = _G["EMOTE" .. tostring(i) .. "_CMD" .. tostring(j)]
-                if type(cmd) ~= "string" or cmd == "" then
+                local okC, rawCmd = Safe.Field(_G, "EMOTE" .. tostring(i) .. "_CMD" .. tostring(j))
+                local cmd = okC and Safe.String(rawCmd) or nil
+                if not cmd then
                     break
                 end
                 Put(cmd, tok)
             end
         else
             missStreak = missStreak + 1
-            if missStreak >= 40 then
+            if missStreak >= 80 then
                 break
             end
         end
@@ -23525,12 +23726,12 @@ function Chat:_GetEmoteTokenLookup()
 
     -- 3. Built-in EN/PT/ES fallback map for common emotes (covers missing/partial tables & cross-language typing)
     local builtins = {
-        { "WAVE", "/wave", "/acenar", "/saludar" },
-        { "DANCE", "/dance", "/dancar", "/bailar" },
+        { "WAVE", "/wave", "/acenar", "/aceno", "/saludar" },
+        { "DANCE", "/dance", "/dancar", "/danca", "/bailar", "/baile" },
         { "CHEER", "/cheer", "/vibrar", "/animar" },
-        { "LAUGH", "/laugh", "/lol", "/rir", "/reir" },
-        { "THANK", "/thank", "/thanks", "/ty", "/tysm", "/obrigado", "/obrigada", "/gracias" },
-        { "SORRY", "/sorry", "/desculpa", "/desculpe", "/perdon" },
+        { "LAUGH", "/laugh", "/lol", "/rir", "/risada", "/gargalhada", "/reir", "/risa", "/carcajada" },
+        { "THANK", "/thank", "/thanks", "/ty", "/thx", "/tysm", "/obrigado", "/obrigada", "/obg", "/vlw", "/valeu", "/grato", "/grata", "/gracias" },
+        { "SORRY", "/sorry", "/desculpa", "/desculpas", "/desculpe", "/perdon" },
         { "BYE", "/bye", "/goodbye", "/tchau", "/adeus", "/adios" },
         { "SIT", "/sit", "/sentar", "/sentarse" },
         { "SLEEP", "/sleep", "/dormir" },
@@ -23538,7 +23739,7 @@ function Chat:_GetEmoteTokenLookup()
         { "APPLAUD", "/applaud", "/clap", "/aplaudir" },
         { "CRY", "/cry", "/chorar", "/llorar" },
         { "HELLO", "/hello", "/hi", "/oi", "/ola", "/hola" },
-        { "KISS", "/kiss", "/beijo", "/beijar", "/beso", "/besar" },
+        { "KISS", "/kiss", "/beijo", "/beijos", "/beijar", "/beso", "/besos", "/besar" },
         { "SALUTE", "/salute", "/saudar", "/continencia", "/saludo" },
         { "SHRUG", "/shrug", "/ombros" },
         { "SIGH", "/sigh", "/suspirar" },
@@ -23546,7 +23747,7 @@ function Chat:_GetEmoteTokenLookup()
         { "FLEX", "/flex", "/exibir" },
         { "FLIRT", "/flirt", "/flertar", "/coquetear" },
         { "POINT", "/point", "/apontar", "/senalar" },
-        { "HUG", "/hug", "/abracar", "/abrazar" },
+        { "HUG", "/hug", "/abracar", "/abraco", "/abrazar", "/abrazo" },
         { "KNEEL", "/kneel", "/ajoelhar", "/arrodillarse" },
         { "LOVE", "/love", "/amor" },
         { "NO", "/no", "/nao" },
@@ -23618,13 +23819,17 @@ function Chat:_GetEmoteTokenLookup()
     end
 
     self._emoteTokenLookup = map
+    self._emoteTokenFallbacks = fallbacks
+    self._emoteLookupHadHash = hashReady
     return map
 end
 
 function Chat:ResolveEmoteToken(slashKey, slashLow)
-    if type(_G.hash_EmoteTokenList) == "table" and slashKey then
-        local directTok = _G.hash_EmoteTokenList[slashKey]
-        if type(directTok) == "string" and directTok ~= "" then
+    local hashTbl = _G.hash_EmoteTokenList
+    if type(hashTbl) == "table" and not Safe.IsSecret(hashTbl) and slashKey then
+        local okH, rawTok = Safe.Field(hashTbl, slashKey)
+        local directTok = okH and Safe.String(rawTok) or nil
+        if directTok then
             return directTok:upper()
         end
     end
@@ -23636,20 +23841,108 @@ function Chat:ResolveEmoteToken(slashKey, slashLow)
     return nil
 end
 
-function Chat:TryPerformEmote(emoteTok, rawTarget)
-    if type(emoteTok) ~= "string" or emoteTok == "" then
+function Chat:IsCustomEmoteSlashText(rawText)
+    if type(rawText) ~= "string" or Safe.IsSecret(rawText) then
         return false
     end
-    local cleanTgt = (type(rawTarget) == "string") and ((Compat and Compat.Trim and Compat.Trim(rawTarget)) or rawTarget:match("^%s*(.-)%s*$") or "") or ""
+    local trimmed = (Compat and Compat.Trim and Compat.Trim(rawText)) or rawText:match("^%s*(.-)%s*$") or ""
+    local leadSlash = trimmed:match("^(/[^%s]+)")
+    if not leadSlash then
+        return false
+    end
+    local up = leadSlash:upper()
+    return up == "/E" or up == "/EM" or up == "/EMOTE" or up == "/ME"
+end
+
+function Chat:IsEmoteSlashText(rawText)
+    if type(rawText) ~= "string" or Safe.IsSecret(rawText) then
+        return false
+    end
+    local trimmed = (Compat and Compat.Trim and Compat.Trim(rawText)) or rawText:match("^%s*(.-)%s*$") or ""
+    if trimmed == "" or trimmed:sub(1, 2) == "//" then
+        return false
+    end
+    local leadSlash = trimmed:match("^(/[^%s]+)")
+    if not leadSlash then
+        return false
+    end
+    local slashKey = leadSlash:upper()
+    local slashLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(leadSlash)) or leadSlash:lower()
+    return self:ResolveEmoteToken(slashKey, slashLow) ~= nil
+end
+
+function Chat:TryPerformEmoteCandidates(slashKey, slashLow, rawTarget)
+    local tried = {}
+    local lastReason = nil
+    local function TryTok(tok)
+        local tStr = Safe.String(tok)
+        if not tStr then
+            return false
+        end
+        local up = tStr:upper()
+        if tried[up] then
+            return false
+        end
+        tried[up] = true
+        local okEm, reasonEm = self:TryPerformEmote(up, rawTarget)
+        if okEm then
+            return true
+        end
+        if reasonEm then
+            lastReason = reasonEm
+        end
+        return false
+    end
+    local hashTbl = _G.hash_EmoteTokenList
+    if type(hashTbl) == "table" and not Safe.IsSecret(hashTbl) and slashKey then
+        local okH, rawTok = Safe.Field(hashTbl, slashKey)
+        if okH and TryTok(rawTok) then
+            return true
+        end
+    end
+    local lookup = self:_GetEmoteTokenLookup()
+    local folded = self:_FoldEmoteKey(slashLow or slashKey or "")
+    if folded ~= "" then
+        if TryTok(lookup[folded]) then
+            return true
+        end
+        local cands = self._emoteTokenFallbacks and self._emoteTokenFallbacks[folded]
+        if type(cands) == "table" then
+            for idx = 1, #cands do
+                if TryTok(cands[idx]) then
+                    return true
+                end
+                if lastReason == "chat_locked" then
+                    break
+                end
+            end
+        end
+    end
+    return false, lastReason
+end
+
+function Chat:TryPerformEmote(emoteTok, rawTarget)
+    local tok = Safe.String(emoteTok)
+    if not tok then
+        return false
+    end
+    if _G.C_ChatInfo and type(_G.C_ChatInfo.InChatMessagingLockdown) == "function" then
+        local okL, locked = pcall(_G.C_ChatInfo.InChatMessagingLockdown)
+        if okL and Safe.Bool(locked) == true then
+            return false, "chat_locked"
+        end
+    end
+    local safeTgt = Safe.String(rawTarget)
+    local cleanTgt = safeTgt and ((Compat and Compat.Trim and Compat.Trim(safeTgt)) or safeTgt:match("^%s*(.-)%s*$") or "") or ""
     if cleanTgt ~= "" and cleanTgt:lower() == "%t" then
         cleanTgt = "target"
     end
     if _G.C_ChatInfo and type(_G.C_ChatInfo.PerformEmote) == "function" then
         local ok, res
         if cleanTgt ~= "" then
-            ok, res = pcall(_G.C_ChatInfo.PerformEmote, emoteTok, cleanTgt)
+            ok, res = pcall(_G.C_ChatInfo.PerformEmote, tok, cleanTgt)
         else
-            ok, res = pcall(_G.C_ChatInfo.PerformEmote, emoteTok)
+            ok, res = pcall(_G.C_ChatInfo.PerformEmote, tok)
         end
         if ok and res ~= false then
             return true
@@ -23658,9 +23951,9 @@ function Chat:TryPerformEmote(emoteTok, rawTarget)
     if type(_G.DoEmote) == "function" then
         local ok, res
         if cleanTgt ~= "" then
-            ok, res = pcall(_G.DoEmote, emoteTok, cleanTgt)
+            ok, res = pcall(_G.DoEmote, tok, cleanTgt)
         else
-            ok, res = pcall(_G.DoEmote, emoteTok)
+            ok, res = pcall(_G.DoEmote, tok)
         end
         if ok and res ~= false then
             return true
@@ -23836,7 +24129,13 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         return ok
     end
 
-    if (_G.hash_SecureCmdList and _G.hash_SecureCmdList[slashKey] ~= nil)
+    local secureTbl = _G.hash_SecureCmdList
+    local isSecureCmd = false
+    if type(secureTbl) == "table" and not Safe.IsSecret(secureTbl) then
+        local okSec, secVal = Safe.Field(secureTbl, slashKey)
+        isSecureCmd = (okSec and secVal ~= nil)
+    end
+    if isSecureCmd
         or slashKey == "/CUSTOMSET" or slashKey == "/OUTFIT"
         or slashKey == "/FRIENDS" or slashKey == "/WHO_UI"
         or slashKey == "/LFG" or slashKey == "/DUNGEONS" or slashKey == "/RAIDBROWSER"
@@ -23848,19 +24147,36 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         return true, "slash_prefilled"
     end
 
-    local slashFn = (_G.hash_SlashCmdList and type(_G.hash_SlashCmdList[slashKey]) == "function") and _G.hash_SlashCmdList[slashKey] or nil
-    if not slashFn and type(_G.SlashCmdList) == "table" then
-        local directKey = cmdToken:upper()
-        if type(_G.SlashCmdList[directKey]) == "function" then
-            slashFn = _G.SlashCmdList[directKey]
+    local slashFn = nil
+    local hashSlashTbl = _G.hash_SlashCmdList
+    if type(hashSlashTbl) == "table" and not Safe.IsSecret(hashSlashTbl) then
+        local okHS, hsVal = Safe.Field(hashSlashTbl, slashKey)
+        if okHS and type(hsVal) == "function" then
+            slashFn = hsVal
         end
     end
-    if not slashFn and type(_G.SlashCmdList) == "table" then
-        for name, fn in pairs(_G.SlashCmdList) do
-            if type(fn) == "function" and type(name) == "string" then
+    local slashCmdTbl = _G.SlashCmdList
+    local slashCmdSafe = (type(slashCmdTbl) == "table" and not Safe.IsSecret(slashCmdTbl))
+    if not slashFn and slashCmdSafe then
+        local directKey = cmdToken:upper()
+        local okDS, dsVal = Safe.Field(slashCmdTbl, directKey)
+        if okDS and type(dsVal) == "function" then
+            slashFn = dsVal
+        end
+    end
+    if not slashFn then
+        if self:TryPerformEmoteCandidates(slashKey, slashLow, trimmedRest) then
+            return true, "slash_executed"
+        end
+    end
+    if not slashFn and slashCmdSafe then
+        for name, fn in pairs(slashCmdTbl) do
+            local safeName = Safe.String(name)
+            if type(fn) == "function" and safeName then
                 for i = 1, 16 do
-                    local alias = _G["SLASH_" .. name .. tostring(i)]
-                    if type(alias) ~= "string" then
+                    local okAl, rawAlias = Safe.Field(_G, "SLASH_" .. safeName .. tostring(i))
+                    local alias = okAl and Safe.String(rawAlias) or nil
+                    if not alias then
                         break
                     end
                     local alLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(alias)) or alias:lower()
@@ -23881,15 +24197,11 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         if ok then
             return true, "slash_executed"
         end
-        OpenBlizzardChatPrefill(trimmed)
-        return true, "slash_prefilled"
-    end
-
-    local emoteTok = self:ResolveEmoteToken(slashKey, slashLow)
-    if emoteTok then
-        if self:TryPerformEmote(emoteTok, trimmedRest) then
+        if self:TryPerformEmoteCandidates(slashKey, slashLow, trimmedRest) then
             return true, "slash_executed"
         end
+        OpenBlizzardChatPrefill(trimmed)
+        return true, "slash_prefilled"
     end
 
     local hubFocused = (ns.Theme and ns.Theme._activeChatReplyBox and ns.Theme._activeChatReplyBox.HasFocus and ns.Theme._activeChatReplyBox:HasFocus()) == true
@@ -23922,6 +24234,9 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
     if slashLow == "/al" or slashLow == "/ali" or slashLow == "/ally"
         or slashLow == "/alianca" or slashLow == "/aliança" or slashLow == "/alianza"
     then
+        if rest ~= "" and (self:IsEmoteSlashText(rest) or self:IsCustomEmoteSlashText(rest)) then
+            return self:ExecuteSlashCommand(rest, true)
+        end
         if not (ns.Clan and ns.Clan.IsMemberAllianceAuthorized and ns.Clan:IsMemberAllianceAuthorized()) then
             self:NotifyChatInlineFeedback(L["You do not have permission to use Alliance Chat."])
             return false, "slash_blocked"
@@ -23960,6 +24275,9 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         end
     end
     if safeChanKey then
+        if rest ~= "" and (self:IsEmoteSlashText(rest) or self:IsCustomEmoteSlashText(rest)) then
+            return self:ExecuteSlashCommand(rest, true)
+        end
         if self.EnsureStaticChannelThread then
             self:EnsureStaticChannelThread(safeChanKey)
         end
@@ -23997,6 +24315,9 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
     end
 
     if slashKey:match("^/%d+$") then
+        if rest ~= "" and (self:IsEmoteSlashText(rest) or self:IsCustomEmoteSlashText(rest)) then
+            return self:ExecuteSlashCommand(rest, true)
+        end
         local cid = tonumber(slashKey:sub(2))
         local info = cid and self:GetOfficialChannelInfo(cid) or nil
         if info then
@@ -24029,6 +24350,9 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
     end
 
     if slashKey == "/S" or slashKey == "/SAY" or slashKey == "/DIZER" or slashKey == "/DECIR" then
+        if rest ~= "" and (self:IsEmoteSlashText(rest) or self:IsCustomEmoteSlashText(rest)) then
+            return self:ExecuteSlashCommand(rest, true)
+        end
         if rest == "" and (qrShown or hubShown) then
             self:SetGeneralTargetChannel(nil)
             if qrShown then
@@ -24055,6 +24379,9 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
     end
 
     if slashKey == "/Y" or slashKey == "/YELL" or slashKey == "/GRITAR" then
+        if rest ~= "" and (self:IsEmoteSlashText(rest) or self:IsCustomEmoteSlashText(rest)) then
+            return self:ExecuteSlashCommand(rest, true)
+        end
         if rest == "" and (qrShown or hubShown) then
             self:SetGeneralTargetChannel("yell")
             if qrShown then
@@ -24086,6 +24413,9 @@ function Chat:ExecuteSlashCommand(rawText, isHardwareEvent)
         and ns.QuickReply and ns.QuickReply.ResolveLiveSlashThread
     then
         local wKey, wRest = ns.QuickReply:ResolveLiveSlashThread(trimmed, nil, nil, true)
+        if wRest and wRest ~= "" and (self:IsEmoteSlashText(wRest) or self:IsCustomEmoteSlashText(wRest)) then
+            return self:ExecuteSlashCommand(wRest, true)
+        end
         if wKey and wRest and wRest ~= "" then
             local okSent, openMode = self:SendOrOpenReply(wKey, wRest, true)
             if okSent ~= false then
@@ -24636,7 +24966,7 @@ local function PickNonClobberTarget(existingThread, newDisplay)
     if eLk and nLk and eLk == nLk then
         return newDisplay
     end
-    if eFirst and nFirst and eFirst:lower() == nFirst:lower() and nSur and not eSur then
+    if eFirst and nFirst and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(eFirst)) or eFirst:lower()) == ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(nFirst)) or nFirst:lower()) and nSur and not eSur then
         return newDisplay
     end
     return existingThread.targetName
@@ -24682,7 +25012,7 @@ local function EnsureIncomingDirectThread(senderRaw, bnGameAccId)
         local active = Chat.activeThreadKey and Chat.threads[Chat.activeThreadKey]
         if active and (active.kind == "WHISPER" or active.kind == "BN_WHISPER") then
             local actParsed = Compat.ParseCharacterName(active.targetName or (active.kind == "WHISPER" and active.title) or "")
-            if actParsed and (actParsed.lookupKey == parsedSender.lookupKey or ((not parsedSender.surname) and actParsed.firstName:lower() == parsedSender.firstName:lower())) then
+            if actParsed and (actParsed.lookupKey == parsedSender.lookupKey or ((not parsedSender.surname) and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(actParsed.firstName)) or actParsed.firstName:lower()) == ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(parsedSender.firstName)) or parsedSender.firstName:lower()))) then
                 return active, (not parsedSender.surname and actParsed or parsedSender)
             end
         end
@@ -24724,7 +25054,7 @@ local function HandleIncomingAddonPacket(payloadRaw, senderRaw, bnGameAccId)
     if isPresenceOp and ns.db and ns.db.settings
         and ns.db.settings.moduleChatEnabled == false
         and ns.db.settings.moduleWatchlistEnabled == false
-        and ns.db.settings.moduleSocialEnabled == false
+        and ((Compat and Compat.IsAddonModuleLoaded and not Compat.IsAddonModuleLoaded("social")) or ns.db.settings.embedSocialWindow == false)
     then
         return
     end
@@ -25239,9 +25569,10 @@ end
 local function MarkSiblingUnreadThreadsOnReply(primaryThread, parsed, bnetAccountID, bnetAuthor)
     local primaryKey = primaryThread and primaryThread.key or nil
     local targetLk = parsed and parsed.lookupKey or nil
-    local firstLow = (parsed and parsed.firstName) and parsed.firstName:lower() or nil
+    local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
+    local firstLow = (parsed and parsed.firstName) and lowerFn(parsed.firstName) or nil
     local hasTargetSurname = (parsed and parsed.surname and parsed.surname ~= "") and true or false
-    local bnetLow = (type(bnetAuthor) == "string" and bnetAuthor ~= "") and bnetAuthor:lower() or nil
+    local bnetLow = (type(bnetAuthor) == "string" and bnetAuthor ~= "") and lowerFn(bnetAuthor) or nil
     local clearedAny = false
 
     for k, t in pairs(Chat.threads) do
@@ -25249,7 +25580,7 @@ local function MarkSiblingUnreadThreadsOnReply(primaryThread, parsed, bnetAccoun
             local matched = false
             if bnetAccountID and t.bnetAccountID == bnetAccountID then
                 matched = true
-            elseif bnetLow and t.bnetName and tostring(t.bnetName):lower() == bnetLow then
+            elseif bnetLow and t.bnetName and lowerFn(tostring(t.bnetName)) == bnetLow then
                 matched = true
             elseif targetLk then
                 local candName = t.targetName or (t.kind == "WHISPER" and t.title) or nil
@@ -25257,7 +25588,7 @@ local function MarkSiblingUnreadThreadsOnReply(primaryThread, parsed, bnetAccoun
                     local tLk, tFirst, _, tSurname = Compat.ParseCharacterFields(candName)
                     if tLk == targetLk then
                         matched = true
-                    elseif firstLow and (not hasTargetSurname) and (not tSurname or tSurname == "") and tFirst and tFirst:lower() == firstLow then
+                    elseif firstLow and (not hasTargetSurname) and (not tSurname or tSurname == "") and tFirst and lowerFn(tFirst) == firstLow then
                         matched = true
                     end
                 end
@@ -28120,7 +28451,8 @@ local function OnChatEvent(event, textRaw, authorRaw, ...)
                         end
                     end
                     if kept >= 400 then
-                        wipe(map)
+                        map = {}
+                        Chat.seenOnlineChars = map
                         Chat._seenOnlineCount = 0
                     else
                         Chat._seenOnlineCount = kept
@@ -28139,8 +28471,9 @@ local function OnChatEvent(event, textRaw, authorRaw, ...)
         if (not incoming) and Chat.lastManualWhisperSend and (monoNow - (Chat.lastManualWhisperSend.sentAt or 0)) <= 8.0 then
             local r = Chat.lastManualWhisperSend
             local rFirst = r.targetDisplay and select(2, Compat.ParseCharacterFields(r.targetDisplay))
+            local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
             if (r.lookupKey and r.lookupKey == parsed.lookupKey)
-                or ((not parsed.surname) and rFirst and parsed.firstName and rFirst:lower() == parsed.firstName:lower())
+                or ((not parsed.surname) and rFirst and parsed.firstName and lowerFn(rFirst) == lowerFn(parsed.firstName))
             then
                 manualRec = r
                 manualRec.delivered = true
@@ -28155,7 +28488,8 @@ local function OnChatEvent(event, textRaw, authorRaw, ...)
             local refName = (manualRec and manualRec.targetDisplay) or linked.targetName
             if refName then
                 local _, rFirst, rDisp, rSur = Compat.ParseCharacterFields(refName)
-                if rSur and rFirst and parsed.firstName and rFirst:lower() == parsed.firstName:lower() then
+                local lowerFn = (Compat and Compat.LowerUtf8) or string.lower
+                if rSur and rFirst and parsed.firstName and lowerFn(rFirst) == lowerFn(parsed.firstName) then
                     Compat.CacheForeverFullName(guid, rDisp, rFirst)
                 end
             end
@@ -28274,15 +28608,17 @@ local function OnChatEvent(event, textRaw, authorRaw, ...)
                 matchedBn = (r.bnetAccountID == resolvedBNetId)
             else
                 local rawAuth = Safe.String(authorRaw)
-                local authLow = rawAuth and rawAuth:lower() or nil
+                local authLow = rawAuth and ((Compat.LowerUtf8 and Compat.LowerUtf8(rawAuth)) or rawAuth:lower()) or nil
                 local rThread = r.threadKey and Chat.threads[r.threadKey]
                 local rBnetName = rThread and rThread.bnetName
-                if rBnetName and authLow and tostring(rBnetName):lower() == authLow then
+                local rBnetStr = rBnetName and tostring(rBnetName) or nil
+                local rTgtStr = r.targetDisplay and tostring(r.targetDisplay) or nil
+                if rBnetStr and authLow and ((Compat.LowerUtf8 and Compat.LowerUtf8(rBnetStr)) or rBnetStr:lower()) == authLow then
                     matchedBn = true
                 elseif r.targetDisplay and charParsed and Compat.ParseCharacterFields then
                     local rLk = Compat.ParseCharacterFields(r.targetDisplay)
                     matchedBn = (rLk ~= nil and rLk == charParsed.lookupKey)
-                elseif r.targetDisplay and authLow and tostring(r.targetDisplay):lower() == authLow then
+                elseif rTgtStr and authLow and ((Compat.LowerUtf8 and Compat.LowerUtf8(rTgtStr)) or rTgtStr:lower()) == authLow then
                     matchedBn = true
                 end
             end
@@ -28299,7 +28635,7 @@ local function OnChatEvent(event, textRaw, authorRaw, ...)
         local sameFacOk = (not charFac or not myFac) and true or (charFac == myFac)
         local key = (linked and linked.key)
             or (charParsed and charParsed.surname and sameFacOk and ("w:" .. charParsed.lookupKey))
-            or ("bn:" .. tostring(resolvedBNetId or author:lower()))
+            or ("bn:" .. tostring(resolvedBNetId or ((Compat.LowerUtf8 and Compat.LowerUtf8(author)) or author:lower())))
         local kind = (linked and linked.kind) or (key:sub(1, 2) == "w:" and "WHISPER" or "BN_WHISPER")
         local title = (linked and linked.title and linked.title ~= "" and linked.title)
             or (kind == "WHISPER" and charParsed and charParsed.displayName)
@@ -28914,9 +29250,10 @@ function Chat:InstallErrorOriginTracker()
             end
             eb._scPreSendKey = nil
 
+            local subTrim = (Compat and Compat.Trim and Compat.Trim(submittedTxt)) or submittedTxt:match("^%s*(.-)%s*$") or ""
             local slashKey, slashRest = nil, nil
-            if submittedTxt:sub(1, 1) == "/" and qr and qr.ResolveLiveSlashThread then
-                slashKey, slashRest = qr:ResolveLiveSlashThread(submittedTxt, nil, nil, true, nil, true)
+            if subTrim:sub(1, 1) == "/" and qr and qr.ResolveLiveSlashThread then
+                slashKey, slashRest = qr:ResolveLiveSlashThread(subTrim, nil, nil, true, nil, true)
             end
 
             local primaryKey = slashKey or liveDraftKey or tagKey or liveKey
@@ -28957,15 +29294,36 @@ function Chat:InstallErrorOriginTracker()
             if eb._scDockedSkin then
                 eb._scDockedSkin._scSkinGenDraft = nil
             end
+            local isEmoteCmd = (subTrim:sub(1, 1) == "/") and Chat.IsEmoteSlashText and Chat:IsEmoteSlashText(subTrim)
+            local subTrimLow = isEmoteCmd and ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(subTrim)) or subTrim:lower()) or nil
             if qr then
                 local basePrimary = (Chat.GetDraftBaseThreadKey and primaryKey) and Chat:GetDraftBaseThreadKey(primaryKey) or primaryKey
-                if basePrimary and qr.activeKey == basePrimary and qr.frame and qr.frame.inputBox then
+                local qrBox = qr.frame and qr.frame.inputBox
+                local qrBoxTxt = (qrBox and qrBox.GetText and Safe.String(qrBox:GetText())) or ""
+                local qrBoxTrim = (Compat and Compat.Trim and Compat.Trim(qrBoxTxt)) or qrBoxTxt:match("^%s*(.-)%s*$") or ""
+                local qrBoxTrimLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(qrBoxTrim)) or qrBoxTrim:lower()
+                local matchEmoteInQr = isEmoteCmd and (qrBoxTrimLow == subTrimLow or (qrBoxTrimLow:sub(1, 1) == "/" and Chat:IsEmoteSlashText(qrBoxTrimLow)))
+                if qrBox and ((basePrimary and qr.activeKey == basePrimary) or matchEmoteInQr) then
                     qr.suppressDraftSave = true
-                    qr.frame.inputBox:SetText("")
-                    if qr.frame.inputBox.UpdatePlaceholder then
-                        qr.frame.inputBox:UpdatePlaceholder()
+                    qrBox:SetText("")
+                    if qrBox.SetCursorPosition then qrBox:SetCursorPosition(0) end
+                    if qrBox.UpdatePlaceholder then
+                        qrBox:UpdatePlaceholder()
                     end
                     qr.suppressDraftSave = false
+                    if qr.frame and qr.frame._updateCharCounterFn then
+                        qr.frame._updateCharCounterFn()
+                    end
+                    if matchEmoteInQr and qr.activeKey and Chat.SetQuickReplyDraft then
+                        Chat:SetQuickReplyDraft(qr.activeKey, "")
+                        qr.hasTyped = false
+                    end
+                end
+                if isEmoteCmd and qr.activeKey and Chat.GetQuickReplyDraft and Chat.SetQuickReplyDraft then
+                    local savedQrD = Chat:GetQuickReplyDraft(qr.activeKey)
+                    if type(savedQrD) == "string" and savedQrD ~= "" and Chat:IsEmoteSlashText(savedQrD) then
+                        Chat:SetQuickReplyDraft(qr.activeKey, "")
+                    end
                 end
                 if eb._scDockedToQr then
                     if qr.PushHistoryLine then
@@ -28985,6 +29343,17 @@ function Chat:InstallErrorOriginTracker()
                 qr._refreshChipsAfterSend = true
                 if qr.QueueDraftUiSync then
                     qr:QueueDraftUiSync()
+                end
+            end
+            if isEmoteCmd and ns.Theme and ns.Theme._activeChatReplyBox then
+                local hubBox = ns.Theme._activeChatReplyBox
+                local hubTxt = (hubBox.GetText and Safe.String(hubBox:GetText())) or ""
+                local hubTrim = (Compat and Compat.Trim and Compat.Trim(hubTxt)) or hubTxt:match("^%s*(.-)%s*$") or ""
+                local hubTrimLow = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(hubTrim)) or hubTrim:lower()
+                if hubTrimLow == subTrimLow or (hubTrimLow:sub(1, 1) == "/" and Chat:IsEmoteSlashText(hubTrimLow)) then
+                    hubBox:SetText("")
+                    if hubBox.SetCursorPosition then hubBox:SetCursorPosition(0) end
+                    if hubBox.UpdatePlaceholder then hubBox:UpdatePlaceholder() end
                 end
             end
         end
@@ -29415,6 +29784,15 @@ function Chat:HandleSystemNotFoundLine(msgRaw, lineID)
         and manualRec.delivered ~= true
         and (monoNow - (manualRec.sentAt or 0)) <= 4.0
     if hasManualNow and MatchesTarget(manualRec.targetStr) then
+        if hasPending then
+            for lk, pRec in pairs(self.pendingPresenceProbes) do
+                if type(pRec) == "table" and MatchesTarget(pRec.displayName) then
+                    pRec.abortedByNotFound = true
+                    pRec.notifiedOffline = true
+                    self.pendingPresenceProbes[lk] = nil
+                end
+            end
+        end
         return false
     end
 
@@ -29513,6 +29891,9 @@ function Chat:HandleSystemNotFoundLine(msgRaw, lineID)
         end
         if presChanged or (self.HasChatThreadForLookup and self:HasChatThreadForLookup(matchedLk)) then
             ns:Emit("CHAT_UPDATED")
+        end
+        if presChanged and not (ns.db and ns.db.settings and ns.db.settings.moduleWatchlistEnabled == false) then
+            ns:Emit("WATCHLIST_UPDATED")
         end
         if ns.Social and ns.Social.QueueScan then
             ns.Social:QueueScan(0.3)
@@ -30591,12 +30972,13 @@ function Chat:GetSlashSuggestions(rawText, threadKey, maxResults)
         end
         if #q >= 2 and addedDynamic < 24 then
             local function ScanEmoteMap(emoteMap)
-                if type(emoteMap) ~= "table" or addedDynamic >= 24 then return end
+                if type(emoteMap) ~= "table" then return end
                 for eKey in pairs(emoteMap) do
                     if type(eKey) == "string" and eKey:sub(1, 1) == "/" then
-                        local lowEm = eKey:lower()
+                        local lowEm = (Compat and Compat.LowerUtf8 and Compat.LowerUtf8(eKey)) or eKey:lower()
                         local fEm = FoldSlash(lowEm)
-                        if not seenCmd[fEm] and fEm:sub(1, #q) == q then
+                        local isExact = (fEm == q)
+                        if not seenCmd[fEm] and (isExact or (addedDynamic < 24 and fEm:sub(1, #q) == q)) then
                             seenCmd[fEm] = true
                             pool[#pool + 1] = {
                                 cmd = lowEm,
@@ -30605,19 +30987,18 @@ function Chat:GetSlashSuggestions(rawText, threadKey, maxResults)
                                 tag = L["Emote"],
                                 aliases = { lowEm },
                                 available = true,
-                                baseWeight = 25,
+                                baseWeight = isExact and 60 or 25,
                                 color = { 0.92, 0.76, 0.46 },
                             }
-                            addedDynamic = addedDynamic + 1
-                            if addedDynamic >= 24 then break end
+                            if not isExact then
+                                addedDynamic = addedDynamic + 1
+                            end
                         end
                     end
                 end
             end
             ScanEmoteMap(_G.hash_EmoteTokenList)
-            if addedDynamic < 24 then
-                ScanEmoteMap(self:_GetEmoteTokenLookup())
-            end
+            ScanEmoteMap(self:_GetEmoteTokenLookup())
         end
     end
 
@@ -31553,7 +31934,7 @@ function Chat:Init()
                 end
             end
             if rjCount >= 120 then
-                wipe(Chat.rejectedWhisperTargets)
+                Chat.rejectedWhisperTargets = {}
             end
             Chat.rejectedWhisperTargets[cand] = monoNow + 60
             if lookupKey and Chat.resolvedWhisperTargets and Chat.resolvedWhisperTargets[lookupKey] == cand then

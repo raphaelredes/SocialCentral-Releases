@@ -1625,18 +1625,40 @@ local function EnsureModal()
     m.closeBtn = closeBtn
 
     m:HookScript("OnHide", function()
-        if GameTooltip and GameTooltip.IsShown and GameTooltip:IsShown() and GameTooltip.GetOwner then
-            local okOwn, owner = pcall(GameTooltip.GetOwner, GameTooltip)
-            if okOwn and owner then
-                local cur = owner
-                while cur do
-                    if cur == m then
-                        GameTooltip:Hide()
-                        if _G.ShoppingTooltip1 and _G.ShoppingTooltip1.Hide then _G.ShoppingTooltip1:Hide() end
-                        if _G.ShoppingTooltip2 and _G.ShoppingTooltip2.Hide then _G.ShoppingTooltip2:Hide() end
-                        break
+        local gt = _G.GameTooltip
+        local Safe = ns.Safe
+        if gt and (not Safe or Safe.MethodBool(gt, "IsForbidden") ~= true) and (not Safe or Safe.MethodBool(gt, "IsShown") == true) then
+            local okOwnFn, getOwnerFn = false, gt.GetOwner
+            if Safe and Safe.Field then
+                okOwnFn, getOwnerFn = Safe.Field(gt, "GetOwner")
+            else
+                okOwnFn = (getOwnerFn ~= nil)
+            end
+            if okOwnFn and type(getOwnerFn) == "function" then
+                local okOwn, owner = pcall(getOwnerFn, gt)
+                if okOwn and owner and (not Safe or not Safe.IsSecret(owner)) then
+                    local cur = owner
+                    for _ = 1, 16 do
+                        if not cur or (Safe and (Safe.IsSecret(cur) or Safe.MethodBool(cur, "IsForbidden") == true)) then
+                            break
+                        end
+                        if cur == m then
+                            pcall(gt.Hide, gt)
+                            if _G.ShoppingTooltip1 and _G.ShoppingTooltip1.Hide then pcall(_G.ShoppingTooltip1.Hide, _G.ShoppingTooltip1) end
+                            if _G.ShoppingTooltip2 and _G.ShoppingTooltip2.Hide then pcall(_G.ShoppingTooltip2.Hide, _G.ShoppingTooltip2) end
+                            break
+                        end
+                        local okPfn, getParFn = false, cur.GetParent
+                        if Safe and Safe.Field then
+                            okPfn, getParFn = Safe.Field(cur, "GetParent")
+                        else
+                            okPfn = (getParFn ~= nil)
+                        end
+                        if not okPfn or type(getParFn) ~= "function" then break end
+                        local okP, par = pcall(getParFn, cur)
+                        if not okP then break end
+                        cur = par
                     end
-                    cur = cur.GetParent and cur:GetParent() or nil
                 end
             end
         end

@@ -151,12 +151,21 @@ local function HideItemHoverTooltip(owner)
         owner._scLastTipAt = nil
     end
     if GameTooltip then
-        local curOwner = GameTooltip.GetOwner and GameTooltip:GetOwner()
-        if curOwner then
-            curOwner._scLastTipLink = nil
-            curOwner._scLastTipAt = nil
+        local gtForb = Safe and Safe.MethodBool and Safe.MethodBool(GameTooltip, "IsForbidden")
+        if gtForb ~= true then
+            local curOwner = GameTooltip.GetOwner and GameTooltip:GetOwner() or nil
+            if curOwner and (not Safe or not Safe.IsSecret or not Safe.IsSecret(curOwner))
+                and (not Safe or not Safe.MethodBool or Safe.MethodBool(curOwner, "IsForbidden") ~= true)
+                and (owner == nil or curOwner == owner)
+                and (not (curOwner.IsProtected and Safe and Safe.MethodBool and Safe.MethodBool(curOwner, "IsProtected") == true))
+            then
+                if type(curOwner) == "table" and rawget(curOwner, "_scLastTipLink") ~= nil then
+                    curOwner._scLastTipLink = nil
+                    curOwner._scLastTipAt = nil
+                end
+            end
+            GameTooltip:Hide()
         end
-        GameTooltip:Hide()
     end
     if _G.ShoppingTooltip1 and _G.ShoppingTooltip1.Hide then _G.ShoppingTooltip1:Hide() end
     if _G.ShoppingTooltip2 and _G.ShoppingTooltip2.Hide then _G.ShoppingTooltip2:Hide() end
@@ -2176,8 +2185,12 @@ local function IsOwnAddonRollFrame(obj)
     if ns and ns._eventFrame and obj == ns._eventFrame then
         return true
     end
-    local okName, fName = pcall(obj.GetName, obj)
-    if okName and type(fName) == "string" and fName:find("^SocialCentral") then
+    if ns and ns.Safe and ns.Safe.MethodBool and ns.Safe.MethodBool(obj, "IsForbidden") then
+        return false
+    end
+    local okName, rawName = pcall(obj.GetName, obj)
+    local fName = okName and ns.Safe and ns.Safe.String(rawName) or nil
+    if fName and fName:find("^SocialCentral") then
         return true
     end
     return false
@@ -6246,7 +6259,7 @@ function LootRollUI:Refresh(eventArgId, eventReason)
     local countsByChoice = { NEED = 0, GREED = 0, DE = 0, PASS = 0 }
     local votedKeys = {}
     local myFull = (Compat and Compat.MyFullName and Compat.MyFullName()) or Safe.String(UnitName and UnitName("player"))
-    local myLk = myFull and ((Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(myFull)) or myFull:lower()) or nil
+    local myLk = myFull and ((Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(myFull)) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(myFull)) or myFull:lower())) or nil
     if ns.LootRoll and ns.LootRoll.ComputeCurrentLeader then
         ns.LootRoll:ComputeCurrentLeader(selectedRec)
     end

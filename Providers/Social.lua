@@ -329,10 +329,11 @@ local function ScanGuild(onlineCtx, dirCtx, wlObsMap)
         rosterRanks = {}
         Store.guildRosterRanks = rosterRanks
     end
-    wipe(guildOfflineByLookup)
+    guildOfflineByLookup = {}
     Store.guildOfflineByLookup = guildOfflineByLookup
     if not inGuild or not GetGuildRosterInfo then
-        wipe(rosterRanks)
+        rosterRanks = {}
+        Store.guildRosterRanks = rosterRanks
         if not inGuild then
             Social._suppressAltGuildFallback = true
         end
@@ -815,9 +816,10 @@ local function ScanBattleNet(onlineCtx, dirCtx, wlObsMap, nextBNetWatchlistOnlin
                 if bnetAccId then
                     local bRec = bnetInfoByAccId[bnetAccId]
                     if not bRec then
-                        bRec = { chars = {}, _activeForeverSet = {} }
+                        bRec = { chars = {}, directChars = {}, _activeForeverSet = {} }
                         bnetInfoByAccId[bnetAccId] = bRec
                     end
+                    bRec.directChars = bRec.directChars or {}
                     local prevOnline = bRec.online
                     local prevActive = bRec.activeLookupKey
                     bRec.bnetName = accountName or bRec.bnetName
@@ -839,6 +841,7 @@ local function ScanBattleNet(onlineCtx, dirCtx, wlObsMap, nextBNetWatchlistOnlin
                             end
                         end
                         bRec.chars[pLk] = pDisp
+                        bRec.directChars[pLk] = true
                         bnetAccByLookup[pLk] = bnetAccId
                     elseif bnetState ~= "wow_forever" then
                         bRec.activeLookupKey = nil
@@ -984,7 +987,7 @@ local function CheckFriendOnlineTransitions(dirMap)
         if not prevWowOnline[aKey] then
             if nextInfo.lookupKey and Store and Store.RecordSessionOnline then
                 local srcTag = nextInfo.isFriend and "friend_online" or (nextInfo.isOptedGuild and "guild_online" or "bnet_online")
-                Store:RecordSessionOnline(nextInfo.lookupKey, srcTag)
+                Store:RecordSessionOnline(nextInfo.lookupKey, { source = srcTag })
             end
             local wlEntry = nextInfo.lookupKey and wl and wl[nextInfo.lookupKey]
             local isMuted = Store.IsPlayerNotifyMuted and Store:IsPlayerNotifyMuted(nextInfo.lookupKey, wlEntry, nextInfo.bnetAccountID)
@@ -1210,10 +1213,11 @@ function Social:Scan()
     end
 
     local wlTable = Store.GetWatchlistTable and Store:GetWatchlistTable()
-    -- Suppress stale guild/cache online ghosts for Battle.net siblings when only another alt is active on that BNet account.
+    -- Suppress stale guild/cache online ghosts for Battle.net siblings only when directly confirmed on the same BNet account this session.
     for _, bRec in pairs(bnetInfoByAccId) do
-        if type(bRec) == "table" and bRec.online and bRec.activeForeverLookups and bRec.activeLookupKey and type(bRec.chars) == "table" then
-            for otherLk, otherDisp in pairs(bRec.chars) do
+        if type(bRec) == "table" and bRec.online and bRec.activeForeverLookups and bRec.activeLookupKey and type(bRec.directChars) == "table" then
+            for otherLk in pairs(bRec.directChars) do
+                local otherDisp = (type(bRec.chars) == "table" and bRec.chars[otherLk]) or otherLk
                 if not bRec.activeForeverLookups[otherLk] and verifiedFriendConnected[otherLk] ~= true then
                     local existingObs = wlObsMap[otherLk]
                     if existingObs and existingObs.online == true then
@@ -1281,7 +1285,8 @@ function Social:Scan()
                     local isAuthGroupOff = (Compat.GetMyGroupMemberConnection and Compat.GetMyGroupMemberConnection(wlEntry.displayName, wlEntry.guid) == false)
                     local bAcc = bnetAccByLookup[lk]
                     local bRec = bAcc and bnetInfoByAccId[bAcc]
-                    local isAuthBNetOtherApp = (bRec ~= nil and bRec.online == true and not (bRec.activeForeverLookups and bRec.activeForeverLookups[lk]))
+                    local isDirectBNet = (bRec ~= nil and type(bRec.directChars) == "table" and bRec.directChars[lk] == true)
+                    local isAuthBNetOtherApp = isDirectBNet and bRec.online == true and not (bRec.activeForeverLookups and bRec.activeForeverLookups[lk])
                     if isAuthFriendOff or isAuthGuildOff or isAuthGroupOff or isAuthBNetOtherApp then
                         local src = (isAuthFriendOff and "friend")
                             or (isAuthGuildOff and "guild")
@@ -1307,7 +1312,7 @@ function Social:Scan()
         end
         local nowTs = time()
         for wlKey, wlEntry in pairs(wlTable) do
-            if type(wlEntry) == "table" and not wlEntry.isSessionBNet and wlEntry.status == "online" and wlEntry.source ~= "probe" then
+            if type(wlEntry) == "table" and not wlEntry.isSessionBNet and wlEntry.status == "online" then
                 local lk = wlEntry.id or wlKey
                 local pendingObs = lk and wlObsMap[lk]
                 local stayingOnline = not pendingObs or (pendingObs.online ~= false and pendingObs.status ~= "unknown")
@@ -1624,6 +1629,7 @@ function Social:GetBNetLinkInfo(lookupKey)
     end
     return {
         isBNet = true,
+        isDirectSessionBNetChar = (info ~= nil and type(info.directChars) == "table" and info.directChars[lookupKey] == true) or false,
         bnetAccountID = accId,
         bnetName = (info and info.bnetName) or (dirRow and dirRow.bnetName) or nil,
         online = (info and info.online == true) or (dirRow and dirRow.online == true) or false,
@@ -1736,7 +1742,7 @@ function Social:GetDirectoryEntry(keyOrName)
     if Store.socialDirectoryByKey and Store.socialDirectoryByKey[keyOrName] then
         return Store.socialDirectoryByKey[keyOrName]
     end
-    local lookup = Compat.ParseCharacterFields and Compat.ParseCharacterFields(keyOrName) or keyOrName:lower()
+    local lookup = Compat.ParseCharacterFields and Compat.ParseCharacterFields(keyOrName) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(keyOrName)) or keyOrName:lower())
     return Store.socialDirectoryByLookup and Store.socialDirectoryByLookup[lookup] or nil
 end
 
@@ -1968,7 +1974,7 @@ function Social:GetDirectoryList(opts)
                             or (verifiedFriendConnected[normKey] == false)
                             or (guildOfflineByLookup[normKey] == true)
                             or (Store.IsAuthoritativeOffline and Store:IsAuthoritativeOffline(normKey, disp, wl and wl.guid) == true)
-                        local wlOnOk = (wl ~= nil and wl.status == "online" and wl.source ~= "probe")
+                        local wlOnOk = (wl ~= nil and wl.status == "online")
                             and (not isAuthOff)
                             and not (Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(normKey, wl.lastSeen or 0))
                         local nbOnOk = (nb ~= nil)
@@ -1977,7 +1983,7 @@ function Social:GetDirectoryList(opts)
                             and ((nowWall - (nb.lastSeen or 0)) <= 60)
                             and (not isAuthOff)
                             and not (Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(normKey, nb.lastSeen or 0))
-                        local whoFresh = (whoSess ~= nil and (nowWall - (whoSess.checkedAt or 0)) <= 300)
+                        local whoFresh = (whoSess ~= nil and (nowWall - (whoSess.checkedAt or 0)) <= 360)
                         local whoOnOk = whoFresh and (whoSess.online == true)
                             and not (Store.IsSessionOfflineAfter and Store:IsSessionOfflineAfter(normKey, whoSess.checkedAt or 0))
                         local whoOff = whoFresh and (whoSess.online == false)

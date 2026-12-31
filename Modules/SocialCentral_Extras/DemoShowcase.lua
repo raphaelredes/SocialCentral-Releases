@@ -34,13 +34,18 @@ local function GetCurrentScopeKeys()
         _, cls = Safe.Call(UnitClass, "player")
         cls = Safe.String(cls)
     elseif UnitClass then
-        _, cls = UnitClass("player")
+        local _, rawCls = UnitClass("player")
+        if Safe and Safe.String then
+            cls = Safe.String(rawCls)
+        elseif (not issecretvalue or not issecretvalue(rawCls)) and type(rawCls) == "string" then
+            cls = rawCls
+        end
     end
     if type(cls) == "string" and cls ~= "" then
         myClass = cls
     end
     local myParsed = Compat and Compat.ParseCharacterName and Compat.ParseCharacterName(myName)
-    local myLookup = (myParsed and myParsed.lookupKey) or myName:lower()
+    local myLookup = (myParsed and myParsed.lookupKey) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(myName)) or myName:lower())
     local myFaction = (Compat and Compat.PlayerFaction and Compat.PlayerFaction()) or "Alliance"
     local myRealm = (Compat and Compat.Realm and Compat.Realm()) or "Forever"
     local myWorldType, myPool
@@ -488,7 +493,7 @@ local function SeedClanAndLfg(now, myName, myLookup, myClass)
         if entry.guild == "Guarda Eterna" then
             local fullName = entry.first .. " " .. entry.surname
             local parsed = Compat and Compat.ParseCharacterName and Compat.ParseCharacterName(fullName)
-            local lk = (parsed and parsed.lookupKey) or fullName:lower()
+            local lk = (parsed and parsed.lookupKey) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(fullName)) or fullName:lower())
             Store.guildRosterRanks[lk] = {
                 rankIndex = entry.rankIdx,
                 rankName = entry.rankName,

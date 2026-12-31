@@ -14,6 +14,15 @@ local UtilityAlerts = {
     _barElixirs = {},
     _barElixirsCount = 0,
     _barElixirsScannedOnce = false,
+    _barElixirRetries = 0,
+    _barElixirRetryTimer = nil,
+    _bagElixirs = {},
+    _bagElixirsCount = 0,
+    _bagElixirsScannedOnce = false,
+    _bagElixirRetries = 0,
+    _bagElixirRetryTimer = nil,
+    _seenElixirSpells = {},
+    _seenElixirCount = 0,
     _elixirState = {},
     _elixirBarGlows = { list = {}, byItemID = {}, total = 0 },
     _elixirTimer = nil,
@@ -83,13 +92,76 @@ local ELIXIR_NAME_TOKENS = {
     "elixir",
     "flask",
     "frasco",
+    "troll's blood",
+    "mageblood",
+    "sangue de trol",
+    "sangre de trol",
+    "sangue arcano",
+    "sangre de mago",
 }
 
 local ELIXIR_WARN_SEC = 120
 local ELIXIR_EXPIRED_SHOW_SEC = 300
 local ELIXIR_MIN_DURATION_SEC = 180
+local ELIXIR_EXACT_FALLBACK_MIN_DUR_SEC = 180
 local MAX_BAR_ELIXIRS = 24
+local MAX_BAG_ELIXIRS = 48
+local MAX_SEEN_ELIXIR_SPELLS = 64
 local MAX_ACTION_SLOTS = 180
+
+-- Exact-match buff names (never substring) for Classic/Forever elixirs & flasks whose aura name omits "elixir"/"flask".
+local ELIXIR_EXACT_BUFF_NAMES = {
+    -- English
+    ["agility"] = true, ["minor agility"] = true, ["lesser agility"] = true, ["greater agility"] = true, ["increased agility"] = true,
+    ["strength"] = true, ["minor strength"] = true, ["lesser strength"] = true, ["greater strength"] = true, ["lion's strength"] = true, ["ogre's strength"] = true, ["giants"] = true, ["increased strength"] = true,
+    ["spirit"] = true, ["minor spirit"] = true, ["lesser spirit"] = true, ["greater spirit"] = true, ["increased spirit"] = true,
+    ["intellect"] = true, ["minor intellect"] = true, ["lesser intellect"] = true, ["greater intellect"] = true, ["increased intellect"] = true, ["wisdom"] = true, ["distilled wisdom"] = true,
+    ["stamina"] = true, ["minor stamina"] = true, ["lesser stamina"] = true, ["greater stamina"] = true, ["increased stamina"] = true,
+    ["armor"] = true, ["armor ii"] = true, ["increased armor"] = true, ["defense"] = true, ["minor defense"] = true, ["lesser defense"] = true,
+    ["greater defense"] = true, ["superior defense"] = true, ["increased defense"] = true, ["stoneshield"] = true, ["greater stoneshield"] = true,
+    ["health"] = true, ["health ii"] = true, ["health iii"] = true, ["minor fortitude"] = true, ["lesser fortitude"] = true, ["fortitude"] = true, ["greater fortitude"] = true, ["major fortitude"] = true,
+    ["firepower"] = true, ["greater firepower"] = true, ["frost power"] = true, ["greater frost power"] = true, ["shadow power"] = true, ["greater shadow power"] = true,
+    ["arcane power"] = true, ["greater arcane power"] = true, ["arcane elixir"] = true, ["greater arcane"] = true, ["lesser arcane"] = true,
+    ["spell power"] = true, ["attack power"] = true,
+    ["supreme power"] = true, ["chromatic resistance"] = true, ["titans"] = true,
+    ["demonslaying"] = true, ["mongoose"] = true, ["brute force"] = true, ["sages"] = true,
+    ["troll's blood"] = true, ["weak troll's blood"] = true, ["lesser troll's blood"] = true, ["strong troll's blood"] = true, ["mighty troll's blood"] = true, ["greater troll's blood"] = true, ["major troll's blood"] = true,
+    ["mageblood"] = true, ["lesser mageblood"] = true, ["greater mageblood"] = true,
+    ["regeneration"] = true, ["health regeneration"] = true, ["mana regeneration"] = true,
+    ["giant growth"] = true, ["water breathing"] = true, ["greater water breathing"] = true,
+    ["water walking"] = true, ["poison resistance"] = true, ["dream vision"] = true,
+    ["detect lesser invisibility"] = true, ["detect undead"] = true, ["detect demon"] = true,
+    ["firewater"] = true, ["greater firewater"] = true,
+    -- Portuguese
+    ["agilidade"] = true, ["agilidade menor"] = true, ["agilidade inferior"] = true, ["agilidade maior"] = true, ["agilidade aumentada"] = true,
+    ["força"] = true, ["força menor"] = true, ["força inferior"] = true, ["força maior"] = true, ["força do leão"] = true, ["força do ogro"] = true, ["gigantes"] = true, ["força aumentada"] = true,
+    ["espírito"] = true, ["espírito menor"] = true, ["espírito inferior"] = true, ["espírito maior"] = true, ["espírito aumentado"] = true,
+    ["inteligência"] = true, ["inteligência menor"] = true, ["inteligência inferior"] = true, ["inteligência maior"] = true, ["intelecto aumentado"] = true, ["sabedoria"] = true, ["sabedoria destilada"] = true,
+    ["vigor"] = true, ["vigor menor"] = true, ["vigor inferior"] = true, ["vigor maior"] = true, ["vigor aumentado"] = true,
+    ["armadura"] = true, ["armadura aumentada"] = true, ["defesa"] = true, ["defesa menor"] = true, ["defesa inferior"] = true,
+    ["defesa maior"] = true, ["defesa superior"] = true, ["defesa aumentada"] = true, ["escudo de pedra"] = true,
+    ["vida"] = true, ["vida ii"] = true, ["saúde"] = true, ["fortitude menor"] = true, ["fortitude inferior"] = true, ["fortitude"] = true, ["fortitude maior"] = true,
+    ["poder de fogo"] = true, ["poder gélido"] = true, ["poder sombrio"] = true, ["poder arcano"] = true, ["elixir arcano"] = true,
+    ["poder supremo"] = true, ["resistência cromática"] = true, ["titãs"] = true,
+    ["sangue de trol"] = true, ["sangue de trol fraco"] = true, ["sangue de trol forte"] = true, ["sangue de trol poderoso"] = true, ["sangue de trol maior"] = true,
+    ["sangue arcano"] = true, ["sangue arcano menor"] = true, ["sangue arcano maior"] = true,
+    ["regeneração"] = true, ["regeneração de vida"] = true, ["regeneração de mana"] = true,
+    ["crescimento gigante"] = true, ["respiração subaquática"] = true,
+    -- Spanish
+    ["agilidad"] = true, ["agilidad menor"] = true, ["agilidad inferior"] = true, ["agilidad superior"] = true, ["agilidad aumentada"] = true,
+    ["fuerza"] = true, ["fuerza menor"] = true, ["fuerza inferior"] = true, ["fuerza superior"] = true, ["fuerza de león"] = true, ["fuerza de ogro"] = true, ["fuerza aumentada"] = true,
+    ["espíritu"] = true, ["espíritu menor"] = true, ["espíritu inferior"] = true, ["espíritu superior"] = true, ["espíritu aumentado"] = true,
+    ["intelecto"] = true, ["intelecto menor"] = true, ["intelecto inferior"] = true, ["intelecto superior"] = true, ["intelecto aumentado"] = true, ["sabiduría"] = true, ["sabiduría destilada"] = true,
+    ["aguante"] = true, ["aguante menor"] = true, ["aguante inferior"] = true, ["aguante superior"] = true, ["aguante aumentado"] = true,
+    ["armadura"] = true, ["armadura aumentada"] = true, ["defensa"] = true, ["defensa menor"] = true, ["defensa inferior"] = true, ["defensa superior"] = true, ["defensa aumentada"] = true, ["escudo de piedra"] = true,
+    ["salud"] = true, ["salud ii"] = true, ["fortaleza menor"] = true, ["fortaleza inferior"] = true, ["fortaleza"] = true, ["fortaleza mayor"] = true,
+    ["poder de fuego"] = true, ["poder de escarcha"] = true, ["poder de las sombras"] = true, ["poder arcano"] = true, ["elixir arcano"] = true,
+    ["resistencia cromática"] = true, ["titanes"] = true,
+    ["sangre de trol"] = true, ["sangre de trol débil"] = true, ["sangre de trol fuerte"] = true, ["sangre de trol poderosa"] = true, ["sangre de trol mayor"] = true,
+    ["sangre de mago"] = true, ["sangre de mago menor"] = true, ["sangre de mago mayor"] = true,
+    ["regeneración"] = true, ["regeneración de vida"] = true, ["regeneración de mana"] = true,
+    ["crecimiento gigante"] = true, ["respiración acuática"] = true,
+}
 
 local ITEM_CRAFT_COOLDOWNS = {
     { itemID = 15846, defaultName = "Salt Shaker" },
@@ -691,6 +763,9 @@ local function CollectCraftCooldownAlerts(nowWall, earlySec)
                                     subText = string.format("%s · %s", charDisp, L["Ready to craft!"])
                                 else
                                     subText = string.format("%s · %s", charDisp, string.format(L["Ready in %s"], Compat.FormatDurationShort(remSec)))
+                                    if (not nextWakeWall) or readyAt < nextWakeWall then
+                                        nextWakeWall = readyAt
+                                    end
                                 end
                                 if cd.prof and cd.prof ~= "" and cd.prof ~= "Item" then
                                     subText = subText .. " · " .. cd.prof
@@ -800,10 +875,11 @@ function UtilityAlerts:ScheduleNextCraftTimer(nextWakeWall)
     local s = GetSettings()
     if s.utilityCraftAlertsEnabled == false then return end
     if not nextWakeWall or not (C_Timer and C_Timer.NewTimer) then return end
-    local delay = math.max(1.0, nextWakeWall - time())
+    local delay = math.max(1.0, (nextWakeWall - time()) + 0.25)
     if delay > 43200 then delay = 43200 end
     self._craftTimer = C_Timer.NewTimer(delay, function()
         UtilityAlerts._craftTimer = nil
+        if not IsMasterEnabled() or GetSettings().utilityCraftAlertsEnabled == false then return end
         UtilityAlerts:RebuildAlerts(true)
     end)
 end
@@ -897,6 +973,7 @@ function UtilityAlerts:ScanBuffPresets()
     if nextWakeSec and nextWakeSec > 0 and C_Timer and C_Timer.NewTimer then
         self._buffTimer = C_Timer.NewTimer(math.max(0.5, nextWakeSec + 0.1), function()
             UtilityAlerts._buffTimer = nil
+            if not IsMasterEnabled() then return end
             UtilityAlerts:RebuildAlerts(true)
         end)
     end
@@ -950,6 +1027,7 @@ function UtilityAlerts:ScanWeaponEnchants()
     if nextWakeSec and nextWakeSec > 0 and C_Timer and C_Timer.NewTimer then
         self._weaponTimer = C_Timer.NewTimer(math.max(0.5, nextWakeSec + 0.1), function()
             UtilityAlerts._weaponTimer = nil
+            if not IsMasterEnabled() or GetSettings().utilityWeaponEnchantAlertsEnabled == false then return end
             UtilityAlerts:RebuildAlerts(true)
         end)
     end
@@ -1416,6 +1494,8 @@ local function StripElixirPrefixes(lowName)
     s = s:gsub("^elixir%s+of%s+", "")
     s = s:gsub("^flask%s+of%s+the%s+", "")
     s = s:gsub("^flask%s+of%s+", "")
+    s = s:gsub("^elixir%s+del%s+", "")
+    s = s:gsub("^frasco%s+del%s+", "")
     s = s:gsub("^elixir%s+d[eoa]s?%s+", "")
     s = s:gsub("^frasco%s+d[eoa]s?%s+", "")
     return s
@@ -1450,36 +1530,97 @@ local function GetSafeItemSpell(itemID)
     return Safe.String(spName), Safe.Number(spId)
 end
 
+local function RecordSeenElixirDef(rec)
+    if type(rec) ~= "table" then return end
+    local key = (rec.spellID and rec.spellID > 0 and ("s:" .. tostring(rec.spellID)))
+        or (rec.spellNameLow and rec.spellNameLow ~= "" and ("n:" .. rec.spellNameLow))
+        or (rec.normName and rec.normName ~= "" and ("i:" .. rec.normName))
+        or nil
+    if not key then return end
+    if type(UtilityAlerts._seenElixirSpells) ~= "table" then
+        UtilityAlerts._seenElixirSpells = {}
+        UtilityAlerts._seenElixirCount = 0
+    end
+    local cache = UtilityAlerts._seenElixirSpells
+    if not cache[key] then
+        if (UtilityAlerts._seenElixirCount or 0) >= MAX_SEEN_ELIXIR_SPELLS then
+            local victim = next(cache)
+            if victim then
+                cache[victim] = nil
+                UtilityAlerts._seenElixirCount = math.max(0, (UtilityAlerts._seenElixirCount or 1) - 1)
+            end
+        end
+        UtilityAlerts._seenElixirCount = (UtilityAlerts._seenElixirCount or 0) + 1
+    end
+    cache[key] = rec
+end
+
+local function BuildElixirItemRecord(iid, iName)
+    local spName, spId = GetSafeItemSpell(iid)
+    local nmLow = LowerSafe(iName)
+    local spLow = LowerSafe(spName)
+    local isCold = (iName == "" or (spId == nil and (spName == nil or spName == "")))
+    local rec = {
+        itemID = iid,
+        itemName = (iName ~= "" and iName) or ("Item #" .. tostring(iid)),
+        normName = nmLow,
+        coreName = StripElixirPrefixes(nmLow),
+        spellID = spId,
+        spellNameLow = spLow,
+        icon = GetSafeItemIcon(iid, "Interface\\Icons\\INV_Potion_32"),
+    }
+    return rec, isCold
+end
+
+local function ExtractActionSlotItemID(slot)
+    if not _G.GetActionInfo then return nil end
+    local ok, aType, aId = pcall(_G.GetActionInfo, slot)
+    if not ok then return nil end
+    local tp = Safe.String(aType)
+    if tp == "item" then
+        local iid = Safe.Number(aId)
+        if iid and iid > 0 then return iid end
+    elseif tp == "macro" and type(_G.GetMacroItem) == "function" then
+        local mIdx = Safe.Number(aId)
+        if mIdx and mIdx > 0 then
+            local okM, _, link = pcall(_G.GetMacroItem, mIdx)
+            if okM then
+                local lnk = Safe.String(link)
+                local parsed = lnk and tonumber(lnk:match("item:(%d+)")) or nil
+                if parsed and parsed > 0 then return parsed end
+            end
+        end
+    end
+    return nil
+end
+
 function UtilityAlerts:ScanActionBarElixirs()
     local s = GetSettings()
     if (not IsMasterEnabled()) or s.utilityElixirAlertsEnabled == false then
+        CancelTimerField(self, "_barElixirRetryTimer")
         self._barElixirs = {}
         self._barElixirsCount = 0
+        self._barElixirRetries = 0
         return
     end
     if not _G.GetActionInfo then return end
     local map = {}
     local count = 0
+    local sawCold = false
     for slot = 1, MAX_ACTION_SLOTS do
-        local ok, aType, aId = pcall(_G.GetActionInfo, slot)
-        if ok and Safe.String(aType) == "item" then
-            local iid = Safe.Number(aId)
-            if iid and iid > 0 and (not map[iid]) and count < MAX_BAR_ELIXIRS then
-                local iName = GetSafeItemName(iid, "")
-                if IsElixirOrFlaskItem(iid, iName) then
-                    local spName, spId = GetSafeItemSpell(iid)
-                    local nmLow = LowerSafe(iName)
-                    local spLow = LowerSafe(spName)
-                    count = count + 1
-                    map[iid] = {
-                        itemID = iid,
-                        itemName = (iName ~= "" and iName) or ("Item #" .. tostring(iid)),
-                        normName = nmLow,
-                        coreName = StripElixirPrefixes(nmLow),
-                        spellID = spId,
-                        spellNameLow = spLow,
-                        icon = GetSafeItemIcon(iid, "Interface\\Icons\\INV_Potion_32"),
-                    }
+        local iid = ExtractActionSlotItemID(slot)
+        if iid and (not map[iid]) and count < MAX_BAR_ELIXIRS then
+            local iName = GetSafeItemName(iid, "")
+            if iName == "" then
+                sawCold = true
+            end
+            if IsElixirOrFlaskItem(iid, iName) then
+                local rec, isCold = BuildElixirItemRecord(iid, iName)
+                if isCold then sawCold = true end
+                count = count + 1
+                map[iid] = rec
+                if not isCold then
+                    RecordSeenElixirDef(rec)
                 end
             end
         end
@@ -1487,6 +1628,113 @@ function UtilityAlerts:ScanActionBarElixirs()
     self._barElixirs = map
     self._barElixirsCount = count
     self._barElixirsScannedOnce = true
+    if sawCold and (self._barElixirRetries or 0) < 3 and C_Timer and C_Timer.NewTimer then
+        self._barElixirRetries = (self._barElixirRetries or 0) + 1
+        CancelTimerField(self, "_barElixirRetryTimer")
+        self._barElixirRetryTimer = C_Timer.NewTimer(2.5, function()
+            UtilityAlerts._barElixirRetryTimer = nil
+            if not IsMasterEnabled() or GetSettings().utilityElixirAlertsEnabled == false then return end
+            UtilityAlerts:ScanActionBarElixirs()
+            if not IsInCombatNow() then
+                UtilityAlerts:ScanElixirs()
+            end
+            UtilityAlerts:RebuildAlerts(false)
+        end)
+    elseif not sawCold then
+        self._barElixirRetries = 0
+        CancelTimerField(self, "_barElixirRetryTimer")
+    end
+end
+
+function UtilityAlerts:ScanBagElixirs()
+    local s = GetSettings()
+    if (not IsMasterEnabled()) or s.utilityElixirAlertsEnabled == false then
+        CancelTimerField(self, "_bagElixirRetryTimer")
+        self._bagElixirs = {}
+        self._bagElixirsCount = 0
+        self._bagElixirRetries = 0
+        return
+    end
+    if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemID) then
+        return
+    end
+    local map = {}
+    local seenIid = {}
+    local count = 0
+    local sawCold = false
+    for bag = 0, 4 do
+        local okN, numSlots = pcall(C_Container.GetContainerNumSlots, bag)
+        local n = okN and (Safe.Number(numSlots) or 0) or 0
+        for slot = 1, n do
+            local okI, rawId = pcall(C_Container.GetContainerItemID, bag, slot)
+            local iid = okI and Safe.Number(rawId) or nil
+            if iid and iid > 0 and (not seenIid[iid]) and count < MAX_BAG_ELIXIRS then
+                seenIid[iid] = true
+                local iName = GetSafeItemName(iid, "")
+                if IsElixirOrFlaskItem(iid, iName) then
+                    local rec, isCold = BuildElixirItemRecord(iid, iName)
+                    if isCold then sawCold = true end
+                    count = count + 1
+                    map[iid] = rec
+                    if not isCold then
+                        RecordSeenElixirDef(rec)
+                    end
+                elseif iName == "" and _G.GetItemInfoInstant then
+                    local okInst, _, _, _, _, _, cid = pcall(_G.GetItemInfoInstant, iid)
+                    if okInst and Safe.Number(cid) == 0 then
+                        sawCold = true
+                    end
+                end
+            end
+        end
+    end
+    self._bagElixirs = map
+    self._bagElixirsCount = count
+    self._bagElixirsScannedOnce = true
+    if sawCold and (self._bagElixirRetries or 0) < 2 and C_Timer and C_Timer.NewTimer then
+        self._bagElixirRetries = (self._bagElixirRetries or 0) + 1
+        CancelTimerField(self, "_bagElixirRetryTimer")
+        self._bagElixirRetryTimer = C_Timer.NewTimer(2.5, function()
+            UtilityAlerts._bagElixirRetryTimer = nil
+            if not IsMasterEnabled() or GetSettings().utilityElixirAlertsEnabled == false then return end
+            UtilityAlerts:ScanBagElixirs()
+            if not IsInCombatNow() then
+                UtilityAlerts:ScanElixirs()
+            end
+            UtilityAlerts:RebuildAlerts(false)
+        end)
+    elseif not sawCold then
+        self._bagElixirRetries = 0
+        CancelTimerField(self, "_bagElixirRetryTimer")
+    end
+end
+
+local function MatchElixirRecFromMap(map, sid, nmLow, auraCore)
+    if type(map) ~= "table" then return nil end
+    if sid and sid > 0 then
+        for _, rec in pairs(map) do
+            if rec.spellID == sid then
+                return rec
+            end
+        end
+    end
+    if nmLow ~= "" then
+        for _, rec in pairs(map) do
+            if (rec.spellNameLow and rec.spellNameLow ~= "" and rec.spellNameLow == nmLow)
+                or (rec.normName and rec.normName ~= "" and rec.normName == nmLow)
+            then
+                return rec
+            end
+        end
+        if #auraCore >= 5 then
+            for _, rec in pairs(map) do
+                if rec.coreName and #rec.coreName >= 5 and rec.coreName == auraCore then
+                    return rec
+                end
+            end
+        end
+    end
+    return nil
 end
 
 function UtilityAlerts:ScanElixirs()
@@ -1494,10 +1742,19 @@ function UtilityAlerts:ScanElixirs()
     if (not IsMasterEnabled()) or s.utilityElixirAlertsEnabled == false then
         CancelTimerField(self, "_elixirTimer")
         CancelTimerField(self, "_barElixirScanTimer")
+        CancelTimerField(self, "_barElixirRetryTimer")
+        CancelTimerField(self, "_bagElixirRetryTimer")
         self._elixirState = {}
         self._barElixirs = {}
         self._barElixirsCount = 0
         self._barElixirsScannedOnce = false
+        self._barElixirRetries = 0
+        self._bagElixirs = {}
+        self._bagElixirsCount = 0
+        self._bagElixirsScannedOnce = false
+        self._bagElixirRetries = 0
+        self._seenElixirSpells = {}
+        self._seenElixirCount = 0
         self._elixirBarGlows = { list = {}, byItemID = {}, total = 0 }
         return
     end
@@ -1507,23 +1764,14 @@ function UtilityAlerts:ScanElixirs()
     if not self._barElixirsScannedOnce then
         self:ScanActionBarElixirs()
     end
+    if not self._bagElixirsScannedOnce then
+        self:ScanBagElixirs()
+    end
 
     local now = (GetTime and GetTime()) or 0
     local barMap = self._barElixirs or {}
-    local spellToItem = {}
-    local nameToItem = {}
-    for iid, rec in pairs(barMap) do
-        if rec.spellID and rec.spellID > 0 then
-            spellToItem[rec.spellID] = iid
-        end
-        if rec.spellNameLow and rec.spellNameLow ~= "" then
-            nameToItem[rec.spellNameLow] = iid
-        end
-        if rec.normName and rec.normName ~= "" then
-            nameToItem[rec.normName] = iid
-        end
-    end
-
+    local bagMap = self._bagElixirs or {}
+    local seenMap = self._seenElixirSpells or {}
     local seenKeys = {}
     local nextWakeSec = nil
     local function NoteWake(sec)
@@ -1541,44 +1789,46 @@ function UtilityAlerts:ScanElixirs()
         if sid and sid ~= 429960 and dur and dur >= ELIXIR_MIN_DURATION_SEC and exp and exp > now then
             local rawNm = Safe.String(aura.name) or ""
             local nmLow = LowerSafe(rawNm)
-            local matchedItemId = spellToItem[sid] or (nmLow ~= "" and nameToItem[nmLow]) or nil
-            if (not matchedItemId) and nmLow ~= "" then
-                local auraCore = StripElixirPrefixes(nmLow)
-                if #auraCore >= 5 then
-                    for iid, rec in pairs(barMap) do
-                        if rec.coreName and #rec.coreName >= 5 and rec.coreName == auraCore then
-                            matchedItemId = iid
-                            break
-                        end
-                    end
-                end
-            end
-            local isElixirAura = (matchedItemId ~= nil) or ReadElixirNameMatch(nmLow)
+            local auraCore = (nmLow ~= "") and StripElixirPrefixes(nmLow) or ""
+            -- Prioritize action-bar records so bar glow always links cleanly when present.
+            local barRec = MatchElixirRecFromMap(barMap, sid, nmLow, auraCore)
+            local matchedRec = barRec
+                or MatchElixirRecFromMap(bagMap, sid, nmLow, auraCore)
+                or MatchElixirRecFromMap(seenMap, sid, nmLow, auraCore)
+            local matchedBarItemId = barRec and barRec.itemID or nil
+            local isElixirAura = (matchedRec ~= nil)
+                or ReadElixirNameMatch(nmLow)
+                or (dur >= ELIXIR_EXACT_FALLBACK_MIN_DUR_SEC and ELIXIR_EXACT_BUFF_NAMES[nmLow] == true)
             if isElixirAura then
-                if matchedItemId and self._elixirState["aura:" .. tostring(sid)] then
+                if matchedBarItemId and self._elixirState["aura:" .. tostring(sid)] then
                     self._elixirState["aura:" .. tostring(sid)] = nil
                 end
-                local stateKey = matchedItemId and ("item:" .. tostring(matchedItemId)) or ("aura:" .. tostring(sid))
+                local stateKey = matchedBarItemId and ("item:" .. tostring(matchedBarItemId)) or ("aura:" .. tostring(sid))
                 seenKeys[stateKey] = true
                 local prev = self._elixirState[stateKey]
-                local itemRec = matchedItemId and barMap[matchedItemId] or nil
+                local dispName = rawNm
+                if matchedRec and matchedRec.itemName and matchedRec.itemName ~= "" and not ReadElixirNameMatch(nmLow) then
+                    dispName = matchedRec.itemName
+                elseif dispName == "" then
+                    dispName = (matchedRec and matchedRec.itemName) or L["Elixir"]
+                end
                 self._elixirState[stateKey] = {
                     key = stateKey,
-                    itemID = matchedItemId,
-                    itemName = (itemRec and itemRec.itemName) or nil,
+                    itemID = matchedBarItemId,
+                    itemName = (barRec and barRec.itemName) or (matchedRec and matchedRec.itemName) or nil,
                     spellID = sid,
                     auraInstanceID = Safe.Number(aura.auraInstanceID),
                     index = idx,
-                    buffName = (rawNm ~= "" and rawNm) or (itemRec and itemRec.itemName) or L["Elixir"],
+                    buffName = dispName,
                     buffNameLow = nmLow,
-                    icon = Safe.Value(aura.icon) or (itemRec and itemRec.icon) or "Interface\\Icons\\INV_Potion_32",
+                    icon = Safe.Value(aura.icon) or (matchedRec and matchedRec.icon) or "Interface\\Icons\\INV_Potion_32",
                     expirationTime = exp,
                     seenActive = true,
                     expiredAt = nil,
                     expiredBucket = nil,
                     warnSec = ELIXIR_WARN_SEC,
                     lastSeenAt = now,
-                    hasBarSlot = (itemRec ~= nil) or (prev and prev.hasBarSlot) or nil,
+                    hasBarSlot = (barRec ~= nil) or (prev and prev.hasBarSlot) or nil,
                 }
                 local rem = exp - now
                 if rem > ELIXIR_WARN_SEC then
@@ -1615,6 +1865,7 @@ function UtilityAlerts:ScanElixirs()
     if nextWakeSec and nextWakeSec > 0 and C_Timer and C_Timer.NewTimer then
         self._elixirTimer = C_Timer.NewTimer(math.max(0.5, nextWakeSec + 0.1), function()
             UtilityAlerts._elixirTimer = nil
+            if not IsMasterEnabled() or GetSettings().utilityElixirAlertsEnabled == false then return end
             UtilityAlerts:RebuildAlerts(true)
         end)
     end
@@ -1628,7 +1879,7 @@ function UtilityAlerts:ScheduleBarElixirScan(delaySec)
     if not (C_Timer and C_Timer.NewTimer) then return end
     self._barElixirScanTimer = C_Timer.NewTimer(math.max(0.2, tonumber(delaySec) or 0.4), function()
         UtilityAlerts._barElixirScanTimer = nil
-        if not IsMasterEnabled() then return end
+        if not IsMasterEnabled() or GetSettings().utilityElixirAlertsEnabled == false then return end
         UtilityAlerts:ScanActionBarElixirs()
         if not IsInCombatNow() then
             UtilityAlerts:ScanElixirs()
@@ -1654,13 +1905,15 @@ function UtilityAlerts:ScheduleBagScan(delaySec, cooldownOnly)
     local wait = math.max(0.5, tonumber(delaySec) or BAG_SCAN_DEBOUNCE_SEC)
     self._bagTimer = C_Timer.NewTimer(wait, function()
         UtilityAlerts._bagTimer = nil
-        if IsInCombatNow() then return end
+        if not IsMasterEnabled() or IsInCombatNow() then return end
         local doFull = (UtilityAlerts._bagScanNeedFull == true)
         UtilityAlerts._bagScanNeedFull = false
         UtilityAlerts:ScanItemCraftCooldowns()
         UtilityAlerts:ScanBuffPresets()
         UtilityAlerts:ScanWeaponEnchants()
         if doFull then
+            UtilityAlerts:ScanBagElixirs()
+            UtilityAlerts:ScanElixirs()
             UtilityAlerts:ScanBagSpace()
             UtilityAlerts:ScanOrphanQuestItems()
         end
@@ -1684,7 +1937,16 @@ function UtilityAlerts:ScheduleAuraScan(delaySec)
     local wait = math.max(0.15, tonumber(delaySec) or 0.35)
     self._auraTimer = C_Timer.NewTimer(wait, function()
         UtilityAlerts._auraTimer = nil
-        if IsInCombatNow() then return end
+        if not IsMasterEnabled() or IsInCombatNow() then return end
+        local st = GetSettings()
+        if (st.utilityBuffGlowEnabled == false and st.utilityBuffShowInPill ~= true)
+            or (st.utilityBuffAlertsEnabled == false
+                and st.utilityWellFedAlertsEnabled == false
+                and st.utilityWeaponEnchantAlertsEnabled == false
+                and st.utilityElixirAlertsEnabled == false)
+        then
+            return
+        end
         UtilityAlerts:ScanBuffPresets()
         UtilityAlerts:ScanWeaponEnchants()
         UtilityAlerts:ScanElixirs()
@@ -1705,6 +1967,13 @@ function UtilityAlerts:RebuildAlerts(allowSound)
         self._barElixirs = {}
         self._barElixirsCount = 0
         self._barElixirsScannedOnce = false
+        self._barElixirRetries = 0
+        self._bagElixirs = {}
+        self._bagElixirsCount = 0
+        self._bagElixirsScannedOnce = false
+        self._bagElixirRetries = 0
+        self._seenElixirSpells = {}
+        self._seenElixirCount = 0
         self._elixirState = {}
         self._lastKnownGlowIds = {}
         CancelTimerField(self, "_buffTimer")
@@ -1712,6 +1981,8 @@ function UtilityAlerts:RebuildAlerts(allowSound)
         CancelTimerField(self, "_weaponTimer")
         CancelTimerField(self, "_elixirTimer")
         CancelTimerField(self, "_barElixirScanTimer")
+        CancelTimerField(self, "_barElixirRetryTimer")
+        CancelTimerField(self, "_bagElixirRetryTimer")
         CancelTimerField(self, "_auraTimer")
         CancelTimerField(self, "_bagTimer")
         CancelTimerField(self, "_coldTipTimer")
@@ -1789,11 +2060,16 @@ function UtilityAlerts:RebuildAlerts(allowSound)
         end
     end
 
+    local nextBuffWake = nil
     if s.utilityBuffAlertsEnabled ~= false and (showBuffGlow or showBuffInPill) then
         for pKey, st in pairs(self._buffState) do
             if type(st) == "table" and st.expirationTime and st.expirationTime > 0 then
                 local warnSec = st.warnSec or GetBuffWarnSeconds(5)
                 local rem = st.expirationTime - nowMono
+                if rem > warnSec then
+                    local tw = rem - warnSec + 0.15
+                    if (not nextBuffWake) or tw < nextBuffWake then nextBuffWake = tw end
+                end
                 local alertId = "buff:" .. tostring(pKey) .. ":" .. tostring(math.floor(st.expirationTime / 30))
                 if rem <= warnSec and rem > -600 and (not self._sessionDismissed[alertId]) then
                     local hasItemNow = (not st.preset or not st.preset.requireItemInBags) or (GetBagItemCount(st.itemID) > 0)
@@ -1851,9 +2127,14 @@ function UtilityAlerts:RebuildAlerts(allowSound)
 
     if s.utilityWellFedAlertsEnabled ~= false and (showBuffGlow or showBuffInPill) and self._wellFedState then
         local wf = self._wellFedState
+        local wfWarn = wf.warnSec or 300
         local rem = wf.expirationTime - nowMono
+        if rem > wfWarn then
+            local tw = rem - wfWarn + 0.15
+            if (not nextBuffWake) or tw < nextBuffWake then nextBuffWake = tw end
+        end
         local alertId = "wellfed:" .. tostring(math.floor(wf.expirationTime / 30))
-        if rem <= (wf.warnSec or 300) and rem > -180 and (not self._sessionDismissed[alertId]) then
+        if rem <= wfWarn and rem > -180 and (not self._sessionDismissed[alertId]) then
             if showBuffGlow then
                 RegisterExpiringGlow({
                     id = alertId,
@@ -1890,14 +2171,29 @@ function UtilityAlerts:RebuildAlerts(allowSound)
         end
     end
 
+    CancelTimerField(self, "_buffTimer")
+    if nextBuffWake and nextBuffWake > 0 and C_Timer and C_Timer.NewTimer then
+        self._buffTimer = C_Timer.NewTimer(math.max(0.5, nextBuffWake), function()
+            UtilityAlerts._buffTimer = nil
+            if not IsMasterEnabled() then return end
+            UtilityAlerts:RebuildAlerts(true)
+        end)
+    end
+
     -- 3. Temporary weapon enchants (oils, sharpening/weightstones, poisons, imbues) — icon glow by default, optional pill mirror.
+    local nextWeaponWake = nil
     if s.utilityWeaponEnchantAlertsEnabled ~= false and (showBuffGlow or showBuffInPill) then
         for _, slotKey in ipairs({ "mh", "oh" }) do
             local we = self._weaponEnchantState[slotKey]
             if type(we) == "table" and we.expirationTime then
+                local weWarn = we.warnSec or 300
                 local rem = we.expirationTime - nowMono
+                if rem > weWarn then
+                    local tw = rem - weWarn + 0.15
+                    if (not nextWeaponWake) or tw < nextWeaponWake then nextWeaponWake = tw end
+                end
                 local alertId = "wenc:" .. slotKey .. ":" .. tostring(math.floor(we.expirationTime / 30))
-                if rem <= (we.warnSec or 300) and rem > -120 and (not self._sessionDismissed[alertId]) then
+                if rem <= weWarn and rem > -120 and (not self._sessionDismissed[alertId]) then
                     if showBuffGlow then
                         RegisterExpiringGlow({
                             id = alertId,
@@ -1931,6 +2227,15 @@ function UtilityAlerts:RebuildAlerts(allowSound)
         end
     end
 
+    CancelTimerField(self, "_weaponTimer")
+    if nextWeaponWake and nextWeaponWake > 0 and C_Timer and C_Timer.NewTimer then
+        self._weaponTimer = C_Timer.NewTimer(math.max(0.5, nextWeaponWake), function()
+            UtilityAlerts._weaponTimer = nil
+            if not IsMasterEnabled() or GetSettings().utilityWeaponEnchantAlertsEnabled == false then return end
+            UtilityAlerts:RebuildAlerts(true)
+        end)
+    end
+
     -- 3b. Elixirs & Flasks: <= 2m warning on BuffFrame icon + action bar glow while expiring or for 5m after expiry.
     local elixirList = {}
     local elixirByItem = {}
@@ -1938,11 +2243,24 @@ function UtilityAlerts:RebuildAlerts(allowSound)
     if s.utilityElixirAlertsEnabled == false then
         CancelTimerField(self, "_elixirTimer")
         CancelTimerField(self, "_barElixirScanTimer")
+        CancelTimerField(self, "_barElixirRetryTimer")
+        CancelTimerField(self, "_bagElixirRetryTimer")
         if next(self._elixirState or {}) ~= nil then self._elixirState = {} end
         if next(self._barElixirs or {}) ~= nil then
             self._barElixirs = {}
             self._barElixirsCount = 0
             self._barElixirsScannedOnce = false
+            self._barElixirRetries = 0
+        end
+        if next(self._bagElixirs or {}) ~= nil then
+            self._bagElixirs = {}
+            self._bagElixirsCount = 0
+            self._bagElixirsScannedOnce = false
+            self._bagElixirRetries = 0
+        end
+        if next(self._seenElixirSpells or {}) ~= nil then
+            self._seenElixirSpells = {}
+            self._seenElixirCount = 0
         end
     else
         local barMap = self._barElixirs or {}
@@ -1950,7 +2268,12 @@ function UtilityAlerts:RebuildAlerts(allowSound)
             if type(st) == "table" then
                 if st.expirationTime and st.expirationTime > 0 then
                     local rem = st.expirationTime - nowMono
-                    if rem <= ELIXIR_WARN_SEC and rem > 0 then
+                    if rem > ELIXIR_WARN_SEC then
+                        local tw = rem - ELIXIR_WARN_SEC + 0.15
+                        if (not nextElixirWake) or tw < nextElixirWake then
+                            nextElixirWake = tw
+                        end
+                    elseif rem > 0 then
                         local alertId = "elixir:" .. tostring(k) .. ":" .. tostring(math.floor(st.expirationTime / 30))
                         if showBuffGlow and (not self._sessionDismissed[alertId]) then
                             RegisterExpiringGlow({
@@ -2020,10 +2343,12 @@ function UtilityAlerts:RebuildAlerts(allowSound)
         byItemID = elixirByItem,
         total = #elixirList,
     }
-    if nextElixirWake and nextElixirWake > 0 and (not self._elixirTimer) and C_Timer and C_Timer.NewTimer then
+    CancelTimerField(self, "_elixirTimer")
+    if nextElixirWake and nextElixirWake > 0 and C_Timer and C_Timer.NewTimer then
         self._elixirTimer = C_Timer.NewTimer(math.max(0.5, nextElixirWake), function()
             UtilityAlerts._elixirTimer = nil
-            UtilityAlerts:RebuildAlerts(false)
+            if not IsMasterEnabled() or GetSettings().utilityElixirAlertsEnabled == false then return end
+            UtilityAlerts:RebuildAlerts(true)
         end)
     end
 
@@ -2422,6 +2747,7 @@ function UtilityAlerts:RefreshNow(allowSound)
         self:ScanBuffPresets()
         self:ScanWeaponEnchants()
         self:ScanActionBarElixirs()
+        self:ScanBagElixirs()
         self:ScanElixirs()
         self:ScanBagSpace()
         self:ScanOrphanQuestItems()
@@ -2756,6 +3082,10 @@ function UtilityAlerts:TrimRuntimeCaches(hardTrim)
             if (nowMono - (tonumber(ts) or 0)) > 600 then self._recentlyAccepted[qid] = nil end
         end
         if next(self._recentlyAccepted) == nil then self._recentlyAccepted = {} end
+    end
+    if type(self._seenElixirSpells) == "table" and ((hardTrim and (self._seenElixirCount or 0) > 24) or (self._seenElixirCount or 0) > MAX_SEEN_ELIXIR_SPELLS) then
+        self._seenElixirSpells = {}
+        self._seenElixirCount = 0
     end
     if type(self._elixirState) == "table" then
         for k, st in pairs(self._elixirState) do

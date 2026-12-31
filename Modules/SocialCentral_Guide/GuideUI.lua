@@ -366,7 +366,7 @@ local function UpdateTopicList()
                         row:SetBackdropBorderColor(ac[1], ac[2], ac[3], 0.90)
                     else
                         local rb = pal.surfaceBg or { 0.13, 0.14, 0.17 }
-                        local br = pal.borderSoft or { 0.25, 0.25, 0.28, 0.6 }
+                        local br = pal.surfaceBorder or { 0.25, 0.25, 0.28, 0.6 }
                         row:SetBackdropColor(rb[1], rb[2], rb[3], 0.52)
                         row:SetBackdropBorderColor(br[1] or 0.25, br[2] or 0.25, br[3] or 0.28, 0.45)
                     end
@@ -378,7 +378,7 @@ local function UpdateTopicList()
                     local gCol = pal.textGold or pal.accent or { 1.0, 0.85, 0.3 }
                     row.lbl:SetTextColor(gCol[1], gCol[2], gCol[3])
                 else
-                    local tc = pal.textMain or { 0.92, 0.92, 0.95 }
+                    local tc = pal.text or { 0.92, 0.92, 0.95 }
                     row.lbl:SetTextColor(tc[1], tc[2], tc[3])
                 end
                 if type(tp.stateFn) == "function" then

@@ -110,18 +110,27 @@ end
 
 local function IsSpotterTooltipOwnedByHud(selfObj)
     local gt = _G.GameTooltip
-    if not (gt and gt.IsShown and gt:IsShown() and gt.GetOwner) then
+    if not gt or Safe.MethodBool(gt, "IsForbidden") == true or Safe.MethodBool(gt, "IsShown") ~= true then
         return false
     end
-    local owner = gt:GetOwner()
-    if not owner then return false end
+    local okFn, getOwnerFn = Safe.Field(gt, "GetOwner")
+    if not okFn or type(getOwnerFn) ~= "function" then
+        return false
+    end
+    local okO, owner = pcall(getOwnerFn, gt)
+    if not okO or not owner or Safe.IsSecret(owner) or Safe.MethodBool(owner, "IsForbidden") == true then
+        return false
+    end
     local f = selfObj.frame
     local cf = selfObj.combatArrowFrame
     if owner == f or owner == cf then return true end
     local cur = owner
     for _ = 1, 4 do
-        local parent = cur.GetParent and cur:GetParent() or nil
-        if not parent then break end
+        if Safe.IsSecret(cur) or Safe.MethodBool(cur, "IsForbidden") == true then break end
+        local okPfn, getParFn = Safe.Field(cur, "GetParent")
+        if not okPfn or type(getParFn) ~= "function" then break end
+        local okP, parent = pcall(getParFn, cur)
+        if not okP or not parent or Safe.IsSecret(parent) then break end
         if parent == f or parent == cf then
             return true
         end

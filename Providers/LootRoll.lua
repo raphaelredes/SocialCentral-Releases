@@ -1992,7 +1992,7 @@ function LootRoll:ResolveCurrentGroupRunMeta(zoneHint)
             else
                 -- Consider same group if any non-self teammate overlaps
                 local myFull = (Compat and Compat.MyFullName and Compat.MyFullName()) or Safe.String(UnitName and UnitName("player")) or ""
-                local myLk = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(myFull)) or myFull:lower()
+                local myLk = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(myFull)) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(myFull)) or myFull:lower())
                 local oldSet = {}
                 for tok in tostring(sess.rosterSig):gmatch("[^,]+") do
                     if tok ~= "" and tok ~= myLk then oldSet[tok] = true end
@@ -2089,12 +2089,12 @@ local function ExtractRecTeammates(rec)
     local names = {}
     local seenNames = {}
     local myFull = (Compat and Compat.MyFullName and Compat.MyFullName()) or Safe.String(UnitName and UnitName("player")) or ""
-    local myLk = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(myFull)) or myFull:lower()
-    local rCharLk = rec and rec.charName and ((Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(rec.charName)) or rec.charName:lower()) or myLk
+    local myLk = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(myFull)) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(myFull)) or myFull:lower())
+    local rCharLk = rec and rec.charName and ((Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(rec.charName)) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(rec.charName)) or rec.charName:lower())) or myLk
 
     local function AddName(disp, isMeFlag)
         if type(disp) ~= "string" or disp == "" or disp == "?" then return end
-        local lk = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(disp)) or disp:lower()
+        local lk = (Compat and Compat.ParseCharacterFields and Compat.ParseCharacterFields(disp)) or ((Compat and Compat.LowerUtf8 and Compat.LowerUtf8(disp)) or disp:lower())
         if not seenNames[lk] then
             seenNames[lk] = true
             names[#names + 1] = disp
@@ -5141,6 +5141,9 @@ function LootRoll:InstallStaticPopupCancelHook()
         -- Defer slightly so CANCEL_LOOT_ROLL arrives first if the user clicked Accept; if still pendingConfirm, they clicked Cancel/Esc!
         if C_Timer and C_Timer.After then
             C_Timer.After(0.12, function()
+                if not LootRoll:IsEnabled() then
+                    return
+                end
                 local rec = LootRoll.activeRolls[rId]
                 if rec and rec.pendingConfirm and not rec.myChoice and not rec.resolved then
                     rec.pendingConfirm = nil

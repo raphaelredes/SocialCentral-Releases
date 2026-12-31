@@ -681,6 +681,9 @@ function Gather:SyncOfficialCVars()
     -- When Soft-Target CVars just switched ON, WoW spawns the softinteract target/plate on the next ticks.
     if changed and C_Timer and C_Timer.After then
         C_Timer.After(0.20, function()
+            if Compat and Compat.IsAddonEnabled and not Compat.IsAddonEnabled() then
+                return
+            end
             local curS = ns.db and ns.db.settings
             if curS and curS.gatherHighlightEnabled == true and curS.gatherHighlightEnhanceRange ~= false then
                 Gather:RefreshSoftInteractNode(nil, nil, true)
@@ -699,24 +702,25 @@ local function ReadTrackingInfoSafe(idx)
             return {
                 name = Safe.String(r1.name),
                 texture = Safe.Value(r1.texture),
-                active = r1.active == true,
+                active = Safe.Value(r1.active) == true,
                 category = Safe.Value(r1.category),
             }
         elseif type(r1) == "string" then
             return {
                 name = Safe.String(r1),
                 texture = Safe.Value(r2),
-                active = r3 == true,
+                active = Safe.Value(r3) == true,
                 category = Safe.Value(r4),
             }
         end
     elseif GetTrackingInfo then
-        local ok, name, tex, active, cat = pcall(GetTrackingInfo, idx)
-        if ok and type(name) == "string" then
+        local ok, rawName, tex, active, cat = pcall(GetTrackingInfo, idx)
+        local name = ok and Safe.String(rawName) or nil
+        if name then
             return {
-                name = Safe.String(name),
+                name = name,
                 texture = Safe.Value(tex),
-                active = active == true,
+                active = Safe.Value(active) == true,
                 category = Safe.Value(cat),
             }
         end
@@ -727,13 +731,15 @@ end
 local function GetTrackingCountSafe()
     if C_Minimap and C_Minimap.GetNumTrackingTypes then
         local ok, count = pcall(C_Minimap.GetNumTrackingTypes)
-        if ok and type(count) == "number" then
-            return count
+        local n = ok and Safe.Number(count) or nil
+        if n then
+            return n
         end
     elseif GetNumTrackingTypes then
         local ok, count = pcall(GetNumTrackingTypes)
-        if ok and type(count) == "number" then
-            return count
+        local n = ok and Safe.Number(count) or nil
+        if n then
+            return n
         end
     end
     return 0
@@ -1164,7 +1170,11 @@ function Gather:FindSafeSoftInteractPlate(guid, hintUnit)
 end
 
 function Gather:RefreshSoftInteractNode(eventNewGuid, hintUnit, forceEmit)
-    if UnitOnTaxi and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true then
+    local isTaxi = (UnitOnTaxi and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitOnTaxi, "player")) == true)
+    local isDeadOrGhost = (UnitIsDeadOrGhost and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsDeadOrGhost, "player")) == true)
+        or (UnitIsDead and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsDead, "player")) == true)
+        or (UnitIsGhost and Safe and Safe.Bool and Safe.Bool(Safe.Call(UnitIsGhost, "player")) == true)
+    if isTaxi or isDeadOrGhost then
         if self.activeNode ~= nil then
             self.activeNode = nil
             ns:Emit("GATHER_NODE_CHANGED", nil)
@@ -1380,6 +1390,9 @@ function Gather:Init()
     evtFrame:RegisterEvent("SPELLS_CHANGED")
     evtFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
     evtFrame:RegisterEvent("PLAYER_CONTROL_GAINED")
+    evtFrame:RegisterEvent("PLAYER_DEAD")
+    evtFrame:RegisterEvent("PLAYER_ALIVE")
+    evtFrame:RegisterEvent("PLAYER_UNGHOST")
     self._evtFrame = evtFrame
 
     local unitEvtFrame = CreateFrame("Frame")
@@ -1469,6 +1482,19 @@ function Gather:Init()
             end
             if active then
                 Gather:RefreshSoftInteractNode(nil, nil, true)
+            end
+        elseif event == "PLAYER_DEAD" then
+            Gather.lastAnnouncedGuid = nil
+            Gather.lastEventGuid = nil
+            if Gather.activeNode ~= nil then
+                Gather.activeNode = nil
+                ns:Emit("GATHER_NODE_CHANGED", nil)
+            end
+        elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+            local addonOn = (not Compat or not Compat.IsAddonEnabled) or Compat.IsAddonEnabled()
+            local sNow = ns.db and ns.db.settings
+            if addonOn and sNow ~= nil and sNow.gatherHighlightEnabled == true then
+                Gather:RefreshSoftInteractNode()
             end
         elseif event == "ZONE_CHANGED_NEW_AREA" then
             Gather.lastAnnouncedGuid = nil

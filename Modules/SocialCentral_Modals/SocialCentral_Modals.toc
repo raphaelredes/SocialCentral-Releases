@@ -1,0 +1,27 @@
+## Interface: 16001
+## Title: |cff58a6ffSocial|rCentral: |cffe2e8f0Modals & Tools (On-Demand)|r
+## Title-ptBR: |cff58a6ffSocial|rCentral: |cffe2e8f0Janelas & Ferramentas (Sob Demanda)|r
+## Title-esES: |cff58a6ffSocial|rCentral: |cffe2e8f0Ventanas y Herramientas (Bajo Demanda)|r
+## Title-esMX: |cff58a6ffSocial|rCentral: |cffe2e8f0Ventanas y Herramientas (Bajo Demanda)|r
+## Notes: Loads secondary modals, onboarding dialogs, chat customization, and tools on demand to reduce login memory.
+## Notes-ptBR: Carrega janelas secundárias, guias iniciais, personalização do chat e ferramentas sob demanda para reduzir a memória no login.
+## Notes-esES: Carga ventanas secundarias, guías iniciales, personalización del chat y herramientas bajo demanda para reducir la memoria al iniciar.
+## Notes-esMX: Carga ventanas secundarias, guías iniciales, personalización del chat y herramientas bajo demanda para reducir la memoria al iniciar.
+## Author: raphaelredes
+## Version: 0.2.68
+## Category: Social
+## Category-ptBR: Social
+## Category-esES: Social
+## Category-esMX: Social
+## Group: SocialCentral
+## X-Part-Of: SocialCentral
+## Dependencies: SocialCentral
+## LoadOnDemand: 1
+## DefaultState: enabled
+## IconTexture: Interface\AddOns\SocialCentral\Media\icon
+
+QuickBarModal.lua
+MinimapModals.lua
+ThemeModals.lua
+MainFrameModals.lua
+SocialModals.lua

@@ -8,7 +8,7 @@
 ## Notes-esES: Carga la ventana de Configuración y la búsqueda instantánea bajo demanda para reducir la memoria al iniciar.
 ## Notes-esMX: Carga la ventana de Configuración y la búsqueda instantánea bajo demanda para reducir la memoria al iniciar.
 ## Author: raphaelredes
-## Version: 0.2.67
+## Version: 0.2.68
 ## Category: Social
 ## Category-ptBR: Social
 ## Category-esES: Social
